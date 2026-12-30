@@ -13,6 +13,14 @@ class DesignUi {
 	 */
 	const MARKUP_AS_CALL = ['figures', 'figuresScroll', 'figuresMuted', 'figuresSelected', 'figuresState', 'figuresLine', 'records'];
 
+	/**
+	 * Les deux vues de la page des composants. L'Aperçu montre chaque démonstration sous la tête de sa fiche, la
+	 * Description la fiche entière : rôle, emploi, voisins et variantes. Seule la seconde se nomme dans l'adresse
+	 * (`vue=description`), l'Aperçu étant la vue d'arrivée.
+	 */
+	const PREVIEW = 'preview';
+	const DESCRIPTION = 'description';
+
 	// Chaque renvoi demande la page de sa cible, et families() traduit tous ses libellés à chaque appel.
 	private array $pagesBySection = [];
 
@@ -26,9 +34,16 @@ class DesignUi {
 	private bool $forPublic = FALSE;
 
 	/**
-	 * La page principale de Construire ouvre chaque section à son adresse : les lignes de ses « Lequel ? » portent un lien, au lieu de faire défiler.
+	 * La vue publique pour ce qu'une page lit des textes de la charte avant de rendre (l'index du champ « Trouver un
+	 * composant »), all() ou one() la posant ensuite pour le rendu.
 	 */
-	private bool $linkToSection = FALSE;
+	public function setPublic(bool $forPublic): static {
+
+		$this->forPublic = $forPublic;
+
+		return $this;
+
+	}
 
 	/**
 	 * La page se range en familles, chacune nommée par la question que pose celui qui dessine ou code
@@ -68,8 +83,10 @@ class DesignUi {
 					[s("Lire en cartes au téléphone un tableau, ses gestes, ses réponses et ses groupes"), 'util-table-stack', 'tableStack'],
 					[s("Lire au téléphone les rangs d'une liste dans un bloc blanc d'un bord à l'autre de l'écran, et glisser un rang pour découvrir ses gestes"), 'util-list-cards · util-list-swipe', 'tableStack'],
 					[s("Lire en rangs au téléphone une grille dont les colonnes sont des dates"), 'util-table-dates', 'tableDates'],
+					[s("Lire au téléphone deux valeurs d'une même chose, l'année et celle d'avant, côte à côte dès que la largeur le permet"), 'util-table-compare', 'tableCompare'],
 					[s("Appliquer les règles qui valent pour tout écran au téléphone"), 'M1 à M10', 'rulesMobile'],
 					[s("Ouvrir un panneau qui monte du bas au téléphone et devient une fenêtre au bureau"), 'util-sheet', 'sheet'],
+					[s("Ouvrir un écran au téléphone par une première visite, l'ami en tête puis le titre"), 'DesignUi::getStartPoster() + util-start-poster', 'startPoster'],
 					[s("Replier au téléphone un bloc que le bureau montre ouvert"), 'util-fold-sm-down · util-fold-row', 'collapsible'],
 					[s("Replier au téléphone une carte ouverte au bureau"), 'util-deck-fold-sm-down', 'decks'],
 					[s("Ouvrir une recherche en plein écran au toucher"), 'OmniboxUi::get()', 'omnibox'],
@@ -78,7 +95,7 @@ class DesignUi {
 					[s("Ranger des colonnes en onglets sur un écran étroit"), 'tabs-columns', 'tabsHorizontal'],
 					[s("Replier en blocs au téléphone un tableau à deux entrées"), 'util-table-cross', 'tables'],
 				],
-				'sections' => ['tableStack', 'tableDates'],
+				'sections' => ['tableStack', 'tableDates', 'tableCompare'],
 				'page' => NavigationUi::WEB_MOBILE,
 			],
 			'web' => [
@@ -94,7 +111,7 @@ class DesignUi {
 					[s("Choisir la taille d'un texte, jamais sous le plancher de 0,9 rem"), '1rem · 0.9rem', 'textSizes'],
 					[s("Aligner des numéros ou des références en colonne"), 'mono', 'mono'],
 					[s("Colorer selon la marque ou un état"), '--primary · --danger', 'colors'],
-					[s("Adapter les composants du socle au thème d'un package"), '--callout-* · --marker-*', 'themeTokens'],
+					[s("Adapter les composants du socle au thème d'un package ou à une page sombre"), '--callout-* · --marker-*', 'themeTokens'],
 					[s("Arrondir un bloc, ou le haut d'une feuille du bas, poser une ombre douce en surimpression, ou voiler la photo d'un bandeau sous un texte blanc"), '--radius · --radius-sheet · --gradient · --image-veil', 'radius'],
 					[s("Poser une marge, un remplissage ou un écart"), 'var(--space-md)', 'spaces'],
 					[s("Aligner un bloc sur la marge latérale d'une page, ou l'en faire sortir"), 'var(--container-padding)', 'containerPadding'],
@@ -194,12 +211,12 @@ class DesignUi {
 					[s("Dire que la liste d'une section est vide, sous le titre de la section"), 'DesignUi::getBlockEmpty() + util-block-empty', 'cta'],
 					[s("Dire qu'un écran attend un préalable à régler ailleurs, avec le geste qui mène à sa page"), 'DesignUi::getBlockEmpty(cta: TRUE) + util-block-cta', 'cta'],
 					[s("Constater un vide dans une carte, ou dire par un mot pourquoi une valeur manque"), 'util-empty', 'empty'],
-					[s("Ouvrir un écran sur ce qui le gouverne, souvent une fonctionnalité à démarrer"), 'DesignUi::getStart() + util-start', 'start'],
 					[s("Ouvrir un écran en affiche sur une fonctionnalité, avec son ami ou son ardoise et ses outils"), 'DesignUi::getStartPoster() + util-start-poster', 'startPoster'],
 					[s("Proposer des offres côte à côte au pied d'une affiche, chacune avec son prix, ses gestes et ses cartes"), 'DesignUi::getStartPoster(columns:) + util-start-columns', 'startPoster'],
 					[s("Accueillir sur un écran qu'on découvre"), 'DesignUi::getWelcome() + util-welcome', 'welcome'],
+					[s("Proposer une nouveauté ou de l'aide sur une ligne, au-dessus d'un écran qui garde la place de son contenu"), 'DesignUi::getWelcomeLine() + util-welcome-line', 'welcome'],
 				],
-				'sections' => ['cta', 'empty', 'start', 'startPoster', 'welcome'],
+				'sections' => ['cta', 'empty', 'startPoster', 'welcome'],
 			],
 			'informer' => [
 				'title' => s("Informer"),
@@ -255,6 +272,7 @@ class DesignUi {
 					[s("Dire à quoi sert un champ, ou comment le remplir"), 'FormUi::info()', 'fieldInfo'],
 					[s("Une note sous un champ composé qui n'est pas un input"), 'form-info-ancestor', 'fieldInfoAncestor'],
 					[s("Saisir une quantité de quelques chiffres dans une colonne de tableau"), 'form-number-short', 'numberShort'],
+					[s("Un champ nombre qui prend la largeur de sa cellule, avec ou sans unité"), 'form-number-fill', 'numberShort'],
 					[s("Fermer une option en disant pourquoi"), 'field-radio-group-reason', 'radios'],
 					[s("Montrer les options d'un choix fermé en vignettes ou en couleurs"), 'util-choices', 'choices'],
 					[s("Cocher plusieurs options d'un choix en vignettes"), 'FormUi::choices() + multiple', 'choices'],
@@ -319,6 +337,7 @@ class DesignUi {
 					[s("Centrer une case dans sa cellule, que toute la cellule coche"), 'DesignUi::getCheckbox() + util-checkbox', 'checkbox'],
 					[s("Lire en cartes au téléphone un tableau, ses gestes et ses réponses"), 'util-table-stack', 'tableStack'],
 					[s("Lire en rangs au téléphone une grille dont les colonnes sont des dates"), 'util-table-dates', 'tableDates'],
+					[s("Lire au téléphone deux valeurs d'une même chose, l'année et celle d'avant, côte à côte dès que la largeur le permet"), 'util-table-compare', 'tableCompare'],
 					[s("Lire une tête et ses lignes filles comme une seule bande"), 'tbody-group', 'groups'],
 					[s("Dire par son fond qu'un rang est fait, à vérifier ou à traiter"), 'util-table-row-state', 'listStates'],
 					[s("Dire par son fond qu'un rang n'a pas encore été lu"), 'util-table-row-unread', 'listStates'],
@@ -328,8 +347,10 @@ class DesignUi {
 					[s("Passer d'une page à l'autre d'une liste trop longue pour un écran"), 'TextUi::pagination()', 'pagination'],
 					[s("Tenir un fil de messages datés"), 'util-comment', 'comments'],
 					[s("Faire défiler en largeur un tableau trop large pour un petit écran"), 'util-overflow-sm', 'overflow'],
+					[s("Laisser une liste prendre la largeur d'une tablette, sans plancher sous 992 px"), 'util-overflow-lg-auto', 'overflowAuto'],
+					[s("Donner à une liste, en tablette, la largeur de ses colonnes sur une ligne, bornée par le plancher du bureau"), 'util-overflow-lg-content', 'overflowContent'],
 				],
-				'sections' => ['tables', 'grids', 'checkbox', 'groups', 'listStates', 'heat', 'bellows', 'pagination', 'comments', 'overflow'],
+				'sections' => ['tables', 'grids', 'checkbox', 'groups', 'listStates', 'heat', 'bellows', 'pagination', 'comments', 'overflow', 'overflowAuto', 'overflowContent'],
 			],
 			'naviguer' => [
 				'title' => s("Naviguer"),
@@ -400,7 +421,7 @@ class DesignUi {
 					[s("Aligner des dates à la suite sur un trait"), 'util-procedure-dots', 'chain'],
 					[s("Montrer le trajet d'un flux, d'une étape à l'autre"), 'util-chain', 'route'],
 					[s("Dire où en est le cycle d'un objet, étape par étape"), 'util-steps', 'steps'],
-					[s("Mener à une leçon de l'aide, depuis une tête, une rangée ou une phrase"), 'HelpUi::getButton() · util-help', 'help'],
+					[s("Mener à une leçon de l'aide, depuis une tête, une rangée, une phrase ou un bloc"), 'HelpUi::getButton() · HelpUi::getButtonLabel() · util-help', 'help'],
 				],
 				'sections' => ['onboarding', 'procedure', 'criteriaChecks', 'iconSteps', 'chain', 'route', 'steps', 'help'],
 			],
@@ -589,7 +610,7 @@ class DesignUi {
 			'M10' => [
 				'title' => s("Rien ne défile de côté, et rien ne se coupe sans le dire"),
 				'text' => s("À 360 px, aucune page ne défile de côté. Un bloc plus large que son conteneur, rogné par un overflow hidden ou clip sans le signe d'une ellipse, est un défaut au même titre que le défilement. Une valeur coupée par util-text-ellipsis le dit et reste permise. Le nombre de tableaux qui défilent de côté ne fait que baisser, liste par liste."),
-				'check' => $this->forTeam(s("OverflowSentinel, qui compte ces tableaux fichier par fichier, et widthsProbe(), dont clipped compte les blocs rognés, ellipses écartées à la lecture")),
+				'check' => $this->forTeam(s("OverflowSentinel, qui compte ces tableaux par fichier et par classes, et widthsProbe(), dont clipped compte les blocs rognés, ellipses écartées à la lecture")),
 				'sections' => ['overflow'],
 			],
 
@@ -819,7 +840,7 @@ class DesignUi {
 					[s("l'objet seul, qu'on regarde en premier"), 'util-record'],
 					[s("un choix d'entrée en petit nombre qui structure l'écran"), 'util-tiles-touch'],
 				],
-				'variants' => s("le lien a.util-deck, au chevron ou au crayon, seul ; util-deck-aside-below-xs-down, la pastille seule de l'aside sous la phrase au téléphone, jamais plusieurs pastilles, une pastille qui ouvre un menu ni des gestes (util-deck-gestures) ; util-deck-line, le lien qui couvre un deck sous sa roue et les boutons de ses bandes ; le dépliable util-deck-open et les portes util-deck-band-doors, qui se cumulent ; util-deck-selected ; util-deck-accent-* ; util-deck-kind, le volet qui annonce sa sorte ; util-deck-end, le contenu rangé contre le bord droit ; --util-deck-head-gap et --util-deck-row-gap, un écart plus serré entre les cellules d'une tête ou d'une ligne ; util-deck-colors, les couleurs d'un thème avant la flèche (\\main\\CustomizeUi::getCard(), page des abonnements) ; util-deck-lg, au titre plus grand ; util-deck-flat, une ombre courte au lieu du halo ; util-deck-band-plain, une bande au corps du texte sans filet ; util-deck-branch, les decks rangés sous un deck derrière un filet, dans une util-stack util-stack-xs, quand ce deck reste visible au-dessus d'eux et que le filet dit à qui ils appartiennent, ce qu'une util-stack en retrait ne dit pas"),
+				'variants' => s("le lien a.util-deck, au chevron ou au crayon, seul ; util-deck-aside-below-xs-down, la pastille seule de l'aside sous la phrase au téléphone, avec ou sans menu, jamais plusieurs pastilles ni des gestes (util-deck-gestures) ; util-deck-line, le lien qui couvre un deck sous sa roue et les boutons de ses bandes ; util-deck-figures-inline-sm-down, les chiffres en une phrase au téléphone, montrée avec lui ; le dépliable util-deck-open et les portes util-deck-band-doors, qui se cumulent ; util-deck-selected ; util-deck-accent-* ; util-deck-kind, le volet qui annonce sa sorte ; util-deck-end, le contenu rangé contre le bord droit ; --util-deck-head-gap et --util-deck-row-gap, un écart plus serré entre les cellules d'une tête ou d'une ligne ; util-deck-colors, les couleurs d'un thème avant la flèche (\\main\\CustomizeUi::getCard(), page des abonnements) ; util-deck-lg, au titre plus grand ; util-deck-aside-top, l'aside calé sur le titre quand le corps porte une liste sous la phrase ; util-deck-flat, une ombre courte au lieu du halo ; util-deck-band-plain, une bande au corps du texte sans filet ; util-deck-branch, les decks rangés sous un deck derrière un filet, dans une util-stack util-stack-xs, quand ce deck reste visible au-dessus d'eux et que le filet dit à qui ils appartiennent, ce qu'une util-stack en retrait ne dit pas"),
 				'markup' => s("util-deck-head, qui porte l'icône, util-deck-body (util-deck-title puis sa phrase, ou util-deck-summary pour ce qu'il garde en vue replié), util-deck-aside à droite et util-deck-arrow au bout, rendue par \\main\\DesignUi::getDeckHead() quand l'icône est ronde et la phrase un texte, par \\main\\DesignUi::getDeckHeadVisual() quand un logo, un calendrier, une poignée de tri ou rien n'en tient la place, le surtitre par kicker, un corps sans titre par un title NULL, plusieurs phrases par un tableau de text, ce qui suit la phrase par more, les util-deck-doors, une util-deck-aside-list ou des util-deck-colors après l'aside par after, le corps en lien par url, la flèche seule en lien par arrowUrl, le dépliable qui porte des gestes, son corps et son chevron qui le basculent, par fold, le dépliable sans geste, que la tête entière bascule, icône et aside compris, son chevron le bouton du clavier, par toggle, qui exclut url et fold, le titre d'une page publique par heading, un titre en h3 par heading 'h3', l'icône agrandie par large, et une classe ou un id sur la tête, le titre, l'aside, la flèche ou le chevron par attributes, titleAttributes, asideAttributes, arrowAttributes et chevronAttributes ; une util-deck-band par chose à dire, ses chiffres en util-deck-figures, chaque util-deck-figure en util-deck-key puis util-deck-value, suivie d'une util-annotation par précision, par \\main\\DesignUi::getDeckFigure() ; les réponses courtes en util-deck-cells, chaque util-deck-cell, ou util-deck-cell-figure pour un montant, par \\main\\DesignUi::getDeckCell() ; une util-deck-row par ligne d'un détail, et des rangs sans tête dans un cadre toujours ouvert par \\main\\DesignUi::getDeckFold() ; la case d'une sélection, dans util-deck-aside ou en tête d'une util-deck-row, par \\main\\DesignUi::getCheckbox('label', …) ; \\main\\DesignUi::getDeckToggle() passé à toggle ou à fold, util-deck-slot passé pour un emplacement"),
 			],
 			'records' => [
@@ -875,7 +896,7 @@ class DesignUi {
 				'not' => [
 					[s("un objet avec son état et ses gestes"), 'util-deck'],
 				],
-				'variants' => s("util-vignette-truncate, le texte coupé d'une ellipse, que pose le \$truncate de getVignette() · util-vignettes pour une suite · util-vignettes-stack pour des vignettes sans nom qui se chevauchent, util-vignettes-stack-start en tête de ligne · avec util-card quand le bloc est une carte"),
+				'variants' => s("util-vignette-truncate, le texte coupé d'une ellipse, que pose le \$truncate de getVignette() · util-vignettes pour une suite, util-vignettes-line-sm-down quand elle n'est plus au téléphone qu'une ligne de noms · util-vignettes-stack pour des vignettes sans nom qui se chevauchent, util-vignettes-stack-start en tête de ligne · avec util-card quand le bloc est une carte"),
 				'markup' => s("\\main\\DesignUi::getVignette(\$tag, \$image, \$content, \$class, \$attributes, \$truncate) rend util-vignette, l'image puis le texte, \$tag à div, span, a, b, label, h2 ou h3, sans défaut ; util-card passe par \$class quand le bloc est une carte"),
 			],
 			'presentations' => [
@@ -886,7 +907,7 @@ class DesignUi {
 					[s("une information qui porte son propre geste"), 'util-record'],
 				],
 				'variants' => s("util-presentation-1|2|3 · util-presentation-max-content · util-presentation-auto, avec util-presentation-1 · dd.util-presentation-fill, avec util-presentation-2 ou -3, et sous 576 px sur toute util-presentation quand il porte un bouton · util-presentation-detail · util-presentation-row, un div autour d'une paire, un rang sous 768 px, qui se touche quand la paire a son bouton"),
-				'markup' => s("dl, un dt par libellé, un dd par valeur ; le bouton d'un dd.util-presentation-fill en btn-sm btn-outline-primary ; la fiche d'un objet dans un div.util-block.stick-xs"),
+				'markup' => s("dl, un dt par libellé, un dd par valeur ; le bouton d'un dd.util-presentation-fill en btn-sm btn-outline-primary ; la fiche d'un objet dans un div.util-block.stick-xs ; dans une cellule de tableau, util-presentation-1 garde les mots entiers de sa valeur et la plafonne à 20rem"),
 			],
 			'cards' => [
 				'class' => 'util-card',
@@ -896,7 +917,7 @@ class DesignUi {
 					[s("un objet d'une liste avec son état"), 'util-deck'],
 					[s("une action que la page demande"), 'util-card-action'],
 				],
-				'variants' => s("util-cards-1|2|3|4 · util-cards-start, sur la grille dont une carte se déplie, pour que ses voisines gardent leur hauteur · util-card-link · util-card-unread, la carte pas encore lue, au fond de util-deck-row-unread · util-card-accent, le liseré, que util-card-accent-success, -warning, -danger, -info ou -todo colore · --card-padding, le padding de la carte, 1rem par défaut, que pose l'écran qui veut lui donner plus d'air et que util-card-bleed lit pour toucher les bords ; une util-card-accent garde son padding en dur, 1.25rem et le liseré de 0.5rem, et ne la lit pas · --cards-gap, l'écart de la grille util-cards qui la porte, 1.5rem au bureau et 1rem au téléphone par défaut, que pose l'écran dont les cartes sont des sections ; non héritée, elle ne change pas une grille posée dans une de ses cartes"),
+				'variants' => s("util-cards-1|2|3|4 · util-cards-rows-sm-down, des rangs au téléphone, avec util-cards-row-media sur la carte d'un rang à image · util-cards-start, sur la grille dont une carte se déplie, pour que ses voisines gardent leur hauteur · util-card-link · util-card-unread, la carte pas encore lue, au fond de util-deck-row-unread · util-card-accent, le liseré, que util-card-accent-success, -warning, -danger, -info ou -todo colore · --card-padding, le padding de la carte, 1rem par défaut, que pose l'écran qui veut lui donner plus d'air et que util-card-bleed lit pour toucher les bords ; une util-card-accent garde son padding en dur, 1.25rem et le liseré de 0.5rem, et ne la lit pas · --cards-gap, l'écart de la grille util-cards qui la porte, 1.5rem au bureau et 1rem au téléphone par défaut, que pose l'écran dont les cartes sont des sections ; non héritée, elle ne change pas une grille posée dans une de ses cartes"),
 				'markup' => s("util-card-title pour le titre, util-card-buttons pour les gestes ; \\main\\DesignUi::getAccentCard() pour le liseré, son argument class pour une classe de plus sur la carte, margin pour la marge de sa grille, vide quand le conteneur donne la sienne, grid à FALSE pour la rendre sans grille dans une grille de plusieurs cartes, icon et aside autour du libellé de son titre"),
 			],
 			'marks' => [
@@ -908,7 +929,7 @@ class DesignUi {
 					[s("un nombre"), 'util-counter'],
 					[s("un fait sur la ligne entière"), 'util-stamp'],
 				],
-				'variants' => s("badge-outline pour changer de poids, le dilué n'ayant pas de nom ; badge-danger, badge-confirmed et les teintes métier ; badge-dot, le chevron de dropdown-toggle ou le cadenas pour lire, ouvrir ou figer ; badge-text-sm-down, un état qu'on lit écrit en texte au téléphone ; btn btn-badge ; badge-reference ; badge-time-spent ; badge-off ; badge-long, qui porte une phrase et revient à la ligne ; badge-sm, d'un cran plus petite ; badge-lg, d'un cran plus grande, la nature ou l'état d'un objet en tête de sa carte ; badge-perched, coiffée sur son coin d'une pastille d'état btn-status-fill ; badge-removable, une étiquette qu'on ouvre ou qu'on écrit par son nom (badge-removable-main, son texte en util-text-ellipsis) et qu'on retire par sa croix facultative (badge-removable-remove) ; badges et badges-stacked"),
+				'variants' => s("badge-outline pour changer de poids, le dilué n'ayant pas de nom ; badge-danger, badge-confirmed et les teintes métier ; badge-dot, le chevron de dropdown-toggle ou le cadenas pour lire, ouvrir ou figer ; badge-text-sm-down, un état qu'on lit écrit en texte au téléphone, et badge-text-md-down jusqu'à 991 px ; btn btn-badge ; badge-reference ; badge-time-spent ; badge-off ; badge-long, qui porte une phrase et revient à la ligne ; badge-sm, d'un cran plus petite ; badge-lg, d'un cran plus grande, la nature ou l'état d'un objet en tête de sa carte ; badge-perched, coiffée sur son coin d'une pastille d'état btn-status-fill ; badge-removable, une étiquette qu'on ouvre ou qu'on écrit par son nom (badge-removable-main, son texte en util-text-ellipsis) et qu'on retire par sa croix facultative (badge-removable-remove) ; badges et badges-stacked"),
 				'markup' => s("span.badge, une classe de teinte, une classe de poids seulement pour en changer"),
 			],
 			'counters' => [
@@ -918,7 +939,7 @@ class DesignUi {
 				'not' => [
 					[s("un mot qui qualifie"), 'badge'],
 				],
-				'variants' => s("util-counter-solid sur un fond qui bouge ; util-counter-danger quand ce qu'il compte presse, et pour rien d'autre ; util-counter-corner, la position seule au coin haut droit de ce qui le porte, un jeton rond ou un lien réduit à son icône, dont l'appelant pose la teinte et met le support en position: relative ; --util-counter-gap à 0, un compteur placé hors du flux qui n'a plus d'écart à garder avec son libellé"),
+				'variants' => s("util-counter-solid sur un fond qui bouge ; util-counter-danger quand ce qu'il compte presse, et pour rien d'autre ; util-counter-corner, la position seule au coin haut droit de ce qui le porte, un jeton rond ou un lien réduit à son icône, dont l'appelant pose la teinte et met le support en position: relative ; --util-counter-gap à 0, un compteur placé hors du flux qui n'a plus d'écart à garder avec son libellé ; --util-counter-solid-background et --util-counter-solid-ink, le fond et l'encre de util-counter-solid, réglés par un gabarit"),
 				'markup' => s("span.util-counter, absent quand il vaut zéro, sauf quand il dit la taille d'un résultat, comme le total d'une recherche ou le compte d'une option de filtre. \\main\\DesignUi::getCounter(\$count, \$tone, \$class, \$attributes) le rend, \$tone à solid ou danger, et l'appelant garde l'espace qui le précède"),
 			],
 			'stamps' => [
@@ -1024,26 +1045,15 @@ class DesignUi {
 				'variants' => s("en bloc, avec sa silhouette ; sur un span, qui reste en ligne et perd dans une util-presentation le gras de la valeur"),
 				'markup' => s("\\main\\DesignUi::getEmpty() pour le constat en bloc, sous le titre de la carte, avec une chaîne, ou un tableau pour un paragraphe par entrée, buttons: pour un lien en ligne à la suite, attributes: pour l'id, le data-* ou la classe de plus ; \\main\\DesignUi::getEmptyValue() pour le mot qui dit pourquoi une valeur manque, en span ; \\main\\DesignUi::getEmptyRead() pour le lecteur sans droit d'écriture, avec une phrase pour le membre, une autre pour le visiteur et un lien facultatif"),
 			],
-			'start' => [
-				'class' => 'util-start',
-				'role' => s("La bande qui ouvre un écran sur ce qui le gouverne, souvent une fonctionnalité à démarrer."),
-				'when' => s("Une fonctionnalité à démarrer, avec ses gains quand elle n'a encore jamais été nourrie ; un état qui gouverne la page, une étape d'un parcours ou une annonce avec cachet."),
-				'not' => [
-					[s("un geste proposé au-dessus d'un écran déjà rempli"), 'util-block-info'],
-					[s("une liste, un panneau ou une recherche vides"), 'util-block-empty'],
-				],
-				'variants' => s("util-start-upcoming, le cachet d'une fonctionnalité pas encore ouverte ; util-start-gains, les gains d'une fonctionnalité jamais nourrie"),
-				'markup' => s("new \\main\\DesignUi()->getStart(), le geste dans buttons et l'illustration dans image"),
-			],
 			'startPoster' => [
 				'class' => 'util-start-poster',
-				'role' => s("L'affiche qui ouvre un écran sur une fonctionnalité, et qui remplacera util-start écran par écran."),
+				'role' => s("L'affiche qui ouvre un écran sur une fonctionnalité."),
 				'when' => s("Une fonctionnalité à démarrer ou à découvrir, avec au choix son ami ou son ardoise, ses outils et l'offre qui l'ouvre, montrée dans util-start-offer."),
 				'not' => [
 					[s("un geste proposé au-dessus d'un écran déjà rempli"), 'util-block-info'],
 					[s("une chose à choisir ou à accepter, qui n'ouvre pas un écran"), 'util-seeds'],
 				],
-				'variants' => s("util-start-slate, l'ardoise à la place de l'ami ; art, une illustration rendue par l'écran à la place de l'ami ; util-start-screenshot, la capture d'un écran changé posée par art, retirée de l'affiche étroite ; util-start-pills, les outils en pastilles sous le geste, ou les pastilles de pills, quelle que soit la forme des outils ; util-start-cards, les outils en socle de cartes ; util-start-columns, des offres en colonnes ; util-start-flyer (flyer), un ami qui vole à côté de celui de l'affiche ; util-start-offer, le pied de l'offre, dans sa fiche ; util-start-friend-above (friendAbove), l'ami posé au-dessus du titre centré quand l'affiche passe en colonne ; util-start-poster-bare (bare), l'affiche sans fond ni titre, posée sur la page sous une tête qui porte le titre ; util-start-below (below), une phrase d'appel au bas de l'affiche, sous les pastilles ou les cartes"),
+				'variants' => s("util-start-slate, l'ardoise à la place de l'ami ; art, une illustration rendue par l'écran à la place de l'ami ; util-start-screenshot, la capture d'un écran changé posée par art, retirée de l'affiche étroite ; util-start-pills, les outils en pastilles sous le geste, ou les pastilles de pills, quelle que soit la forme des outils ; util-start-cards, les outils en socle de cartes ; util-start-columns, des offres en colonnes ; util-start-flyer (flyer), un ami qui vole à côté de celui de l'affiche ; util-start-offer, le pied de l'offre, dans sa fiche ; util-start-friend-above (friendAbove), l'ami posé au-dessus du titre centré quand l'affiche passe en colonne, place que l'ami de toute affiche prend sous 768 px ; util-start-poster-bare (bare), l'affiche sans fond ni titre, posée sur la page sous une tête qui porte le titre ; util-start-below (below), une phrase d'appel au bas de l'affiche, sous les pastilles ou les cartes"),
 				'markup' => s("\\main\\DesignUi::getStartPoster(), appelée par arguments nommés, chaque pièce facultative sauf le titre"),
 			],
 			'welcome' => [
@@ -1051,9 +1061,9 @@ class DesignUi {
 				'role' => s("Le bandeau qui accueille sur un écran qu'on découvre."),
 				'when' => s("En tête d'un écran qu'on découvre, ou sous le bloc qu'il prolonge quand il invite à essayer une nouveauté."),
 				'not' => [
-					[s("l'écran encore vide d'une fonctionnalité à démarrer"), 'util-start'],
+					[s("l'écran encore vide d'une fonctionnalité à démarrer"), 'util-start-poster'],
 				],
-				'variants' => s("util-welcome-neutral, le fond et le bord d'une carte sur un écran de travail ; le titre suivi de util-stamp-new quand il invite à essayer une nouveauté"),
+				'variants' => s("util-welcome-neutral, le fond et le bord d'une carte sur un écran de travail ; util-welcome-line, l'accueil couché sur une ligne avec un seul geste au bout, util-welcome-line-colored quand l'appelant passe son fond ; le titre suivi de util-stamp-new quand il invite à essayer une nouveauté"),
 				'markup' => s("util-welcome-title sur toute la largeur, en h1 par l'argument heading quand il est le titre de la page, puis util-welcome-text, qui porte le corps en HTML rendu par l'appelant et les gestes dans util-welcome-buttons, et util-welcome-mascot à côté, util-welcome-mascot-group pour un tableau de mascottes, rendus par \\main\\DesignUi::getWelcome()"),
 			],
 			'tintedBlocks' => [
@@ -1103,7 +1113,7 @@ class DesignUi {
 				'not' => [
 					[s("une note à lire avant d'agir, en tête d'une section ou d'un formulaire"), 'util-info'],
 				],
-				'variants' => s("util-annotation-long, pour une précision de plusieurs lignes ; annotation, pour une quantité qui doit ressortir de la ligne ; util-annotation-inline-sm-down, qui suit sa valeur sur la même ligne sous 768 px ; util-annotation-below, qui prend sa ligne sous la valeur d'une fiche à branches à toutes les largeurs"),
+				'variants' => s("util-annotation-long, pour une précision de plusieurs lignes ; annotation, pour une quantité qui doit ressortir de la ligne ; util-annotation-inline-sm-down, qui suit sa valeur sur la même ligne sous 768 px ; util-line-sm-down, qui y prend au contraire sa propre ligne ; util-annotation-below, qui prend sa ligne sous la valeur d'une fiche à branches à toutes les largeurs"),
 				'markup' => s("un span au fil de la ligne, un div ou un p dessous, l'écart avec ce qui précède se posant sur le conteneur ; un geste qui ne mène à aucune adresse y est un button type=\"button\" sans classe btn, rendu comme le lien de l'annotation"),
 			],
 			'withIcon' => [
@@ -1229,18 +1239,18 @@ class DesignUi {
 					[s("toute autre action"), 'btn-outline-primary'],
 				],
 				'variants' => s("btn-color-secondary, dans l'univers de l'écran"),
-				'markup' => s("un a ou un button qui porte btn et btn-color-primary ; Lime.Dropdown ouvre son menu sur bg-primary ; la roue et son menu se rendent par \\main\\DesignUi::getGear(), titre du menu facultatif, avec la classe de la liste, son placement, les attributs du bouton, et \$onDark pour sa couleur claire sur un fond sombre ; la place d'une roue absente par \\main\\DesignUi::getGearPlaceholder()"),
+				'markup' => s("un a ou un button qui porte btn et btn-color-primary ; Lime.Dropdown ouvre son menu sur bg-primary ; la roue et son menu se rendent par \\main\\DesignUi::getGear(), titre du menu facultatif, avec la classe de la liste, son placement, les attributs du bouton, \$onDark pour sa couleur claire sur un fond sombre, et \$rowMenu pour un rang sans fiche ; la place d'une roue absente par \\main\\DesignUi::getGearPlaceholder()"),
 			],
 			'buttonsNeutral' => [
 				'class' => 'btn-neutral-secondary',
 				'role' => s("Le neutre, qui pose l'encre du texte sur un fond blanc, dans un filet gris, sans la couleur d'un univers."),
-				'when' => s("Une touche de pavé, une carte-bouton à plusieurs lignes qu'on choisit parmi ses voisines, un lien qui nomme un lieu, comme la structure d'un membre en haut du rail de la communauté."),
+				'when' => s("Une touche de pavé, une carte-bouton qu'on choisit parmi ses voisines."),
 				'not' => [
 					[s("une action de page"), 'btn-outline-primary'],
 					[s("une valeur retenue parmi des pastilles"), 'btn-outline-primary + btn-chosen'],
 					[s("le réglage d'une ligne"), 'btn-color-primary'],
 				],
-				'variants' => s("btn-sm, pour un lien posé dans une barre, comme celui du rail de la communauté ; btn-lg, pour une touche au doigt ; selected, que l'écran pose sur l'élément choisi, au fond teinté de l'univers et au filet de l'univers"),
+				'variants' => s("btn-lg, pour une touche au doigt ; selected, que l'écran pose sur l'élément choisi, au fond teinté de l'univers et au filet de l'univers"),
 				'markup' => s("un a ou un button qui porte btn et btn-neutral-secondary ; le fond suit --background-surface ; le survol fonce le filet sans teinter le fond ; une carte-bouton ajoute la classe de son écran, comme plan-item, et une touche util-keypad-key"),
 			],
 			'buttonDomains' => [
@@ -1326,7 +1336,7 @@ class DesignUi {
 					[s("un geste sans conséquence pour autrui"), 'data-confirm'],
 				],
 				'variants' => s("aucune, ni registre coloré ni inventaire"),
-				'markup' => s("un texte qui chiffre ce que la page a sous la main, le bouton plein écrit par l'appelant, puis « Annuler »"),
+				'markup' => s("un texte qui chiffre ce que la page a sous la main, le bouton plein écrit par l'appelant, puis « Annuler », ou le libellé de l'appelant quand « Annuler » laisse croire qu'on annule un geste déjà fait"),
 			],
 			'drag' => [
 				'class' => 'util-drag-handle',
@@ -1399,7 +1409,7 @@ class DesignUi {
 					[s("une liste à choix multiples"), 'FormUi::checkboxes()'],
 					[s("un réglage appliqué tout de suite, hors d'un formulaire"), 'TextUi::switch()'],
 				],
-				'variants' => s("field-toggle sur un champ qui n'a de sens que si la réponse est oui, field-toggle-wrapper sur son formulaire, qui ne porte qu'un oui / non"),
+				'variants' => s("field-toggle sur un champ qui n'a de sens que si la réponse est oui, field-toggle-wrapper sur son formulaire, qui ne porte qu'un oui / non ; FormUi::radios() serre deux réponses courtes que l'utilisateur lit ensemble avec columns à pair, et aligne des réponses en colonnes avec columns à 2"),
 				'markup' => s("rendu par FormUi::yesNo() dans un FormUi::group() ; le champ masqué par field-toggle reste posté"),
 			],
 			'textarea' => [
@@ -1408,10 +1418,10 @@ class DesignUi {
 				'role' => s("Le champ d'un texte de plusieurs lignes, haut du nombre de lignes que dit son attribut rows."),
 				'when' => s("Une adresse, une remarque, un message ou une présentation, qu'un describer obtient pour une propriété text16, text24 ou text32."),
 				'not' => [
-					[s("une valeur d'une ligne"), 'FormUi::text()'],
+					[s("une valeur d'une ligne qui tient dans son champ"), 'FormUi::text()'],
 					[s("un texte mis en forme, avec titres et listes"), 'EditorUi'],
 				],
-				'variants' => s("rows, le nombre de lignes du champ ; sans rows, 10em, sauf pour un champ sur place (util-inplace-field), qui garde la hauteur de son contenu, et dans une boite de saisie rapide (util-quick-inline-field), qui garde deux lignes"),
+				'variants' => s("rows, le nombre de lignes du champ ; sans rows, 10em, sauf pour un champ sur place (util-inplace-field), qui garde la hauteur de son contenu, et dans une boite de saisie rapide (util-quick-inline-field), qui garde deux lignes ; util-field-wrap, une valeur d'une ligne souvent trop longue pour son champ, qui passe à la ligne dans un cadre à sa hauteur (\\main\\DesignUi::getFieldWrap())"),
 				'markup' => s("rendu par FormUi::textarea() dans un FormUi::group(), ou par dynamicField() ; on pose rows dans les attributs du champ, ou par \$d->attributes dans un describer"),
 			],
 			'fieldInfo' => [
@@ -1442,7 +1452,7 @@ class DesignUi {
 				'not' => [
 					[s("un champ nombre seul dans un formulaire, qui garde la largeur de sa colonne"), 'FormUi::number()'],
 				],
-				'variants' => s("aucune"),
+				'variants' => s("form-number-fill, le champ nombre qui prend la largeur de sa cellule, avec ou sans unité, au lieu de celle de quelques chiffres que form.css lui donne ; employé sur la quantité de chaque produit de l'exemple de panier d'un contrat (ContractProductUi::getIngredientLine())"),
 				'markup' => s("la classe dans les attributs de FormUi::number(), le champ restant dans son input-group avec son unité ; employée sur la quantité par livraison du contenu d'un abonnement (OfferUi::getContentProduct()) ; comme tout champ nombre du site, il ne porte pas les flèches du navigateur, que form.css retire, et les flèches du clavier changent sa valeur"),
 			],
 			'radios' => [
@@ -1529,11 +1539,11 @@ class DesignUi {
 				'role' => s("Un compte à noter, entre un moins et un plus à la teinte claire de l'univers."),
 				'when' => s("Un nombre entier qu'on corrige de quelques unités autour d'une valeur, au doigt comme au clavier, et que son formulaire enregistre."),
 				'not' => [
-					[s("un stock enregistré à chaque geste, comme dans la liste du stock de la vente"), '\\selling\\StockUi'],
+					[s("une valeur déjà enregistrée, qu'un moins et un plus changent depuis sa liste"), 'util-plus-minus'],
 					[s("une quantité décimale ou un montant"), 'FormUi::number()'],
 				],
-				'variants' => s("input-group-count-lg sur un seul champ par écran, celui du chiffre que l'écran sert à noter, dont le chiffre prend la police des titres sur 1,5 rem et dont le texte d'attente reste au corps du texte"),
-				'markup' => s("FormUi::inputGroup() de classe input-group-count, qui porte dans l'ordre un btn btn-secondary-light btn-only-icon à l'icône dash-lg, le FormUi::number() en inputmode numeric, son unité en FormUi::addon() et un second bouton à l'icône plus-lg ; les boutons de la démonstration appellent stepDown() et stepUp() du champ, qui ne déclenchent ni input ni change, qu'un écran qui les écoute déclenche lui-même"),
+				'variants' => s("input-group-count-lg sur un seul champ par écran, celui du chiffre que l'écran sert à noter, dont le chiffre prend la police des titres sur 1,5 rem et dont le texte d'attente reste au corps du texte ; util-plus-minus, hors d'un formulaire, une valeur enregistrée entre deux btn-outline-primary btn-only-icon que util-plus-minus-button arrondit, la valeur encadrée en util-plus-minus-value, qui ouvre tout son rang avec util-link-cover, et util-plus-minus-empty, la valeur épuisée à l'encre d'alerte au téléphone"),
+				'markup' => s("util-plus-minus par \\main\\DesignUi::getPlusMinus() ; FormUi::inputGroup() de classe input-group-count, qui porte dans l'ordre un btn btn-secondary-light btn-only-icon à l'icône dash-lg, le FormUi::number() en inputmode numeric, son unité en FormUi::addon() et un second bouton à l'icône plus-lg ; les boutons de la démonstration appellent stepDown() et stepUp() du champ, qui ne déclenchent ni input ni change, qu'un écran qui les écoute déclenche lui-même"),
 			],
 			'keypad' => [
 				'class' => 'util-keypad',
@@ -1543,7 +1553,7 @@ class DesignUi {
 					[s("un nombre entier qu'on corrige de quelques unités"), 'input-group-count'],
 					[s("un nombre seul dans un formulaire saisi au clavier"), 'FormUi::number()'],
 				],
-				'variants' => s("util-keypad-field-wide, la case sur le rang entier ; util-keypad-lock, le cadenas d'une valeur que le calcul écrit ; util-keypad-info, une information sous la valeur ; util-keypad-toggle, la croix au bout du libellé, et util-keypad-erase, celle qui retire la case, à la place du cadenas ; util-keypad-target, la case où écrira la touche quand le focus est ailleurs ; util-keypad-field-replaced, la case dont une autre case remplace la valeur, au gris, barrée ; util-keypad-fill, le pavé qui remplit la colonne de son parent, les touches au bas ; util-keypad-inset, le pavé en retrait des bords d'une liste ; util-keypad-keys-touch, des touches qui ne viennent qu'au doigt ; util-keypad-keys-without-side, que getKeys() pose sans touche de la quatrième colonne, où OK prend sa place ; util-keypad-field-plain, la case sans libellé, que coiffe le libellé d'un formulaire, et util-keypad-submit, OK seul sous un champ que le pavé ne saisit pas, que main\\QuickSheetUi pose toutes deux ; sans écran tactile, il ne reste sous les cases que OK et la touche de la quatrième colonne"),
+				'variants' => s("util-keypad-field-wide, la case sur le rang entier ; util-keypad-lock, le cadenas d'une valeur que le calcul écrit ; util-keypad-info, une information sous la valeur ; util-keypad-toggle, la croix au bout du libellé, et util-keypad-erase, celle qui retire la case, à la place du cadenas ; util-keypad-field-replaced, la case dont une autre case remplace la valeur, au gris, barrée ; util-keypad-keys-without-side, que getKeys() pose sans touche de la quatrième colonne, où OK prend sa place ; util-keypad-field-plain, la case sans libellé, que coiffe le libellé d'un formulaire, et util-keypad-submit, OK seul sous un champ que le pavé ne saisit pas, que main\\QuickSheetUi pose toutes deux ; sans écran tactile, il ne reste sous les cases que OK et la touche de la quatrième colonne"),
 				'markup' => s("main\\KeypadUi : getField() pour une case, applyInput() sur le describer de son champ, getKeys() pour les touches, dont la quatrième colonne, facultative, est au package, et qui ne garde que la virgule et le signe qu'admet le describer qu'on lui passe ; une classe du package qui prolonge MainKeypad (keypad.js) reçoit les gestes, dit quel pavé est ouvert par getCurrent(), ce que fait OK par validate() et ce que fait la quatrième touche par pressSide() ; la touche OK peut dire ce qu'elle fait, par le dernier argument de getKeys() ; --keypad-side élargit la quatrième colonne des touches, que les cases du package reprennent ; ses touches sont des btn-neutral-secondary util-keypad-key, la touche OK un btn-secondary"),
 			],
 			'autocomplete' => [
@@ -1652,7 +1662,7 @@ class DesignUi {
 					[s("un petit groupe de champs qui forme une notion"), 'FormUi::rubric()'],
 				],
 				'variants' => s("FormUi::row() pour une rangée (form-group-row), columns: 2 pour deux colonnes égales (util-fields-2), columns: [2, 1] pour deux colonnes inégales, la première au double de la seconde (util-fields-2-1) ; fold à FOLD_OPEN ou FOLD_CLOSED pour une rubrique repliable, summary pour ce qu'elle montre fermée (util-fold-summary) ; title à NULL pour des entrées sans carte, et attributes pour poser des attributs sur un div qui enveloppe ces entrées"),
-				'markup' => s("chaque entrée est une propriété, une rangée FormUi::row(), une sous-rubrique FormUi::rubric() ou un bloc déjà rendu FormUi::html() ; aucune balise d'agencement écrite à la main ; en une colonne, FormUi::group() pose seul form-group-plain sur un groupe sans libellé, que le formulaire écarte de ce qui précède"),
+				'markup' => s("chaque entrée est une propriété, une rangée FormUi::row(), une sous-rubrique FormUi::rubric() ou un bloc déjà rendu FormUi::html() ; aucune balise d'agencement écrite à la main ; en une colonne, FormUi::group() pose seul form-group-plain sur un groupe sans libellé, que le formulaire écarte de ce qui précède ; FormUi::section() pose form-group-section, qui prend son écart après un groupe et pas en tête de bloc ni de formulaire"),
 			],
 			'formRubric' => [
 				'class' => 'FormUi::rubric()',
@@ -1685,8 +1695,8 @@ class DesignUi {
 				'not' => [
 					[s("une valeur lue qui ouvre son détail dans un volet"), 'util-value-detail'],
 				],
-				'variants' => s("util-quick-inline, le champ à la place de la valeur, le tableau restant visible ; util-inplace-field, une valeur écrite là où elle se lit, à la police de ce qui l'entoure ; util-quick sur un lien qui ouvre un tiroir ou un volet, le déclencheur, montré plus bas"),
-				'markup' => s("posé par Data::quick() pour une saisie sur place, qui s'ouvre dans la feuille de modification rapide (main\\QuickSheetUi) ; la bulle util-quick-dropdown, dont les champs s'empilent en util-quick-form, reste le repli d'un nombre désactivé, d'un champ désactivé que son describer construit, d'un champ sans libellé ni quickTitle, d'un champ editor*, et d'un champ que son describer écarte par quickSheet = FALSE, sa raison à côté ; un champ qui rend lui-même son libellé, pour le masquer avec ce qu'il coiffe, pose quickSheetLabel = FALSE, et la feuille n'en pose pas au-dessus de lui ; à la main sur un a qui ouvre un tiroir ou un volet ; util-quick-inline s'écrit par main\\QuickInlineUi"),
+				'variants' => s("util-quick-inline, le champ à la place de la valeur, le tableau restant visible ; util-inplace-field, une valeur écrite là où elle se lit, à la police de ce qui l'entoure ; util-quick sur un lien qui ouvre un tiroir ou un volet, le déclencheur, montré plus bas ; dans la carte d'un util-table-compare, un a.util-quick souligné dès le repos, à l'encre du texte"),
+				'markup' => s("posé par Data::quick() pour une saisie sur place, qui s'ouvre dans la feuille de modification rapide (main\\QuickSheetUi) ; la bulle util-quick-dropdown, dont les champs s'empilent en util-quick-form, reste le repli d'un nombre désactivé, d'un champ désactivé que son describer construit, d'un champ sans libellé ni quickTitle, d'un champ editor*, et d'un champ que son describer écarte par quickSheet = FALSE, sa raison à côté ; un champ qui rend lui-même son libellé, pour le masquer avec ce qu'il coiffe, pose quickSheetLabel = FALSE, et la feuille n'en pose pas au-dessus de lui ; à la main sur un a qui ouvre un tiroir ou un volet ; util-quick-inline s'écrit par main\\QuickInlineUi ; une enveloppe qu'une feuille élargit à --touch-target enveloppe sa valeur dans util-quick-value, qui porte le pointillé à la largeur de la valeur et non à celle de la cible"),
 			],
 			'padlock' => [
 				'class' => 'util-padlock',
@@ -1726,7 +1736,7 @@ class DesignUi {
 				'not' => [
 					[s("des critères cherchés depuis un seul champ"), 'util-omnibox'],
 				],
-				'variants' => s("util-search-1, util-search-2 et util-search-3, le nombre de colonnes à partir de 992 px, une seule en dessous, deux pour util-search-3 à partir de 576 px"),
+				'variants' => s("util-search-1, util-search-2 et util-search-3, le nombre de colonnes à partir de 992 px, une seule en dessous, deux pour util-search-3 à partir de 576 px ; --search-end, l'écart entre une recherche posée sans util-block-search et sa liste, réglé par un gabarit"),
 				'markup' => s("util-block-search autour du formulaire, qu'il écarte de la liste ; dans util-search, un champ par FormUi::searchField(), qui pose son fieldset et sa legend pour intitulé ; util-search-submit, rendu par FormUi::searchSubmit(), tient le bouton, la croix qui vide la recherche et le total, sur leur rangée, calés à droite, et renvoie à la ligne ce qui n'y tient plus ; \$before précède le bouton, \$resetLabel nomme la valeur que la croix retire, \$after suit le total"),
 			],
 			'omnibox' => [
@@ -1735,6 +1745,7 @@ class DesignUi {
 				'when' => s("Une liste que plusieurs familles de critères filtrent, cherchées depuis un seul champ."),
 				'not' => [
 					[s("un formulaire de critères qu'on envoie"), 'util-block-search'],
+					[s("un texte libre qui filtre la page à la frappe, sans jeton"), 'FormUi clearable'],
 				],
 				'variants' => s("util-omnibox-lg, un cran de hauteur pour un écran dont la recherche est l'objet ; util-omnibox-md, à la hauteur d'un util-filter-options voisin dans une barre de filtres ; util-omnibox-folded, util-omnibox-plain, util-omnibox-scroll, util-omnibox-restart et util-omnibox-typing, puis fullscreenBottom, name et chips, montrées plus bas ; singleByGroup, un critère par famille ; clearable: FALSE, sans la croix du bout du champ, là où un seul jeton se pose et porte déjà la sienne ; fullscreen: FALSE, la liste gardée sous le champ au doigt ; terms sur une suggestion, des mots cherchés sans être affichés ; stamp sur une suggestion, le mot d'un util-stamp au bout de son libellé ; friend sur une suggestion, l'ami d'une offre (HTML du serveur) au bout de son libellé, une espace ordinaire avant lui ; util-drop-over sur util-omnibox-field, le champ qu'un fichier glissé survole ; loneTitle: FALSE, le titre tu quand la liste ne montre qu'une famille, que le libellé du champ nomme déjà"),
 				'markup' => s("rendu par \\main\\OmniboxUi::get() ; util-omnibox-field porte form-control ; les suggestions dans util-omnibox-list, un util-omnibox-family par famille avec son util-omnibox-group en tête, qui porte util-omnibox-group-count quand la famille garde des entrées en réserve, et util-omnibox-more sur sa dernière ligne ; une famille que le serveur a coupée (clé partial de ses entrées) ne dit pas de nombre, sa dernière ligne dit « Voir plus », et un util-omnibox-notice la clôt pour inviter à taper"),
@@ -1756,8 +1767,8 @@ class DesignUi {
 				'not' => [
 					[s("quelques options toujours visibles, sans barre de recherche au-dessus"), 'util-filters'],
 				],
-				'variants' => s("util-chips-scroll-md-down, une rangée sur une ligne qui défile sous 992 px ; is-active, un critère renseigné, dont un nombre en retard prend l'encre, sauf une erreur en span util-text-state util-deck-accent-danger, qui reste rouge ; is-solid, celui qui restreint vraiment ce qu'on voit ; is-inverted, un jeton sur un fond sombre ; is-inline, un jeton posé dans une phrase, à la taille de son texte ; is-shrink, un jeton qui ne dépasse pas sa rangée, l'ellipse coupant ses mots et jamais le compte qui les suit, hors d'une rangée qui défile ; is-link, un jeton sans chevron, qui mène à un écran ou qui filtre la liste d'un clic sans rien déplier, is-active sur le jeton choisi d'une rangée qui filtre, et plein avec is-solid quand il est l'entrée principale d'une rangée de raccourcis ; util-chips-lg, des raccourcis plus grands en tête d'un écran"),
-				'markup' => s("\\main\\DesignUi::getChips(\$chips, \$layout, \$class) rend util-chips autour de \$chips : un util-omnibox en tête, puis un util-chip par filtre ; \$layout à lg ou scroll ; \\main\\DesignUi::getChip(\$tag, \$label, \$active, \$states, \$class, \$attributes) rend le jeton qui ne déplie rien, \$tag à a, button ou span, sans défaut, \$active pour is-active, \$states listant link, off, shrink, solid, inverted et inline, \$class pour une classe, jamais dans \$attributes, qui lève ; \\main\\DesignUi::getChipDropdown() pour le jeton qui déplie ses valeurs, sa liste à la suite, une valeur NULL pour un filet entre deux natures de valeurs, les attributs d'un item (classe, onclick d'un item sans adresse) en cinquième élément, \$placement pour le côté où le jeton ouvre sa liste, \$attributes pour l'id ou la classe du jeton, \$before pour un champ de recherche posé avant les valeurs, et en pied de liste \$more pour les gestes qui ne sont pas des valeurs, chacun avec ses attributs (data-ajax, post-*) ; \\main\\DesignUi::getChipPanel() pour le jeton qui ouvre un panneau de réglages plutôt qu'une liste, un calendrier ou des choix d'affichage, que l'appelant rend ; sous la barre, une seconde util-chips mt-1 de jetons is-link qui filtrent, chacun avec son util-counter, un span util-annotation en tête pour la nommer, que la marge basse d'util-filter-label décentrerait, et en fin, quand une valeur est choisie, un lien nu qui la retire"),
+				'variants' => s("util-chips-scroll-md-down, une rangée sur une ligne qui défile sous 992 px ; is-active, un critère renseigné, dont un nombre en retard prend l'encre, sauf une erreur en span util-text-state util-deck-accent-danger, qui reste rouge ; is-solid, celui qui restreint vraiment ce qu'on voit ; is-inverted, un jeton sur un fond sombre ; is-inline, un jeton posé dans une phrase, à la taille de son texte ; is-shrink, un jeton qui ne dépasse pas sa rangée, l'ellipse coupant ses mots et jamais le compte qui les suit, hors d'une rangée qui défile ; is-link, un jeton sans chevron, qui mène à un écran ou qui filtre la liste d'un clic sans rien déplier, is-active sur le jeton choisi d'une rangée qui filtre, qui prend un fond pâle à l'encre de l'espace, et plein avec is-solid quand il est l'entrée principale d'une rangée de raccourcis ; util-chips-lg, des raccourcis plus grands en tête d'un écran"),
+				'markup' => s("\\main\\DesignUi::getChips(\$chips, \$layout, \$class) rend util-chips autour de \$chips : un util-omnibox en tête, puis un util-chip par filtre ; \$layout à lg ou scroll ; \\main\\DesignUi::getChip(\$tag, \$label, \$active, \$states, \$class, \$attributes) rend le jeton qui ne déplie rien, \$tag à a, button ou span, sans défaut, \$active pour is-active, \$states listant link, off, shrink, solid, inverted et inline, \$class pour une classe, jamais dans \$attributes, qui lève ; \\main\\DesignUi::getChipDropdown() pour le jeton qui déplie ses valeurs, sa liste à la suite, une valeur NULL pour un filet entre deux natures de valeurs, une ligne texte déjà encodée pour l'intertitre de celles qui la suivent, les attributs d'un item (classe, onclick d'un item sans adresse) en cinquième élément, \$placement pour le côté où le jeton ouvre sa liste, \$attributes pour l'id ou la classe du jeton, \$before pour un champ de recherche posé avant les valeurs, et en pied de liste \$more pour les gestes qui ne sont pas des valeurs, chacun avec ses attributs (data-ajax, post-*) ; \\main\\DesignUi::getChipPanel() pour le jeton qui ouvre un panneau de réglages plutôt qu'une liste, un calendrier ou des choix d'affichage, que l'appelant rend ; sous la barre, une seconde util-chips mt-1 de jetons is-link qui filtrent, chacun avec son util-counter, un span util-annotation en tête pour la nommer, que la marge basse d'util-filter-label décentrerait, et en fin, quand une valeur est choisie, un lien nu qui la retire"),
 			],
 			'filters' => [
 				'class' => 'util-filters',
@@ -1813,7 +1824,7 @@ class DesignUi {
 				'not' => [
 					[s("des colonnes qui se redistribuent sur petit écran"), 'util-table'],
 				],
-				'variants' => s("tr-hover, le survol de ligne ; tr-even, les lignes alternées, que toute util-table-stack prend sans la classe ; tr-bordered, un filet par ligne, qu'une util-table-stack ne prend qu'en cartes, son bureau portant un filet plus clair avec ses bandes ; sur une ligne, tr-bold, tr-light, tr-title, tr-title-dashed pour une tête de famille que ses tr-sub suivent, tr-sub, tr-upper, row-highlight et tr-disabled ; sur le lien qui couvre son rang sous 768 px, util-link-cover ; sur une colonne, td-min-content, td-fill, text-end et t-highlight ; puis thead-sticky, td-sticky-first et util-overflow-frame, montrés plus bas"),
+				'variants' => s("tr-hover, le survol de ligne ; tr-even, les lignes alternées, que toute util-table-stack prend sans la classe ; tr-bordered, un filet par ligne, qu'une util-table-stack ne prend qu'en cartes, son bureau portant un filet plus clair avec ses bandes ; sur une ligne, tr-bold, tr-light, tr-title, tr-title-md-up, la voix de tr-title à partir de 768 px pour une tête qui reste un rang dans la carte du téléphone, tr-sub, tr-upper, row-highlight, tr-disabled, tr-muted et tr-struck ; sur le lien qui couvre son rang sous 768 px, util-link-cover, un bouton encadré compris ; sur une colonne, td-min-content, td-fill, text-end et t-highlight ; puis thead-sticky, td-sticky-first et util-overflow-frame, montrés plus bas"),
 				'markup' => s("thead et tbody ; tr-sub sous un tr-title pour une ligne de tête et ses sous-lignes, le chevron de la tête en util-deck-chevron ; td-min-content et text-end se posent sur le th et sur chaque td de la colonne, t-highlight sur les td seuls"),
 			],
 			'grids' => [
@@ -1847,7 +1858,7 @@ class DesignUi {
 					[s("des colonnes qui restent des colonnes au téléphone"), 'util-table'],
 					[s("une grille dont les colonnes sont des dates"), 'util-table-dates'],
 				],
-				'variants' => s("util-table-stack-action, le geste ou la valeur au bout de la première rangée de chaque carte ; util-table-stack-title-inline, sur un tr-title, sa dernière cellule, un total, au bout de la ligne de son libellé, et util-table-stack-title-check, la case qui coche le groupe en tête de cette ligne, sans écart dans sa bande ; util-table-stack-equal, sur le tableau, ses cellules nommées sur une rangée à parts égales, depuis le bord gauche de la carte, le nom au-dessus de la valeur, pour que l'œil trouve chaque colonne à la même place d'une carte à l'autre ; util-table-stack-equal-head, sur une util-table-stack-equal, ses noms sortis des cartes dans une seule tête posée au-dessus de la première, le rang du thead qui les porte marqué util-table-stack-head, et util-table-stack-equal-head-plain cette tête sans trait dessous ; util-table-stack-block, une cellule qui prend sa rangée entière ; util-table-stack-lead-cell et util-table-stack-lead, l'image ou la poignée en tête de carte ; util-table-stack-grid, les rangs courts d'une fiche en colonnes ; util-table-stack-flat, la liste plate de getStack(), en cartes à toutes les largeurs, util-table-stack-mark son repère ; util-table-stack-answer, une réponse posée sur le rang ; util-table-stack-sort, util-table-stack-line, util-table-stack-line-value et util-table-stack-line-block, une liste qu'on parcourt ; util-table-stack-compact, des repères sur une seconde rangée, derrière une case, une image (util-table-stack-lead-cell) ou les deux, que util-table-stack-lead aligne sur le sujet, ouverte par util-table-stack-date et fermée par le chevron util-table-stack-action-below, la valeur en gras dans la carte seule par util-table-stack-action-strong, et un repère abrégé sur la seconde rangée par util-table-stack-truncate ; util-table-stack-hide-checkbox et util-table-stack-hide-truncate, posées sur une liste qui masque la case ou le repère abrégé que ses rangs rendent ; util-table-stack-md-down, les cartes gardées jusqu'à 991 px, util-table-stack-card-only et util-table-stack-table-only ce que sa table ou sa carte ne montre pas ; util-list-cards, les rangs d'une liste dans un bloc blanc d'un bord à l'autre de l'écran, util-list-row et util-list-subject, des rangs en cartes séparées ; util-list-cards-end-top, la valeur remontée à côté du sujet d'un table, que util-table-stack-action donne à une util-table, lue en total au corps du sujet par util-table-stack-action-strong ; un data-label vide, une valeur de la seconde rangée sans libellé, que son unité suffit à lire ; util-list-cards-inline, chaque libellé devant sa valeur, les parts alignées d'une carte à l'autre ; util-list-cards-plain, les lignes d'un document, des cartes qui partent du bord sous la tête de leur groupe et dont le sujet garde le corps et la graisse du texte ; util-list-cards-surface, chaque rang d'une liste de documents sur le fond de la surface, sans alternance, en cartes seulement pour une util-table-stack ; util-list-cards-spaced, la seconde rangée d'une carte qui porte des contrôles, écartée de la première au téléphone ; util-list-cards-check, la case de chaque carte et celle du titre util-table-stack-title-check de son groupe dans le même axe au téléphone, centrées sur la première ligne de leur texte ; util-list-state, la pastille d'état sous le montant, quand la seconde rangée ne porte qu'elle ; util-list-cards-value-regular, le montant en graisse normale dans la carte seule ; util-list-cards-subject-md-up, le sujet dans la police du texte en graisse 500 au bureau aussi ; util-table-stack-same-size, une liste dont les cellules d'un même rang sont écrites dans la même taille, aux cellules de l'intertitre et du dernier rang d'un groupe calées en haut sous Safari 26 et avant, qui sans cela casse leur filet bas ; util-table-stack-action-text, la valeur rangée à la place du geste, laissée à l'encre du texte, et util-table-stack-action-open cette valeur, qui prend l'anneau du rang quand elle est le seul lien qui l'ouvre ; util-table-edge-start et util-table-edge-end, les cellules qui tiennent les bords au bureau quand la feuille range les colonnes par leur nom dans un autre ordre que le balisage ; util-list-swipe, util-list-swipe-action, util-list-swiped et util-list-dragging, le plateau des gestes qu'un glissé découvre sous une carte"),
+				'variants' => s("util-table-stack-action, le geste ou la valeur au bout de la première rangée de chaque carte ; util-table-stack-title-inline, sur un tr-title, sa dernière cellule, un total, au bout de la ligne de son libellé, et util-table-stack-title-check, la case qui coche le groupe en tête de cette ligne, sans écart dans sa bande ; util-table-stack-equal, sur le tableau, ses cellules nommées sur une rangée à parts égales, depuis le bord gauche de la carte, le nom au-dessus de la valeur, pour que l'œil trouve chaque colonne à la même place d'une carte à l'autre, un mot de plus d'une dizaine de signes coupé quand sa part est trop étroite, sauf dans une cellule text-end ou td-min-content, ou à côté d'un util-unit ; util-table-stack-equal-head, sur une util-table-stack-equal, ses noms sortis des cartes dans une seule tête posée au-dessus de la première, le rang du thead qui les porte marqué util-table-stack-head, et util-table-stack-equal-head-plain cette tête sans trait dessous ; util-table-stack-headed, la tête du bureau gardée au téléphone sur une ligne, le titre du sujet marqué util-table-stack-headed-subject, --table-stack-head-end la largeur du geste qui clôt le rang et --table-stack-value-width celle des valeurs du bout, la même dans toutes les cartes ; util-table-row-menu, sur la roue d'un rang qui n'a que des gestes, son chevron util-table-row-menu-chevron et son engrenage util-table-row-menu-gear ; util-table-row-name, le nom d'un rang, un lien au bureau et du texte dans la carte ; util-table-row-fold, un rang de tableau déplié sur place, et util-table-row-detail, la colonne du bureau que la carte range dans ce détail ; util-table-stack-block, une cellule qui prend sa rangée entière ; util-table-stack-parts, une cellule effacée de la carte, ses lignes rangées comme des cellules ; util-table-stack-below, une cellule ou une de ces lignes au pied de la carte ; util-table-stack-below-inline, la cellule d'un second geste à la suite de util-table-stack-below, son contenu dans un élément ; util-table-stack-below-end, un montant seul sur sa rangée au pied de la carte, à droite, sous celui de la première ; util-table-stack-total, le rang d'un total, sur le fond d'une bande ; util-table-stack-ahead, une cellule gardée devant le sujet, sur la première rangée, --table-stack-ahead-width la largeur qui aligne les noms ; util-table-stack-second-end, une valeur au bord droit de la seconde rangée, --table-stack-second-end-inset la place du chevron ; util-table-stack-dot, une valeur de la seconde rangée séparée de la suivante par un point ; util-table-stack-inset, une liste posée dans une util-card ou un util-block, au bord de son texte et sur son fond, un trait entre les rangs et la première rangée en gras, jamais sur la même table que util-list-cards, mais permise dans un de ses rangs, qu'elle clôt ; util-table-stack-field, le champ à remplir d'une carte, ouvert au même endroit dans chacune, la valeur util-table-stack-muted qui le précède dans une part plus étroite ; util-table-stack-muted, une cellule atténuée dans la carte seule ; util-table-stack-lead-cell et util-table-stack-lead, l'image ou la poignée en tête de carte ; util-table-stack-grid, les rangs courts d'une fiche en colonnes ; util-table-stack-flat, la liste plate de getStack(), en cartes à toutes les largeurs, util-table-stack-mark son repère ; util-table-stack-answer, une réponse posée sur le rang ; util-table-stack-sort, util-table-stack-line, util-table-stack-line-value et util-table-stack-line-block, une liste qu'on parcourt ; util-table-stack-compact, des repères sur une seconde rangée, derrière une case, une image (util-table-stack-lead-cell) ou les deux, que util-table-stack-lead aligne sur le sujet, ouverte par util-table-stack-date et fermée par le chevron util-table-stack-action-below, la valeur en gras dans la carte seule par util-table-stack-action-strong, et un repère abrégé sur la seconde rangée par util-table-stack-truncate ; util-table-stack-hide-checkbox et util-table-stack-hide-truncate, posées sur une liste qui masque la case ou le repère abrégé que ses rangs rendent ; util-table-stack-md-down, les cartes gardées jusqu'à 991 px, util-table-stack-card-only et util-table-stack-table-only ce que sa table ou sa carte ne montre pas ; util-list-cards, les rangs d'une liste dans un bloc blanc d'un bord à l'autre de l'écran, util-list-row et util-list-subject, des rangs en cartes séparées ; util-list-cards-end-top, la valeur remontée à côté du sujet d'un table, que util-table-stack-action donne à une util-table, lue en total au corps du sujet par util-table-stack-action-strong ; un data-label vide, une valeur de la seconde rangée sans libellé, que son unité suffit à lire ; util-list-cards-inline, chaque libellé devant sa valeur, les parts alignées d'une carte à l'autre ; util-list-cards-plain, les lignes d'un document, des cartes qui partent du bord sous la tête de leur groupe et dont le sujet garde le corps et la graisse du texte ; util-list-cards-surface, chaque rang d'une liste de documents sur le fond de la surface, sans alternance, en cartes seulement pour une util-table-stack ; util-list-cards-spaced, la seconde rangée d'une carte qui porte des contrôles, écartée de la première au téléphone ; util-list-cards-check, la case de chaque carte et celle du titre util-table-stack-title-check de son groupe dans le même axe au téléphone, centrées sur la première ligne de leur texte ; util-list-state, la pastille d'état sous le montant, quand la seconde rangée ne porte qu'elle ; util-list-cards-value-regular, le montant en graisse normale dans la carte seule ; util-list-cards-subject-md-up, le sujet dans la police du texte en graisse 500 au bureau aussi ; util-table-stack-same-size, une liste dont les cellules d'un même rang sont écrites dans la même taille, aux cellules de l'intertitre et du dernier rang d'un groupe calées en haut sous Safari 26 et avant, qui sans cela casse leur filet bas ; util-table-stack-action-text, la valeur rangée à la place du geste, laissée à l'encre du texte, et util-table-stack-action-open cette valeur, qui prend l'anneau du rang quand elle est le seul lien qui l'ouvre ; util-table-edge-start et util-table-edge-end, les cellules qui tiennent les bords au bureau quand la feuille range les colonnes par leur nom dans un autre ordre que le balisage ; util-list-swipe, util-list-swipe-action, util-list-swiped et util-list-dragging, le plateau des gestes qu'un glissé découvre sous une carte"),
 				'markup' => s("une util-table, ou un table, qui porte util-table-stack et util-list-cards ; data-label sur une valeur qui ne se lit pas seule ; la liste plate par \\main\\DesignUi::getStack(), getStackRow() et getStackGroup(), le plateau par DesignUi::getListSwipe()"),
 			],
 			'tableDates' => [
@@ -1860,6 +1871,17 @@ class DesignUi {
 				'variants' => s("util-table-dates-next, la prochaine date ; util-table-dates-amount, le montant, son unité dans data-unit ; util-table-dates-arrow, le chevron qui ouvre le rang ; util-table-unit, la même unité pour le nombre d'une util-table-stack"),
 				'markup' => s("une util-table, ses pistes en grid-template-columns ; data-label sur chaque cellule de date, le jour qu'elle porte"),
 			],
+			'tableCompare' => [
+				'class' => 'util-table-compare',
+				'role' => s("Le tableau de deux valeurs à comparer, avec au téléphone la valeur, celle d'avant et leur écart en colonnes à partir de 384 px, et l'une sous l'autre en dessous."),
+				'when' => s("Un tableau dont chaque rang donne la même mesure pour deux années, deux saisons ou deux exercices, deux prix d'un même objet, ou une seule valeur que la carte pose au bout de la première rangée sous une tête collante."),
+				'not' => [
+					[s("plus de deux valeurs par rang, chacune sous son nom de colonne"), 'util-table-stack-equal-head'],
+					[s("un état sous le montant"), 'util-list-state'],
+				],
+				'variants' => s("util-table-compare-before, la valeur d'avant et son écart ; util-table-compare-years, quand cette valeur est d'une autre année, la gauche du rang et la tête à l'encre du texte, l'année d'avant seule au gris ; util-table-compare-fold, le bouton d'un rang qui en déplie d'autres, lu en lien dans la carte ; util-table-compare-open, dans une liste dont les rangs mènent à une fiche, la place du chevron gardée à tous, total d'un groupe tr-title util-table-stack-title-inline compris ; util-table-compare-more, le rang d'une autre unité du même sujet, sans nom ni trait ; util-table-row-detail, sans util-table-row-fold sur le rang, une troisième rangée lue sans pli ; --util-table-compare-rank, en style sur un tbody, sa place dans la carte quand elle n'est pas celle du bureau ; util-table-stack-lead et util-table-stack-lead-cell, l'image en tête du rang, calée contre le nom dans un tbody-group-sub ; util-drag-handle dans cette première cellule, la poignée au bord du rang ; a.util-quick, une valeur soulignée dès le repos et modifiable sur place ; util-table-stack-bands, au bureau, les bandes sans le filet clair ; util-table-stack-bare, au bureau, ni bandes ni filet clair, sans tr-even ni tbody-even"),
+				'markup' => s("util-table-stack util-list-cards util-table-compare ; DesignUi::getCompareHead() en premier rang du thead ; DesignUi::getCompareSubject() dans la cellule du nom, util-table-stack-action util-table-stack-action-text sur la valeur, util-table-stack-table-only sur les colonnes du bureau ; DesignUi::getCompareOpen() au bout d'un rang qui mène à une fiche"),
+			],
 			'groups' => [
 				'class' => 'tbody-group',
 				'role' => s("La tête d'un groupe de lignes et ses lignes filles, lues comme une seule bande."),
@@ -1867,7 +1889,7 @@ class DesignUi {
 				'not' => [
 					[s("une tête et ses rangs dans une util-table"), 'util-table-group'],
 				],
-				'variants' => s("tbody-group-fold, tbody-group-open et tbody-group-toggle, le groupe qu'on replie ; tr-future, une échéance pas encore échue ; util-tr-group-hover et util-tr-group-selected, un groupe mis en évidence ; montrés plus bas"),
+				'variants' => s("tbody-group-fold, tbody-group-open et tbody-group-toggle, le groupe qu'on replie ; tr-future, une échéance pas encore échue ; util-tr-group-hover et util-tr-group-selected, un groupe mis en évidence ; montrés plus bas ; sur le rang de tête, tr-title pour un simple intitulé, et tr-title-md-up pour une tête avec ses propres valeurs et un lien vers sa fiche, dans un util-table-compare, où on la lit au téléphone comme les autres rangs"),
 				'markup' => s("tbody.tbody-group pour la tête, tbody-group-head sur tout tbody qui ne porte qu'une tête, tbody-group ou non, tbody.tbody-group-sub pour ses lignes filles, chacune un tr.tr-sub ; l'alternance de tbody-even compte les deux pour un"),
 			],
 			'listStates' => [
@@ -1909,8 +1931,29 @@ class DesignUi {
 					[s("des colonnes qui peuvent se redistribuer sur petit écran"), 'util-table'],
 					[s("un tableau dont l'intitulé doit rester en vue"), 'util-overflow-frame'],
 				],
-				'variants' => s("util-overflow, à toute largeur · util-overflow-xs, sous 450 px · util-overflow-sm, sous 576 px · util-overflow-md, sous 768 px · util-overflow-lg, sous 992 px · util-overflow-xl, sous 1200 px"),
+				'variants' => s("util-overflow, à toute largeur · util-overflow-xs, sous 450 px · util-overflow-sm, sous 576 px · util-overflow-md, sous 768 px · util-overflow-lg, sous 992 px, avec util-overflow-lg-auto ou util-overflow-lg-content pour sa largeur plancher · util-overflow-xl, sous 1200 px"),
 				'markup' => s("un div autour du tableau, qui en est l'enfant direct ; sous le seuil, l'enfant garde la largeur du seuil et le cadre défile"),
+			],
+			'overflowAuto' => [
+				'class' => 'util-overflow-lg-auto',
+				'role' => s("Le cadre util-overflow-lg qui laisse son tableau prendre la largeur de l'écran, au lieu de lui imposer celle d'un bureau."),
+				'when' => s("Une liste dont les colonnes tiennent sur une tablette en passant à la ligne, comme l'aperçu d'un import CSV. Le cadre défile seulement quand les colonnes ne tiennent pas."),
+				'not' => [
+					[s("une liste dont le client ou un montant doit tenir sur une ligne"), 'util-overflow-lg-content'],
+					[s("un tableau de douze mois, dont le défilement est voulu"), 'util-overflow-lg'],
+				],
+				'variants' => s("aucune ; elle accompagne util-overflow-lg, qui garde son seuil de 992 px et son en-tête collant"),
+				'markup' => s("util-overflow-lg util-overflow-lg-auto sur le div qui entoure le tableau, son enfant direct ; sous 992 px, l'enfant perd la largeur plancher de util-overflow-lg ; l'aperçu des imports CSV d'immobilisations, de clients, de prix et de séries l'emploie"),
+			],
+			'overflowContent' => [
+				'class' => 'util-overflow-lg-content',
+				'role' => s("Le cadre util-overflow-lg dont le tableau prend la largeur de ses colonnes sur une ligne, bornée par le plancher du bureau, et défile du seul surplus."),
+				'when' => s("Une liste dont le client, un montant ou un règlement tient sur une ligne tant que le plancher du bureau le permet, comme les ventes et les cagnottes. Le cadre défile de ce que les colonnes demandent au-delà de l'écran, et ne défile plus quand elles tiennent."),
+				'not' => [
+					[s("une liste dont les colonnes passent à la ligne sans gêner"), 'util-overflow-lg-auto'],
+				],
+				'variants' => s("aucune ; elle accompagne util-overflow-lg, qui garde son seuil de 992 px et son en-tête collant"),
+				'markup' => s("util-overflow-lg util-overflow-lg-content sur le div qui entoure le tableau, son enfant direct ; sous 992 px, l'enfant prend la largeur de ses colonnes sur une ligne, au plus celle du plancher de util-overflow-lg ; l'aperçu des imports CSV de tiers et de produits, la liste des ventes et celle des cagnottes l'emploient"),
 			],
 			'pagination' => [
 				'class' => 'TextUi::pagination()',
@@ -1941,7 +1984,7 @@ class DesignUi {
 				'when' => s("Choisir une offre d'abonnement parmi quelques-unes, comme sur la page d'abonnement et la page publique des offres."),
 				'not' => [
 					[s("une proposition hors des offres, comme une invitation ou un contrat d'AMAP"), 'util-seeds'],
-					[s("ce qui gouverne la page au-dessus des offres, l'ouverture de la souscription ou un remerciement"), 'util-start'],
+					[s("ce qui gouverne la page au-dessus des offres, l'ouverture de la souscription ou un remerciement"), 'util-block-info'],
 				],
 				'variants' => s("util-seed-logo, un logo à la place d'un ami ; util-seed-features-open, util-seed-features-single et util-seed-features-highlight pour les groupes ; util-seed-plus et util-seed-saving ; puis, montrés plus bas, util-table-seeds et util-seed-cap, btn-offer-perched et util-locked"),
 				'markup' => s("le sachet de la fiche util-seeds, prix et liste compris ; un details par groupe de lignes, son chevron en util-seed-features-toggle"),
@@ -2017,8 +2060,8 @@ class DesignUi {
 					[s("une variation dans un flux dense"), 'util-variation'],
 					[s("le temps de chaque jour d'une semaine"), 'util-days'],
 				],
-				'variants' => s("une tuile en balise a, qui mène à la liste qu'elle résume ; puis, montrés plus bas, util-figure-variation, util-figure-target, util-figures-2 et util-figures-3, util-figure-label-top et util-figure-top-plain"),
-				'markup' => s("un .util-figures par \\main\\DesignUi::getFigures(), un util-figure par chiffre par \\main\\DesignUi::getFigure(), son util-figure-value puis son util-figure-label, en balise a quand une adresse est passée, une précision sous la valeur avec annotation, l'intitulé en tête avec labelTop, et avec lui un second intitulé sous la valeur avec sublabel, le ton de la tuile avec tone (muted, selected, state, todo, warning, danger, order, info, et negative pour l'encre danger sur la valeur seule), une valeur ou un intitulé à NULL qui n'écrivent pas leur élément, ce qui suit l'intitulé avec more, variation par \\main\\DesignUi::getFigureVariation(), seconde annotation ou erreur, des attributs sur la tuile avec attributes, en lien sans adresse quand ils portent data-ajax, une classe du package ou un utilitaire avec class, la disposition de la rangée avec layout (2, 3, overflow, overflow-touch), l'id que cherche une vue avec id ; une tuile qui court vers un plafond par \\main\\DesignUi::getFigureLimit(), une tuile qui vise un objectif par \\main\\DesignUi::getFigureTarget(), sa cible en texte sans jauge avec un pourcentage NULL, une tuile dont on saisit la valeur sur place par \\main\\DesignUi::getFigureQuick(), qui prend aussi tone, more, attributes sans data-ajax ni href et class").$this->forTeam(s(" ; la famille en retrait que nomme FigureFamilySentinel ne reçoit aucun emploi neuf")),
+				'variants' => s("une tuile en balise a, qui mène à la liste qu'elle résume ; puis, montrés plus bas, util-figure-variation, util-figure-target, util-figures-2 et util-figures-3, util-figures-2-sm-down, util-figure-label-top et util-figure-top-plain"),
+				'markup' => s("un .util-figures par \\main\\DesignUi::getFigures(), un util-figure par chiffre par \\main\\DesignUi::getFigure(), son util-figure-value puis son util-figure-label, en balise a quand une adresse est passée, une précision sous la valeur avec annotation, l'intitulé en tête avec labelTop, et avec lui un second intitulé sous la valeur avec sublabel, le ton de la tuile avec tone (muted, selected, state, todo, warning, danger, order, info, et negative pour l'encre danger sur la valeur seule), une valeur ou un intitulé à NULL qui n'écrivent pas leur élément, ce qui suit l'intitulé avec more, variation par \\main\\DesignUi::getFigureVariation(), seconde annotation ou erreur, des attributs sur la tuile avec attributes, en lien sans adresse quand ils portent data-ajax, une classe du package ou un utilitaire avec class, la disposition de la rangée avec layout (2, 3, 2-sm-down, overflow, overflow-touch), l'id que cherche une vue avec id ; une tuile qui court vers un plafond par \\main\\DesignUi::getFigureLimit(), une tuile qui vise un objectif par \\main\\DesignUi::getFigureTarget(), sa cible en texte sans jauge avec un pourcentage NULL, une tuile dont on saisit la valeur sur place par \\main\\DesignUi::getFigureQuick(), qui prend aussi tone, more, attributes sans data-ajax ni href et class").$this->forTeam(s(" ; la famille en retrait que nomme FigureFamilySentinel ne reçoit aucun emploi neuf")),
 			],
 			'figuresLine' => [
 				'class' => 'util-figures-line',
@@ -2047,7 +2090,7 @@ class DesignUi {
 				'not' => [
 					[s("un jour passé, en retrait"), 'util-figure-muted'],
 				],
-				'variants' => s("aucune"),
+				'variants' => s("une tuile d'état peut la porter, par selected: TRUE de \\main\\DesignUi::getFigure() : elle garde alors la teinte et l'encre de son état"),
 				'markup' => s("par \\main\\DesignUi::getFigure() et tone: 'selected', en lien, sans souligné au survol ; aucune tuile choisie tant qu'aucune année ne l'est, et pas de rangée pour une seule année"),
 			],
 			'figuresState' => [
@@ -2055,11 +2098,10 @@ class DesignUi {
 				'role' => s("Un chiffre qui attend un geste, détaché de ses voisins par la teinte de ce qu'il attend."),
 				'when' => s("Des inscriptions à confirmer, des règlements en retard, ce que la liste ouverte par le chiffre demande de traiter."),
 				'not' => [
-					[s("le chiffre qui filtre la liste dessous"), 'util-figure-selected'],
 					[s("un chiffre en retrait"), 'util-figure-muted'],
 				],
-				'variants' => s("tone: 'todo' pour ce qui est à traiter, 'warning' ou 'danger' pour un retard, 'order' pour ce qui est à importer"),
-				'markup' => s("par \\main\\DesignUi::getFigure() et son tone ; sur un util-figures-line-item, avec un util-deck-accent-* sur le même élément, jamais hérité du deck ; jamais avec util-figure-muted ni util-figure-selected"),
+				'variants' => s("tone: 'todo' pour ce qui est à traiter, 'warning' ou 'danger' pour un retard, 'order' pour ce qui est à importer ; selected: TRUE pour la tuile d'état qui filtre la liste dessous, cerclée du filet de la sélection"),
+				'markup' => s("par \\main\\DesignUi::getFigure() et son tone ; sur un util-figures-line-item, avec un util-deck-accent-* sur le même élément, jamais hérité du deck ; jamais avec util-figure-muted"),
 			],
 			'figuresScroll' => [
 				'class' => 'util-figures-overflow',
@@ -2140,8 +2182,8 @@ class DesignUi {
 				'not' => [
 					[s("les repères d'un axe, sans plage"), 'util-graduation'],
 				],
-				'variants' => s("util-rail-range-light, une plage d'appoint ; util-graduation-mark-key, le numéro du repère en gras ; puis, montrés plus bas, util-rail-trackless, un rail sans util-rail-track qui ne garde que sa graduation, et util-rail-flat, qui alignent une frise ; util-rail-ruler, un rail qui porte une règle de petits et de grands pas ; util-rail-marks, les semaines des étapes sous l'axe"),
-				'markup' => s("\\main\\DesignUi::getRail(), qui place en pourcentage les plages et le repère donnés en pas de l'axe, et pose la couleur des plages ; la graduation par getGraduation()"),
+				'variants' => s("util-rail-range-light, une plage d'appoint ; util-rail-dot, un point de réponse posé sur l'axe, que rend \\main\\DesignUi::getRailDot(), et util-rail-dotted sur le rail qui en porte ; util-legend-mark-marker, la marque du repère dans une légende ; util-graduation-mark-key, le numéro du repère en gras ; puis, montrés plus bas, util-rail-trackless, un rail sans util-rail-track qui ne garde que sa graduation, et util-rail-flat, qui alignent une frise ; util-rail-ruler, un rail qui porte une règle de petits et de grands pas ; util-rail-marks, les semaines des étapes sous l'axe"),
+				'markup' => s("\\main\\DesignUi::getRail(), qui place en pourcentage les plages et le repère donnés en pas de l'axe, et pose la couleur des plages ; les points de réponse par getRailDot(), dans son \$track, avec \$dotted ; la graduation par getGraduation()"),
 			],
 			'graduation' => [
 				'class' => 'util-graduation',
@@ -2286,7 +2328,7 @@ class DesignUi {
 					[s("des quantités comparées, sans cellule cliquable ni date"), 'util-bars'],
 				],
 				'variants' => s("is-today, is-selected, is-future, is-over ; puis, montrés plus bas, is-absent, util-days-month avec is-disabled et is-warning, util-days-entry, util-day-absents avec util-days-compact et le jour en cellule de tableau ; util-days-muted, des jours qui ne sont qu'un choix, passés au gris à côté de ce que l'écran teinte (getDays(tone: 'muted')), et util-days-entry-date, la pastille d'une grille de saisie qui mène à son jour (getDay(calendarLink:))"),
-				'markup' => s("\\main\\DesignUi::getDays() rend le .util-days et getDay() chaque util-day : sa util-day-value, sa util-day-column où montent util-day-worked et util-day-done, puis sa pastille calendarWeekday() ; getDayNone() rend « Non défini »"),
+				'markup' => s("\\main\\DesignUi::getDays() rend le .util-days et getDay() chaque util-day : sa util-day-value, sa util-day-column où montent util-day-worked et util-day-done, puis sa pastille calendarWeekday() ; getDayNone() rend « Sans jour »"),
 			],
 			'onboarding' => [
 				'class' => 'onboarding',
@@ -2360,13 +2402,13 @@ class DesignUi {
 			],
 			'help' => [
 				'class' => 'util-help',
-				'role' => s("Le lien vers une leçon de l'aide, partout la même pastille, un point d'interrogation sur le disque pâle de l'aide."),
-				'when' => s("Chaque lien vers l'aide, en pastille seule dans la tête d'un écran, une rangée de boutons ou un encart, et devant les mots du lien dans une phrase ou une consigne de champ. C'est le seul lien sans mot hors d'une phrase, en exception à la convention « Un geste neuf porte un mot »."),
+				'role' => s("Le lien vers une leçon de l'aide, en pastille (un point d'interrogation sur le disque pâle de l'aide) ou, seul dans un bloc, en bouton avec son texte."),
+				'when' => s("Chaque lien vers l'aide, en pastille seule dans la tête d'un écran ou une rangée de boutons, devant les mots du lien dans une phrase ou une consigne de champ, et en bouton avec son texte quand il est seul dans un bloc. La pastille est le seul lien sans mot hors d'une phrase, en exception à la convention « Un geste neuf porte un mot »."),
 				'not' => [
 					[s("un lien vers une autre page du produit"), 'btn-outline-primary'],
 				],
 				'variants' => s("util-help-inline, à la taille du texte, dans util-help-link ; une taille de bouton (btn-xs, btn-xl) passée au helper prend la hauteur des voisins"),
-				'markup' => s("\\learning\\HelpUi::getButton(), qui pose btn util-help, au carré d'une icône seule, et le nom du lien en util-help-name, lu par un lecteur d'écran et masqué à l'œil ; \\learning\\HelpUi::getLinkOpening(), l'ouverture du lien d'une phrase, que la phrase poursuit par les mots du lien et ferme ; la cible reste celle de l'appel, un nouvel onglet seulement quand il le demande ; aucun lien d'aide écrit à la main ; la pastille ferme la rangée, après le geste principal et la roue : \\main\\DesignUi::getPageHeader() l'y range quel que soit l'argument qui la porte, et une rangée de boutons la pose en dernier"),
+				'markup' => s("\\learning\\HelpUi::getButton(), qui pose btn util-help, au carré d'une icône seule, et le nom du lien en util-help-name, lu par un lecteur d'écran et masqué à l'œil ; \\learning\\HelpUi::getButtonLabel(), pour l'aide seule dans un bloc : btn btn-outline-primary, l'icône question-circle puis le texte que l'appelant donne, sans classe util-help ; \\learning\\HelpUi::getLinkOpening(), l'ouverture du lien d'une phrase, que la phrase poursuit par les mots du lien et ferme ; la cible reste celle de l'appel, un nouvel onglet seulement quand il le demande ; aucun lien d'aide écrit à la main ; la pastille ferme la rangée, après le geste principal et la roue : \\main\\DesignUi::getPageHeader() l'y range quel que soit l'argument qui la porte, et une rangée de boutons la pose en dernier"),
 			],
 			'feedback' => [
 				'class' => 'util-flash · util-pending · util-waiting · util-refused',
@@ -2402,7 +2444,7 @@ class DesignUi {
 			'publicHero' => [
 				'class' => 'util-page-hero',
 				'role' => s("La bande d'accueil d'une page publique, d'un réseau ou d'une AMAP."),
-				'when' => s("Une formation, une leçon, la FAQ ou les nouveautés du logiciel, le tableau de bord d'une AMAP, et, ramenée à la hauteur d'une tête, les autres écrans d'un réseau ou d'une AMAP."),
+				'when' => s("Une formation, une leçon, la FAQ ou les nouveautés du logiciel, et, ramenée à la hauteur d'une tête, les écrans d'un réseau ou d'une AMAP."),
 				'not' => [
 					[s("un écran de structure ou de groupe"), 'util-masthead'],
 				],
@@ -2416,7 +2458,7 @@ class DesignUi {
 				'not' => [
 					[s("une page publique, ou un écran d'un réseau ou d'une AMAP"), 'util-page-hero'],
 				],
-				'variants' => s("util-masthead-production, util-masthead-commercialisation, util-masthead-accounting, util-masthead-settings, util-masthead-home, util-masthead-community, util-masthead-bordered, util-masthead-back-plain"),
+				'variants' => s("util-masthead-production, util-masthead-commercialisation, util-masthead-accounting, util-masthead-settings, util-masthead-home, util-masthead-community, util-masthead-bordered, util-masthead-back-plain, util-masthead-back-wide, util-masthead-sticky"),
 				'markup' => s("\\main\\DesignUi::getMasthead(), autour d'un \\main\\DesignUi::getPageHeader() ; util-masthead-head, util-masthead-actions, util-masthead-bar, util-masthead-figures, util-masthead-foot, util-masthead-tabs ; util-page-header-back-label en surtitre"),
 			],
 			'publicBands' => [
@@ -2426,7 +2468,7 @@ class DesignUi {
 				'not' => [
 					[s("l'accueil, en tête de page"), 'util-page-hero'],
 				],
-				'variants' => s("util-band-alt ; puis, montrée plus bas, util-band-intro"),
+				'variants' => s("util-band-alt ; puis, montrées plus bas, util-band-intro et util-band-rows-sm-down"),
 				'markup' => s("\\main\\DesignUi::getBand() pour la section et son container, son id, ce qui précède le container et un container à elle, \\main\\DesignUi::getBandHead() pour util-band-head, sans h2 quand le titre est vide, et un util-band-lead par chapô ; util-band-body, util-band-mascot ; dans les bandes, util-layout-aside-start par \\main\\DesignUi::getLayoutAsideContainer() et getLayoutAsideSide(), ou getLayoutAsideStart() hors d'une bande, util-tint-phase-1 à util-tint-phase-4, util-tint-production, util-tint-commercialisation, util-tint-accounting, util-tint-settings, util-tint-neutral, util-procedure-tint, util-deck-round, color-encre-accent, util-points, util-testimony, util-check-list par \\main\\DesignUi::getCheckList(), util-brushed"),
 			],
 			'checkList' => [
@@ -2437,8 +2479,8 @@ class DesignUi {
 					[s("des critères à vérifier, en bloc"), 'util-procedure-check'],
 					[s("les listes à puces d'un texte écrit dans l'éditeur"), 'util-check-list-scope'],
 				],
-				'variants' => s("util-check-list-no, une croix rouge à la place de la coche, pour ce qui est exclu, toujours après les coches ; util-check-list-columns, une longue liste qui coule en colonnes d'au moins 20 rem, montrée plus bas"),
-				'markup' => s("\\main\\DesignUi::getCheckList(\$points, \$excluded, \$layout, \$class) rend util-check-list, un li par point de \$points puis un li util-check-list-no par point de \$excluded, rien quand les deux sont vides ; les points arrivent rendus et entrent sans enveloppe, l'appelant encode ce qui vient d'une saisie ; \$layout à columns pour util-check-list-columns ; \$class pour la marge ou une classe du package"),
+				'variants' => s("util-check-list-no, une croix rouge à la place de la coche, pour ce qui est exclu, toujours après les coches ; util-check-list-columns, une longue liste qui coule en colonnes d'au moins 20 rem, montrée plus bas ; util-check-list-divided, des points d'une phrase ou deux séparés d'un filet, montrée plus bas ; util-check-list-text, la liste posée sous la phrase d'un deck, à son corps et à son encre"),
+				'markup' => s("\\main\\DesignUi::getCheckList(\$points, \$excluded, \$layout, \$class) rend util-check-list, un li par point de \$points puis un li util-check-list-no par point de \$excluded, rien quand les deux sont vides ; les points arrivent rendus et entrent sans enveloppe, l'appelant encode ce qui vient d'une saisie ; \$layout à columns pour util-check-list-columns, à divided pour util-check-list-divided ; \$class pour la marge ou une classe du package"),
 			],
 			'publicColumn' => [
 				'class' => 'util-page-public',
@@ -2465,22 +2507,23 @@ class DesignUi {
 				'role' => s("L'en-tête d'un écran de structure."),
 				'when' => s("Chaque écran sous le gabarit d'une structure, de la liste à la fiche d'un objet, réglages compris."),
 				'not' => [
+					[s("la barre où passent les gestes et la recherche d'un écran de structure, sous sa tête"), 'util-gestures-bar'],
 					[s("une page publique, ou la bande d'un écran de réseau ou d'AMAP"), 'util-page-hero'],
 					[s("la tête entière d'un écran de structure ou de groupe, avec sa teinte, ses chiffres et ses onglets"), 'util-masthead'],
 				],
-				'variants' => s("util-page-header-identity, posé par l'argument logo ; un titre en h2 par l'argument level de getPageHeader(), quand la tête descend dans le contenu, sous celle d'un gabarit ; util-page-header-display, le titre d'affiche, par l'argument display, au-dessus d'une affiche posée sur la page"),
-				'markup' => s("\\main\\DesignUi::getPageHeader(), qui émet le h1 dans util-page-band ; util-page-header-main, util-page-header-kicker au-dessus du titre par l'argument kicker, util-page-header-context, util-page-header-aside ; les gestes par tools, create et settings, dans cet ordre, la création par \\main\\DesignUi::getCreateButton(), un autre geste principal (déposer, signer, envoyer, prendre) par \\main\\DesignUi::getActionButton(), qui gardent leur mot à toutes les largeurs comme tout geste d'action de la tête écrit par \\main\\DesignUi::getActionLabel(), un outil à libellé par \\main\\DesignUi::getGestureLabel(), la roue par \\main\\DesignUi::getGear() ; puis, montrés plus bas, les pages voisines par l'argument pages, et sous la tête les onglets tabs"),
+				'variants' => s("util-page-header-identity, posé par l'argument logo ; un titre en h2 par l'argument level de getPageHeader(), quand la tête descend dans le contenu, sous celle d'un gabarit ; util-page-header-display, le titre d'affiche, par l'argument display, au-dessus d'une affiche posée sur la page ; --page-band-end et --page-band-gap, le retrait du bas de la bande et l'écart qui la suit, réglés par un gabarit"),
+				'markup' => s("\\main\\DesignUi::getPageHeader(), qui émet le h1 dans util-page-band ; util-page-header-main, util-page-header-kicker au-dessus du titre par l'argument kicker, util-page-header-context, util-page-header-lead autour du titre et de son contexte quand la tête porte des gestes, util-page-header-aside ; les gestes par tools, create et settings, dans cet ordre, la création par \\main\\DesignUi::getCreateButton(), un autre geste principal (déposer, signer, envoyer, prendre) par \\main\\DesignUi::getActionButton(), qui gardent leur mot à toutes les largeurs comme tout geste d'action de la tête écrit par \\main\\DesignUi::getActionLabel(), un outil à libellé par \\main\\DesignUi::getGestureLabel(), la roue par \\main\\DesignUi::getGear() ; sur un écran de structure, \$t->pullGesturesBar() sort les gestes et la recherche dans la barre posée sous la tête ; puis, montrés plus bas, les pages voisines par l'argument pages, et sous la tête les onglets tabs"),
 			],
 			'gesturesBar' => [
 				'class' => 'util-gestures-bar',
 				'role' => s("La barre de boutons d'une tête de page, avec ou sans recherche, chaque bouton à la hauteur, à l'arrondi et à l'habit du champ."),
-				'when' => s("Des gestes qui règlent ce que la page montre, un tri, un affichage, un export, posés en tête du contenu ou dans la rangée de ses onglets, sur n'importe quelle page."),
+				'when' => s("Les gestes et la recherche d'un écran de structure, sous sa tête, et sur n'importe quelle page des gestes qui règlent ce qu'elle montre, un tri, un affichage, un export, posés en tête du contenu ou dans la rangée de ses onglets."),
 				'not' => [
-					[s("les gestes de la tête d'un écran, son geste principal et sa roue"), 'util-page-header'],
+					[s("le titre d'un écran, ses pages voisines, sa saison et ce qui le situe"), 'util-page-header'],
 					[s("une rangée de jetons qui filtrent une liste"), 'util-chips'],
 				],
-				'variants' => s("sans recherche, les gestes rangés au bord droit ; util-gestures-bar-start, le groupe de tête calé au bord gauche, par l'argument start ; util-gestures-bar-search, la recherche et les gestes qui la suivent, qui passent à la ligne ensemble, sur 35rem au plus, et la recherche seule, sur 30rem au plus, sauf au téléphone avec un groupe de tête, où la recherche passe seule sous les gestes, sur toute la largeur ; util-gestures-bar-search-with-start, par l'argument searchWithStart, où elle reste au téléphone sur la rangée du groupe de tête et ses gestes passent dessous ; --gestures-bar-search-basis à 0 pour que les gestes tiennent à côté de la recherche avant qu'elle passe à la ligne, --gestures-bar-search-min-width, 17rem sinon, pour la largeur sous laquelle elle passe à la ligne au lieu de rétrécir encore, et --gestures-bar-search-wrap à nowrap pour que ses gestes passent à la ligne avec elle ; les jetons is-active, btn-chosen et btn-selected gardent leur marque, et le bouton plein btn-secondary son fond"),
-				'markup' => s("\\main\\DesignUi::getGesturesBar() la rend, et reçoit les gestes d'avant, l'omnibox util-omnibox-lg, les gestes d'après et, par start, le groupe de tête ; util-chip, btn et btn-outline-secondary y prennent l'habit du champ sans changer de classe, sauf btn-secondary, le geste que la barre met en avant, qui garde son fond ; un libellé par \\main\\DesignUi::getGestureLabel() quand l'icône ne suffit pas seule au téléphone ; hauteur et arrondi dans --gestures-bar-height et --gestures-bar-radius ; un FormUi::segments() nu, posé en geste d'avant, d'après ou de tête, en prend la hauteur et garde sa piste, pour basculer l'écran entre deux vues ; un util-filter-options aussi, comme la période des Interventions du planning"),
+				'variants' => s("util-page-gestures, la barre d'un écran de structure sous sa tête, qui tient l'écart avec le contenu ; sans recherche, les gestes rangés au bord droit ; util-gestures-bar-start, le groupe de tête calé au bord gauche, par l'argument start ; util-gestures-bar-search, la recherche et les gestes qui la suivent, qui passent à la ligne ensemble, sur 35rem au plus, et la recherche seule, sur 30rem au plus, sauf au téléphone avec un groupe de tête, où la recherche passe seule sous les gestes, sur toute la largeur ; util-gestures-bar-search-with-start, par l'argument searchWithStart, où elle reste au téléphone sur la rangée du groupe de tête et ses gestes passent dessous ; util-gestures-bar-wide, par l'argument wide, qui lève le plafond de 35rem de la recherche et celui de 30rem de son champ pour une barre posée au-dessus d'un tableau plein écran ; --gestures-bar-search-basis à 0 pour que les gestes tiennent à côté de la recherche avant qu'elle passe à la ligne, --gestures-bar-search-min-width, 17rem sinon, pour la largeur sous laquelle elle passe à la ligne au lieu de rétrécir encore, et --gestures-bar-search-wrap à nowrap pour que ses gestes passent à la ligne avec elle ; les jetons is-active, btn-chosen et btn-selected gardent leur marque, le bouton plein btn-secondary son fond, le contour btn-outline-danger son rouge et le lien vers l'aide util-help son disque"),
+				'markup' => s("echo \$t->pullGesturesBar() dans la vue d'un écran de structure, qui prend les gestes et la recherche passés à getPageHeader(), ou l'argument panels de \\main\\DesignUi::getPageTabs() quand l'écran ouvre sur des onglets ; ailleurs, \\main\\DesignUi::getGesturesBar() la rend, et reçoit les gestes d'avant, l'omnibox util-omnibox-lg, les gestes d'après et, par start, le groupe de tête ; util-chip, btn et btn-outline-secondary y prennent l'habit du champ sans changer de classe, sauf btn-secondary, le geste que la barre met en avant, qui garde son fond ; un libellé par \\main\\DesignUi::getGestureLabel() quand l'icône ne suffit pas seule au téléphone ; hauteur et arrondi dans --gestures-bar-height et --gestures-bar-radius ; un FormUi::segments() nu, posé en geste d'avant, d'après ou de tête, en prend la hauteur et garde sa piste, pour basculer l'écran entre deux vues ; un util-filter-options aussi, comme la période des Interventions du planning"),
 			],
 			'paper' => [
 				'class' => 'util-paper',
@@ -2490,7 +2533,7 @@ class DesignUi {
 					[s("un contenu blanc posé sur la feuille"), 'util-block'],
 				],
 				'variants' => s("aucune"),
-				'markup' => s("--domain donne la teinte ; util-start et util-table s'y posent sans classe à ajouter"),
+				'markup' => s("--domain donne la teinte ; util-start-poster et util-table s'y posent sans classe à ajouter"),
 			],
 			'aside' => [
 				'class' => 'util-layout-aside',
@@ -2501,7 +2544,7 @@ class DesignUi {
 					[s("la colonne de côté à gauche, qui introduit ou filtre ce qu'elle précède"), 'util-layout-aside-start'],
 					[s("deux sections de même part, chacune sous son titre"), 'util-split + util-split-equal'],
 				],
-				'variants' => s("util-layout-aside-merge-md-down, util-layout-aside-merge-sm-down, util-layout-aside-optional ; la colonne de côté a la largeur --side-width, 20 rem, celle de toute colonne de droite, et --aside-width ne la change que pour une exception écrite"),
+				'variants' => s("util-layout-aside-merge-md-down, util-layout-aside-merge-sm-down, util-layout-aside-optional, util-layout-aside-below-md-down sur la colonne à gauche ; la colonne de côté a la largeur --side-width, 20 rem, celle de toute colonne de droite, et --aside-width ne la change que pour une exception écrite"),
 				// util-basket-bar est un rappel : elle garde en vue, au bas de l'écran, le total et le geste unique que le résumé
 				// porte à sa place dans la page. Un rappel est un second rendu par nature, d'où l'exception déclarée au balisage
 				// unique (DuplicateMarkupSentinel).
@@ -2540,16 +2583,17 @@ class DesignUi {
 				'markup' => s("data-zoom sur l'image ou sur le lien qui la porte, data-zoom-neighbours sur le conteneur de ses voisines ; zoom.js et zoom.css se chargent par \\Asset"),
 			],
 			'panelWidth' => [
-				'class' => 'new \\Panel(width: … et placement: …)',
+				'class' => 'new \\Panel(width: …, placement: … et expandable: …)',
 				'title' => s("Largeur et place d'un panneau"),
 				'role' => s("La largeur de la fenêtre d'un panneau au bureau, et sa place, déclarées à sa construction."),
-				'when' => s("Un panneau qui porte un formulaire de quelques champs, une confirmation ou la fiche d'un objet, et qu'une fenêtre de 1 200 px étirerait."),
+				'when' => s("Un panneau qui porte un formulaire de quelques champs, une confirmation ou la fiche d'un objet, et qu'une fenêtre de 1 200 px étirerait. Le plein écran, pour une fenêtre qui porte l'éditeur d'un long texte."),
 				'not' => [
 					[s("un choix au doigt sans quitter l'écran"), 'util-sheet'],
 					[s("une image ouverte en grand"), 'data-zoom'],
+					[s("le plein écran sur une confirmation ou quelques champs"), '\\Panel::SHORT'],
 				],
-				'variants' => s("\\Panel::SHORT, 48 rem ; \\Panel::RECORD, 64 rem ; \\Panel::LARGE, 1 200 px, le défaut de tout panneau qui ne déclare rien ; placement \\Panel::CENTER, par défaut, ou \\Panel::BOTTOM_END, sous le lien qui ouvre le panneau, son bord droit sur celui du lien, comme la connexion"),
-				'markup' => s("les arguments width et placement de new \\Panel(), que le cadriciel pose en data-panel-width et data-panel-placement sur le panneau ; au téléphone, la feuille prend toute la largeur et monte du bas quelle que soit la déclaration"),
+				'variants' => s("\\Panel::SHORT, 48 rem ; \\Panel::RECORD, 64 rem ; \\Panel::LARGE, 1 200 px, le défaut de tout panneau qui ne déclare rien ; placement \\Panel::CENTER, par défaut, ou \\Panel::BOTTOM_END, sous le lien qui ouvre le panneau, son bord droit sur celui du lien, comme la connexion ; expandable: TRUE, un bouton plein écran dans la tête, avant la croix, au bureau seulement, pour une fenêtre qui porte l'éditeur d'un long texte, désactivé par défaut"),
+				'markup' => s("les arguments width et placement de new \\Panel(), que le cadriciel pose en data-panel-width et data-panel-placement sur le panneau ; l'argument expandable, que le cadriciel pose en data-panel-expand-label, le bouton panel-expand et data-panel-expanded sur la fenêtre agrandie ; au téléphone, la feuille prend toute la largeur et monte du bas quelle que soit la déclaration"),
 			],
 			'board' => [
 				'class' => 'util-board',
@@ -2565,7 +2609,7 @@ class DesignUi {
 			'brushed' => [
 				'class' => 'util-brushed',
 				'role' => s("Une bande séparée du fond de page par un coup de pinceau."),
-				'when' => s("Une bande qui tranche sur le fond de page, comme le démarrage d'une fonctionnalité, une rubrique du tableau de bord ou une section de page publique."),
+				'when' => s("Une bande qui tranche sur le fond de page, comme une rubrique du tableau de bord ou une section de page publique."),
 				'not' => [
 					[s("la section d'une page publique elle-même, que util-brushed habille"), 'util-band'],
 				],
@@ -2592,6 +2636,7 @@ class DesignUi {
 				'when' => s("Une section qu'on ouvre quand on en a besoin."),
 				'not' => [
 					[s("replier l'intérieur d'une carte"), 'util-deck-fold'],
+					[s("déplier le rang d'un tableau"), 'util-table-row-fold'],
 				],
 				'variants' => s("util-fold-field, un champ de formulaire replié sur sa valeur, util-fold-links, des groupes de formulaire repliés derrière une ligne de liens, et util-fold-wide, une liste que la ligne de fiche ouvre sous elle, sa valeur à droite, montrés plus bas ; util-fold-sm-down, un pli qui n'existe que sous 768 px ; util-fold-row, un rang de grille de saisie replié sur son nom sous 768 px ; util-fold-chevron-deep, un chevron qui tourne avec un pli ouvert posé plus loin que sa tête, montré plus bas"),
 				'markup' => s("\\main\\DesignUi::getFold() et getFoldHead() le rendent : le h3, qui contient util-fold-head, un button type=\"button\" avec un span du texte du titre et de son util-counter, puis util-fold-chevron ; ensuite util-fold-content ; util-fold-open, que l'écran bascule"),
@@ -2613,7 +2658,7 @@ class DesignUi {
 				'not' => [
 					[s("une suite de chiffres de même nature"), 'util-figures-overflow'],
 				],
-				'variants' => s("layout: 'cards' (util-carousel-cards), layout: 'spread' (util-carousel-spread) et nav: TRUE (util-carousel-nav), montrés plus bas"),
+				'variants' => s("layout: 'cards' (util-carousel-cards), layout: 'cards-rows-sm-down', les mêmes cartes en rangs au téléphone, layout: 'spread' (util-carousel-spread) et nav: TRUE (util-carousel-nav), montrés plus bas"),
 				'markup' => s("\\main\\DesignUi::getCarousel(), qui rend util-carousel-track, util-carousel-slide et util-carousel-dots ou util-carousel-nav et son util-carousel-label, et démarre MainCarousel"),
 			],
 		];
@@ -2630,10 +2675,16 @@ class DesignUi {
 	 * décrivait un contour quand la règle faisait une opacité ; ici la vue agents est la même page,
 	 * moins la coupe.
 	 *
-	 * Construire sert au public ses deux pages secondaires par `$forPublic` : la vue de lecture, moins ce qui ne vaut
-	 * que pour l'équipe (forTeam()). Sa page principale est `entry()`.
+	 * Construire sert au public les mêmes pages par `$forPublic` : la vue de lecture, moins ce qui ne vaut que pour
+	 * l'équipe (forTeam()).
+	 *
+	 * Sans vue, chaque famille rend ses sections en entier, comme les lit un agent. Dans une vue, la page des
+	 * composants rend les sections de chaque famille dans cette vue ; `$deferred` n'y pose que la tête de chaque
+	 * famille et un emplacement, que design.js remplit à l'approche (`DesignFamily`), la page entière pesant plus de
+	 * 2 Mo. `$search`, le texte où cherche chaque section (`FinderLib::getSearch()`), pose en tête du sommaire le champ
+	 * « Trouver un composant », qui remplace l'index dans la page.
 	 */
-	public function all(bool $forAgents = FALSE, string $page = '/', bool $forPublic = FALSE): string {
+	public function all(bool $forAgents = FALSE, string $page = '/', bool $forPublic = FALSE, ?string $view = NULL, bool $deferred = FALSE, array $search = []): string {
 
 		$this->forPublic = $forPublic;
 
@@ -2649,56 +2700,95 @@ class DesignUi {
 		$rulesBySection = $this->getRulesBySection();
 
 		$familiesOnPage = array_filter($families, fn(array $family) => $family['page'] === $page);
+		$preview = ($view === self::PREVIEW);
+
+		// L'Aperçu montre les composants : une famille sans démonstration, règles et fondations, s'y replie sur son
+		// titre et s'ouvre en Description (décidé le 2026-12-18). Elle vient après les composants dans les deux vues,
+		// pour que le sommaire ne change pas d'ordre à la bascule.
+		$textual = array_keys(array_filter($familiesOnPage, fn(array $family) => $this->getSectionsInView($family, self::PREVIEW, $fiches) === []));
+		$folded = $preview ? $textual : [];
+
+		// Le champ ne trouve que ce que la page montre : une section sans démonstration d'une famille de composants se
+		// cherche en Description.
+		if($preview) {
+			$search = array_filter($search, fn(array $entry, string $key) => (
+				$families[$entry[0]]['page'] !== $page or
+				in_array($entry[0], $folded) or
+				in_array($key, $families[$entry[0]]['sections']) === FALSE or
+				in_array($key, $this->getSectionsInView($families[$entry[0]], $view, $fiches))
+			), ARRAY_FILTER_USE_BOTH);
+		}
+
+		// La frontière et l'index ouvrent la page des composants sans être des familles, et prennent leur forme
+		// pour que le sommaire les marque.
+		$blocks = [];
+
+		if($page === '/') {
+
+			$blocks['largeurs'] = $this->getFamilyBlock('largeurs', $this->getFrontierTitle(), $this->getFrontier(), $preview);
+
+			// Le champ « Trouver un composant » remplace l'index dans la page, et Construire le garde fermé, lu à son
+			// adresse (décidé le 2026-12-18).
+			if($this->hasFinderInPage($search)) {
+
+				$finder = $this->forPublic
+					? '<p><a href="'.NavigationUi::urlSection('finder').'">'.s("Ouvrir l'index par besoin").'</a></p>'
+					: $this->section('finder', $sections['finder'], $forAgents);
+
+				$blocks['index'] = $this->getFamilyBlock('index', $this->getFinderTitle(), $finder, $preview);
+
+			}
+
+			array_push($textual, ...array_keys($blocks));
+
+			if($preview) {
+				array_push($folded, ...array_keys($blocks));
+			}
+
+		}
+
+		foreach($familiesOnPage as $key => $family) {
+
+			$familyView = in_array($key, $folded) ? self::DESCRIPTION : $view;
+
+			// Le « Lequel ? » est du texte : l'Aperçu le laisse à la Description, où il mène à chaque composant.
+			$content = $preview ? '' : $this->getFamilyHead($family, $forAgents);
+
+			if($view === NULL) {
+				$content .= $this->getFamilySections($family, self::DESCRIPTION, $sections, $fiches, $sectionsByClass, $rulesBySection, $forAgents);
+			} else {
+				// Les sections de l'emplacement : un lien vers l'une d'elles charge sa famille avant d'y défiler.
+				$content .= '<div class="design-family-sections" data-design-family="'.$key.'" data-design-url="'.NavigationUi::urlFamily($familyView).$key.'" data-design-sections="'.implode(' ', $this->getSectionsInView($family, $familyView, $fiches)).'">';
+					// Sans script, rien ne charge la famille : le lien mène à la page rendue d'un coup.
+					$content .= $deferred ? '<noscript><a href="'.encode(NavigationUi::urlPage($page, $forAgents, view: $familyView).($familyView === self::DESCRIPTION ? '&' : '?').'tout#'.$key).'">'.s("Toutes les sections de cette famille").'</a></noscript>' : $this->getFamilySections($family, $familyView, $sections, $fiches, $sectionsByClass, $rulesBySection, $forAgents);
+				$content .= '</div>';
+			}
+
+			$content .= $this->getMissing($family);
+
+			// Seule sur sa page, la famille en porte déjà le titre
+			$blocks[$key] = $this->getFamilyBlock($key, count($familiesOnPage) > 1 ? $family['title'] : '', $content, in_array($key, $folded));
+
+		}
+
+		// La page ouvre sur les composants : le texte les suit, dans la page comme dans le sommaire.
+		$order = array_merge(array_values(array_diff(array_keys($blocks), $textual)), array_values(array_intersect(array_keys($blocks), $textual)));
 
 		// Un renvoi de règle ne connaît pas de page (getRuleLink()) : depuis une autre page que celle des
 		// composants, sa cible manque et DesignSummary.go() mène à la section seule.
-		$h = '<div class="tabs tabs-v" id="design-summary" data-section-url="'.NavigationUi::urlSection('', $forAgents).'">';
+		$h = '<div class="tabs tabs-v" id="design-summary" data-section-url="'.NavigationUi::urlSection('', $forAgents).'"'.($deferred ? ' data-design-deferred' : '').'>';
 
-			$h .= $this->summary($families, $page === '/' ? 'largeurs' : array_key_first($familiesOnPage), FALSE, $page, $forAgents);
+			// Le sommaire garde le même ordre sur chaque page : les familles de composants de la page principale, puis
+			// le texte et les autres pages.
+			$last = array_keys(array_filter($families, fn(array $family) => $family['page'] !== '/' or $this->getSectionsInView($family, self::PREVIEW, $fiches) === []));
+
+			$h .= $this->summary($families, $order[0] ?? '', FALSE, $page, $forAgents, $search, $view, array_merge($last, array_keys(array_diff_key($blocks, $familiesOnPage)), $textual));
 
 			$h .= '<div class="tab-panel selected">';
 
-				// La frontière et l'index ouvrent la page des composants sans être des familles, et prennent leur forme
-				// pour que le sommaire les marque.
-				if($page === '/') {
-
-					$h .= '<div id="largeurs" class="design-family">';
-						$h .= '<h2 class="design-family-title">'.$this->getFrontierTitle().'</h2>';
-						$h .= $this->getFrontier();
-					$h .= '</div>';
-
+				foreach($order as $key) {
+					$h .= $blocks[$key];
 					$h .= '<hr />';
-
-					$h .= '<div id="index" class="design-family">';
-						$h .= '<h2 class="design-family-title">'.$this->getFinderTitle().'</h2>';
-						$h .= $this->section('finder', $sections['finder'], $forAgents);
-					$h .= '</div>';
-
-					$h .= '<hr />';
-
-				}
-
-				foreach($familiesOnPage as $key => $family) {
-
-					$h .= '<div id="'.$key.'" class="design-family">';
-
-						// Seule sur sa page, la famille en porte déjà le titre
-						if(count($familiesOnPage) > 1) {
-							$h .= '<h2 class="design-family-title">'.$family['title'].'</h2>';
-						}
-
-						$h .= $this->getFamilyHead($family, $forAgents);
-
-						foreach($family['sections'] as $section) {
-							$h .= $this->familySection($section, $family, $sections, $fiches, $sectionsByClass, $rulesBySection, $forAgents);
-						}
-
-						$h .= $this->getMissing($family);
-
-					$h .= '</div>';
-
-					$h .= '<hr />';
-
 				}
 
 			$h .= '</div>';
@@ -2710,76 +2800,97 @@ class DesignUi {
 	}
 
 	/**
-	 * La page principale des composants que Construire sert au public : la frontière, puis pour chaque famille sa
-	 * question et son « Lequel ? », dont les lignes mènent chacune à sa section (`?section=`, `one()`). Une section
-	 * que le « Lequel ? » ne nomme pas y prend sa ligne, à son titre. Une famille sans fiche n'a que ces lignes, et
-	 * celle qui n'a qu'une section en fait son titre. La page entière porte toutes les
-	 * démonstrations et un lecteur n'en ouvre qu'une : il ne charge que celle-là. L'index se lit aussi à part, sa
-	 * section étant la sienne.
+	 * Les sections d'une famille de la page des composants, dans une vue : ce que la page charge à l'approche de la
+	 * famille.
 	 */
-	public function entry(): string {
+	public function family(string $key, string $view, bool $forPublic = FALSE): string {
 
-		$this->forPublic = TRUE;
-		$this->linkToSection = TRUE;
+		$this->forPublic = $forPublic;
 
-		// design.js prolonge MainKeypad et MainQuickSheet, que les sections ouvertes depuis cette page ne rechargent pas
-		// en navigation ajax : leurs scripts se chargent avant
-		new \main\QuickSheetUi();
-		\Asset::js('design', 'design.js');
+		$fiches = $this->fiches();
+
+		return $this->getFamilySections($this->families()[$key], $view, $this->sections(FALSE), $fiches, $this->getSectionsByClass($fiches), $this->getRulesBySection(), FALSE);
+
+	}
+
+	/**
+	 * Une famille que la page des composants charge à part : les autres pages se rendent en entier.
+	 */
+	public function hasFamily(string $key): bool {
 
 		$families = $this->families();
 
-		$h = '<div class="tabs tabs-v" id="design-summary" data-section-url="'.NavigationUi::urlSection('').'">';
+		return (array_key_exists($key, $families) and $families[$key]['page'] === '/');
 
-			$h .= $this->summary($families, 'largeurs', FALSE, '/', FALSE);
+	}
 
-			$h .= '<div class="tab-panel selected">';
+	/**
+	 * En Aperçu, une section rangée sous une fiche garde la tête de sa fiche et sa démonstration. Celle qui n'a pas
+	 * de fiche n'a que sa démonstration à montrer, et la montre comme en Description.
+	 */
+	private function getFamilySections(array $family, string $view, array $sections, array $fiches, array $sectionsByClass, array $rulesBySection, bool $forAgents): string {
 
-				$h .= '<div id="largeurs" class="design-family">';
-					$h .= '<h2 class="design-family-title">'.$this->getFrontierTitle().'</h2>';
-					$h .= $this->getFrontier();
-				$h .= '</div>';
+		$h = '';
 
-				$h .= '<hr />';
+		foreach($this->getSectionsInView($family, $view, $fiches) as $key) {
 
-				$h .= '<div id="index" class="design-family">';
-					$h .= '<h2 class="design-family-title">'.$this->getFinderTitle().'</h2>';
-					$h .= '<p><a href="'.NavigationUi::urlSection('finder').'">'.s("Ouvrir l'index par besoin").'</a></p>';
-				$h .= '</div>';
+			if($view === self::PREVIEW) {
+				$h .= $this->getPreviewSection($key, $fiches[$key], $sections[$key]);
+			} else {
+				$h .= $this->familySection($key, $family, $sections, $fiches, $sectionsByClass, $rulesBySection, $forAgents);
+			}
 
-				$h .= '<hr />';
+		}
 
-				// Une section que le « Lequel ? » ne nomme pas, ou que sa famille sans fiche n'a pour seule entrée, prend sa ligne à son titre de /design : une seule entrée par section.
-				$familiesOnPage = array_filter($families, fn(array $family) => $family['page'] === '/');
-				$keysUnnamed = array_map(fn(array $family) => array_diff($family['sections'], array_column($family['which'], 2)), $familiesOnPage);
-				$titles = $this->getTitlesOf($keysUnnamed);
+		return $h;
 
-				foreach($familiesOnPage as $key => $family) {
+	}
 
-					$h .= '<div id="'.$key.'" class="design-family">';
+	/**
+	 * Un bloc de la page des composants, sous son titre. Replié, il ne montre que son titre, qui l'ouvre : c'est
+	 * ainsi que l'Aperçu garde ce qui n'a pas de démonstration.
+	 */
+	private function getFamilyBlock(string $key, string $title, string $content, bool $folded): string {
 
-						// Une famille sans fiche qui n'a qu'une section : son titre mène à elle, sans tableau.
-						if($family['which'] === [] and count($family['sections']) === 1) {
-							$h .= '<h2 class="design-family-title"><a href="'.NavigationUi::urlSection($family['sections'][0]).'">'.$family['title'].'</a></h2>';
-							$h .= '<p class="util-annotation">'.$family['question'].'</p>';
-						} else {
-							$h .= '<h2 class="design-family-title">'.$family['title'].'</h2>';
-							$h .= $this->getFamilyHead($family, FALSE, array_intersect_key($titles, array_flip($keysUnnamed[$key])));
-						}
+		if($folded) {
+			return \main\DesignUi::getFold('<h2 class="design-family-title">'.\main\DesignUi::getFoldHead($title).'</h2>', $content, class: 'design-family', attributes: ['id' => $key]);
+		}
 
-						$h .= $this->getMissing($family);
-
-					$h .= '</div>';
-
-					$h .= '<hr />';
-
-				}
-
-			$h .= '</div>';
-
+		$h = '<div id="'.$key.'" class="design-family">';
+			$h .= ($title === '') ? '' : '<h2 class="design-family-title">'.$title.'</h2>';
+			$h .= $content;
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Une section en Aperçu : la tête de sa fiche, son rôle en une phrase, puis sa démonstration sans annotations.
+	 */
+	private function getPreviewSection(string $key, array $fiche, string $section): string {
+
+		$h = '<section id="design-'.$key.'">';
+			$h .= $this->getFicheHead($fiche);
+			$h .= '<p class="util-annotation">'.$fiche['role'].'</p>';
+			$h .= '<div class="design-demo">'.self::replaceAnnotations($section, fn() => '').'</div>';
+		$h .= '</section>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Les sections d'une famille qu'une vue montre : l'Aperçu ne garde que celles qu'une fiche range sous le « Lequel ? »
+	 * de leur famille, qui ont une démonstration à montrer.
+	 */
+	private function getSectionsInView(array $family, string $view, array $fiches): array {
+
+		if($view === self::DESCRIPTION) {
+			return $family['sections'];
+		}
+
+		return array_values(array_filter($family['sections'], fn(string $key) => ($family['which'] !== [] and array_key_exists($key, $fiches))));
 
 	}
 
@@ -2821,7 +2932,7 @@ class DesignUi {
 	 * Une section seule, rendue comme dans la page entière : une recette ne regarde qu'une démonstration,
 	 * et la page entière est trop haute pour se capturer.
 	 */
-	public function one(string $key, bool $forAgents = FALSE, bool $forPublic = FALSE): string {
+	public function one(string $key, bool $forAgents = FALSE, bool $forPublic = FALSE, ?string $view = NULL, array $search = []): string {
 
 		$this->forPublic = $forPublic;
 
@@ -2838,7 +2949,7 @@ class DesignUi {
 		// design.css qu'elle a dans la page entière.
 		$h = '<div class="tabs tabs-v" id="design-summary" data-section-url="'.NavigationUi::urlSection('', $forAgents).'">';
 
-			$h .= $this->summary($families, $familyKey, TRUE, '/', $forAgents);
+			$h .= $this->summary($families, $familyKey, TRUE, '/', $forAgents, $search, $view, section: $key);
 
 			$h .= '<div class="tab-panel selected">';
 
@@ -2846,7 +2957,11 @@ class DesignUi {
 					$h .= $this->section('finder', $sections['finder'], $forAgents);
 				} else {
 					$fiches = $this->fiches();
-					$h .= $this->familySection($key, $families[$familyKey], $sections, $fiches, $this->getSectionsByClass($fiches), $this->getRulesBySection(), $forAgents);
+					// Une section sans démonstration se lit en Description dans les deux vues
+					$sectionView = in_array($key, $this->getSectionsInView($families[$familyKey], self::PREVIEW, $fiches)) ? $view : self::DESCRIPTION;
+					$h .= ($sectionView === self::PREVIEW)
+						? $this->getPreviewSection($key, $fiches[$key], $sections[$key])
+						: $this->familySection($key, $families[$familyKey], $sections, $fiches, $this->getSectionsByClass($fiches), $this->getRulesBySection(), $forAgents);
 				}
 
 			$h .= '</div>';
@@ -2862,6 +2977,13 @@ class DesignUi {
 	}
 
 	/**
+	 * Une clé de famille, quelle que soit sa page : `hasFamily()` ne répond que pour la page des composants.
+	 */
+	public function isFamilyKey(string $key): bool {
+		return array_key_exists($key, $this->families());
+	}
+
+	/**
 	 * Où mène une adresse qui demande une section, ou NULL quand la page des composants la montre seule. Une clé
 	 * inconnue mène à la page entière plutôt qu'à une page vide, et une section d'une autre page s'y montre à son
 	 * ancre. `$alone` est faux là où la page n'a pas de retour vers la page entière (Construire) : la section de la
@@ -2870,7 +2992,14 @@ class DesignUi {
 	public function getSectionRedirect(string $section, bool $forAgents, bool $alone): ?string {
 
 		if($this->hasSection($section) === FALSE) {
+
+			// Une clé de famille mène à la famille, dans sa page
+			if($this->isFamilyKey($section)) {
+				return NavigationUi::urlPage($this->families()[$section]['page'], $forAgents).'#'.$section;
+			}
+
 			return NavigationUi::urlComponents();
+
 		}
 
 		$page = $this->getSectionPage($section);
@@ -2888,23 +3017,51 @@ class DesignUi {
 	 * quand la famille vit sur une autre page, elle mène à cette page, à l'ancre de la famille. Le sommaire
 	 * garde toutes ses entrées d'une page à l'autre, et le contenu la même largeur.
 	 */
-	private function summary(array $families, string $selected, bool $alone, string $page, bool $forAgents): string {
+	private function summary(array $families, string $selected, bool $alone, string $page, bool $forAgents, array $search = [], ?string $view = NULL, array $folded = [], string $section = ''): string {
 
-		$items = [
-			'largeurs' => [$this->getFrontierTitle(), '/'],
-			'index' => [$this->getFinderTitle(), '/'],
-		];
+		$items = ['largeurs' => [$this->getFrontierTitle(), '/']];
+
+		if($this->hasFinderInPage($search)) {
+			$items['index'] = [$this->getFinderTitle(), '/'];
+		}
 
 		foreach($families as $key => $family) {
 			$items[$key] = [$family['title'], $family['page']];
 		}
 
-		$h = '<div class="tabs-item tabs-item-sticky">';
+		$items = array_merge(array_diff_key($items, array_flip($folded)), array_intersect_key($items, array_flip($folded)));
+
+		// Le nombre d'entrées, que la ligne de la bascule et du champ couvre au téléphone (design.css)
+		$h = '<div class="tabs-item tabs-item-sticky design-summary-rail" style="--design-summary-entries: '.count($items).'">';
+
+			// La bascule et le champ restent à l'écran, collés en tête du sommaire : la vue se change depuis le
+			// composant qu'on lit.
+			if($view !== NULL or $search !== []) {
+
+				$h .= '<div class="design-summary-tools">';
+
+					if($view !== NULL) {
+						$h .= NavigationUi::getViewSwitch($view, $alone ? '/' : $page, $alone ? $section : '');
+					}
+
+					if($search !== []) {
+						$h .= $this->getFind($search);
+					}
+
+				$h .= '</div>';
+
+			}
+
 			foreach($items as $key => [$title, $itemPage]) {
 				if($alone or $itemPage !== $page) {
-					$h .= '<a href="'.NavigationUi::urlPage($itemPage, $forAgents).'#'.$key.'" class="tab-item'.($key === $selected ? ' selected' : '').'" data-ajax-navigation="never">'.$title.'</a>';
+					// Une famille seule sur sa page s'ouvre sur le titre de la page, qui la porte
+					$anchor = ($itemPage === '/') ? '#'.$key : '';
+					// La flèche marque les deux pages à part, Web mobile et Abonnements, et non chaque famille de la page des
+					// composants vue depuis elles, que tout le sommaire nomme déjà
+					$other = ($itemPage !== $page and $itemPage !== '/') ? ' '.\Asset::icon('arrow-right-short') : '';
+					$h .= '<a href="'.NavigationUi::urlPage($itemPage, $forAgents, view: $view).$anchor.'" class="tab-item'.($key === $selected ? ' selected' : '').'" data-page-family="'.$key.'" data-ajax-navigation="never">'.$title.$other.'</a>';
 				} else {
-					$h .= '<a class="tab-item'.($key === $selected ? ' selected' : '').'" data-family="'.$key.'" data-target="'.$key.'" onclick="DesignSummary.go(this)">'.$title.'</a>';
+					$h .= '<a href="'.NavigationUi::urlPage($page, $forAgents, view: $view).'#'.$key.'" class="tab-item'.($key === $selected ? ' selected' : '').'" data-family="'.$key.'" data-target="'.$key.'" data-ajax-navigation="never" onclick="DesignSummary.go(this); return false;">'.$title.'</a>';
 				}
 			}
 		$h .= '</div>';
@@ -3057,7 +3214,6 @@ class DesignUi {
 			'notAuto' => $this->notAuto(),
 			'empty' => $this->emptyScreens(),
 			'cta' => $this->blocksCta(),
-			'start' => $this->start(),
 			'startPoster' => $this->startPoster(),
 			'welcome' => $this->welcome(),
 			'tintedBlocks' => $this->tintedBlocks(),
@@ -3140,6 +3296,8 @@ class DesignUi {
 			'bellows' => $this->bellows(),
 			'pagination' => $this->pagination(),
 			'overflow' => $this->overflow(),
+			'overflowAuto' => $this->overflowAuto(),
+			'overflowContent' => $this->overflowContent(),
 			'seeds' => $this->seeds(),
 			'seedOffers' => $this->seedOffers(),
 			'startOffer' => $this->startOffer(),
@@ -3194,6 +3352,7 @@ class DesignUi {
 			'publicColumn' => $this->publicColumn(),
 			'tableStack' => $this->limeTableStack(),
 			'tableDates' => $this->limeTableDates(),
+			'tableCompare' => $this->limeTableCompare(),
 			'finder' => $this->finder($forAgents),
 		];
 
@@ -3319,15 +3478,29 @@ class DesignUi {
 
 	}
 
+	/**
+	 * Une fiche dont la classe est un appel en code porte un titre en mots : le h3 le dit, une pastille par appel le
+	 * garde, entière sur sa ligne.
+	 */
+	private function getFicheHead(array $fiche): string {
+
+		if(isset($fiche['title'])) {
+			return '<h3>'.$fiche['title'].'</h3><div class="mb-2">'.implode(' ', array_map(fn(string $call) => self::getLiteral(self::getName($call)), explode(' · ', $fiche['class']))).'</div>';
+		} else {
+			return '<h3>'.self::getName($fiche['class']).'</h3>';
+		}
+
+	}
+
 	private function fiche(array $fiche, array $sectionsByClass, array $rules, string $page, bool $forAgents): string {
 
 		$not = array_map(function(array $neighbour) use ($sectionsByClass, $page, $forAgents) {
 			[$text, $class] = $neighbour;
-			return $text.' '.(array_key_exists($class, $sectionsByClass) ? $this->getFicheLink($class, $sectionsByClass[$class], $page, $forAgents) : '<span class="util-literal">'.self::getName($class).'</span>');
+			// Une seule pastille plafonne à 15rem et renvoie un nom composé sur deux lignes : chaque nom prend sa pastille, que le « + » sépare.
+			return $text.' '.(array_key_exists($class, $sectionsByClass) ? $this->getFicheLink($class, $sectionsByClass[$class], $page, $forAgents) : implode(' + ', array_map(fn(string $name) => self::getLiteral(self::getName($name)), explode(' + ', $class))));
 		}, $fiche['not']);
 
-		// Une fiche dont la classe est un appel en code porte un titre en mots : le h3 le dit, une pastille par appel le garde, entière sur sa ligne.
-		$h = isset($fiche['title']) ? '<h3>'.$fiche['title'].'</h3><div class="mb-2">'.implode(' ', array_map(fn(string $call) => self::getLiteral(self::getName($call)), explode(' · ', $fiche['class']))).'</div>' : '<h3>'.self::getName($fiche['class']).'</h3>';
+		$h = $this->getFicheHead($fiche);
 
 		$h .= '<dl class="util-presentation util-presentation-1 mb-1">';
 			$h .= '<dt>'.s("Rôle").'</dt><dd>'.$fiche['role'].'</dd>';
@@ -3366,6 +3539,14 @@ class DesignUi {
 
 		return $h;
 
+	}
+
+	/**
+	 * Un nom de code dans une phrase, une cellule ou sous un bouton de la page. Une balise code prendrait le bloc que le
+	 * socle dessine pour une ligne de commande. $html est encodé par l'appelant.
+	 */
+	public static function getCode(string $html): string {
+		return '<span class="design-code">'.$html.'</span>';
 	}
 
 	private static function getLiteral(string $html): string {
@@ -3421,9 +3602,7 @@ class DesignUi {
 	 */
 	private function getSectionLink(string $section, string $sectionPage, string $page, bool $forAgents, string $content): string {
 
-		if($this->linkToSection and $sectionPage === '/') {
-			return '<a href="'.NavigationUi::urlSection($section).'">'.$content.'</a>';
-		} else if($sectionPage === $page) {
+		if($sectionPage === $page) {
 			return '<a data-target="design-'.$section.'" onclick="DesignSummary.go(this)">'.$content.'</a>';
 		} else {
 			return '<a href="'.NavigationUi::urlPage($sectionPage, $forAgents, $section).'" data-ajax-navigation="never">'.$content.'</a>';
@@ -3578,7 +3757,7 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h4 class="mt-2">'.s("Sur fond sombre").'</h4>';
-		$h .= '<p class="util-annotation">'.s("Il n'y a pas de thème sombre. util-block-dark est un bloc isolé sur un écran clair, qui passe son texte en blanc sur un fond plein, et --color-encre avec : posé dans une util-band, ses titres gardent la typographie de la bande et prennent le blanc. Une surface claire posée dans le bloc redéclare --color-encre avec sa couleur de texte, sans quoi un titre de bande y sortirait blanc sur blanc. Son contenu ne porte que du blanc et la couleur de marque, jamais une teinte d'univers, aucun jeton d'univers ne tenant sur ce fond (contraste de 1,11 à 1,45 pour un plancher de 3).").'</p>';
+		$h .= '<p class="util-annotation">'.s("Seuls l'administration la nuit et le thème Futur des boutiques ont un fond sombre. util-block-dark est un bloc isolé sur un écran clair, qui passe son texte en blanc sur un fond plein, et --color-encre avec : posé dans une util-band, ses titres gardent la typographie de la bande et prennent le blanc. Une surface claire posée dans le bloc redéclare --color-encre avec sa couleur de texte, sans quoi un titre de bande y sortirait blanc sur blanc. Son contenu ne porte que du blanc et la couleur de marque, jamais une teinte d'univers, aucun jeton d'univers ne tenant sur ce fond (contraste de 1,11 à 1,45 pour un plancher de 3).").'</p>';
 		$h .= '<div class="util-block util-block-dark bg-primary mb-2">';
 			$h .= '<b>'.s("Contrôler les livraisons de la semaine").'</b>';
 		$h .= '</div>';
@@ -3591,7 +3770,7 @@ class DesignUi {
 
 		$h = '<p class="util-annotation">'.s("Au bureau, les écrans d'une structure posent leur tête et leur contenu sur une feuille gris clair, à droite de la colonne de navigation, qui porte la teinte de leur univers et qu'un filet sépare de la feuille. La tête de l'écran n'a pas de fond à elle, le titre se pose à même la feuille. Les blocs s'y lisent en blanc, et les lignes d'un tableau avec le fond qu'elles ont partout. Le gabarit structure fait de son main cette feuille ; util-paper la pose ailleurs, comme ici. La tablette et le téléphone n'ont pas de colonne, et leur contenu se pose sur la même feuille, sous la barre de la structure. Hors du gabarit, où rien ne fixe l'univers, --domain retombe sur --primary ; cette démonstration pose celui de la production.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Dans la communauté, la tête de la colonne et de la barre porte le nom de la ferme avec laquelle on navigue, derrière une flèche qui y ramène, et « Communauté » sans ferme. Pour un compte qui a plusieurs fermes, en administre au moins une et n'en a choisi aucune, la colonne porte sous « Communauté » le lien « Choisir ma ferme », dans la marque d'une structure (structure-nav-title-farm), et la barre le porte à sa droite. Sous 576 px, la barre cache la marque d'une structure et garde ce lien.").'</p>';
-		$h .= '<p class="util-annotation">'.s("Sur la feuille, la bande d'util-start est blanche, bordée d'un trait brossé de la couleur foncée de l'univers, et son texte s'écrit à l'encre. Elle est posée à la main : brossée sur ses quatre côtés, inclinée d'un demi-degré tandis que son texte reste droit, elle tient dans la colonne sans déborder, à toutes les largeurs. Sa pastille, ses liens et ses boutons prennent la couleur de l'univers, quelle que soit la classe de bouton posée : un bouton plein en porte le fond, les autres le contour. Ses boutons prennent la taille des gestes de la page. Avec ses gains (la fiche util-start, dans « Le vide et l'invitation »), les tuiles gardent leur fond clair et leur pastille prend la couleur de l'univers. Sur la feuille, les lignes d'un tableau gardent le fond qu'elles ont partout, les deux fonds dans un tableau à bandes, et tr.tr-title perd le sien : le groupe se dit par l'écart au-dessus de lui et un trait de l'univers dessous, son titre restant à l'encre du texte pour ne pas se lire comme un lien.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Sur la feuille, les lignes d'un tableau gardent le fond qu'elles ont partout, les deux fonds dans un tableau à bandes, et tr.tr-title perd le sien : le groupe se dit par l'écart au-dessus de lui et un trait de l'univers dessous, son titre restant à l'encre du texte pour ne pas se lire comme un lien.").'</p>';
 
 		$h .= '<p class="util-annotation">'.s("Une util-table s'y pose de même, sans classe à ajouter, et l'intertitre d'une util-table-even y perd son fond comme tr.tr-title. Un en-tête collant prend le fond de la feuille, sans arrondi, et une colonne fixe aussi dans l'en-tête. Les filets de util-table-bordered et de util-table-break ne changent pas, et un fond qu'un écran pose sur un rang, une cellule ou un en-tête reste le sien. La feuille est util-paper, ou le contenu d'un écran de structure à toutes les largeurs. Hors de la feuille, dans un panneau, sur une page publique ou d'administration, un tableau n'a pas plus de carte : ses rangs se posent sur le fond de ce qui le porte, et un en-tête collant prend ce fond, que la page, la feuille, le panneau, un bloc ou une carte donnent à --background-body. Il s'écrit partout en Open Sans, interligne 1,6, la police des pages de structure, sauf sur une page qu'un réseau ou un site habille, où il prend la police choisie. Une table-unstyled garde sa propre forme. Le second tableau défile dans un cadre, pour montrer l'en-tête collant, l'intertitre et les bandes.").'</p>';
 
@@ -3602,15 +3781,6 @@ class DesignUi {
 					s("Titre de l'écran"),
 					context: s("Ce qui situe l'écran")
 				);
-
-				$h .= new \main\DesignUi()->getStart(
-					\Asset::icon('star-fill'),
-					s("Titre de la fonctionnalité"),
-					'<p>'.s("Texte d'introduction, en une ou deux phrases, avec <link>un lien vers la suite</link>.", ['link' => '<a href="#">']).'</p>',
-					buttons: '<div class="flex-buttons"><a href="#" class="btn btn-primary btn-xl">'.s("Commencer").'</a><a href="#" class="btn btn-outline-primary btn-xl">'.s("En savoir plus").'</a></div>'
-				);
-
-				$h .= $this->getStartStocks();
 
 				$h .= '<table class="tr-even">';
 					$h .= '<thead><tr><th>'.s("Produit").'</th><th>'.s("Unité").'</th><th class="text-end">'.s("Prix").'</th></tr></thead>';
@@ -3649,27 +3819,6 @@ class DesignUi {
 	}
 
 	/**
-	 * La bande à trois gains, montrée deux fois : hors de la feuille sous la fiche util-start, et sur la
-	 * feuille, où elle prend la couleur de l'univers.
-	 */
-	private function getStartStocks(): string {
-
-		return new \main\DesignUi()->getStart(
-			\Asset::icon('box-seam'),
-			s("Le suivi des stocks"),
-			'<p>'.s("Suivez un premier produit pour voir ce qu'il vous reste à vendre.").'</p>'.
-			\main\DesignUi::getStartGains([
-				['list-check', s("Le stock de chaque produit"), s("mis à jour à chaque vente et à chaque récolte")],
-				['bell', s("Les produits bientôt épuisés"), s("sous le seuil que vous fixez")],
-				['clock-history', s("L'historique des mouvements"), s("avec la date, la quantité et l'origine")],
-			]),
-			image: \Asset::image('main', 'friends/escargot.svg'),
-			buttons: '<a href="#" class="btn btn-primary btn-xl">'.s("Suivre un produit").'</a>'
-		);
-
-	}
-
-	/**
 	 * Le titre de la frontière, que portent son entrée du sommaire et sa tête.
 	 */
 	private function getFrontierTitle(): string {
@@ -3700,7 +3849,36 @@ class DesignUi {
 	 * Le titre de l'index, que portent son entrée du sommaire et sa tête.
 	 */
 	private function getFinderTitle(): string {
-		return s("Trouver un composant");
+		return s("Index par besoin");
+	}
+
+	/**
+	 * L'index garde sa place dans la page tant que le champ ne la prend pas, et dans Construire, fermé.
+	 */
+	private function hasFinderInPage(array $search): bool {
+		return ($search === [] or $this->forPublic);
+	}
+
+	/**
+	 * Le champ « Trouver un composant », en tête du sommaire : il filtre la page à la frappe (`DesignFind`, design.js)
+	 * dans le texte de chaque section qu'il porte.
+	 */
+	private function getFind(array $search): string {
+
+		$h = '<div class="design-summary-find" data-search="'.encode(json_encode($search, JSON_UNESCAPED_UNICODE)).'">';
+			$h .= new \util\FormUi()->text('designFind', NULL, [
+				'placeholder' => s("Trouver un composant"),
+				'prepend' => \Asset::icon('search'),
+				'clearable' => TRUE,
+				'autocomplete' => 'off'
+			]);
+		$h .= '</div>';
+
+		$h .= '<p class="util-annotation design-summary-none" hidden>'.s("Aucun composant ne répond à cette recherche.").'</p>';
+		$h .= '<p class="util-annotation design-summary-elsewhere" hidden>'.s("Aucun composant de cette page ne répond à cette recherche.").'</p>';
+
+		return $h;
+
 	}
 
 	/**
@@ -3724,7 +3902,7 @@ class DesignUi {
 					$h .= '<div class="util-label">'.$families[$key]['title'].'</div>';
 					$h .= '<ul>';
 					foreach($lines as [$need, $class, $anchor]) {
-						$h .= '<li>'.$this->getSectionLink($anchor, $families[$key]['page'], '/', $forAgents, $need).' <code>'.self::getName($class).'</code></li>';
+						$h .= '<li>'.$this->getSectionLink($anchor, $families[$key]['page'], '/', $forAgents, $need).' '.self::getCode(self::getName($class)).'</li>';
 					}
 					$h .= '</ul>';
 				$h .= '</div>';
@@ -3745,6 +3923,7 @@ class DesignUi {
 		return [
 			'fondations' => [
 				[s("Adapter les composants du socle au thème d'un package, sans réécrire leurs règles"), '--callout-background · --marker-radius', 'themeTokens'],
+				[s("Écrire un fond, une encre d'aplat ou une série de graphique qui suit une page sombre"), '--background-surface · --solid-ink · --chart-1', 'themeTokens'],
 				[s("Une marge, un remplissage, un écart entre deux blocs ou deux éléments d'une rangée"), 'var(--space-md)', 'spaces'],
 				[s("Un bloc aligné sur la marge latérale d'une page, ou un fond qui en sort jusqu'au bord du conteneur"), 'var(--container-padding)', 'containerPadding'],
 				[s("Poser l'encre d'un univers sur un bloc"), 'util-domain-production · util-domain-commercialisation · util-domain-accounting · util-domain-settings · util-domain-amap', 'domains'],
@@ -3754,7 +3933,8 @@ class DesignUi {
 				[s("Poser le logo d'un service dans une ligne de texte, à sa hauteur"), 'util-logo · util-logo-md · util-logo-lg', 'iconDiscs'],
 			],
 			'cadre' => [
-				[s("Poser une barre de boutons en tête de page, avec ou sans recherche, à la hauteur du champ"), 'DesignUi::getGesturesBar() + util-gestures-bar · util-gestures-bar-start · util-gestures-bar-search', 'gesturesBar'],
+				[s("Poser les gestes et la recherche d'un écran de structure dans une barre sous sa tête"), 'MastheadTemplate::pullGesturesBar() + util-page-gestures', 'gesturesBar'],
+				[s("Poser une barre de boutons en tête de page, avec ou sans recherche, à la hauteur du champ"), 'DesignUi::getGesturesBar() + util-gestures-bar · util-gestures-bar-start · util-gestures-bar-search · util-gestures-bar-wide', 'gesturesBar'],
 				[s("Monter un écran entier, une liste, la fiche d'un objet enfant, une mise en route ou un formulaire, avec ses règles"), 'DesignUi::getPageHeader() + util-table · util-record · onboarding · FormUi', 'templates'],
 				[s("Séparer une bande du fond de page par un coup de pinceau"), 'DesignUi::getBrushSeparator() + util-brushed + util-separator-top · util-separator-bottom', 'brushed'],
 				[s("Poser un contenu sur la feuille des écrans d'une structure, hors de leur gabarit"), 'util-paper', 'paper'],
@@ -3768,17 +3948,21 @@ class DesignUi {
 				[s("Un contenu et son encart fondus en une colonne sous 768 px seulement, l'encart restant à droite de 768 à 991 px"), "DesignUi::getLayoutAside(merge: 'sm') + util-layout-aside-merge-sm-down", 'aside'],
 				[s("Un contenu sur toute la largeur tant que sa colonne de côté, remplie par un geste, reste vide"), 'DesignUi::getLayoutAside(merge: NULL, optional: TRUE) + util-layout-aside-optional', 'aside'],
 				[s("Deux sections de même part côte à côte, chacune sous son titre, l'une sous l'autre sous 768 px"), 'util-split + util-split-equal', 'aside'],
+				[s("Les mêmes sections, écartées l'une de l'autre quand elles passent l'une sous l'autre et que leurs enfants ne portent pas de marge basse"), 'util-split + util-split-equal + util-split-equal-gap', 'aside'],
 				[s("Borner un bloc seul à la largeur de lecture, laissé à gauche, même enfant seul d'util-split"), 'util-reading', 'reading'],
 				[s("Un panier, ses lignes et son total, avec sa barre en bas d'écran sur mobile"), 'DesignUi::getBasketRow() + util-basket-row · util-basket-bar', 'aside'],
 				[s("Une barre au bas de la fenêtre jusqu'en fin de page, le pied de page gardant sa hauteur sous lui"), 'util-basket-bar + util-basket-bar-fixed · util-basket-bar-reserve', 'aside'],
+				[s("Le bouton d'un long formulaire gardé en vue au téléphone, avec le compte de ce qu'il envoie, et au pied du formulaire au bureau"), 'util-basket-bar + util-basket-bar-sm-down · MainBasketBar.hold() · MainBasketBar.count()', 'aside'],
 				[s("Un récapitulatif hors panier, sa tête et son total"), 'getBasketHead() · getBasketTotals() + util-basket-head · util-basket-icon · util-basket-total · util-basket-totals', 'aside'],
 				[s("Une ligne de ticket en lien, atténuée ou en alerte"), 'util-basket-row-link · util-basket-row-muted · util-basket-row-danger', 'aside'],
 				[s("Une ligne de panier qu'on ouvre pour la modifier, ses champs sous elle"), 'getBasketRow() fold · labelLink + util-basket-row-open · util-basket-row-fold', 'aside'],
 				[s("L'aperçu d'un document déposé ou en cours de composition, PDF ou photo, à côté de ce qu'on en fait"), 'util-preview · util-preview-pdf · util-preview-photo · util-preview-erased', 'previews'],
 				[s("Les pages d'un document en vignettes, à retirer une à une ou à ouvrir en grand"), 'DesignUi::getPreviews() + util-previews', 'previews'],
 				[s("Le refus d'une page envoyée, écrit dans le libellé de sa vignette"), 'DesignUi::getPreviewsItem() + form-error-message', 'previews'],
+				[s("La photo d'une vignette, une icône à sa place quand le serveur ne la rend plus"), 'DesignUi::getPreviewsImage()', 'previews'],
 				[s("Un panneau à la largeur de ce qu'il porte, un formulaire de quelques champs, une fiche ou une liste"), 'new \\Panel(width: \\Panel::SHORT · \\Panel::RECORD · \\Panel::LARGE)', 'panelWidth'],
 				[s("Une fenêtre de panneau ouverte au bureau sous le lien qui l'appelle, son bord droit sur celui du lien"), 'new \\Panel(placement: \\Panel::CENTER · \\Panel::BOTTOM_END)', 'panelWidth'],
+				[s("Une fenêtre de panneau qu'on agrandit à tout l'écran au bureau, pour écrire un long texte"), 'new \\Panel(expandable: TRUE)', 'panelWidth'],
 				[s("Ouvrir une image en grand, par-dessus la page et ses panneaux, avec ses voisines, son libellé, sa légende et ses gestes"), 'data-zoom · data-zoom-label · data-zoom-caption · template data-zoom-actions · data-zoom-neighbours (EditorZoom)', 'zoom'],
 				[s("Une bande sans fond, qui porte l'en-tête d'un écran"), 'util-page-band', 'pageHeader'],
 				[s("Revenir à la page parente, par un disque devant le titre"), 'util-page-header-back', 'pageHeader'],
@@ -3793,6 +3977,7 @@ class DesignUi {
 				[s("Nommer le retour d'une tête, en surtitre à côté de son disque, au-dessus du titre"), 'util-page-header-back-label', 'masthead'],
 				[s("Situer l'objet d'un écran au-dessus de son titre, sa nature en pastille et ce qui le porte"), 'DesignUi::getPageHeader() kicker + util-page-header-kicker', 'pageHeader'],
 				[s("Revenir à la page parente d'un écran de réseau, d'AMAP ou de groupe, par une flèche sans disque au-dessus du titre"), 'util-masthead-back-plain', 'masthead'],
+				[s("Retirer le disque de retour d'une tête au téléphone, pour que le titre prenne toute la ligne"), 'util-masthead-back-wide', 'masthead'],
 				[s("Un sous-titre plus discret qu'un titre de section"), 'util-subtitle', 'actionBars'],
 				[s("Un encadré optionnel, à côté du chemin principal"), 'util-block-optional', 'contentBlocks'],
 				[s("Un document tel qu'il partira, comme l'aperçu d'un e-mail, qui reste une feuille blanche dans un bloc"), 'util-block-sheet', 'contentBlocks'],
@@ -3813,6 +3998,8 @@ class DesignUi {
 				[s("Des photos en cartes, trois par rang au moins au bureau, une de plus par rang sur un grand écran plutôt que des cartes plus larges"), 'util-cards-3 + util-cards-capped', 'cards-widths'],
 				[s("Les secteurs d'un objet côte à côte, une fiche ou une liste par case"), 'util-cards + util-record-branches · util-table', 'cards'],
 				[s("Une carte qui s'ouvre d'un clic n'importe où sur elle"), 'util-card + util-card-link', 'cards'],
+				[s("Des cartes au bureau, en grille ou en rangée, et des rangs au téléphone, chacun ouvert par un toucher"), "util-cards-rows-sm-down · DesignUi::getCarousel(layout: 'cards-rows-sm-down')", 'cards-rows'],
+				[s("Des étapes ou une pile de blocs qui deviennent au téléphone une liste de rangs, chacun déplié d'un toucher"), 'util-procedure|util-stack + util-cards-rows-sm-down + util-deck-fold-sm-down', 'cards-rows'],
 				[s("Un pied de carte aligné au bas d'un rang de cartes"), 'util-card-foot', 'cards'],
 				[s("Deux chiffres côte à côte dans une même carte, sur une ligne"), 'util-card-figures + util-card-figure', 'cards'],
 				[s("Une carte dont le titre, la liste et le pied se suivent à un même écart"), 'util-card + util-card-gap', 'cards'],
@@ -3824,7 +4011,7 @@ class DesignUi {
 				[s("Des tuiles qui se comparent, de même hauteur sur une rangée, leurs boutons sur une même ligne"), 'DesignUi::getTiles(layout: [\'3\', \'even\']) + util-tiles-even', 'tiles'],
 				[s("Des tuiles en trois colonnes lues de haut en bas, sans trou sous les plus courtes"), 'DesignUi::getTiles(layout: [\'columns\']) + util-tiles-columns', 'tiles'],
 				[s("Une tuile teintée selon ce qu'elle porte, le compte ou l'équipe"), 'util-tile-account · util-tile-brand', 'tiles'],
-				[s("Une tuile dont la date est l'objet, en feuille de calendrier à côté de son corps"), 'util-tile-calendar · util-tile-calendar-date · util-tile-calendar-body', 'tiles'],
+				[s("Une tuile dont la date est l'objet, en feuille de calendrier à côté de son corps"), 'util-tile-calendar · util-tile-calendar-date · util-tile-calendar-body · util-tile-calendar-time', 'tiles'],
 				[s("Deux tuiles qui se partagent une rangée de la grille"), 'DesignUi::getTiles(layout: [\'2\', \'even\'], class: \'util-tile-wide\') + util-tiles-2 util-tiles-even + util-tile-wide', 'tiles'],
 				[s("Une grille de tuiles qui sont des liens, une image au-dessus de son libellé"), 'DesignUi::getTileLink() · DesignUi::getTileLink(\'a\', selected: TRUE) + util-tile-link · .selected', 'tiles'],
 				[s("Proposer quelques gestes au doigt en grosses cases"), 'DesignUi::getTiles(layout: [\'touch\']) · DesignUi::getTiles(layout: [\'touch\', \'touch-equal\']) · DesignUi::getTileLink(\'a\') + util-tiles-touch · util-tiles-touch-equal', 'tiles'],
@@ -3860,6 +4047,7 @@ class DesignUi {
 				[s("Un dépliable sans geste que sa tête entière ouvre et ferme"), 'DesignUi::getDeckHead(toggle: DesignUi::getDeckToggle())', 'decks'],
 				[s("Ce qu'un dépliable replié garde en vue de son contenu"), 'util-deck-summary', 'decks'],
 				[s("Une carte repliée au téléphone sur son résumé, ouverte au bureau"), 'util-deck-fold-sm-down', 'decks'],
+				[s("Ce qu'une carte repliée au téléphone ne montre qu'une fois ouverte"), 'util-deck-detail', 'cards-rows'],
 				[s("Un objet d'une liste, son état et ses chiffres, en carte"), 'DesignUi::getDeckHead() + util-deck', 'decks'],
 				[s("Un objet seul et tout ce qui s'y rattache, chaque information liée avec son geste"), 'DesignUi::getRecord() + util-record-branches', 'records'],
 				[s("Une rangée d'une fiche qui s'édite seule, touchable entière"), 'util-record-item-open', 'records'],
@@ -3888,6 +4076,7 @@ class DesignUi {
 				[s("Le montant d'un objet en chiffre, sa précision dessous"), 'util-deck-cell-figure', 'decks'],
 				[s("Des cartes rapprochées dans une liste, posées sur la page sans halo"), 'util-deck-flat', 'decks'],
 				[s("Ranger des cartes sous la carte qui les contient, derrière un filet"), 'util-deck-branch · util-stack-xs', 'decks'],
+				[s("Des cartes rangées sous d'autres au bureau, et des lignes au téléphone, chacune avec son menu et son glissé"), 'util-deck-rows-sm-down + util-table-row-open · DesignUi::getGear(rowMenu: TRUE) + getListSwipe()', 'decks'],
 				[s("Ce qui situe un objet avant son titre, sa nature ou son lieu"), 'DesignUi::getDeckHead(kicker:)', 'decks'],
 				[s("Plusieurs phrases sous le titre d'un objet"), 'DesignUi::getDeckHead(text: [...])', 'decks'],
 				[s("Les chiffres ou la précision qui suivent la phrase d'un objet"), 'DesignUi::getDeckHead(more:)', 'decks'],
@@ -3938,7 +4127,7 @@ class DesignUi {
 				[s("Un temps passé sur une intervention, à ne pas confondre avec un temps déclaré"), 'badge-time-spent', 'marks'],
 				[s("Une marque qui porte une phrase, comme des frais de livraison avec leur seuil"), 'badge-long', 'marks'],
 				[s("Une marque d'un cran plus petite, à la taille d'un petit bouton"), 'badge-sm', 'marks'],
-				[s("Écrire en texte au téléphone un état qu'on lit sans y répondre, pour que seules les marques qui attendent une réponse restent des pastilles sur une carte"), 'badge + badge-text-sm-down', 'marks'],
+				[s("Écrire en texte au téléphone un état qu'on lit sans y répondre, pour que seules les marques qui attendent une réponse restent des pastilles sur une carte"), 'badge + badge-text-sm-down, badge-text-md-down sur une liste util-table-stack-md-down', 'marks'],
 				[s("Qualifier un objet d'un mot"), 'badge + badge-production', 'marks'],
 				[s("Un compteur"), 'DesignUi::getCounter() + util-counter · util-counter-solid · util-counter-danger · util-counter-corner', 'counters'],
 				[s("Une ligne conforme, à faire, à surveiller ou en défaut, dite par une icône colorée"), 'color-success · color-todo · color-warning · color-danger + icône', 'status'],
@@ -3951,8 +4140,7 @@ class DesignUi {
 			'vide' => [
 				[s("Accueillir sur un onglet ou un écran encore vide, de façon engageante"), 'DesignUi::getWelcome() + util-welcome', 'welcome'],
 				[s("Plusieurs mascottes côte à côte dans un accueil, alignées par le bas"), 'util-welcome-mascot + util-welcome-mascot-group', 'welcome'],
-				[s("Ouvrir un écran sur ce qui le gouverne, souvent une fonctionnalité à démarrer"), 'DesignUi::getStart() + util-start', 'start'],
-				[s("L'écran vide d'une fonctionnalité jamais nourrie, avec ce qu'on y trouvera"), 'DesignUi::getStart() + DesignUi::getStartGains() + util-start-gains', 'start'],
+				[s("L'écran vide d'une fonctionnalité jamais nourrie"), 'DesignUi::getStartPoster() + util-start-poster', 'startPoster'],
 				[s("Ouvrir un écran en affiche, le titre et son mot en couleur, l'ami et son semis"), 'DesignUi::getStartPoster() + util-start-poster', 'startPoster'],
 				[s("Un chiffre réel de la fonctionnalité sur une carte sombre, à la place de l'ami"), 'DesignUi::getStartPoster(slate:) + util-start-slate', 'startPoster'],
 				[s("Une illustration rendue par l'écran, comme un ticket figuré, à la place de l'ami"), 'DesignUi::getStartPoster(art:)', 'startPoster'],
@@ -3982,10 +4170,12 @@ class DesignUi {
 				[s("Une précision de plusieurs lignes, comme la présentation d'une personne"), 'util-annotation-long', 'inline'],
 				[s("Une quantité en gras, soulignée de sa couleur, comme une récolte à la couleur de son action"), 'annotation · annotation-lg + color-action · color-order', 'inline'],
 				[s("Une précision qui suit sa valeur sur la même ligne au téléphone, dans le rang d'une liste"), 'util-annotation-inline-sm-down', 'inline'],
+				[s("Une précision écrite à la suite des autres au bureau, qui prend sa propre ligne au téléphone, comme le commentaire d'un mouvement"), 'util-line-sm-down', 'inline'],
 				[s("Une précision qui passe sous sa valeur dans une fiche à branches, à toutes les largeurs, comme un prix de base barré sous le prix appliqué"), 'util-annotation-below', 'inline'],
 				[s("Une icône dans un disque plein, devant un titre ou après un nom"), 'util-circle · util-circle-sm · util-circle-inline', 'inline'],
 				[s("Un nombre cerclé en tête de la ligne qu'il compte, nu ou dans une marque"), 'util-circled', 'inline'],
 				[s("Une valeur et son unité, un numéro, ou un mot et l'icône qui le suit, qui ne se séparent pas au retour à la ligne"), 'util-unit', 'inline'],
+				[s("Une valeur et son unité, ou un groupe de mots, qui passent à la ligne d'un seul tenant, à leurs espaces d'abord, puis coupent leurs mots quand ils dépassent leur colonne, à la place d'util-unit"), 'util-unit-breakable', 'inline'],
 				[s("Une icône devant une valeur, qui reste à côté d'elle quand la valeur passe à la ligne"), 'util-with-icon', 'withIcon'],
 				[s("Une réussite, une chose à faire, un avertissement, un échec, en une ligne"), 'DesignUi::getCallout() + util-success · util-todo · util-warning · util-danger', 'messages'],
 				[s("Un lien posé sur un fond plein, à l'encre du texte qui l'entoure"), 'util-link-on-solid', 'messages'],
@@ -3996,7 +4186,7 @@ class DesignUi {
 				[s("Une bulle au survol"), 'util-tip', 'tips'],
 				[s("Le nom de ce qu'un repère désigne, au survol, dans sa couleur"), 'util-tooltip', 'inline'],
 				[s("Une bulle de survol ouverte vers la gauche ou sous son repère, au bord d'un tableau"), 'util-tooltip-end · util-tooltip-below', 'inline'],
-				[s("Une bulle de survol qui porte une phrase, sur plusieurs lignes"), 'util-tooltip-wide', 'inline'],
+				[s("Une bulle de survol qui porte une phrase, à la largeur de son texte jusqu'à 20 rem"), 'util-tooltip-wide', 'inline'],
 				[s("Une bulle qui dit une période et ses valeurs côte à côte"), 'util-tip-head · util-tip-figures · util-tip-value · util-tip-label', 'tips'],
 				[s("Un texte saisi dans l'éditeur, avec ses intertitres et ses listes"), 'util-rich-text', 'richText'],
 			],
@@ -4033,7 +4223,7 @@ class DesignUi {
 				[s("Supprimer une ligne de tableau par sa corbeille"), 'btn-only-icon btn-sm btn-outline-primary + data-confirm', 'buttonsUsage'],
 				[s("Ouvrir un domaine depuis un écran qui n'appartient à aucun"), 'btn-production-light · btn-commercialisation-light · btn-accounting-light · btn-amap-light', 'buttonDomains'],
 				[s("La roue des réglages d'une ligne ou d'un écran, un bouton blanc à filet"), 'btn-color-primary + dropdown-toggle', 'buttonsUsage'],
-				[s("Une touche, une carte-bouton ou un lien vers un lieu, en blanc neutre, avec un état choisi"), 'btn-neutral-secondary · selected', 'buttonsNeutral'],
+				[s("Une touche ou une carte-bouton en blanc neutre, qui peut porter l'état choisi"), 'btn-neutral-secondary · selected', 'buttonsNeutral'],
 				[s("Un bouton qui ouvre un menu, avec sa flèche"), 'dropdown-toggle + data-dropdown', 'buttonsUsage'],
 				[s("Un menu dont le libellé est coupé par une ellipse, la flèche gardée au bout"), 'dropdown-toggle-ellipsis + util-text-ellipsis', 'tableStack'],
 				[s("Les boutons d'une ligne de tableau, à la taille de leurs voisins"), 'btn-sm', 'buttonsUsage'],
@@ -4047,6 +4237,7 @@ class DesignUi {
 				[s("Un bouton qui n'a qu'une icône, carré"), 'btn-only-icon', 'sizes'],
 				[s("Une icône seule à cliquer au doigt, qui fonce au survol, comme un chevron autour d'une pastille"), 'btn-only-icon + btn-bare', 'sizes'],
 				[s("Le nom d'une icône seule, lu par un lecteur d'écran et masqué à l'œil, dans un porteur positionné"), 'btn-only-icon + util-icon-name', 'sizes'],
+				[s("Un geste réduit à son icône au téléphone, son nom encore lu par un lecteur d'écran, dans un porteur positionné"), 'btn + util-icon-name-sm-down', 'buttonModifiers'],
 				[s("Un bouton désactivé, ou que le clavier atteint"), 'disabled · :focus-visible', 'buttonsFocus'],
 				[s("Garder l'anneau du clavier dans un conteneur qui rogne, ou le rendre visible sur un fond plein"), '--focus-offset · --surface-focus-ink', 'buttonsFocus'],
 				[s("Faire apparaître les cases d'une liste"), 'btn-outline-primary', 'buttonSelect'],
@@ -4068,6 +4259,7 @@ class DesignUi {
 				[s("L'unité d'une valeur dans le cadre de son champ, plutôt que dans une case accolée"), '$d->unit · input-group-unit', 'fieldUnit'],
 				[s("Le refus du cadriciel sous un champ à plusieurs cases, sur toute leur largeur"), 'util-refusal-row · util-refusal-span', 'refusal'],
 				[s("Un compte qu'on monte ou descend d'un moins et d'un plus, et le chiffre du jour en grand"), 'input-group-count · input-group-count-lg', 'count'],
+				[s("Une valeur enregistrée, comme un stock, entre un moins et un plus dans une liste"), 'DesignUi::getPlusMinus() · util-plus-minus', 'count'],
 				[s("Des nombres saisis au doigt sur un pavé, le libellé au-dessus de chaque valeur"), 'main\\KeypadUi · util-keypad', 'keypad'],
 				[s("Une valeur lue, alignée à droite, qu'on touche pour ouvrir son détail"), 'util-value-detail', 'valueDetail'],
 				[s("Un réglage binaire appliqué tout de suite"), 'TextUi::switch()', 'switches'],
@@ -4124,6 +4316,7 @@ class DesignUi {
 				[s("Écrire une valeur à sa place, avec la forme de ce qu'elle écrit"), 'util-inplace-field', 'quick'],
 				[s("Écrire un chiffre à sa place au milieu d'une phrase, entre son nom et son unité"), 'util-inplace-field-inline', 'quick'],
 				[s("Écrire à sa place un texte long, sur un fond qui dit au repos qu'il s'écrit"), 'util-inplace-field-filled', 'quick'],
+				[s("Saisir dans un champ encadré une valeur d'une ligne, qui passe à la ligne quand elle est longue"), 'DesignUi::getFieldWrap() + util-field-wrap', 'quick'],
 				[s("Fixer pour un objet une valeur qu'il reprend d'ailleurs, ou la rendre à sa source"), 'DesignUi::getPadlock() + util-padlock · util-padlock-cell · util-padlock-line', 'padlock'],
 				[s("Des dates à cocher, groupées par mois"), 'util-dates + util-date', 'dateChecks'],
 			],
@@ -4141,9 +4334,6 @@ class DesignUi {
 				[s("Montrer sur place les entrées qu'une famille garde en réserve"), 'util-omnibox-more', 'choiceLists'],
 				[s("Aérer la liste d'un écran dont elle est l'objet, sans variante"), '--util-omnibox-list-padding · --util-omnibox-item-padding · --util-omnibox-detail-ink · --util-omnibox-detail-size · --util-omnibox-detail-white-space', 'choiceLists'],
 				[s("Dire dans une liste de suggestions ce qui manque, ou qu'il n'y a rien à proposer"), 'util-omnibox-notice', 'omnibox'],
-				[s("Valider sur sa ligne une suggestion en cours, au bout de ce qu'on vérifie"), 'action · util-omnibox-item-action', 'omnibox'],
-				[s("Cocher dans une liste de suggestions une ligne déjà faite"), 'done · util-omnibox-item-done', 'omnibox'],
-				[s("Distinguer d'un jeton plein une ligne validée parmi les jetons de contexte"), 'util-omnibox-token is-done', 'omnibox'],
 				[s("Choisir plusieurs éléments par une recherche, et les envoyer avec un formulaire"), '\\main\\OmniboxUi::get(name: …)', 'omnibox-name'],
 				[s("Replier la recherche d'un en-tête en loupe, ses jetons sur une rangée sous le titre"), '\\main\\OmniboxUi::get(folded: TRUE)', 'omnibox-folded'],
 				[s("Tirer la recherche repliée d'une liste de ses critères d'adresse, jetons et suggestions compris"), '\\main\\OmniboxUi::getFromSearch()', 'omnibox-search'],
@@ -4191,10 +4381,12 @@ class DesignUi {
 				[s("Garder l'intitulé des colonnes en vue quand la liste défile"), 'thead-sticky · util-table-sticky', 'tables'],
 				[s("Coller la tête d'un tableau sous l'en-tête d'un panneau"), 'thead-sticky · util-table-sticky dans un panneau', 'tables'],
 				[s("Garder la première colonne en vue quand la table défile en largeur"), 'td-sticky-first · util-table-sticky-column', 'tables'],
+				[s("Garder la première colonne en vue dans une table sans fond, un tableau de chaleur"), 'table-unstyled · td-sticky-first · util-heat-table', 'heat'],
 				[s("Garder l'intitulé des colonnes en vue dans un tableau trop large pour l'écran"), 'util-overflow-frame + thead-sticky', 'tables'],
 				[s("Faire défiler en largeur un tableau trop large, sous un seuil d'écran"), 'util-overflow-xs · util-overflow-sm · util-overflow-md · util-overflow-lg · util-overflow-xl', 'overflow'],
 				[s("Un rang de tableau qui s'ouvre entier au téléphone par le lien qui le couvre, sans souligné au survol"), 'a.util-link-cover', 'tables'],
 				[s("Une liste dont le lien de chaque rang couvre le rang entier, à toutes les largeurs"), 'util-link-cover-wide', 'tables'],
+				[s("Un objet fermé ou supprimé que sa liste garde, son rang en gris et barré"), 'tr-muted + tr-struck', 'tables'],
 				[s("Une colonne serrée sur son contenu, une colonne de montants, une colonne mise en évidence"), 'td-min-content · text-end · t-highlight', 'tables'],
 				[s("Une colonne qui prend la place que les autres laissent, son texte coupé à cette place"), 'td-fill', 'tables'],
 				[s("Montrer les lignes suivantes d'une table depuis sa dernière ligne"), 'util-table-add · DesignUi::getTableAdd()', 'tables'],
@@ -4242,6 +4434,7 @@ class DesignUi {
 				[s("Écrire un montant ou un pourcentage"), 'TextUi::money() · TextUi::pc()', 'formats'],
 				[s("Une étendue sur un axe gradué, avec ses plages et un repère"), 'DesignUi::getRail() + util-rail', 'rail'],
 				[s("Une frise de rails, une graduation en tête et un rail sans cadre par rang"), 'util-rail-trackless · util-rail-flat', 'rail'],
+				[s("Les réponses d'un critère posées une à une sur un axe, avec leur moyenne en repère"), '\\main\\DesignUi::getRailDot() · util-rail-dot · util-legend-mark-marker', 'rail'],
 				[s("Un rail plus fin sous chaque rang d'une liste, et un lien posé sur lui qui reste une cible pour la souris"), '--util-rail-height · --util-rail-inset · --util-rail-reach', 'rail'],
 				[s("Dater les étapes d'une frise, semaine par semaine"), '\\main\\DesignUi::getRailMarks() · util-rail-marks', 'rail'],
 				[s("Compter les semaines sous les mois d'une frise"), 'util-rail-ruler · --util-rail-steps · --util-rail-ruler-major', 'rail'],
@@ -4262,12 +4455,15 @@ class DesignUi {
 				[s("Des chiffres en ligne sous un titre, sans tuile, séparés par un filet"), 'util-figures-line · util-figures-line-item', 'figuresLine'],
 				[s("Marquer le chiffre en ligne qui filtre la liste dessous"), 'util-figures-line-item · util-figure-selected', 'figuresLine'],
 				[s("Un chiffre dont l'intitulé se lit d'abord"), 'util-figure-label-top', 'figures'],
+				[s("Des chiffres par deux au téléphone, dans des colonnes de même largeur"), "DesignUi::getFigures(layout: '2-sm-down') · util-figures-2-sm-down", 'figures'],
+				[s("Des chiffres par deux au téléphone, et en trois colonnes au bureau"), "DesignUi::getFigures(layout: '3-2-sm-down') · util-figures-3 · util-figures-2-sm-down", 'figures'],
 				[s("Un intitulé en tête, en retrait d'une valeur qui porte seule le gras"), 'util-figure-top-plain', 'figures'],
 				[s("Une tuile à intitulé au-dessus et second intitulé dessous"), 'DesignUi::getFigure(labelTop: TRUE, sublabel:)', 'figures'],
 				[s("Une suite de chiffres qui défile au doigt, chaque tuile à la largeur de son contenu"), 'util-figures-overflow', 'figuresScroll'],
 				[s("Un chiffre qui recule derrière ses voisins, un jour passé parmi les jours à venir ou une offre que la structure n'a pas"), 'util-figure-muted', 'figuresMuted'],
 				[s("Marquer l'année affichée dans une rangée d'années qui ouvrent chacune la même analyse"), 'util-figure-selected', 'figuresSelected'],
 				[s("Un chiffre qui attend un geste, des inscriptions à confirmer ou des règlements en retard"), 'util-figure-state · util-deck-accent-*', 'figuresState'],
+				[s("Montrer quelle tuile d'état filtre la liste dessous"), "DesignUi::getFigure(tone: 'order', selected: TRUE)", 'figuresState'],
 				[s("Choisir l'indicateur que dessine le graphique sous une rangée de chiffres clés"), 'util-figure-selected', 'figuresSelected'],
 				[s("Une précision, une variation ou une erreur sous l'intitulé d'une tuile"), 'DesignUi::getFigure(more:)', 'figures'],
 				[s("Une tuile d'état qui ne compte rien encore, ou un chiffre sans intitulé"), 'DesignUi::getFigure(NULL) · DesignUi::getFiguresLineItem(label: NULL)', 'figures'],
@@ -4320,7 +4516,7 @@ class DesignUi {
 				[s("Des étapes à icône, chacune avec son bloc"), 'util-procedure-icon + --marker-offset', 'iconSteps'],
 				[s("Des dates à la suite sur un trait, la dernière à faire"), 'util-procedure-dots · util-procedure-step-open', 'chain'],
 				[s("Un trajet en quelques étapes reliées par des flèches légendées"), 'util-chain · util-chain-step · util-chain-arrow', 'route'],
-				[s("Un lien vers l'aide, en pastille seule hors d'une phrase, devant ses mots dans une phrase"), 'HelpUi::getButton() · HelpUi::getLinkOpening() · util-help · util-help-inline', 'help'],
+				[s("Un lien vers l'aide, en pastille hors d'une phrase, en bouton avec son texte quand il est seul dans un bloc, devant ses mots dans une phrase"), 'HelpUi::getButton() · HelpUi::getButtonLabel() · HelpUi::getLinkOpening() · util-help · util-help-inline', 'help'],
 			],
 			'animer' => [
 				[s("La durée et la courbe d'un retour, d'une apparition, d'un déplacement"), 'var(--duration-sm) · var(--ease-out)', 'motion'],
@@ -4349,6 +4545,7 @@ class DesignUi {
 				[s("La parole d'un utilisateur, sa photo, son nom, ce qu'il fait et ce qu'il dit"), 'util-testimony + util-testimony-photo · util-testimony-name · util-testimony-subtitle · util-testimony-text', 'publicBands'],
 				[s("Quelques points courts dans le texte d'une carte, sous une coche, ou une croix pour ce qui est exclu"), 'DesignUi::getCheckList() + util-check-list · util-check-list-no', 'checkList'],
 				[s("Une longue liste de points courts qui coule en colonnes dans une carte large"), 'DesignUi::getCheckList(layout: \'columns\') + util-check-list-columns', 'checkList'],
+				[s("Des règles d'une phrase ou deux, chacune sous sa coche, séparées d'un filet"), 'DesignUi::getCheckList(layout: \'divided\') + util-check-list-divided + --check-divider-color · --check-item-gap', 'checkList'],
 				[s("Les listes à puces d'un texte écrit dans l'éditeur, sous la coche d'util-check-list"), 'util-check-list-scope + --check-disc-icon · --check-disc-size · --check-disc-color', 'publicBands'],
 				[s("Ouvrir une page publique par une bande d'accueil, son titre, son chapô et ses chiffres"), 'util-page-hero · util-page-hero-inner · util-page-hero-top · util-page-hero-lead', 'publicHero'],
 				[s("Borner un écran public ouvert sans connexion"), 'util-page-public', 'publicColumn'],
@@ -4360,12 +4557,14 @@ class DesignUi {
 				[s("Ouvrir un écran d'un réseau ou d'une AMAP par une bande claire ramenée à la hauteur d'une tête, sa vignette ou son logo"), 'DesignUi::getPageMasthead() + util-page-hero + util-masthead · util-masthead-thumb · util-masthead-logo · util-masthead-network · util-masthead-amap', 'publicHero'],
 				[s("Le filtre d'un écran de groupe, de réseau ou d'AMAP, sous ses onglets, en tête du corps"), 'MastheadTemplate::getMainFilter() + util-page-filter', 'publicHero'],
 				[s("Des sections sur toute la largeur, une sur deux sur fond gris"), 'DesignUi::getBand() + util-band · util-band-alt', 'publicBands'],
+				[s("Des bandes de suite dont les listes n'en font qu'une au téléphone"), 'util-band-rows-sm-down', 'publicBands'],
 				[s("Une section d'une page publique fermée au pinceau en haut et en bas"), 'DesignUi::getBrushedBand() + util-band + util-brushed', 'publicBands'],
 				[s("Une bande qu'un lien de la page atteint par son ancre"), 'DesignUi::getBand() + $attributes', 'publicBands'],
 				[s("Un pinceau ou une tête posés dans la bande, avant son container"), 'DesignUi::getBand() + $before', 'publicBands'],
 				[s("Une bande dont le container porte une autre classe, une largeur de colonne ou un onrender"), 'DesignUi::getBand() + $container', 'publicBands'],
 				[s("Une colonne d'introduction ou de filtres à gauche, qui reste en vue"), 'DesignUi::getLayoutAsideStart() + util-layout-aside-start', 'publicBands'],
 				[s("Retirer au bureau la colonne de côté pour rendre sa largeur au contenu"), 'util-layout-aside-start + util-layout-aside-hidden', 'publicBands'],
+				[s("Faire suivre le contenu, sous 992 px, par la colonne de gauche qui mène à d'autres pages"), 'DesignUi::getLayoutAsideContainer(below: TRUE) + util-layout-aside-below-md-down', 'publicBands'],
 				[s("Teinter un bloc par la phase d'un parcours, ses marques, ses étapes et son filet compris"), 'util-tint-phase-1 · util-tint-phase-2 · util-tint-phase-3 · util-tint-phase-4 + badge-tint · util-procedure-tint · util-rule · util-rule-caption', 'publicBands'],
 				[s("Teinter un bloc par l'univers du logiciel dont il parle, ou par la marque quand il n'en a pas"), 'util-tint-production · util-tint-commercialisation · util-tint-accounting · util-tint-settings · util-tint-neutral + badge-tint · util-rule', 'publicBands'],
 				[s("Des étapes numérotées à pastille plus grande, ou qui reprennent la suite d'une autre liste"), 'util-procedure + --marker-size · --marker-start', 'publicBands'],
@@ -4392,12 +4591,27 @@ class DesignUi {
 				[s("Un bloc aux coins arrondis, plus aéré"), 'util-block-round', 'publicAnswer'],
 				[s("Un appel de l'équipe en tête d'un écran, sur le fond plein de sa couleur"), 'bg-brand + btn-neon', 'publicAnswer'],
 				[s("Une partie de la page publique d'un réseau à sa couleur, ses filets, ses phases et sa bande d'accueil compris"), 'util-brand-scope + --color-brand', 'publicAnswer'],
+				[s("Une page publique qui garde la marque pour l'utilisateur connecté, comme une leçon à sommaire ou un essai public"), 'util-brand-always + util-brand-scope', 'publicAnswer'],
 			],
 			'telephone' => [
 				[s("Un tableau qui se lit en cartes au téléphone"), 'util-table-stack · util-table-stack-action', 'tableStack'],
 				[s("Une cellule qui prend sa rangée entière dans la carte d'un tableau au téléphone"), 'util-table-stack-block', 'tableStack'],
+				[s("Ce que le bureau écrit sous le nom d'un rang, placé au téléphone sur la seconde rangée ou au pied de la carte, écrit une seule fois"), 'util-table-stack-parts + util-table-stack-below', 'tableStack'],
+				[s("Un champ ou deux à remplir dans chaque carte, au même endroit d'une carte à l'autre, sous leur libellé"), 'util-table-stack-field', 'tableStack'],
+				[s("Une liste posée dans une carte, ses rangs au bord du texte et séparés par un trait"), 'util-table-stack-inset', 'tableStack'],
+				[s("Un montant seul sur sa rangée, à droite, sous celui de la première rangée de la carte"), 'util-table-stack-below-end', 'tableStack'],
+				[s("Un montant nommé seul sur sa rangée, le nom à gauche et le montant à droite : un total de débit, un cumul"), 'util-table-stack-pair', 'tableStack'],
+				[s("Le total d'une liste en cartes, sur un fond gris"), 'util-table-stack-total', 'tableStack'],
+				[s("Un numéro en badge devant le nom de chaque rang au téléphone"), 'util-table-stack-ahead · --table-stack-ahead-width', 'tableStack'],
+				[s("Une valeur au bord droit de la seconde rangée d'une carte, face à une ou deux valeurs courtes"), 'util-table-stack-second-end · --table-stack-second-end-inset', 'tableStack'],
+				[s("Deux gestes au pied d'un rang, sur la même ligne"), 'util-table-stack-below + util-table-stack-below-inline', 'tableStack'],
+				[s("Une valeur longue sur la seconde rangée d'une carte, qui revient à la ligne à côté de celle du bord droit"), 'util-table-stack-second-fill', 'tableStack'],
 				[s("Les cellules nommées d'une carte sur une rangée, en colonnes alignées d'une carte à l'autre"), 'util-table-stack-equal', 'tableStack'],
 				[s("Les noms de colonnes de ces cartes une seule fois, dans une tête au-dessus de la première"), 'util-table-stack-equal-head', 'tableStack'],
+				[s("Les noms de colonnes et les tris du bureau gardés au téléphone, dans une tête au-dessus des cartes"), 'util-table-stack-headed · util-table-stack-headed-subject · DesignUi::getHeadBelow() · --table-stack-head-end · --table-stack-value-width', 'tableStack'],
+				[s("Un rang sans fiche qui ouvre au téléphone le menu de sa roue, touché n'importe où"), 'DesignUi::getGear(rowMenu: TRUE) + util-table-row-menu · util-table-row-open · util-table-row-menu-chevron · util-table-row-menu-gear', 'tableStack'],
+				[s("Un nom en lien au bureau et en texte dans la carte, quand le rang a déjà son geste"), 'util-table-row-name', 'tableStack'],
+				[s("Un rang de tableau qui montre le reste de son contenu sans changer de page"), 'util-fold + util-table-row-open + util-table-row-fold · DesignUi::getFoldHead() · util-fold-content · util-table-row-detail · --table-row-detail-label', 'tableStack'],
 				[s("Une liste d'objets en rangs qui ouvrent leur fiche, en groupes repliables"), 'util-table-stack · a.util-table-row · util-table-stack-mark · util-table-group-fold · util-table-group-toggle · util-table-group-open', 'tableStack'],
 				[s("Une tête et ses rangs dans une util-table, qui se lisent comme une seule bande, la tête rendue par \\main\\DesignUi::getStackGroup() avec son compte et un sous-total"), 'util-table-group + util-table-group-sub · util-table-group-full', 'tableStack'],
 				[s("Des groupes sans le filet de gauche, quand le balisage de chaque rang suffit à les lire"), 'util-table-plain', 'tableStack'],
@@ -4412,11 +4626,13 @@ class DesignUi {
 				[s("Poser sur le fond de la surface, sans alternance, chaque carte d'une liste de documents"), 'util-list-cards-surface', 'tableStack'],
 				[s("Détacher au téléphone la seconde rangée d'une carte qui porte des contrôles, pastille ou bouton"), 'util-list-cards-spaced', 'tableStack'],
 				[s("Aligner au téléphone la case de chaque carte sur celle du titre de son groupe, chacune centrée sur sa première ligne"), 'util-list-cards-check + util-table-stack-title-check', 'tableStack'],
+				[s("Aligner au téléphone l'image d'une tête de groupe sur celle de ses rangs, au milieu ou en haut"), 'util-table-stack-title-check + util-table-stack-lead-cell', 'tableStack'],
 				[s("Faire tenir en deux lignes la carte d'une liste dont la seconde rangée ne porte que l'état"), 'util-list-state', 'tableStack'],
 				[s("Garder le montant en gras au bureau et en graisse normale dans la carte du téléphone"), 'util-list-cards-value-regular', 'tableStack'],
 				[s("Garder au bureau la police et la graisse 500 du sujet de la carte du téléphone"), 'util-list-cards-subject-md-up', 'tableStack'],
 				[s("Garder sous Safari 26 et avant le filet sous l'intertitre et sous le dernier rang d'un groupe, pour une liste dont les cellules d'un même rang sont écrites dans la même taille"), 'util-table-stack-same-size', 'tableStack'],
 				[s("Laisser à l'encre du texte la valeur que la carte du téléphone range à la place du geste, comme un montant"), 'util-table-stack-action-text', 'tableStack'],
+				[s("Atténuer dans la carte du téléphone seule ce qui précise un rang, comme une date ou une adresse"), 'util-table-stack-muted', 'tableStack'],
 				[s("Commencer une carte par sa case à cocher, puis son image, puis son sujet"), 'util-table-stack-compact + util-table-stack-lead-cell', 'tableStack'],
 				[s("Commencer par son image la carte d'un rang qu'on ne coche pas, dans une liste à cases"), 'util-table-stack-compact + util-table-stack-lead-cell', 'tableStack'],
 				[s("Aligner la seconde rangée d'une carte sur son sujet, et non sur le bord du rang"), 'util-table-stack-compact + util-table-stack-lead', 'tableStack'],
@@ -4430,8 +4646,13 @@ class DesignUi {
 				[s("Masquer dans une liste util-table-stack-md-down ce que sa carte ou sa table ne montre pas"), 'util-table-stack-card-only · util-table-stack-table-only', 'tableStack'],
 				[s("Aligner sur les bords d'un tableau une liste dont la carte du téléphone lit les cellules dans un autre ordre"), 'util-table-edge-start · util-table-edge-end', 'tableStack'],
 				[s("Les gestes d'un rang au téléphone, découverts par un glissé de sa carte à la place de la roue"), 'DesignUi::getListSwipe() + getListSwipeAction() · util-list-swipe · util-list-swipe-action · util-list-swiped · util-list-dragging', 'tableStack'],
-				[s("Cocher un rang d'une liste à cases par un appui long au téléphone, puis d'autres d'un toucher"), 'DesignUi::getListPress() · data-list-press · MainJuiciness.refuse()', 'tableStack'],
+				[s("Cocher un rang d'une liste à cases par un appui long au téléphone, puis d'autres d'un toucher"), 'DesignUi::getListPress() · DesignUi::getListPressIdle() · DesignUi::getListPressGroup() · data-list-press · data-list-press-group · util-list-press-idle · util-list-press-title · util-list-press-all · MainJuiciness.refuse()', 'tableStack'],
 				[s("Une grille de dates lue en rangs au téléphone"), 'util-table-dates · util-table-dates-next · util-table-dates-amount · util-table-dates-arrow', 'tableDates'],
+				[s("Un tableau de deux années, saisons ou exercices, la valeur d'avant et son écart lus à côté de la valeur au téléphone, ou dessous s'il est étroit"), 'util-table-compare · util-table-compare-years · util-table-compare-before · DesignUi::getCompareHead() · DesignUi::getCompareSubject() · DesignUi::getCompareOpen() · DesignUi::getVariationPercent()', 'tableCompare'],
+				[s("Un rang qui en déplie d'autres dans la carte d'un tableau, son bouton lu en lien au téléphone"), 'util-table-compare-fold + tbody-group-fold · tbody-group-sub', 'tableCompare'],
+				[s("Un produit et ses variantes au téléphone, deux prix au bout du rang, l'image en tête et un prix modifiable sur place"), 'util-table-compare + util-table-stack-lead · tr-title-md-up · a.util-quick · util-drag-handle', 'tableCompare'],
+				[s("Une util-table-stack que ses bandes seules séparent au bureau"), 'util-table-stack-bands', 'tableCompare'],
+				[s("Une util-table-stack sans bandes ni filet au bureau, où certaines lignes seulement ont un fond"), 'util-table-stack-bare', 'tableCompare'],
 				[s("Une liste et ses fiches au téléphone, chiffres qui filtrent, groupes, rangées qui s'éditent, réponses posées sur la ligne, sans rien perdre du bureau"), 'a.util-figures-line-item · util-table-stack + util-table-group · util-table-stack-answer + util-table-row-open · util-record-branches + util-record-item-open', 'tableStack'],
 			],
 			'abonnements' => [
@@ -4464,7 +4685,7 @@ class DesignUi {
 		$h = '<p>'.s("Quatre écrans montés avec les composants de cette page, à suivre avant d'en assembler un.").' '.$this->forTeam(s("Chaque bloc y est juste pris seul, et c'est l'assemblage qui se refusait en recette quand il était réinventé."), s("On reprend leur assemblage tel quel, pas seulement chaque bloc.")).'</p>';
 
 		$h .= '<h3 class="design-heading">'.s("Un écran de liste").'</h3>';
-		$h .= '<p>'.s("La tête par \\main\\DesignUi::getPageHeader(), dont le titre est le nom de la rubrique, celui du menu qui y mène, et dont le nombre d'éléments va dans un util-counter, ou dans chaque onglet quand la liste en a. Le geste qui ajoute est le bouton plein à droite du titre, argument create, qui ouvre un panneau. Le réglage de l'affichage vit dans la roue, argument settings, jamais dans un formulaire posé sous la liste. Le filtre se pose en tête, dans util-block-search, et seulement quand la liste est assez longue pour qu'on y cherche. Les rangs sont une util-table quand ses colonnes doivent se redistribuer, des util-deck quand chaque élément porte un état et ses gestes. Le geste d'un rang est une roue au bout du rang, jamais un sélecteur dans une cellule. Une liste vide cède sa place à util-block-empty, et la pagination ferme la liste.").'</p>';
+		$h .= '<p>'.s("La tête par \\main\\DesignUi::getPageHeader(), dont le titre est le nom de la rubrique, celui du menu qui y mène, et dont le nombre d'éléments va dans un util-counter, ou dans chaque onglet quand la liste en a. Le geste qui ajoute est le bouton plein, argument create, qui ouvre un panneau. Le réglage de l'affichage vit dans la roue, argument settings, jamais dans un formulaire posé sous la liste. Le filtre se pose en tête, dans util-block-search, et seulement quand la liste est assez longue pour qu'on y cherche. Les rangs sont une util-table quand ses colonnes doivent se redistribuer, des util-deck quand chaque élément porte un état et ses gestes. Le geste d'un rang est une roue au bout du rang, jamais un sélecteur dans une cellule. Une liste vide cède sa place à util-block-empty, et la pagination ferme la liste.").'</p>';
 
 		$h .= '<div class="design-paper-frame">';
 			$h .= '<div class="util-paper">';
@@ -4536,7 +4757,7 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h3 id="convention-mise-en-route" class="design-heading">'.s("Une mise en route").'</h3>';
-		$h .= '<p>'.s("Le parcours qui configure une fonctionnalité se monte avec onboarding, présenté plus haut, et n'a pas de colonne à côté. Chez un producteur, il occupe l'écran à lui seul, sans tête d'écran ni onglets. Dans un réseau ou un groupe, il garde la bande et les onglets, et ce qu'il prépare se présente juste au-dessus avec util-start. Une étape pose une question, et son pied ne porte que le geste qui y répond, à droite, de taille normale. Passer l'étape va à gauche du pied, quitter le parcours entier dans son en-tête. Un parcours qui n'a rien à montrer à côté des questions prend onboarding-panel-plain. L'écran d'une fonctionnalité jamais nourrie qui n'appelle pas de parcours prend util-start avec ses gains, et non ce gabarit.").'</p>';
+		$h .= '<p>'.s("Le parcours qui configure une fonctionnalité se monte avec onboarding, présenté plus haut, et n'a pas de colonne à côté. Chez un producteur, il occupe l'écran à lui seul, sans tête d'écran ni onglets. Dans un réseau ou un groupe, il garde la bande et les onglets, et ce qu'il prépare se présente juste au-dessus avec util-start-poster. Une étape pose une question, et son pied ne porte que le geste qui y répond, à droite, de taille normale. Passer l'étape va à gauche du pied, quitter le parcours entier dans son en-tête. Un parcours qui n'a rien à montrer à côté des questions prend onboarding-panel-plain. L'écran d'une fonctionnalité jamais nourrie qui n'appelle pas de parcours prend util-start-poster, et non ce gabarit.").'</p>';
 
 		\Asset::css('main', 'onboarding.css');
 
@@ -5024,7 +5245,7 @@ class DesignUi {
 					$h .= '<div>'.\user\UserUi::getVignette($eUser, '1.25rem').' '.$text.'</div>';
 					$h .= '<div>';
 						if($editable) {
-							$h .= '<a class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('pencil-fill').'</a>&nbsp;&nbsp;';
+							$h .= '<a class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('pencil-fill').'</a> ';
 							$h .= '<a class="btn btn-only-icon btn-sm btn-outline-primary" data-confirm="'.s("Supprimer ce commentaire ?").'">'.\Asset::icon('trash').'</a>';
 						}
 					$h .= '</div>';
@@ -5297,14 +5518,12 @@ class DesignUi {
 
 	public function plants(string $file, array $plants): string {
 
-		$path = \Asset::getPath('plant', $file, 'image');
-
 		$h = '<p class="util-annotation">'.s("{value} images dans le fichier {file}.", ['value' => count($plants), 'file' => $file]).'</p>';
 
 		$h .= '<div class="design-gallery">';
 			foreach($plants as $plant) {
 				$h .= '<div>';
-					$h .= '<svg width="5rem" height="5rem"><use xlink:href="'.$path.'#'.encode($plant).'"/></svg>';
+					$h .= '<svg width="5rem" height="5rem"><use xlink:href="'.encode(\plant\PlantUi::getVignetteHref($plant)).'"/></svg>';
 					$h .= '<div class="mt-1">'.encode($plant).'</div>';
 				$h .= '</div>';
 			}
@@ -5417,7 +5636,7 @@ class DesignUi {
 
 		$h .= '<p class="util-annotation">'.s("La première ligne est la règle : un texte, un lien, un libellé ou une ligne de liste s'écrit à 1 rem. La deuxième est l'exception, et une feuille qui l'emploie dit sur sa ligne ce qui la justifie.").'</p>';
 
-		$h .= '<p class="util-annotation">'.s("Le socle les porte encore, et c'est une dette et non une dispense : {command} rend 141 tailles, dont 39 sous le seuil. Un écran neuf tient la règle ; une taille de component.css étant portée par tous les écrans à la fois, l'existant ne se redresse pas en passant.", [
+		$h .= '<p class="util-annotation">'.s("Le socle les porte encore, et c'est une dette et non une dispense. {command} liste ses tailles, et le décompte SMALL_TEXT de CssSentinel dit combien passent sous le seuil. Un écran neuf tient la règle. Une taille de component.css touche tous les écrans à la fois, donc personne ne corrige l'existant au passage.", [
 			'command' => '<span class="mono">grep -oE \'font-size: *[0-9.]+rem\' component.css</span>',
 		]).'</p>';
 
@@ -5476,7 +5695,7 @@ class DesignUi {
 					] as [$class, $content]) {
 						$h .= '<span class="design-button-named">';
 							$h .= '<a href="#" class="btn '.$class.'">'.$content.'</a>';
-							$h .= '<code>'.self::getName($class).'</code>';
+							$h .= self::getCode(self::getName($class));
 						$h .= '</span>';
 					}
 
@@ -5505,7 +5724,7 @@ class DesignUi {
 			$h .= '<span class="util-annotation">'.s("Désactivé").'</span>';
 
 			foreach($buttons as [$class, $label]) {
-				$h .= '<code>'.self::getName($class).'</code>';
+				$h .= self::getCode(self::getName($class));
 				$h .= '<span><a href="#" class="btn '.$class.'">'.$label.'</a></span>';
 				$h .= '<span><a href="#" class="btn '.$class.' disabled">'.$label.'</a></span>';
 			}
@@ -5534,14 +5753,14 @@ class DesignUi {
 			'<span class="design-button-named">'.
 				'<a href="#" class="btn '.$class.'"'.$attributes.'>'.$content.'</a>'.
 				($withMenu ? $menu : '').
-				'<code>'.self::getName($class).'</code>'.
+				self::getCode(self::getName($class)).
 			'</span>';
 
 		$gear = \main\DesignUi::getGear($menuItems);
 
 		$rules = [
 			[
-				s("L'action qui fait avancer la zone, l'envoi d'un formulaire ou le geste d'un état vide, est le plein noir. Une zone visible n'en a qu'un."),
+				s("L'action qui fait avancer la zone, l'envoi d'un formulaire ou le geste d'un état vide, est le plein de la couleur principale, noir dans les écrans d'une structure. Une zone visible n'en a qu'un."),
 				'<div class="flex-buttons">'.$named('btn-primary', s("Enregistrer")).'</div>'
 			],
 			[
@@ -5550,7 +5769,7 @@ class DesignUi {
 			],
 			[
 				s("Le plein secondaire est à réserver au geste qui accompagne le plein sans lui disputer la place, neutre ou dans l'univers de l'écran."),
-				'<div class="flex-buttons design-button-universe-commercialisation">'.$named('btn-primary', s("Enregistrer")).$named('btn-primary-light', s("Aperçu")).$named('btn-secondary-light', s("Rattacher")).'</div>'
+				'<div class="flex-buttons design-button-universe-commercialisation">'.$named('btn-primary', s("Enregistrer")).$named('btn-primary-light', s("Prévisualiser")).$named('btn-secondary-light', s("Rattacher")).'</div>'
 			],
 			[
 				s("Toute autre action prend le contour noir, dont Annuler et celle à droite d'un titre de section."),
@@ -5602,9 +5821,9 @@ class DesignUi {
 					'<span class="design-button-over">'.
 						'<span>'.s("Lundi 2 novembre").'</span>'.
 						'<b>'.s("0 h 30").'</b>'.
-						'<a href="#" class="btn btn-only-icon btn-outline-primary" data-confirm="'.s("Supprimer ce temps de travail ?").'">'.\Asset::icon('trash').'</a>'.
+						'<span class="design-button-over-action"><a href="#" class="btn btn-only-icon btn-outline-primary" data-confirm="'.s("Supprimer ce temps de travail ?").'">'.\Asset::icon('trash').'</a></span>'.
 					'</span>'.
-					'<code>'.self::getName('btn-outline-primary · --button-outline-background').'</code>'.
+					self::getCode(self::getName('btn-outline-primary · --button-outline-background')).
 				'</span>'
 			],
 			[
@@ -5686,7 +5905,7 @@ class DesignUi {
 	public function buttonsFull(): string {
 
 		$h = $this->getButtonUniverses();
-		$h .= '<p class="util-annotation">'.s("btn-primary est le plein noir, btn-secondary le plein de l'univers de l'écran, et btn-success, btn-warning et btn-danger les pleins des tons.").'</p>';
+		$h .= '<p class="util-annotation">'.s("btn-primary est le plein de la couleur principale du gabarit, noir dans les écrans d'une structure, btn-secondary le plein de l'univers de l'écran, et btn-success, btn-warning et btn-danger les pleins des tons.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Les pleins des tons ne sortent que dans un bloc ou un panneau du même ton, comme le montre « Quel bouton prendre ».").'</p>';
 		$h .= '<p class="util-annotation">'.s("Au survol, un voile noir fonce le fond de 20 %, de 32 % à l'actif, quelle que soit la couleur posée sur le bouton. Une boutique et un site public gardent le voile de 10 % de leurs thèmes.").'</p>';
 
@@ -5708,7 +5927,7 @@ class DesignUi {
 		$h .= '<p class="util-annotation">'.s("Le fond mêle la couleur à la surface, à 8 % au repos, 14 % au survol et 20 % à l'actif, et l'encre tient 4,5:1 sur les trois. btn-primary-light part au repos du remplissage neutre --background.").'</p>';
 
 		$h .= $this->getButtonTable([
-			['btn-primary-light', s("Aperçu")],
+			['btn-primary-light', s("Prévisualiser")],
 			['btn-secondary-light', s("Rattacher")],
 			['btn-success-light', s("Valider")],
 			['btn-warning-light', s("Réessayer")],
@@ -5760,12 +5979,13 @@ class DesignUi {
 		$h = '<p class="util-annotation">'.s("Le neutre garde l'encre du texte dans un filet gris, sans couleur d'univers. Le survol fonce le filet et laisse le fond.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Une classe selected teinte le fond et le filet de l'univers sur l'élément choisi, comme un jardin du plan.").'</p>';
 
-		$h .= $this->getButtonTable([
-			['btn-neutral-secondary', s("Jardin du haut")],
-			['btn-neutral-secondary selected', s("Jardin du milieu")],
-			['btn-neutral-secondary btn-sm', \Asset::icon('house').' '.s("Ma structure")],
-			['btn-neutral-secondary btn-lg', '7'],
-		]);
+		$h .= '<div class="design-button-universe-production">';
+			$h .= $this->getButtonTable([
+				['btn-neutral-secondary', s("Jardin du haut")],
+				['btn-neutral-secondary selected', s("Jardin du milieu")],
+				['btn-neutral-secondary btn-lg', '7'],
+			]);
+		$h .= '</div>';
 
 		return $h;
 
@@ -5830,8 +6050,8 @@ class DesignUi {
 		$h .= '<p class="util-annotation">'.s("Dans un menu, comme celui de la roue d'une ligne, un geste impossible n'a pas d'entrée (décidé le 2026-12-01). La convention « Un geste impossible est éteint dans une rangée, absent d'un menu » montre la rangée et le menu.").'</p>';
 
 		$h .= '<div class="design-button-palette">';
-			$h .= '<span class="design-button-named"><a href="#" class="btn btn-primary design-button-focus">'.s("Enregistrer").'</a><code>'.self::getName(':focus-visible').'</code></span>';
-			$h .= '<a href="#" class="btn btn-primary-light">'.s("Aperçu").'</a>';
+			$h .= '<span class="design-button-named"><a href="#" class="btn btn-primary design-button-focus">'.s("Enregistrer").'</a>'.self::getCode(self::getName(':focus-visible')).'</span>';
+			$h .= '<a href="#" class="btn btn-primary-light">'.s("Prévisualiser").'</a>';
 			$h .= '<a href="#" class="btn btn-only-icon btn-color-primary">'.\Asset::icon('gear-fill').'</a>';
 			$h .= '<a href="#" class="btn btn-outline-primary">'.s("Importer").'</a>';
 			$h .= '<button type="button" class="btn btn-primary" disabled>'.s("Attribut disabled").'</button>';
@@ -5907,6 +6127,11 @@ class DesignUi {
 					'<a href="#" class="btn btn-outline-primary btn-wrap">'.\Asset::icon('envelope').' service.economie-agricole@agglomeration.example.org</a>'.
 					'<a href="#" class="btn btn-outline-primary btn-wrap">'.\Asset::icon('envelope').' aides@example.org</a>'.
 				'</div>'
+			);
+
+			$h .= $example('util-icon-name-sm-down '.s("(l'icône seule sous 768px)"),
+				'<a href="#" class="btn btn-outline-primary" style="position: relative;">'.\Asset::icon('arrow-up').' <span class="util-icon-name-sm-down">'.s("Monter").'</span></a> '.
+				'<a href="#" class="btn btn-outline-secondary" style="position: relative;">'.\Asset::icon('trash').' <span class="util-icon-name-sm-down">'.s("Retirer").'</span></a>'
 			);
 
 			$h .= $example('btn-lines · btn-lines-state '.s("(un nom et son état dessous)"),
@@ -6108,7 +6333,7 @@ class DesignUi {
 			}
 		$h .= '</div>';
 
-		$h .= '<p class="util-annotation">'.s("--secondary-track-mix porte la dose, 55 %, à laquelle util-segments, util-filter-options et le rail de tabs-v mêlent le neutre de l'univers au blanc pour en faire la piste, sur laquelle l'option choisie ressort en blanc. Chaque piste écrit le mélange elle-même et lit donc le neutre de son élément, celui qu'un gabarit redéclare plus bas compris.").'</p>';
+		$h .= '<p class="util-annotation">'.s("--secondary-track-mix porte la dose, 55 %, à laquelle util-segments, util-filter-options et le rail de tabs-v mêlent le neutre de l'univers au blanc pour en faire la piste, sur laquelle l'option choisie ressort en blanc. La nuit, l'administration remplace ce blanc par --track-selected-background, et le fond d'une option survolée par --track-hover-background. Chaque piste écrit le mélange elle-même et lit donc le neutre de son élément, celui qu'un gabarit redéclare plus bas compris.").'</p>';
 
 		$h .= '<p class="util-annotation">'.s("color-action donne à un texte la couleur que la structure a choisie pour une action, posée en --action-color sur l'élément ou sur un parent.").'</p>';
 		$h .= '<div class="flex-buttons">';
@@ -6232,7 +6457,7 @@ class DesignUi {
 			$h .= '<span class="util-annotation">'.s("Icône seule").'</span>';
 
 			foreach($sizes as $class => $height) {
-				$h .= ($class === '' ? '<span>'.s("par défaut").'</span>' : '<code>'.self::getName($class).'</code>');
+				$h .= ($class === '' ? '<span>'.s("par défaut").'</span>' : self::getCode(self::getName($class)));
 				$h .= '<span><a href="#" class="btn btn-primary '.$class.'">'.$height.'</a></span>';
 				$h .= '<span><a href="#" class="btn btn-only-icon btn-color-primary '.$class.'">'.\Asset::icon('gear-fill').'</a></span>';
 			}
@@ -6492,6 +6717,13 @@ class DesignUi {
 			$h .= '<span class="util-annotation">util-circled</span>';
 		$h .= '</div>';
 
+		$h .= '<h4 class="mt-2">'.s("Une unité coupée pour tenir dans sa colonne").'</h4>';
+		$h .= '<p class="util-annotation">'.s("util-unit-breakable passe une valeur et son unité à la ligne d'un seul tenant, à leurs espaces d'abord, puis coupe leurs mots quand ils dépassent leur colonne. Sur une unité à plusieurs morceaux, la classe va sur l'unité et sur chaque morceau, une balise wbr les sépare et la coupe a lieu après la barre. Elle remplace util-unit, dont le nowrap l'emporterait. Employé par la dose d'un produit dans la routine et par les jours d'une absence sur le tableau de bord.").'</p>';
+		$h .= '<div class="design-unit-frame">3 <span class="util-unit">diffuseurs actifs/ha</span></div>';
+		$h .= '<p class="util-annotation">util-unit</p>';
+		$h .= '<div class="design-unit-frame">3 <span class="util-unit-breakable"><span class="util-unit-breakable">diffuseurs actifs/</span><wbr><span class="util-unit-breakable">ha</span></span></div>';
+		$h .= '<p class="util-annotation">util-unit-breakable</p>';
+
 		$name = fn(string $name) => \main\DesignUi::getOtfName(encode($name));
 
 		$h .= '<h4 class="mt-2">util-circle-inline</h4>';
@@ -6535,7 +6767,7 @@ class DesignUi {
 		$h .= '<div class="util-block text-end">';
 			$h .= '<span class="util-tooltip util-tooltip-end util-tooltip-below" data-tooltip="'.s("62600000 Frais postaux et de télécommunications").'">62600000</span>';
 		$h .= '</div>';
-		$h .= '<p class="util-annotation">'.s("util-tooltip-wide porte une phrase plutôt qu'un nom : la bulle passe à la ligne sur 20 rem, au poids du texte. Les pages que « Nouveau sujet » propose sous le titre y montrent leur extrait.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-tooltip-wide porte une phrase plutôt qu'un nom : la bulle épouse son texte jusqu'à 20 rem, puis passe à la ligne, au poids du texte. Les pages que « Nouveau sujet » propose sous le titre y montrent leur extrait.").'</p>';
 		$h .= '<div class="util-block">';
 			$h .= '<span class="util-tooltip util-tooltip-wide util-tooltip-below" data-tooltip="'.s("…vous achetez régulièrement du carburant pour votre tracteur, votre véhicule utilitaire ou vos machines agricoles.").'">'.s("Comment comptabiliser la TVA pour le carburant ?").'</span>';
 		$h .= '</div>';
@@ -6557,11 +6789,19 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h4 class="mt-2">util-annotation-inline-sm-down</h4>';
-		$h .= '<p class="util-annotation">'.s("util-annotation-inline-sm-down, posé avec util-annotation, la fait suivre sa valeur sur la même ligne sous 768 px, après une espace, au lieu de passer dessous : dans le rang d'une liste au téléphone, qui empile les cellules du bureau, chaque précision compterait sinon une ligne. Quand la place manque, elle passe entière à la ligne suivante, sans retrait en tête de ligne, et doit donc rester moins large que sa ligne. L'espace est posée en ::before : un ::before de package la remplace et la reprend en tête de son contenu. Elle suppose un parent qui n'est ni flex ni grid. Au bureau, elle reste sous sa valeur.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-annotation-inline-sm-down, posé avec util-annotation, la fait suivre sa valeur sur la même ligne sous 768 px, au lieu de passer dessous : dans le rang d'une liste au téléphone, qui empile les cellules du bureau, chaque précision compterait sinon une ligne. Quand la place manque, elle passe entière à la ligne suivante, et ne prend plusieurs lignes que si elle dépasse la ligne entière. Elle suppose un parent qui n'est ni flex ni grid. Au bureau, elle reste sous sa valeur.").'</p>';
 		$h .= '<div class="util-block">';
 			$h .= '<div>'.s("Mardi 17/11").'<div class="util-annotation util-annotation-inline-sm-down">'.s("3 dates à venir").'</div></div>';
 			$h .= '<div>'.s("120 €").'<div class="util-annotation util-annotation-inline-sm-down">'.s("80 € si financé").'</div></div>';
 			$h .= '<div style="max-width: 9rem">'.s("Samedi 21 novembre").'<div class="util-annotation util-annotation-inline-sm-down">'.s("3 dates à venir").'</div></div>';
+			$h .= '<div>'.s("Transmise").'<div class="util-annotation util-annotation-inline-sm-down">'.s("par Anne-Charlotte Delacroix-Vandenbergue, pour le GAEC des Hautes Terres de la Combe").'</div></div>';
+		$h .= '</div>';
+
+		$h .= '<h4 class="mt-2">util-line-sm-down</h4>';
+		$h .= '<p class="util-annotation">'.s("util-line-sm-down fait prendre sa propre ligne, sous 768 px, à une précision que le bureau écrit à la suite des autres : un commentaire, de longueur imprévisible, reste ainsi séparé des mots qui le précèdent. Dans util-with-icon, placez-la dans l'élément qui suit l'icône, et elle reste à sa droite.").'</p>';
+		$h .= '<div class="util-block">';
+			$h .= '<div class="util-annotation">'.s("Chèque").' <span class="util-line-sm-down">'.s("Remis au marché du samedi").'</span></div>';
+			$h .= '<div class="util-with-icon mt-1">'.\Asset::icon('coin').'<span>'.s("Encaissement d'un règlement").' <span class="util-line-sm-down">'.s("Remis au marché du samedi").'</span></span></div>';
 		$h .= '</div>';
 
 		$h .= '<h4 class="mt-2">util-annotation-below</h4>';
@@ -6646,7 +6886,7 @@ class DesignUi {
 
 	public function collapsible(): string {
 
-		$h = '<p class="util-annotation">'.s("util-fold replie une section par son titre, sans cadre. \\main\\DesignUi::getFold() rend le pli autour d'une tête que l'écran pose où il la veut, et getFoldHead() rend la tête : nue, dans un titre ou dans un util-title à côté de ses voisins, les trois lieux montrés ici, le util-title quand c'est un chiffre à droite du titre qui déplie son détail. Le h3 garde sa balise et contient util-fold-head, un button type=\"button\" qui contient le texte du titre, son util-counter et util-fold-chevron, que \\main\\DesignUi::getFoldChevron() rend, et ouvre ou ferme util-fold-content, dont le contenu se pose sur le fond de la page. Le texte et le compteur tiennent dans un span, qui garde l'espace entre eux. L'écran bascule util-fold-open sur util-fold. Au focus du clavier, le bouton prend l'anneau des boutons. Une tête sans titre, comme un lien de texte, est le bouton seul. Pour replier l'intérieur d'une carte, c'est util-deck-fold.").'</p>';
+		$h = '<p class="util-annotation">'.s("util-fold replie une section par son titre, sans cadre. \\main\\DesignUi::getFold() rend le pli autour d'une tête que l'écran pose où il la veut, et getFoldHead() rend la tête : nue, dans un titre ou dans un util-title à côté de ses voisins, les trois lieux montrés ici, le util-title quand c'est un chiffre à droite du titre qui déplie son détail. Le h3 garde sa balise et contient util-fold-head, un button type=\"button\" qui contient le texte du titre, son util-counter et util-fold-chevron, que \\main\\DesignUi::getFoldChevron() rend, et ouvre ou ferme util-fold-content, dont le contenu se pose sur le fond de la page. Le texte et le compteur tiennent dans un span, qui garde l'espace entre eux. L'écran bascule util-fold-open sur util-fold. Au focus du clavier, le bouton prend l'anneau des boutons. Une tête sans titre, comme un lien de texte, est le bouton seul. Toute tête est un button type=\"button\", que Tab atteint et qu'Entrée et Espace basculent : un lien sans href n'a ni l'un ni l'autre, et un button sans type enverrait le formulaire qui l'enveloppe. Pour replier l'intérieur d'une carte, c'est util-deck-fold.").'</p>';
 		foreach([[s("En retard"), 5, TRUE], [s("Non planifié"), 9, FALSE]] as [$title, $count, $open]) {
 			$cards = '<div class="util-cards util-cards-2 util-cards-start mb-2">';
 				$cards .= '<div class="util-deck">'.\main\DesignUi::getDeckHeadVisual('', s("Une carte"), s("posée sur le fond de la page")).'</div>';
@@ -6709,7 +6949,7 @@ class DesignUi {
 		}
 
 		$h .= '<h4 class="mt-2">util-fold-field</h4>';
-		$h .= '<p class="util-annotation">'.s("util-fold-field replie un champ de formulaire sur sa valeur, quand elle vaut le plus souvent celle qu'on propose : le libellé reste à sa place, la valeur se lit dans la colonne du champ, à la hauteur d'un champ d'une ligne, suivie du chevron, et un clic la remplace par le champ, qui ne se replie plus. \\main\\DesignUi::getFoldField() le rend dans le contenu d'un \$form->group(). Employé par « Nouvelle intervention » du planning pour la variété, et pour « Intervention », ouvert d'office et replié sur l'action choisie.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-fold-field replie un champ de formulaire sur sa valeur, quand elle vaut le plus souvent celle qu'on propose : le libellé reste à sa place, la valeur se lit dans la colonne du champ, à la hauteur d'un champ d'une ligne, suivie du chevron, et un clic la remplace par le champ, qui ne se replie plus. \\main\\DesignUi::getFoldField() le rend dans le contenu d'un \$form->group(). La valeur est un button type=\"button\" qui prend toute la colonne : un clic n'importe où sur la ligne la remplace par le champ. Employé par « Nouvelle intervention » du planning pour la variété, et pour « Intervention », ouvert d'office et replié sur l'action choisie.").'</p>';
 
 		$form = new \util\FormUi();
 
@@ -6725,7 +6965,7 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h4 class="mt-2">util-fold-links</h4>';
-		$h .= '<p class="util-annotation">'.s("util-fold-links replie des groupes de formulaire qui restent le plus souvent vides derrière une ligne de liens, dans la colonne des champs : un clic remplace le lien par son groupe, posé plus bas dans un util-fold de même data-fold, qui ne se replie plus. \\main\\DesignUi::getFoldLinks() rend la ligne avec les liens de getFoldLink(), getFoldLinked() chaque groupe, dans le même formulaire, et charge le geste de MainFold (main/static/js/fold.js), délégué sur le document. Un lien peut venir enveloppé, par exemple pour ne valoir que dans un état du formulaire, et la ligne part quand plus aucun lien ne s'y montre. « Nouvelle intervention » du planning en reprend le geste pour Répéter, posé à côté de la case « Non planifié » et non dans une ligne de liens, qui emporterait le groupe « Quand » à son ouverture.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-fold-links replie des groupes de formulaire qui restent le plus souvent vides derrière une ligne de liens, dans la colonne des champs : un clic remplace le lien par son groupe, posé plus bas dans un util-fold de même data-fold, qui ne se replie plus. \\main\\DesignUi::getFoldLinks() rend la ligne avec les liens de getFoldLink(), getFoldLinked() chaque groupe, dans le même formulaire, et charge le geste de MainFold (main/static/js/fold.js), délégué sur le document. Chaque lien est un button type=\"button\", que Tab atteint. Un lien peut venir enveloppé, par exemple pour ne valoir que dans un état du formulaire, et la ligne part quand plus aucun lien ne s'y montre. « Nouvelle intervention » du planning en reprend le geste pour Répéter, posé à côté de la case « Non planifié » et non dans une ligne de liens, qui emporterait le groupe « Quand » à son ouverture.").'</p>';
 
 		$h .= '<div class="util-block">';
 			$h .= $form->open();
@@ -6818,7 +7058,27 @@ class DesignUi {
 			['#', s("Tri par date de début de récolte"), FALSE],
 		]);
 
-		$h = '<p class="util-annotation">'.s("\\main\\DesignUi::getGesturesBar() rend une barre de boutons à poser en tête de n'importe quelle page : les gestes d'avant, puis la recherche, qui prend la place libre jusqu'à 35rem avec un geste après elle et 30rem seule, puis les gestes qui la suivent. Chaque bouton prend la hauteur et l'arrondi du champ util-omnibox-lg, et son habit, fond de surface, filet gris et encre du texte, qu'il soit un jeton, un bouton ou un contour de couleur, comme le PDF, qui y perd la couleur de l'univers. Un jeton choisi garde son cerne, et un bouton plein btn-secondary son fond : c'est le geste que la barre met en avant, posé en tête. La barre passe à la ligne quand ses gestes et la recherche, à son plancher ou à la largeur de ses jetons, ne tiennent plus. Sous 768 px, quand la place manque, les gestes d'avant passent au-dessus de la recherche, qui prend alors toute la largeur avec les gestes d'après, et les gestes d'après passent sous la recherche quand ils ne tiennent plus à sa droite.").'</p>';
+		$h = '<p class="util-annotation">'.s("\\main\\DesignUi::getGesturesBar() rend une barre de boutons à poser en tête de n'importe quelle page : les gestes d'avant, puis la recherche, qui prend la place libre jusqu'à 35rem avec un geste après elle et 30rem seule, puis les gestes qui la suivent. Chaque bouton prend la hauteur et l'arrondi du champ util-omnibox-lg, et son habit, fond de surface, filet gris et encre du texte, qu'il soit un jeton, un bouton ou un contour de couleur, comme le PDF, qui y perd la couleur de l'univers. Un jeton choisi garde son cerne, le contour btn-outline-danger son rouge, le lien vers l'aide util-help son disque, et un bouton plein btn-secondary son fond : c'est le geste que la barre met en avant, posé en tête. La barre passe à la ligne quand ses gestes et la recherche, à son plancher ou à la largeur de ses jetons, ne tiennent plus. Sous 768 px, quand la place manque, les gestes d'avant passent au-dessus de la recherche, qui prend alors toute la largeur avec les gestes d'après, et les gestes d'après passent sous la recherche quand ils ne tiennent plus à sa droite.").'</p>';
+
+		$h .= '<h4 class="mt-2">'.s("Sous la tête d'un écran de structure").'</h4>';
+		$h .= '<p class="util-annotation">'.s("La vue passe ses gestes et sa recherche à \\main\\DesignUi::getPageHeader(), puis écrit \$t->pullGesturesBar() en tête de son contenu. La méthode les sort de la tête et rend la barre dans util-page-gestures, qui tient l'écart avec la suite : la création au bord gauche, les outils, la recherche, puis la roue et l'aide. Le gabarit pose l'astuce de l'écran sous la barre. Une tête sans geste ni recherche ne rend aucune barre. La liste d'une recherche à familyAside occupe la largeur de la barre, --omnibox-list-max-width au plus au-delà de 1199 px. Un groupe, un réseau et une AMAP gardent leurs gestes dans leur tête.").'</p>';
+		$h .= implode('', \main\DesignUi::pullGesturesBar(\main\DesignUi::getPageHeader(
+			s("Boutique du marché"),
+			tools: '<a href="#" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('pencil', s("Modifier")).'</a><a href="#" class="btn btn-outline-danger" data-confirm="'.s("Supprimer cette boutique ?").'">'.\main\DesignUi::getGestureLabel('trash', s("Supprimer")).'</a>',
+			create: \main\DesignUi::getCreateButton('#', s("Nouvelle vente")),
+			settings: \main\DesignUi::getGear('<a href="#" class="dropdown-item">'.s("Colonnes affichées").'</a>').\learning\HelpUi::getButton('#design-help'),
+			search: \main\OmniboxUi::get(
+				suggestions: [
+					['group' => s("État"), 'label' => s("Confirmé"), 'url' => '#'],
+					['group' => s("État"), 'label' => s("Livré"), 'url' => '#'],
+					['group' => s("Règlement"), 'label' => s("À payer"), 'url' => '#']
+				],
+				placeholder: s("Numéro, client, état, date..."),
+				count: s("1 204 ventes"),
+				class: 'util-omnibox-lg',
+				familyAside: TRUE
+			)
+		)));
 
 		$h .= '<h4 class="mt-2">'.s("Avec une recherche").'</h4>';
 		$h .= \main\DesignUi::getGesturesBar(
@@ -6828,6 +7088,7 @@ class DesignUi {
 			\main\OmniboxUi::get(
 				placeholder: s("Espèce, variété, matériel..."),
 				countLabel: s("séries"),
+				countLabelOne: s("série"),
 				class: 'util-omnibox-lg'
 			),
 			'<a href="#" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('file-pdf', s("PDF")).'</a>'
@@ -6839,6 +7100,7 @@ class DesignUi {
 			\main\OmniboxUi::get(
 				placeholder: s("Espèce, variété, matériel..."),
 				countLabel: s("séries"),
+				countLabelOne: s("série"),
 				class: 'util-omnibox-lg'
 			)
 		);
@@ -6861,12 +7123,27 @@ class DesignUi {
 				],
 				placeholder: s("Catégorie, personne, intervention..."),
 				countLabel: s("interventions"),
+				countLabelOne: s("intervention"),
 				class: 'util-omnibox-lg'
 			),
 			\main\DesignUi::getChip('button', \Asset::icon('layout-three-columns').' '.s("Affichage"), attributes: ['type' => 'button']).
 			'<a href="#" class="btn btn-outline-secondary">'.\Asset::icon('plus-lg').' '.s("À faire").'</a>',
 			start: \main\DesignUi::getChip('button', s("Semaine").' '.\Asset::icon('chevron-down'), attributes: ['type' => 'button']),
 			searchWithStart: TRUE
+		);
+
+		$h .= '<h4 class="mt-2">'.s("Au-dessus d'un tableau plein écran").'</h4>';
+		$h .= '<p class="util-annotation">'.s("wide lève par util-gestures-bar-wide le plafond de 35rem du groupe de la recherche et celui de 30rem de son champ : la recherche prend toute la place libre de la ligne, et les gestes restent au bord droit. Une barre posée au-dessus d'un tableau ou d'une grille plein écran le demande.").'</p>';
+		$h .= \main\DesignUi::getGesturesBar(
+			'',
+			\main\OmniboxUi::get(
+				placeholder: s("Produit, culture, usage..."),
+				countLabel: s("produits"),
+				countLabelOne: s("produit"),
+				class: 'util-omnibox-lg'
+			),
+			\main\DesignUi::getChip('button', \Asset::icon('layout-three-columns').' '.s("Affichage"), attributes: ['type' => 'button']),
+			wide: TRUE
 		);
 
 		$h .= '<h4 class="mt-2">'.s("Quand la barre ne tient plus").'</h4>';
@@ -6878,6 +7155,7 @@ class DesignUi {
 			\main\OmniboxUi::get(
 				placeholder: s("Espèce, variété, matériel..."),
 				countLabel: s("séries"),
+				countLabelOne: s("série"),
 				class: 'util-omnibox-lg'
 			),
 			'<a href="#" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('file-pdf', s("PDF")).'</a>',
@@ -6900,7 +7178,7 @@ class DesignUi {
 
 		$form = new \util\FormUi();
 
-		$h = '<p class="util-annotation">'.s("util-page-header est l'en-tête d'un écran, et rien d'autre. Il se pose par \\main\\DesignUi::getPageHeader(), qui émet le h1, l'enveloppe dans sa bande util-page-band et reçoit tout le reste déjà rendu. Le titre vit dans util-page-header-main, ce qui situe l'écran dans util-page-header-context, et les gestes dans util-page-header-aside. C'est la seule forme d'un en-tête d'écran de structure : plus de h1 écrit à la main, plus de util-action ni de util-title dans mainTitle. La bande n'a pas de fond, elle se pose sur celui de la tête, le même que celui du contenu, et l'écran ne lui pose ni couleur, ni taille, ni marge. Le titre ne porte que le nom de ce qu'on regarde et son compteur, jamais un menu, un bouton ou une date. Sur une page à onglets, ce qu'on regarde est la rubrique : le titre garde son nom, celui du menu, quel que soit l'onglet ouvert, et chaque compteur va dans son onglet, jamais dans le titre. La marque d'état passe par state, à côté du titre. La ligne de contexte, par context, en donne les bornes, dates ou rattachement. La saison passe par season, qui la pose dans util-page-header-season, après le titre et son disque des pages, en jeton util-chip rendu par new \\main\\DesignUi()->getSeason(), qui prend la forme des boutons de la tête et liste les saisons de la plus récente à la plus ancienne, les gestes qui en ajoutent sous un séparateur ; une saison seule, qui ne se choisit pas, s'écrit en texte à la couleur de l'univers. Un exercice comptable passe aussi par season, dans le même jeton, et l'argument title de getSeason() renomme alors la liste « Changer d'exercice ». Le territoire de l'outil des aides y passe de même, sous « Changer de territoire ». Pour un réseau régional, la liste propose la région puis chacun de ses départements, et le champ qui cherche un autre département se pose sous le titre, par l'argument search, pour se voir dès l'ouverture, avant les entrées. Ses noms sont les saisons les plus longues, « Alpes-de-Haute-Provence » ou « Territoire de Belfort ». Quand le titre et la saison ne tiennent pas côte à côte, la saison passe sous le titre, qui garde sa ligne, et sous 400 px les gestes restent à côté du titre tant que la saison y tiendrait aussi. À côté d'un disque des pages, la saison reste sur la ligne du titre, qui s'enroule seul, et passe dessous sous 576 px dès qu'elle ne tient plus à côté du disque, où elle ne lui laisserait que quelques mots par ligne. Les chiffres clés de l'écran ne vont pas dans la bande : ils ouvrent la feuille, en tuiles util-figures. Les onglets ne vont jamais dans la bande, ils ouvrent le contenu juste dessous. La recherche de l'écran passe par search, dans util-page-header-search, décrite avec l'omnibox.").'</p>';
+		$h = '<p class="util-annotation">'.s("util-page-header est l'en-tête d'un écran, et rien d'autre. Il se pose par \\main\\DesignUi::getPageHeader(), qui émet le h1, l'enveloppe dans sa bande util-page-band et reçoit tout le reste déjà rendu. Le titre vit dans util-page-header-main, ce qui situe l'écran dans util-page-header-context, et les gestes dans util-page-header-aside. Quand la tête porte un contexte et des gestes, sans logo, util-page-header-lead réunit le titre et son contexte : sur un téléphone, des gestes qui ne tiennent pas à côté du titre passent sous le contexte. C'est la seule forme d'un en-tête d'écran de structure : plus de h1 écrit à la main, plus de util-action ni de util-title dans mainTitle. La bande n'a pas de fond, elle se pose sur celui de la tête, le même que celui du contenu, et l'écran ne lui pose ni couleur, ni taille, ni marge. Le titre ne porte que le nom de ce qu'on regarde et son compteur, jamais un menu, un bouton ou une date. Sur une page à onglets, ce qu'on regarde est la rubrique : le titre garde son nom, celui du menu, quel que soit l'onglet ouvert, et chaque compteur va dans son onglet, jamais dans le titre. La marque d'état passe par state, à côté du titre. La ligne de contexte, par context, en donne les bornes, dates ou rattachement. La saison passe par season, qui la pose dans util-page-header-season, après le titre et son disque des pages, en jeton util-chip rendu par new \\main\\DesignUi()->getSeason(), qui prend la forme des boutons de la tête et liste les saisons de la plus récente à la plus ancienne, les gestes qui en ajoutent sous un séparateur ; une saison seule, qui ne se choisit pas, s'écrit en texte à la couleur de l'univers. Un exercice comptable passe aussi par season, dans le même jeton, et l'argument title de getSeason() renomme alors la liste « Changer d'exercice ». Le territoire de l'outil des aides y passe de même, sous « Changer de territoire ». Pour un réseau régional, la liste propose la région puis chacun de ses départements, et le champ qui cherche un autre département se pose sous le titre, par l'argument search, pour se voir dès l'ouverture, avant les entrées. Ses noms sont les saisons les plus longues, « Alpes-de-Haute-Provence » ou « Territoire de Belfort ». Quand le titre et la saison ne tiennent pas côte à côte, la saison passe sous le titre, qui garde sa ligne, et sous 400 px les gestes restent à côté du titre tant que la saison y tiendrait aussi. À côté d'un disque des pages, la saison reste sur la ligne du titre, qui s'enroule seul, et passe dessous sous 576 px dès qu'elle ne tient plus à côté du disque, où elle ne lui laisserait que quelques mots par ligne. Les chiffres clés de l'écran ne vont pas dans la bande : ils ouvrent la feuille, en tuiles util-figures. Les onglets ne vont jamais dans la bande, ils ouvrent le contenu juste dessous. La recherche de l'écran passe par search, dans util-page-header-search, décrite avec l'omnibox.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Les gestes arrivent par trois arguments que la méthode range toujours dans le même ordre, de gauche à droite. tools reçoit les outils en btn-outline-secondary, sans title, qu'un écran tactile n'affiche pas : l'icône seule quand on la comprend sans texte, comme la loupe, les chevrons, le calendrier ou la croix, un libellé en hide-xs-down quand l'icône reste lisible seule sous 576 px, comme le PDF, et un libellé visible à toutes les largeurs dès que l'icône est ambiguë, comme l'aide. create reçoit le geste principal de l'écran en btn-secondary, une création le plus souvent, import compris, sinon le geste qui fait avancer l'écran, et un seul par écran ; settings la roue crantée en btn-color-primary, qui reste la dernière et porte, comme tout menu déroulant, sa flèche. Tous les boutons de la tête ont un format à part de ceux du site, et la couleur de leur classe, dessinée comme dans le reste de l'écran. L'icône seule fait un disque, le libellé allonge le même bouton en pastille. La loupe prend la teinte de son contour, et se remplit tant que la recherche est ouverte. Le menu des pages voisines arrive par pages, et new \\main\\DesignUi()->getPages() le rend en disque à chevron qui suit le titre et son compteur, avant la marque d'état, sans entrer dans le h1. En btn-outline-primary, il partage les règles de format du disque de retour, et s'en distingue par son chevron et par sa taille, celle des boutons voisins, sa cible s'étendant sous 576 px jusqu'à la taille d'un doigt sans que le disque grossisse. Il ouvre un menu qui nomme toujours la page où l'on est, en selected. Le titre et le disque partagent la rangée util-page-header-title, où le disque reste au bout de la dernière ligne du titre, et il se centre dans util-page-header-pages, haute d'une ligne du titre. Un nom long s'enroule à côté du disque, qui reste au bout de sa dernière ligne et ne tombe jamais seul dessous. La méthode encode les libellés, sauf si l'appelant passe html à TRUE et encode lui-même la part saisie. Le retour passe par back, qui ne reçoit que l'adresse de la page parente, et la méthode le rend en disque util-page-header-back devant le titre, sans title ni libellé, la flèche suffisant à l'œil ; un lecteur d'écran y lit « Retour », ou le nom que donne backLabel. À toutes les largeurs, il a la taille d'un doigt (--touch-target), plus haut que les boutons voisins, et un cerne plein de 2 px, pour qu'on le voie sans le chercher. Le titre se décale d'autant, le contexte aussi, qui part du bord du titre, et le disque reste centré sur sa première ligne. back à NULL rend un retour par l'historique, et la chaîne vide n'en rend aucun. back sans titre pose le disque seul dans la rangée, à la place du titre : il en donne la hauteur, et les gestes se centrent sur lui. C'est la tête d'un écran dont le nom vient d'ailleurs, comme la fiche d'une ferme sous son bandeau. Le logo, le contexte et les gestes n'ouvrent leur boîte que s'ils ont du contenu, et sous 400 px, sans logo, les gestes passent sur leur propre rang, à droite, plutôt que de laisser le titre s'enrouler sous eux, et, passés dessous, s'en tiennent à l'écart qui les sépare entre eux. Sans recherche et à partir de trois gestes, ce régime vaut jusqu'à 767 px, les gestes restant à côté du titre tant qu'ils y tiennent. Avec une recherche, entre 400 et 575 px, la ligne de contexte passe sous eux à partir de trois gestes. Sous 768 px, dans la tête d'une structure, create passe en contour de sa couleur, libellé gardé, à sa place du bureau. main/design/test/PageHeaderSentinel.t.php contrôle la forme.").'</p>';
 		$h .= \main\DesignUi::getPageHeader(
 			s("Tomates anciennes greffées sous la grande serre, deuxième série de printemps").' '.\main\DesignUi::getCounter(12),
@@ -6997,6 +7275,12 @@ class DesignUi {
 			create: \main\DesignUi::getCreateButton('#', s("Nouvelle leçon")),
 			settings: \main\DesignUi::getGear('<a href="#" class="dropdown-item">'.s("Modifier").'</a><a href="#" class="dropdown-item">'.s("Supprimer").'</a>')
 		);
+		$h .= '<p class="util-annotation">'.s("Un interrupteur qui dit son état en toutes lettres (TextUi::switch()), plus large qu'un disque, passe sous 576 px au rang suivant, même seul, pour laisser au titre la largeur de l'écran.").'</p>';
+		$h .= \main\DesignUi::getPageHeader(
+			s("Œufs de poules élevées en plein air, boite de 6"),
+			logo: '<div style="width: 3rem; height: 3rem; border-radius: 50%; background: var(--background);"></div>',
+			tools: \util\TextUi::switch([], TRUE, s("Activé"), s("Désactivé"))
+		);
 		$h .= '<h4 class="mt-2">'.s("Un nom long, un logo et des pages voisines").'</h4>';
 		$h .= '<p class="util-annotation">'.s("Avec un nom de boutique long, un logo et des pages voisines, le nom passe sous 576 px à la ligne à côté du disque, qui reste à droite de sa dernière ligne.").'</p>';
 		$h .= \main\DesignUi::getPageHeader(
@@ -7021,15 +7305,19 @@ class DesignUi {
 		$h .= '<h4 class="mt-2">'.s("Une page à onglets").'</h4>';
 		$h .= '<p class="util-annotation">'.s("Une page à onglets garde en titre le nom de sa rubrique, et chaque onglet porte son compteur.").'</p>';
 		$h .= '<div id="convention-titre-rubrique">';
-			$h .= \main\DesignUi::getPageHeader(
+
+			[$header, $bar] = \main\DesignUi::pullGesturesBar(\main\DesignUi::getPageHeader(
 				s("E-mailing"),
-				create: \main\DesignUi::getCreateButton('#', s("Nouvelle campagne"))
-			);
+				create: \main\DesignUi::getCreateButton('#', s("Nouveaux contacts"))
+			));
+
+			$h .= $header;
 			$h .= '<div class="tabs">';
 				$h .= '<div class="tabs-item">';
 					$h .= '<a class="tab-item selected">'.s("Contacts").' '.\main\DesignUi::getCounter(573, 'solid').'</a>';
 					$h .= '<a class="tab-item">'.s("Campagnes").' '.\main\DesignUi::getCounter(12, 'solid').'</a>';
 				$h .= '</div>';
+				$h .= $bar;
 			$h .= '</div>';
 		$h .= '</div>';
 
@@ -7108,73 +7396,18 @@ class DesignUi {
 
 	}
 
-	public function start(): string {
-
-		$h = '<p class="util-annotation">'.s("new \\main\\DesignUi()->getStart() rend util-start. L'argument buttons porte le geste qui la lance, l'argument image une illustration dans l'angle haut droit. La bande ne sert pas à tout ce qui se pose en tête d'un écran. Un geste proposé au-dessus d'un écran déjà rempli prend util-block-info, une liste vide util-block-empty, un geste qui vient d'aboutir util-block-success. Elle reste simple, comme ici, pour un état qui gouverne la page, une étape d'un parcours ou une annonce avec cachet, et porte ses gains pour une fonctionnalité jamais nourrie.").'</p>';
-		$h .= '<p class="util-annotation">'.s("La bande prend le fond blanc menthe, bordé en haut et en bas d'un coup de pinceau. Enfant direct d'un container, elle va d'un bord à l'autre de l'écran, comme les bandes du tableau de bord. Ailleurs, dans un panneau, un formulaire ou un bloc, elle reste dans la colonne, comme ici. Sur les écrans d'une structure, elle tient dans la colonne, blanche, bordée sur ses quatre côtés d'un trait brossé de la couleur foncée de l'univers et inclinée d'un demi-degré. Elle prend la même forme sur les écrans d'un groupe, d'un réseau ou d'une AMAP, sous leur bande claire, bordée de la couleur de leur bandeau.").'</p>';
-
-		$h .= new \main\DesignUi()->getStart(
-			\Asset::icon('star-fill'),
-			s("Titre de la fonctionnalité"),
-			'<p>'.s("Texte d'introduction, en une ou deux phrases.").'</p>',
-			buttons: '<a href="#" class="btn btn-primary">'.s("Commencer").'</a>'
-		);
-
-		$h .= '<h4 class="mt-2">'.s("Le cachet util-start-upcoming").'</h4>';
-		$h .= '<p class="util-annotation">'.s("La même méthode annonce une fonctionnalité pas encore ouverte avec l'argument upcoming, qui reçoit tout le contenu du cachet, ici un <b>&lt;b&gt;</b> et un <b>&lt;small&gt;</b>. Le cachet se pose sans rien déplacer autour de lui et occupe l'angle de l'image, les deux ne cohabitent donc pas. Il peut aussi porter un avantage plutôt qu'une date : le titre lui réserve la largeur d'un cachet de deux mots, et sous 576px il descend en pied de carte.").'</p>';
-
-		$h .= new \main\DesignUi()->getStart(
-			\Asset::icon('star-fill'),
-			s("Fonctionnalité pas encore ouverte"),
-			'<p>'.s("Texte d'introduction, sans geste tant que la fonctionnalité n'est pas ouverte.").'</p>',
-			upcoming: '<b>'.s("À venir").'</b><small>'.s("1er octobre").'</small>'
-		);
-
-		$h .= new \main\DesignUi()->getStart(
-			\Asset::icon('star'),
-			s("Merci pour votre soutien&nbsp;!"),
-			'<p>'.s("Texte qui dit l'avantage et à quoi il s'applique.").'</p>',
-			upcoming: '<b>'.self::getOffers('discount', s("-20 € HT")).'</b><small>'.s("grâce à votre adhésion").'</small>'
-		);
-
-		$h .= '<h4 class="mt-2">'.s("Avec ses gains").'</h4>';
-		$h .= '<p class="util-annotation">'.s("La bande d'une fonctionnalité que l'utilisateur n'a encore jamais nourrie porte ses gains, que \\main\\DesignUi::getStartGains() rend et qui se concatènent à la phrase dans l'argument content. Elle se réserve à l'écran dont la version remplie montrera au moins deux choses que l'écran vide ne laisse pas deviner, et qu'un geste à la main de l'utilisateur lance. Elle contient, dans cet ordre, le pictogramme et le titre, une seule phrase, le surtitre « Ce que vous y trouverez », deux ou trois gains, le bouton du premier geste, et une illustration dans l'angle. Jamais un seul gain, qui s'étirerait sur toute la bande, jamais quatre, qui passeraient sous la largeur lisible d'une tuile. Un écran qui n'a qu'une chose à promettre garde la bande simple. Le bouton s'écrit btn-xl, que la bande ramène à la taille des gestes de la page sur un écran de structure. Sous 767px l'illustration disparaît et les gains s'empilent sur une colonne. La bande s'allonge alors d'une tuile par gain, et la phrase reste courte.").'</p>';
-
-		$h .= $this->getStartStocks();
-
-		$h .= '<p class="util-annotation">'.s("Un gain s'écrit [pictogramme, titre, précision] et nomme ce que l'écran rempli affichera, lu dans son code avant d'être écrit. Son titre est un groupe nominal, sans verbe à l'impératif ni point. Sa précision le continue en minuscule et sans point final, et les deux se lisent comme une phrase coupée en deux lignes. Une condition se dit dans la précision. Aucune formule qui ne montre rien, comme « en un clic » ou « au même endroit ». Le pictogramme d'un gain montre la chose promise, au trait et sans variante -fill, différent de celui du titre et de celui des autres gains. Celui du titre est le pictogramme de la fonctionnalité, pas celui de sa section de menu. La pastille d'un gain prend la couleur de l'univers de l'écran, et --primary là où rien ne le fixe, comme ici.").'</p>';
-		$h .= '<p class="util-annotation">'.s("L'illustration est un ami de main/static/image/friends, passé par \\Asset::image(), jamais une capture d'écran ni un logo, qui ne montrent plus rien à la taille de l'angle. Un ami par fonctionnalité, différent de ceux des écrans voisins du même menu, et le même pour deux écrans d'un même parcours. Un ami très pâle ne se lit pas sur la bande blanche des écrans d'une structure. Les éléments de décor du même dossier, feuilles, pétales, graines et spirale, ne servent pas d'illustration.").'</p>';
-		$h .= '<p class="util-annotation">'.s("Entre les gains et le bouton, une seule ligne util-annotation est admise, pour une restriction, une mise en garde ou des gestes secondaires en liens. Deux boutons au plus, le premier plein et le second en contour, et les gestes suivants passent en liens dans la ligne. Une marche à suivre, un « À savoir » ou un second paragraphe sortent de la bande et se posent dessous, en util-procedure ou en util-block-info. La bande ne porte ni liste à puces, ce qui s'énumère devenant des gains, ni cachet upcoming avec une illustration, ni explication du fonctionnement de l'écran.").'</p>';
-
-		$h .= new \main\DesignUi()->getStart(
-			\Asset::icon('receipt'),
-			s("Les factures"),
-			'<p>'.s("Créez une première vente pour pouvoir la facturer.").'</p>'.
-			\main\DesignUi::getStartGains([
-				['file-earmark-text', s("Les factures de chaque client"), s("avec leur montant et leur date d'échéance")],
-				['cash-coin', s("Les règlements reçus"), s("si votre banque est connectée")],
-			]).
-			'<div class="util-annotation">'.s("Vous n'avez pas encore de client ? <link>Importer un fichier de clients</link>", ['link' => '<a href="#">']).'</div>',
-			image: \Asset::image('main', 'friends/poule.svg'),
-			buttons: '<div class="flex-buttons"><a href="#" class="btn btn-primary btn-xl">'.s("Créer une vente").'</a><a href="#" class="btn btn-outline-primary btn-xl">'.s("Lire la documentation").'</a></div>'
-		);
-
-		return $h;
-
-	}
-
 	public function startPoster(): string {
 
-		$h = '<p class="util-annotation">'.s("\\main\\DesignUi::getStartPoster() rend util-start-poster, l'affiche qui ouvre un écran sur une fonctionnalité. Elle remplacera util-start écran par écran, et les deux cohabitent d'ici là. Seul le titre est obligatoire, chaque autre pièce s'ajoute par son argument, et l'appelant ne pose aucune classe. Le mot du titre écrit en couleur se donne par word et doit s'y trouver tel quel. Le titre se coupe en lignes égales. Le mot passe à la ligne d'un seul tenant quand il y tient, et ne se coupe que s'il est plus large que le titre ; le titre compte alors une ligne de plus, et au-delà de six lignes le navigateur ne l'équilibre plus. Une ponctuation collée au mot se met dans word, sans quoi elle peut passer seule à la ligne. Sur une affiche de moins de 49rem, quelle que soit la fenêtre, l'ami monte dans le coin sans son semis et tout passe sur une colonne. Le pied de l'offre se montre avec les fiches d'abonnement, dans sa propre fiche.").'</p>';
+		$h = '<p class="util-annotation">'.s("\\main\\DesignUi::getStartPoster() rend util-start-poster, l'affiche qui ouvre un écran sur une fonctionnalité. Un geste proposé au-dessus d'un écran déjà rempli prend util-block-info, une liste vide util-block-empty, un geste qui vient d'aboutir util-block-success. Seul le titre est obligatoire, chaque autre pièce s'ajoute par son argument, et l'appelant ne pose aucune classe. Le mot du titre écrit en couleur se donne par word et doit s'y trouver tel quel. Le titre se coupe en lignes égales. Le mot passe à la ligne d'un seul tenant quand il y tient, et ne se coupe que s'il est plus large que le titre ; le titre compte alors une ligne de plus, et au-delà de six lignes le navigateur ne l'équilibre plus. Une ponctuation collée au mot se met dans word, sans quoi elle peut passer seule à la ligne. Sous 768 px, l'ami passe en tête sans son semis, au-dessus d'un titre plus petit, et tout passe sur une colonne. Un texte d'un seul paragraphe se centre sous l'ami, un texte de plusieurs blocs garde son bord gauche. Sans ami, ou avec une ardoise ou une illustration, le titre reste à gauche, dans un corps un peu plus grand. À partir de 768 px, une affiche de moins de 49rem, dans une colonne ou un panneau, passe aussi sur une colonne, et l'ami monte dans le coin. Le pied de l'offre se montre avec les fiches d'abonnement, dans sa propre fiche.").'</p>';
 
 		$h .= '<h4 class="mt-2">'.s("Le bloc nu, avec son ami").'</h4>';
-		$h .= '<p class="util-annotation">'.s("L'ami se nomme par son fichier de main/main/static/image/friends, en grand à droite, et se sème en petit parmi six pétales avec son compagnon, facultatif. Le cachet upcoming se pose au-dessus du titre, avec le même contenu que pour util-start.").'</p>';
+		$h .= '<p class="util-annotation">'.s("L'ami se nomme par son fichier de main/main/static/image/friends, en grand à droite, et se sème en petit parmi six pétales avec son compagnon, facultatif. Une fonctionnalité a son ami, différent de ceux des écrans voisins du même menu, et le même pour deux écrans d'un même parcours. Les éléments de décor du même dossier, feuilles, pétales, graines et spirale, ne servent pas d'illustration. Le cachet upcoming se pose au-dessus du titre et reçoit un <b>&lt;b&gt;</b> et un <b>&lt;small&gt;</b>.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Un ami animé joue une fois, en quelques secondes, et ne bouge que par transform. Son SVG déclare le mouvement sous prefers-reduced-motion: no-preference, sans variante en 0.01ms puisque rien n'attend sa fin, et qui demande moins d'animations voit l'ami tout de suite dans son état final. Ses classes et ses animations portent son nom en préfixe, pour qu'un ami que \\Asset::svg() pose en ligne ne prête aucune règle à la page.").'</p>';
 
 		$h .= $this->getStartPosterFrame(\main\DesignUi::getStartPoster(
 			title: s("Gérez vos ventes avec Ouvretaferme"),
 			word: s("ventes"),
-			content: '<p>'.s("Créez vos ventes, éditez vos devis et vos factures, et ouvrez des boutiques en ligne.").'</p>',
+			content: '<p>'.s("Créez vos ventes, éditez vos devis et vos factures, et ouvrez des boutiques en ligne.").'</p><ul><li>'.s("Référencez votre gamme de produits").'</li><li>'.s("Analysez vos ventes avec graphiques et statistiques").'</li></ul>',
 			buttons: '<a href="#" class="btn btn-primary">'.s("Ajouter une première vente").'</a>',
 			upcoming: '<b>'.s("Nouveau").'</b><small>'.s("Essayez-le").'</small>',
 			friend: 'abeille',
@@ -7182,7 +7415,7 @@ class DesignUi {
 		));
 
 		$h .= '<h4 class="mt-2">'.s("Posée sur la page, sous une tête d'affiche").'</h4>';
-		$h .= '<p class="util-annotation">'.s("Quand l'affiche est le contenu principal de l'écran, bare la pose sans fond, sans marge et sans titre, au ras de ce qui l'entoure, et la tête de l'écran porte le titre en grand par getPageHeader(display: TRUE). Le mot en couleur s'écrit alors dans le titre de la tête. Le texte s'arrête à une largeur de lecture, et l'ami garde sa place à droite.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Quand l'affiche est le contenu principal de l'écran, bare la pose sans fond, sans marge et sans titre, au ras de ce qui l'entoure, et la tête de l'écran porte le titre en grand par getPageHeader(display: TRUE). Le mot en couleur s'écrit alors dans le titre de la tête. Le texte s'arrête à une largeur de lecture, et l'ami garde sa place à droite. Une affiche étroite ne montre pas l'ami, au téléphone comme dans une colonne.").'</p>';
 
 		$h .= $this->getStartPosterFrame(
 			\main\DesignUi::getPageHeader(s("Choisissez votre offre"), display: TRUE).
@@ -7192,6 +7425,20 @@ class DesignUi {
 				friend: 'coccinelle-rouge',
 				companion: 'luciole-classique',
 				bare: TRUE
+			)
+		);
+
+		$h .= '<h4 class="mt-2">'.s("Sans titre, sur son fond").'</h4>';
+		$h .= '<p class="util-annotation">'.s("untitled garde le fond de l'affiche et retire son titre, que porte la tête de l'écran, pour une affiche qui reste un bloc à part au-dessus du contenu, comme celle de la politique de signalement. Texte et ami tiennent sur une rangée, util-start-poster-untitled : le texte est centré à côté de l'ami, et une affiche étroite d'un écran d'ordinateur retire l'ami. Sous 768 px, l'ami est en tête, au-dessus du texte.").'</p>';
+
+		$h .= $this->getStartPosterFrame(
+			\main\DesignUi::getPageHeader(s("Signaler une faille de sécurité"), display: TRUE).
+			\main\DesignUi::getStartPoster(
+				title: s("Signaler une faille de sécurité"),
+				content: '<p>'.s("Écrivez-nous ce que vous avez trouvé et comment le reproduire.").'</p>',
+				buttons: '<a href="#" class="btn btn-primary">'.s("Signaler une faille").'</a>',
+				friend: 'enveloppe',
+				untitled: TRUE
 			)
 		);
 
@@ -7386,7 +7633,7 @@ class DesignUi {
 					'price' => self::getOffers('monthlyExpert', s("25 € HT / mois")),
 					'chosen' => FALSE,
 					'action' => '<a href="#" class="btn btn-outline-primary">'.s("Ajouter au panier").'</a>',
-					'buttons' => '<a href="#" class="btn btn-outline-primary">'.s("Rejoindre le salon des abonnés").'</a>',
+					'buttons' => '<a href="#" class="btn btn-outline-primary">'.s("En savoir plus").'</a>',
 					'text' => '',
 					'tools' => [
 						[\Asset::svg('main', 'friends/luciole-classique.svg'), s("Toute la première offre"), s("Avec tout ce qu'elle ouvre."), 'friend'],
@@ -7445,7 +7692,7 @@ class DesignUi {
 
 	public function brushed(): string {
 
-		$h = '<p class="util-annotation">'.s("util-brushed sépare une bande du fond de page par un coup de pinceau en haut et en bas. Elle habille util-start, la bande Vente ou Gestion du tableau de bord et les bandes des pages publiques. Elle porte deux enfants directs, util-separator-top et util-separator-bottom, qui contiennent chacun le SVG svg/brush-separator.svg. La couleur se pose sur la bande par --util-brushed-color, que le fond et le pinceau lisent tous les deux : blanc menthe pour util-start hors de la feuille, la couleur foncée de l'univers pour le bord d'util-start sur la feuille, vert menthe au tableau de bord, et la teinte qu'une page publique choisit pour sa bande, comme le vert amande. Sur la feuille, util-start ne garde que cette couleur, dessine elle-même son contour sur ses quatre côtés et le remplit de blanc. Sans elle, une util-band au pinceau prend le blanc menthe, et toute autre bande garde un fond transparent et un pinceau à la couleur du texte. La bande ne pose ni padding ni marge, et le pinceau en dépasse de 0,5 rem sur mobile et de 1 rem au bureau : l'appelant lui laisse au moins cette marge.").'</p>';
+		$h = '<p class="util-annotation">'.s("util-brushed sépare une bande du fond de page par un coup de pinceau en haut et en bas. Elle habille la bande Vente ou Gestion du tableau de bord et les bandes des pages publiques. Elle porte deux enfants directs, util-separator-top et util-separator-bottom, qui contiennent chacun le SVG svg/brush-separator.svg. La couleur se pose sur la bande par --util-brushed-color, que le fond et le pinceau lisent tous les deux : vert menthe au tableau de bord, et la teinte qu'une page publique choisit pour sa bande, comme le vert amande. Sans elle, une util-band au pinceau prend le blanc menthe, et toute autre bande garde un fond transparent et un pinceau à la couleur du texte. La bande ne pose ni padding ni marge, et le pinceau en dépasse de 0,5 rem sur mobile et de 1 rem au bureau : l'appelant lui laisse au moins cette marge.").'</p>';
 		$h .= '<p class="util-annotation">'.s("La bande ne garde que le pinceau du haut quand l'élément qui la suit pose le sien par-dessus son bord bas, comme le pied de page sous landing-cta. Partout ailleurs, sans pinceau du bas, elle se couperait net sur le fond de page.").'</p>';
 		$h .= '<div class="util-brushed design-brushed-demo">';
 			$h .= \main\DesignUi::getBrushSeparator('top');
@@ -7494,6 +7741,10 @@ class DesignUi {
 			$h .= $form->searchField($form->select('sold', [15 => s("Vendus ces 15 jours")], NULL, ['placeholder' => s("Tous"), 'clearable' => TRUE]), s("Produits"));
 		$h .= '</div>';
 		$h .= '<p class="util-annotation">'.s("Les deux premiers champs portent une valeur et leur croix ; le troisième est vide et n'en montre pas.").'</p>';
+
+		$h .= '<h4 class="mt-2">'.s("Un texte libre qui filtre la page à la frappe").'</h4>';
+		$h .= '<p class="util-annotation">'.s("Un champ qui filtre la page à la frappe pose la loupe en prepend et la croix en clearable, comme celui de la liste des applications de Construire. Sans jeton ni famille de critères, l'omnibox n'a pas d'emploi ici.").'</p>';
+		$h .= '<div style="max-width: var(--title-search-max-width)">'.$form->text('designSearch', NULL, ['placeholder' => s("Chercher une application par son titre"), 'prepend' => \Asset::icon('search'), 'clearable' => TRUE, 'autocomplete' => 'off']).'</div>';
 
 		return $h;
 
@@ -7646,6 +7897,39 @@ class DesignUi {
 
 		$h .= '</div>';
 
+		$h .= '<p class="util-annotation mt-2">'.s("util-plus-minus pose une valeur enregistrée entre un moins et un plus, chacun un lien : DesignUi::getPlusMinus(), comme le stock d'un produit dans la liste des stocks. Une valeur qui ne peut plus baisser perd son moins, dont la place reste, et prend au téléphone l'encre d'alerte. Dans une liste en cartes, la valeur encadrée porte util-link-cover : toucher le rang l'ouvre, le moins et le plus gardent leur geste, chacun sur la largeur d'une cible, et l'unité suit la valeur, sa colonne restant au bureau. Il n'a pas de jumeau util-table-stack-md-down, qu'aucune liste ne lui demande : de 768 à 991 px, il garde sa forme du bureau.").'</p>';
+
+		$h .= '<table class="util-table-stack util-table-stack-headed util-list-cards mt-2" style="--table-stack-value-width: calc(2 * var(--touch-target) + 5.75rem)">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Produit").'</th>';
+					$h .= '<th class="text-center">'.s("Stock").'</th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach([
+					[s("Potimarron"), 1158, s("kg")],
+					[s("Confiture de framboises et de groseilles"), 90, s("bte")],
+					[s("Tomates cerises"), 0, s("x 250 g")],
+				] as [$name, $value, $unit]) {
+					$h .= '<tr>';
+						$h .= '<td class="util-list-subject">'.$name.'</td>';
+						$h .= '<td class="td-min-content util-table-stack-action util-table-stack-action-text">'.\main\DesignUi::getPlusMinus(
+							\util\TextUi::number($value),
+							'href="#design-count"',
+							minus: ($value > 0) ? 'href="#design-count"' : '',
+							plus: 'href="#design-count"',
+							unit: $unit,
+							empty: ($value === 0),
+							class: 'util-link-cover'
+						).'</td>';
+						$h .= '<td class="util-table-stack-table-only color-muted">'.$unit.'</td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
+
 		return $h;
 
 	}
@@ -7665,7 +7949,7 @@ class DesignUi {
 			['class' => 'util-keypad-group']
 		);
 
-		$h = '<p class="util-annotation">'.s("Le socle porte la case, la frappe, le texte tapé que le champ ne peut pas encore porter, la virgule, le signe, le verrou d'une case et les touches. Le package range ses cases sur la grille et dit ce que fait la touche de la quatrième colonne, en prolongeant MainKeypad par pressSide() : Remise pour un article de la vente. Ici, elle ne fait rien. Récolté porte le cadenas d'une valeur que le calcul peut écrire et une information sous la valeur ; Temps porte la croix au bout du libellé, et util-keypad-target, qui la marque comme la case où écrira la touche tant que le focus est hors du pavé. Sans écran tactile, le clavier écrit les chiffres, et il ne reste sous les cases que OK et cette touche ; au doigt, le pavé montre ses quinze touches.").'</p>';
+		$h = '<p class="util-annotation">'.s("Le socle porte la case, la frappe, le texte tapé que le champ ne peut pas encore porter, la virgule, le signe, le verrou d'une case et les touches. Le package range ses cases sur la grille et dit ce que fait la touche de la quatrième colonne, en prolongeant MainKeypad par pressSide() : Remise pour un article de la vente. Ici, elle ne fait rien. Récolté porte le cadenas d'une valeur que le calcul peut écrire et une information sous la valeur ; Temps porte la croix au bout du libellé. Sans écran tactile, le clavier écrit les chiffres, et il ne reste sous les cases que OK et cette touche ; au doigt, le pavé montre ses quinze touches.").'</p>';
 
 		$h .= '<div class="util-block" style="max-width: 22rem;">';
 			$h .= '<div class="util-keypad" onrender="DesignKeypad.init(this)">';
@@ -7682,8 +7966,7 @@ class DesignUi {
 					);
 					$h .= \main\KeypadUi::getField(
 						s("Temps"),
-						'<a class="util-keypad-toggle">'.\Asset::icon('x-circle').'</a>'.$field('designKeypadTime', '', s("min"), '1'),
-						'util-keypad-target'
+						'<a class="util-keypad-toggle">'.\Asset::icon('x-circle').'</a>'.$field('designKeypadTime', '', s("min"), '1')
 					);
 				$h .= '</div>';
 				$h .= $keypad->getKeys('DesignKeypad', ['unit' => s("Unité")]);
@@ -7701,10 +7984,10 @@ class DesignUi {
 			$h .= '</div>';
 		$h .= '</div>';
 
-		$h .= '<p class="util-annotation">'.s("Le même pavé en util-keypad-fill util-keypad-inset, dans une colonne plus haute que lui, comme la saisie d'un article au téléphone sous son ticket : ses cases en haut, ses touches au bas, en retrait des bords. Le prix unitaire porte util-keypad-field-replaced : le prix remisé le remplace. Un pavé posé sous une ligne d'une liste au bureau ajoute util-keypad-keys-touch à ses touches, qui ne viennent alors qu'au doigt.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Le prix unitaire porte util-keypad-field-replaced : le prix remisé le remplace.").'</p>';
 
-		$h .= '<div class="util-block" style="max-width: 22rem; height: 28rem; display: flex; flex-direction: column;">';
-			$h .= '<div class="util-keypad util-keypad-fill util-keypad-inset" onrender="DesignKeypad.init(this)">';
+		$h .= '<div class="util-block" style="max-width: 22rem;">';
+			$h .= '<div class="util-keypad" onrender="DesignKeypad.init(this)">';
 				$h .= '<div class="util-keypad-fields">';
 					$h .= \main\KeypadUi::getField(s("Prix unitaire"), $field('designKeypadPrice', '4.00', s("€ / kg"), '0.01'), 'util-keypad-field-replaced');
 					$h .= \main\KeypadUi::getField(s("Prix remisé"), $field('designKeypadDiscount', '3.50', s("€ / kg"), '0.01'));
@@ -8245,7 +8528,7 @@ class DesignUi {
 			$h .= \main\DesignUi::getTiles($tiles, ['3', 'even']);
 		$h .= '</div>';
 
-		$h .= '<p class="util-annotation mt-2">'.s("util-tile-calendar fait de la date l'objet de la tuile, rendue par \\main\\DesignUi::getTileCalendar() : util-tile-calendar-date la pose en colonne sombre, le mot en util-tile-calendar-banner, le jour et le mois par \\main\\DesignUi::getTileCalendarDate(), un logo blanc en util-tile-calendar-logo par son argument more, et util-tile-calendar-body porte le titre, le texte et le bouton, au pied. Le titre ne dépasse jamais la largeur du corps, et son ellipse coupe un nom insécable, comme une pastille is-shrink. Sous 576 px, la colonne devient un bandeau et le logo s'en va. Elle ne porte pas util-tile, et une rangée util-tiles-even n'a pas à la mettre en pile. Pour lui donner une voisine dans une grille plus large, une grille imbriquée, \\main\\DesignUi::getTiles(\$tiles, ['2', 'even'], 'util-tile-wide'), ouvre une rangée à elle : c'est le bloc des aides de l'accueil du compte. Le mot, le jour et le mois valent hors de la tuile, sur une carte qui règle leurs tailles par --tile-calendar-banner-size, --tile-calendar-day-size et --tile-calendar-month-size : la carte des formations de l'accueil public.").'</p>';
+		$h .= '<p class="util-annotation mt-2">'.s("util-tile-calendar fait de la date l'objet de la tuile, rendue par \\main\\DesignUi::getTileCalendar() : util-tile-calendar-date la pose en colonne sombre, le mot en util-tile-calendar-banner, le jour et le mois par \\main\\DesignUi::getTileCalendarDate(), un logo blanc en util-tile-calendar-logo par son argument more, et util-tile-calendar-body porte le titre, le texte et le bouton, au pied. util-tile-calendar-time donne à l'heure du jour la taille du titre. Le titre ne dépasse jamais la largeur du corps, et son ellipse coupe un nom insécable, comme une pastille is-shrink. Sous 576 px, la colonne devient un bandeau et le logo s'en va. Elle ne porte pas util-tile, et une rangée util-tiles-even n'a pas à la mettre en pile. Pour lui donner une voisine dans une grille plus large, une grille imbriquée, \\main\\DesignUi::getTiles(\$tiles, ['2', 'even'], 'util-tile-wide'), ouvre une rangée à elle : c'est le bloc des aides de l'accueil du compte. Le mot, le jour et le mois valent hors de la tuile, sur une carte qui règle leurs tailles par --tile-calendar-banner-size, --tile-calendar-day-size et --tile-calendar-month-size.").'</p>';
 		$tiles = '<div class="util-tile util-tile-brand">';
 			$tiles .= '<h3 class="util-tile-title"><span class="util-icon util-icon-sm util-icon-round util-icon-production">'.\Asset::icon('piggy-bank').'</span>'.s("Quelles aides agricoles pour votre ferme ?").'</h3>';
 			$tiles .= '<p>'.s("Trouvez en quelques clics les dispositifs d'aide adaptés à votre exploitation.").'</p>';
@@ -8253,7 +8536,7 @@ class DesignUi {
 		$tiles .= '</div>';
 
 		$body = '<h3 class="util-tile-title"><span class="util-icon util-icon-sm util-icon-round util-icon-brand">'.\Asset::icon('mortarboard').'</span>'.s("Planification des cultures et organisation du travail").'</h3>';
-		$body .= '<p class="mb-1">'.s("Mardi, 14h à 16h").'</p>';
+		$body .= '<p class="util-tile-calendar-time mb-1">'.s("14h à 16h").'</p>';
 		$body .= '<p class="util-annotation mb-1">'.s("Avec le réseau, 2 h en visio, en petit groupe").'</p>';
 		$body .= '<a href="#" class="btn btn-outline-primary">'.s("S'inscrire").'</a>';
 		$tiles .= \main\DesignUi::getTileCalendar(s("Formation"), '2026-11-17', $body, more: '<span class="util-tile-calendar-logo">'.\Asset::svg('main', 'logo-frab-aura.svg').'</span>');
@@ -8773,6 +9056,14 @@ class DesignUi {
 		$h .= '<p class="util-annotation">'.s("util-inplace-field-filled pose l'éditeur inline écrit à sa place sur un fond de saisie sans bord, le texte d'une note par exemple : il dit au repos que le texte s'écrit. Le fond fonce au survol, et la saisie prend le blanc et le cadre de focus d'un champ de formulaire.").'</p>';
 		$h .= new \editor\EditorUi()->field('inplaceFilled', ['inline' => TRUE, 'intro' => FALSE], '<p>'.s("Raccord à changer au bout de la planche 4, le goutte-à-goutte perd à chaque arrosage.").'</p>', ['class' => 'util-inplace-field util-inplace-field-filled']);
 
+		$h .= '<h4 class="mt-2">'.s("Champ encadré qui passe à la ligne").'</h4>';
+		$h .= '<p class="util-annotation">'.s("util-field-wrap montre en entier une valeur d'une ligne, un nom ou un objectif, trop longue pour son champ. Elle passe à la ligne dans le cadre, qui prend sa hauteur. Entrée n'y ajoute pas de ligne, et un retour collé devient une espace. Prenez ce champ encadré dans un formulaire, et util-inplace-field pour une valeur que l'utilisateur modifie là où il la lit. L'écran passe les attributs de \\main\\DesignUi::getFieldWrap() à FormUi::textarea() et n'écrit aucun de ces gestes. Le cadre d'un champ refusé passe au rouge. Modèle : \\learning\\ObjectiveUi.").'</p>';
+		$h .= '<div style="max-width: 30rem">';
+			$h .= $form->group(s("Au repos"), $form->textarea('fieldWrapRest', s("Récolter les courges"), \main\DesignUi::getFieldWrap()));
+			$h .= $form->group(s("Valeur longue"), $form->textarea('fieldWrapLong', s("Conduire une pépinière sous abri froid, du semis à la plantation en pleine terre, sans chauffage d'appoint"), \main\DesignUi::getFieldWrap()));
+			$h .= $form->group(s("Refusé"), $form->textarea('fieldWrapRefused', str_repeat(s("Préparer le sol avant la plantation").' ', 8), \main\DesignUi::getFieldWrap()).'<p class="form-error-message">'.s("Écrivez chaque objectif en {value} caractères au plus.", 250).'</p>', ['class' => 'form-error-wrapper', 'data-wrapper' => 'fieldWrapRefused']);
+		$h .= '</div>';
+
 		return $h;
 
 	}
@@ -8982,7 +9273,7 @@ class DesignUi {
 		$h .= \main\DesignUi::getRecord($record, class: 'mb-2');
 
 		$h .= '<h4>'.s("Des libellés longs, une rangée à faire, des gestes à même la colonne").'</h4>';
-		$h .= '<p class="util-annotation">'.s("util-record-label-wide, posé sur util-record-branches, porte à partir de 400 px la colonne des libellés à 10,5rem au moins, ce qui aligne les valeurs de deux fiches voisines, comme celles des contrats d'une AMAP et de la fiche d'un produit, et laisse un libellé plus long prendre sa largeur plutôt que de passer à la ligne. Un util-deck-accent-* sur une util-record-item-todo change sa teinte. Le geste d'une rangée à faire passe sous la valeur par util-record-item-action-below, en bouton plein, ici l'adresse qui manque à l'envoi d'une facture électronique. Le fond d'une rangée à faire va jusqu'au bord de la fiche. Le chevron d'une rangée util-record-item-fold, au bout, la couvre et la déplie entière, et le lien de sa valeur garde son geste. Sous 400 px, chaque valeur suit son libellé, qui passe sur deux lignes s'il est long. Des gestes util-record-actions util-discs, posés sans bloc dans util-layout-aside-side, vont un par ligne quand la colonne est à droite, tiennent sur une ligne tant qu'il y a la place quand elle passe sous le contenu, et laissent sous eux un pas plus large qu'entre deux blocs.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-record-label-wide, posé sur util-record-branches, porte à partir de 400 px la colonne des libellés à 10,5rem au moins, ce qui aligne les valeurs de deux fiches voisines, comme celles des contrats d'une AMAP et de la fiche d'un produit, et laisse un libellé plus long prendre sa largeur plutôt que de passer à la ligne. Un écran qui empile des fiches aux libellés plus longs relève --record-label-wide-width sur ce qui les contient, comme la fiche d'une immobilisation et sa carte du registre. Un util-deck-accent-* sur une util-record-item-todo change sa teinte. Le geste d'une rangée à faire passe sous la valeur par util-record-item-action-below, en bouton plein, ici l'adresse qui manque à l'envoi d'une facture électronique. Le fond d'une rangée à faire va jusqu'au bord de la fiche. Le chevron d'une rangée util-record-item-fold, au bout, la couvre et la déplie entière, et le lien de sa valeur garde son geste. Sous 400 px, chaque valeur suit son libellé, qui passe sur deux lignes s'il est long. Des gestes util-record-actions util-discs, posés sans bloc dans util-layout-aside-side, vont un par ligne quand la colonne est à droite, tiennent sur une ligne tant qu'il y a la place quand elle passe sous le contenu, et laissent sous eux un pas plus large qu'entre deux blocs.").'</p>';
 		$h .= '<div class="util-layout-aside mb-2">';
 			$h .= '<div>';
 				$record = '<ul class="util-record-list">';
@@ -9155,7 +9446,7 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h4 class="mt-2">'.s("Vignettes à la suite").'</h4>';
-		$h .= '<p class="util-annotation">'.s("util-vignettes met des util-vignette à la suite, à la ligne quand la place manque : les producteurs qui livrent une distribution, par exemple. L'écart entre une image et son nom y est plus serré qu'entre deux vignettes, et les noms gardent une graisse normale, même dans une valeur de deck. Un intitulé peut précéder la première vignette sur la même ligne.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-vignettes met des util-vignette à la suite, à la ligne quand la place manque : les producteurs qui livrent une distribution, par exemple. L'écart entre une image et son nom y est plus serré qu'entre deux vignettes, et les noms gardent une graisse normale, même dans une valeur de deck. Un intitulé peut précéder la première vignette sur la même ligne. Dans une cellule de tableau, util-vignettes aligne la suite sur le texte des autres colonnes, comme util-vignette seule.").'</p>';
 
 		$h .= '<div class="util-vignettes">';
 			$h .= '<span class="util-annotation">'.s("en plus").'</span>';
@@ -9163,6 +9454,13 @@ class DesignUi {
 			$h .= \main\DesignUi::getVignette('span', '<div class="util-icon util-icon-round util-icon-sm util-icon-logo">'.\structure\StructureUi::getLogo(new \structure\Structure(['id' => 2, 'logo' => NULL, 'defaultLogo' => 'boulangerie']), 's').'</div>', '<span>'.s("Le Fournil du chemin").'</span>');
 			$h .= \main\DesignUi::getVignette('span', '<div class="util-icon util-icon-round util-icon-sm util-icon-logo">'.\structure\StructureUi::getLogo(new \structure\Structure(['id' => 3, 'logo' => NULL, 'defaultLogo' => 'apiculture']), 's').'</div>', '<span>'.s("Les Ruches de la côte").'</span>');
 		$h .= '</div>';
+
+		$logoOf = fn(string $logo) => '<div class="util-icon util-icon-round util-icon-sm util-icon-logo">'.$logo.'</div>';
+		$h .= '<table><thead><tr><th>'.s("Administrateur").'</th><th>'.s("Ajouté").'</th><th>'.s("Producteur").'</th></tr></thead><tbody><tr><td>'.s("Camille Roussel").'</td><td><span class="util-annotation">04/12/2026</span></td><td><span class="util-vignettes">';
+			$h .= \main\DesignUi::getVignette('span', $logoOf(self::getLogoDemo()), '<span>'.s("Le Verger des Combes").'</span>');
+			$h .= \main\DesignUi::getVignette('span', $logoOf(\structure\StructureUi::getLogo(new \structure\Structure(['id' => 2, 'logo' => NULL, 'defaultLogo' => 'boulangerie']), 's')), '<span>'.s("Le Fournil du chemin").'</span>');
+			$h .= \main\DesignUi::getVignette('span', $logoOf(\structure\StructureUi::getLogo(new \structure\Structure(['id' => 3, 'logo' => NULL, 'defaultLogo' => 'maraichage']), 's')), '<span>'.s("Les Jardins maraichers de la Vallée de l'Authie").'</span>');
+		$h .= '</span></td></tr></tbody></table>';
 
 		$h .= '<h4 class="mt-2">'.s("Une vignette qui se coupe").'</h4>';
 		$h .= '<p class="util-annotation">'.s("util-vignette-truncate tient le texte sur sa ligne et le coupe d'une ellipse, l'image centrée sur lui, pour qu'une valeur le suive dans un util-row sans passer dessous. C'est la liste des cahiers de caisse sur l'accueil d'une structure, la pastille de la dernière clôture en image, prise par l'accent du rang quand le cahier est en retard.").'</p>';
@@ -9514,6 +9812,84 @@ class DesignUi {
 			$h .= '</div>';
 		$h .= '</div>';
 
+		$h .= '<h4 id="design-cards-rows" class="mt-2">'.s("Des cartes au bureau, des rangs au téléphone").'</h4>';
+		$h .= '<p class="util-annotation">'.s("util-cards-rows-sm-down, à côté de util-cards et de son nombre de colonnes, fait de chaque carte un rang au téléphone, ouvert en entier par le deck lien ou par le util-link-cover de la carte. Un bouton du bureau devient ce lien avec util-link-cover et son libellé dans un span ; tout autre bouton garde son geste.").'</p>';
+
+		$h .= '<div class="util-cards util-cards-3 util-cards-rows-sm-down">';
+
+			$h .= '<a href="#design-cards-rows" class="util-deck">';
+				$h .= \main\DesignUi::getDeckHead('geo-alt', 'commercialisation', s("Marché du samedi"), s("Place du Square, de 8:00 à 12:30"));
+			$h .= '</a>';
+
+			$h .= '<div class="util-card">';
+				$h .= '<div class="util-card-title">'.s("Halle du centre").'</div>';
+				$h .= '<p>'.s("Avenue Principale, le mercredi de 17:00 à 19:00").'</p>';
+				$h .= '<div class="util-card-foot"><a href="#design-cards-rows" class="btn btn-sm btn-outline-primary util-link-cover"><span>'.s("Itinéraire").'</span>'.\Asset::icon('box-arrow-up-right').'</a></div>';
+			$h .= '</div>';
+
+			$h .= '<div class="util-card">';
+				$h .= '<div class="util-card-title">'.s("Au jardin, sous le hangar").'</div>';
+				$h .= '<p>'.s("Commandes ouvertes jusqu'au samedi 2 janvier").'</p>';
+				$h .= '<div class="util-card-foot">';
+					$h .= '<a href="#design-cards-rows" class="btn btn-sm btn-primary">'.s("Commander").'</a> ';
+					$h .= '<a href="#design-cards-rows" class="btn btn-sm btn-outline-primary util-link-cover"><span>'.s("Voir le lieu").'</span></a>';
+				$h .= '</div>';
+			$h .= '</div>';
+
+		$h .= '</div>';
+
+		$h .= '<p class="util-annotation mt-1">'.s("util-cards-row-media, sur la carte ou le deck, pose l'image du rang à gauche et ses textes à droite, à la même marge dans toute la liste. L'image est le visuel du deck, ou un util-cards-row-media-image dont le téléphone garde la première ; util-cards-row-end cale un bouton sous le chevron, et util-vignettes-line-sm-down réduit une suite de vignettes à ses noms.").'</p>';
+
+		$h .= '<div class="util-cards util-cards-3 util-cards-rows-sm-down">';
+
+			$h .= '<div class="util-deck util-cards-row-media">';
+				$vignettes = '<div class="util-vignettes util-vignettes-line-sm-down">';
+					$vignettes .= \main\DesignUi::getVignette('span', '<div class="util-icon util-icon-round util-icon-sm util-icon-commercialisation">'.\Asset::icon('basket3').'</div>', '<span>'.s("Basilic en pot").'</span>');
+					$vignettes .= \main\DesignUi::getVignette('span', '<div class="util-icon util-icon-round util-icon-sm util-icon-commercialisation">'.\Asset::icon('basket3').'</div>', '<span>'.s("Carottes").'</span>');
+				$vignettes .= '</div>';
+				$h .= \main\DesignUi::getDeckHeadVisual(\util\DateUi::calendar('2027-01-05'), s("Mardi 5 janvier"), s("Les Jardins de la Vallée"), more: $vignettes);
+				$h .= '<div class="util-deck-band util-deck-band-doors util-deck-band-doors-1"><a href="#design-cards-rows" class="btn btn-sm btn-commercialisation-light util-link-cover"><span>'.s("Voir la commande").'</span></a></div>';
+			$h .= '</div>';
+
+			$h .= '<div class="util-card util-cards-row-media">';
+				$h .= '<div class="util-cards-row-media-image"><div class="util-icon util-icon-round util-icon-commercialisation">'.\Asset::icon('shop').'</div></div>';
+				$h .= '<div class="util-card-title"><a href="#design-cards-rows" class="util-link-cover">'.s("Vergers du Puy").'</a></div>';
+				$h .= '<p>'.s("Commandes ouvertes jusqu'au samedi 2 janvier").'</p>';
+				$h .= '<div class="util-card-foot"><a href="#design-cards-rows" class="btn btn-sm btn-outline-primary util-cards-row-end">'.s("Commander").'</a></div>';
+			$h .= '</div>';
+
+			$h .= '<div class="util-card util-cards-row-media">';
+				$h .= '<div class="util-card-title">'.s("Volailles du Causse").'</div>';
+				$h .= '<p>'.s("Aucune vente à venir").'</p>';
+			$h .= '</div>';
+
+		$h .= '</div>';
+
+		$h .= '<p class="util-annotation mt-1">'.s("Un util-deck util-deck-fold-sm-down y est un rang à déplier sur place, replié sur son titre. util-deck-detail, dans la tête ou en étage avant le pli, n'est visible qu'une fois le rang ouvert. util-stack et util-procedure prennent la classe comme util-cards. L'étape y perd sa pastille et son trait, un util-deck-row-index en tête redit alors son numéro dans la colonne de ceux des lignes, et un util-label posé entre deux étapes annonce celles qui le suivent. Quand le titre mène à une page au bureau, la tête prend \\main\\DesignUi::getDeckChevron() dans after et non toggle, et ce chevron couvre au téléphone toute la tête, sauf les liens de util-deck-aside-list.").'</p>';
+
+		$steps = \main\DesignUi::getProcedureStep(
+			'<div class="util-deck util-deck-fold-sm-down">'.
+				\main\DesignUi::getDeckHeadVisual(
+					'',
+					'<a href="#design-cards-rows">'.s("Préparer la saison").'</a>',
+					more: '<p class="util-deck-detail">'.s("Que faire avant les premiers semis ?").'</p>',
+					after: '<ul class="util-deck-aside-list util-deck-detail"><li>'.\Asset::icon('clock').' '.s("12 min").'</li></ul>'.\main\DesignUi::getDeckChevron(toggle: \main\DesignUi::getDeckToggle())
+				).
+				'<div class="util-deck-fold">'.
+					'<a href="#design-cards-rows" class="util-deck-row util-deck-row-numbered"><span class="util-deck-row-index">1.1</span><span class="util-deck-row-name">'.s("Compter ses planches").'</span></a>'.
+					'<a href="#design-cards-rows" class="util-deck-row util-deck-row-numbered"><span class="util-deck-row-index">1.2</span><span class="util-deck-row-name">'.s("Commander ses semences").'</span></a>'.
+				'</div>'.
+			'</div>'
+		);
+		$steps .= '<li class="util-label">'.s("À venir").'</li>';
+		$steps .= \main\DesignUi::getProcedureStep(
+			'<div class="util-deck">'.
+				\main\DesignUi::getDeckHeadVisual('', '<span class="color-muted">'.s("Suivre les récoltes").'</span>').
+			'</div>'
+		);
+
+		$h .= '<div class="util-tint-phase-2 mt-2">'.\main\DesignUi::getProcedure($steps, 'tint', class: 'util-cards-rows-sm-down').'</div>';
+
 		$h .= '<h4 id="design-cards-widths" class="mt-2">'.s("Quatre largeurs de piste pour les mêmes cartes").'</h4>';
 		$h .= '<p class="util-annotation">'.s("Les quatre grilles portent les mêmes six cartes. Au bureau, util-cards-wide en loge moins par rang que util-cards-small et util-cards-fill, et util-cards-capped jamais moins de trois ; au téléphone, util-cards-small en garde deux par rang quand les trois autres passent à une seule.").'</p>';
 
@@ -9616,7 +9992,7 @@ class DesignUi {
 					'fold' => \util\FormUi::FOLD_CLOSED,
 					'summary' => s("Prix particuliers TTC · pas de minimum de commande · livraison à 3 €, offerte dès 40 €"),
 					'fields' => [
-						$group(s("Grille tarifaire"), $form->select('design-layout-grid', ['private' => s("Prix particuliers TTC"), 'pro' => s("Prix professionnels HT")], 'private', ['mandatory' => TRUE])),
+						$group(s("Grille tarifaire"), $form->select('design-layout-grid', ['private' => s("Prix particuliers TTC"), 'pro' => s("Prix professionnels HT")], 'private', ['required' => TRUE])),
 						\util\FormUi::row([
 							$nested(s("Montant minimal de commande"), $euro('design-layout-min', '')),
 							$nested(s("Frais de livraison par commande"), $euro('design-layout-shipping', '3')),
@@ -9652,7 +10028,7 @@ class DesignUi {
 					'title' => s("Récolte et espacement"),
 					'fields' => [
 						\util\FormUi::row([
-							$column(s("Unité de récolte principale"), $formColumn->select('design-layout-unit', ['kg' => s("kg"), 'bunch' => s("botte")], 'kg', ['mandatory' => TRUE])),
+							$column(s("Unité de récolte principale"), $formColumn->select('design-layout-unit', ['kg' => s("kg"), 'bunch' => s("botte")], 'kg', ['required' => TRUE])),
 							$column(s("Objectif de rendement"), $formColumn->number('design-layout-yield', 3, ['unit' => s("kg/m²"), 'step' => 0.1])),
 						], columns: 2),
 						\util\FormUi::row([
@@ -9679,7 +10055,7 @@ class DesignUi {
 					'fields' => [
 						\util\FormUi::row([
 							$unequal(s("Nom de la série"), $formUnequal->text('design-layout-unequal-name', s("Carotte de garde, planche nord"))),
-							$unequal(s("Saison"), $formUnequal->select('design-layout-unequal-season', [2026 => '2026', 2027 => '2027'], 2027, ['mandatory' => TRUE])),
+							$unequal(s("Saison"), $formUnequal->select('design-layout-unequal-season', [2026 => '2026', 2027 => '2027'], 2027, ['required' => TRUE])),
 						], columns: [2, 1]),
 					],
 				],
@@ -9744,7 +10120,7 @@ class DesignUi {
 
 			$fields = '<div class="util-fields util-fields-fill">';
 				$fields .= $formPlain->group(s("Surface en plein champ"), $formPlain->number('design-layout-plain-area', 1.5, ['unit' => s("ha")]), nested: TRUE);
-				$fields .= $formPlain->group(s("Agriculture biologique"), $formPlain->select('design-layout-plain-organic', ['no' => s("Non"), 'yes' => s("Oui"), 'conversion' => s("En conversion")], 'no', ['mandatory' => TRUE]), nested: TRUE);
+				$fields .= $formPlain->group(s("Agriculture biologique"), $formPlain->select('design-layout-plain-organic', ['no' => s("Non"), 'yes' => s("Oui"), 'conversion' => s("En conversion")], 'no', ['required' => TRUE]), nested: TRUE);
 			$fields .= '</div>';
 
 			$h .= $formPlain->group(content: $fields, nested: TRUE);
@@ -9832,6 +10208,23 @@ class DesignUi {
 			'',
 			array_map(fn(string $friend) => \Asset::svg('main', 'friends/'.$friend.'.svg'), ['escargot', 'abeille', 'coccinelle-rouge']),
 			'<a href="#" class="btn btn-outline-primary">'.s("Mes formations").'</a>'
+		);
+
+		$h .= '<p class="util-annotation">'.s("util-welcome-line, rendu par \\main\\DesignUi::getWelcomeLine(), couche l'accueil sur une ligne, l'image à gauche et un seul geste au bout, comme l'encart de l'AMAP sur l'accueil. L'image est une illustration large en util-welcome-line-image, ou un ami dans util-welcome-line-friend. L'argument background passe un fond et pose util-welcome-line-colored ; sans lui, le bandeau prend la teinte de l'écran. Sous 576px, le texte et le geste passent sous l'image et le titre.").'</p>';
+
+		$h .= \main\DesignUi::getWelcomeLine(
+			s("Une nouveauté sur {siteName}"),
+			s("Ce que la nouveauté permet, en une phrase."),
+			\Asset::image('main', 'illustration/amap.svg', ['class' => 'util-welcome-line-image', 'alt' => '']),
+			'<a href="#" class="btn btn-primary btn-lg">'.s("Le geste").'</a>',
+			background: 'var(--color-bg-jaune-paille)'
+		);
+
+		$h .= \main\DesignUi::getWelcomeLine(
+			s("Besoin d'aide pour démarrer ?"),
+			s("Ce que l'aide apprend, en une phrase."),
+			'<div class="util-welcome-line-friend">'.\Asset::svg('main', 'friends/carnet.svg').'</div>',
+			'<a href="#" class="btn btn-outline-primary btn-lg">'.s("Lire l'aide").'</a>'
 		);
 
 		return $h;
@@ -10294,10 +10687,10 @@ class DesignUi {
 		$h .= '<p class="util-annotation">'.s("Une suggestion se trouve aussi par terms, des mots que la recherche lit en plus du libellé sans jamais les afficher, comme une question de la FAQ qu'on trouve par sa réponse et ses symptômes. Dans la démonstration, « altise » propose le filet anti-insectes.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Une suggestion porte en tête un util-omnibox-item-icon, rempli par icon, l'adresse d'un symbole du sprite, ou par vignette, du HTML rendu par le serveur pour ce qu'aucun sprite ne porte, l'avatar d'une personne ou les initiales d'une espèce propre à une structure. Dès qu'une entrée de la liste en porte un, toutes réservent la place. Le jeton posé par une suggestion garde son nom seul. Premier emploi de vignette, la recherche des Interventions du planning.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Un jeton prend le corps d'une option du rail de filtres (--util-filter-option-font-size), le contour et l'encre de la teinte de la section, sa croix dans un disque clair au bout du libellé. La rangée repliée, le champ ouvert et le champ de saisie le posent sous la même forme. Dans la rangée repliée, sous le titre, il passe au corps du texte, avec le retrait vertical d'une option ; avec util-omnibox-md, il prend la hauteur d'une option (--util-filter-option-height) ; dans un autre champ, il garde celle de la ligne de saisie, et le champ ne grandit pas.").'</p>';
-		$h .= '<p class="util-annotation">'.s("Un jeton se retire au clic, au doigt et au clavier. Tab l'atteint, Entrée, Suppr ou Retour arrière le retirent, et le focus passe au jeton suivant, sinon au précédent, sinon au champ, ou à sa loupe quand la recherche est repliée. Au survol de la souris et au focus du clavier, le disque de sa croix fonce pour annoncer le retrait, sans le rouge des alertes, et le focus le cerne du contour des listes de dates. Un jeton validé, is-done, se corrige au lieu de se retirer. Son corps, Entrée et Retour arrière, sur lui ou dans le champ vide derrière lui, le rendent à la page par l'événement omniboxretype, et seuls sa croix et Suppr le retirent. Il garde ses couleurs au survol comme au focus. Premier emploi, l'article d'une vente, qui revient au champ quantité sélectionnée.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Un jeton se retire au clic, au doigt et au clavier. Tab l'atteint, Entrée, Suppr ou Retour arrière le retirent, et le focus passe au jeton suivant, sinon au précédent, sinon au champ, ou à sa loupe quand la recherche est repliée. Au survol de la souris et au focus du clavier, le disque de sa croix fonce pour annoncer le retrait, sans le rouge des alertes, et le focus le cerne du contour des listes de dates.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Au doigt, la recherche prend l'écran : la boîte part dans un util-omnibox-wrapper fixé en haut, un util-omnibox-placeholder marque l'endroit où elle reviendra, le body prend util-omnibox-fullscreen-open qui verrouille son défilement, et la liste déroule sous le champ au lieu de flotter. Échap ferme d'abord la liste et garde ce qui est tapé ou posé, puis le plein écran ; sur un champ vide, sans texte ni jeton, il referme tout d'un coup.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Une omnibox distante propose, tant que le champ est vide et sans jeton, la liste que l'écran qui l'emploie pose en JS dans data-suggestions-idle, au format de suggestions : le focus ne coûte aucune lecture au serveur, la première arrive avec la première frappe. C'est le champ du « + », qui propose vide les intentions du geste choisi.").'</p>';
-		$h .= '<p class="util-annotation">'.s("Ces propriétés règlent la place de la boîte sans variante. --util-omnibox-max-width lève le plafond de 30rem d'une omnibox qui prend toute la largeur de ce qui la porte, et une omnibox posée dans un groupe de formulaire ne l'a pas. Ce plafond ne vaut que pour un champ vide : des jetons posés le lèvent et prennent la place libre de leur rangée, hors util-omnibox-folded et util-omnibox-scroll. --util-omnibox-list-top avec --util-omnibox-list-bottom ouvrent la liste au-dessus d'un champ posé en bas de l'écran. Sans elles, la boîte ouvre au-dessus du champ la liste dont le plafond ne tient pas sous lui, dans la fenêtre ou dans ce qui la rogne, quand la place y est plus grande, et la borne à la hauteur qui reste quand aucun côté ne suffit. --util-omnibox-list-height remplace le plafond de la liste, 20rem, ou 50vh sous 768 px. Une liste plus haute que son plafond efface son pied tant qu'il reste à défiler, et le titre collé d'une famille efface sous lui la rangée qui y passe. --util-omnibox-list-left avec --util-omnibox-list-width élargissent vers la gauche la liste d'un champ plus étroit qu'elle, comme la recherche d'en-tête ou la case d'un jour de récolte du planning. Le champ du menu se sert des deux premières à la tablette et au téléphone. Il pose aussi --util-omnibox-list-height, d'après la place que l'écran laisse à sa liste, mesurée en JS. Le récapitulatif d'une vente la prend en entier, et au bureau ses autres listes la prennent aussi.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Ces propriétés règlent la place de la boîte sans variante. --util-omnibox-max-width lève le plafond de 30rem d'une omnibox qui prend toute la largeur de ce qui la porte, et une omnibox posée dans un groupe de formulaire ne l'a pas. Ce plafond ne vaut que pour un champ vide : des jetons posés le lèvent et prennent la place libre de leur rangée, hors util-omnibox-folded et util-omnibox-scroll. --util-omnibox-list-top avec --util-omnibox-list-bottom ouvrent la liste au-dessus d'un champ posé en bas de l'écran. Sans elles, la boîte ouvre au-dessus du champ la liste dont le plafond ne tient pas sous lui, dans la fenêtre ou dans ce qui la rogne, quand la place y est plus grande, et la borne à la hauteur qui reste quand aucun côté ne suffit. --util-omnibox-list-height remplace le plafond de la liste, 20rem, ou 50vh sous 768 px. Une liste plus haute que son plafond efface son pied tant qu'il reste à défiler, et le titre collé d'une famille efface sous lui la rangée qui y passe. --util-omnibox-list-left avec --util-omnibox-list-width élargissent vers la gauche la liste d'un champ plus étroit qu'elle, comme la recherche d'en-tête ou la case d'un jour de récolte du planning. Le champ du menu se sert des deux premières à la tablette et au téléphone. Il pose aussi --util-omnibox-list-height, d'après la place que l'écran laisse à sa liste, mesurée en JS.").'</p>';
 
 		$h .= '<div class="mb-2">';
 
@@ -10432,7 +10825,7 @@ class DesignUi {
 		$h .= $form->close();
 
 		$h .= '<h4 class="mt-2">'.s("La recherche dans l'en-tête d'un écran").'</h4>';
-		$h .= '<p class="util-annotation">'.s("La recherche d'un écran se pose dans son en-tête, à droite du titre et avant les gestes, par l'argument search de \\main\\DesignUi::getPageHeader(). Elle passe sous le titre en dessous de 768 px, dans le bandeau. Quand l'écran n'a rien à chercher, l'appelant passe la chaîne vide et l'en-tête reste celui d'un écran sans recherche.").'</p>';
+		$h .= '<p class="util-annotation">'.s("La recherche d'un écran se pose dans son en-tête, à droite du titre et avant les gestes, par l'argument search de \\main\\DesignUi::getPageHeader(). Elle passe sous le titre en dessous de 768 px, dans le bandeau. Quand l'écran n'a rien à chercher, l'appelant passe la chaîne vide et l'en-tête reste celui d'un écran sans recherche. La vue d'un écran de structure la sort de l'en-tête par \$t->pullGesturesBar(), dans la barre posée dessous.").'</p>';
 
 		$h .= '<div class="mb-2">';
 			$h .= \main\DesignUi::getPageHeader(
@@ -10463,7 +10856,7 @@ class DesignUi {
 
 		$h .= '<div class="mb-2">';
 			$h .= \main\DesignUi::getPageHeader(
-				s("Le livre journal"),
+				s("Le livre-journal"),
 				context: s("Exercice 2026"),
 				create: \main\DesignUi::getCreateButton('#design-omnibox-folded', s("Enregistrer une écriture")),
 				search: \main\OmniboxUi::get(
@@ -10485,7 +10878,7 @@ class DesignUi {
 
 		$h .= '<h4 id="design-omnibox-search" class="mt-2">'.s("La recherche d'une liste tirée de ses critères").'</h4>';
 		$h .= '<p class="util-annotation">'.s("OmniboxUi::getFromSearch() rend cette recherche repliée depuis la \\Search que la page a lue dans l'adresse, et la liste de ses champs. Chaque critère posé fait un jeton nommé par la liste chargée, et une valeur que la liste ne connaît pas garde un jeton neutre, avec sa croix. Un champ values propose ses choix, qui gardent les autres critères de l'adresse. Un champ text devient une suggestion typed, qui reprend le texte tapé dans sa phrase et n'apparaît que devant un texte conforme à son pattern.").'</p>';
-		$h .= '<p class="util-annotation">'.s("Au bureau, la liste occupe la largeur de la tête, --omnibox-list-max-width au plus au-delà de 1199 px, tenue au bord droit de la tête, le titre de chaque famille à gauche (familyAside). La valeur retenue reste à sa place, puce cernée ou ligne en gras (selected, is-selected), et mène à la liste sans elle. tints donne à un choix la marque de sa valeur dans la liste, calendar fait d'un mois une pastille util-calendar, icons pose une icône devant un mode, et rail range des choix ordonnés dans util-filter-options. Au téléphone, les puces restent du texte.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Au bureau, la liste occupe la largeur de la tête, --omnibox-list-max-width au plus au-delà de 1199 px, tenue au bord droit de la tête, le titre de chaque famille à gauche (familyAside). La valeur retenue reste à sa place, puce cernée ou ligne en gras (selected, is-selected), et mène à la liste sans elle. tints donne à un choix la marque de sa valeur dans la liste, calendar fait d'un mois une pastille util-calendar, icons pose une icône devant un mode, et rail range des choix ordonnés dans util-filter-options. Au téléphone, les puces restent du texte. Un choix sans effet à l'une des deux largeurs porte screen, phone ou desktop, et n'est proposé que de son côté de 768 px, alors que son jeton posé reste affiché partout.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Avec monthsShown, une famille de mois ne montre en pastilles que les mois qu'il nomme, le mois suivant, le courant et les trois précédents, et la valeur retenue. Les autres apparaissent devant leur nom tapé (searched), et la puce Autre mois ouvre sous la rangée util-omnibox-months, rendu par OmniboxUi::getMonthSelector() : une année entre ses flèches (util-omnibox-months-head, util-omnibox-months-step), et ses douze mois dans util-omnibox-months-grid, chacun une suggestion que le clic, Entrée et l'appui long prennent comme une pastille. Un mois hors de la plage est montré sans lien (util-omnibox-months-off), et le mois retenu porte le cerne is-selected.").'</p>';
 
 		// Dix-huit mois, de trois mois devant à quatorze mois derrière : le suivant, le courant et les trois précédents en
@@ -10523,7 +10916,7 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h4 id="design-omnibox-chips" class="mt-2">'.s("Des choix courts en puces").'</h4>';
-		$h .= '<p class="util-annotation">'.s("Avec chips, les familles nommées se rendent en util-omnibox-family-chips : leurs choix courts, des mois, des moyens de paiement, débit et crédit, se suivent en puces sur une ou deux lignes au lieu d'une ligne chacun. Une telle famille montre jusqu'à vingt-quatre choix avant sa ligne « Voir les N autres », contre huit pour une famille en lignes, qui se montre entière quand on pose uncapped sur ses entrées, comme sur les articles du récapitulatif d'une vente. Les flèches les parcourent dans l'ordre de lecture.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Avec chips, les familles nommées se rendent en util-omnibox-family-chips : leurs choix courts, des mois, des moyens de paiement, débit et crédit, se suivent en puces sur une ou deux lignes au lieu d'une ligne chacun. Une telle famille montre jusqu'à vingt-quatre choix avant sa ligne « Voir les N autres », contre huit pour une famille en lignes. Les flèches les parcourent dans l'ordre de lecture.").'</p>';
 
 		$h .= '<div class="util-omnibox-list is-open mb-2" style="position: static; max-width: 26rem;">';
 			$h .= '<div class="util-omnibox-family util-omnibox-family-chips">';
@@ -10552,7 +10945,7 @@ class DesignUi {
 		$h .= '<p class="util-annotation">'.s("Une puce ne dépasse pas la largeur de sa famille. Son libellé est rendu dans util-omnibox-item-label, qui finit sur une ellipse quand le nom est plus long que la liste.").'</p>';
 
 		$h .= '<h4 class="mt-2">'.s("Une valeur retenue dans la liste").'</h4>';
-		$h .= '<p class="util-annotation">'.s("is-selected marque la valeur retenue d'une famille, qui reste à sa place dans la liste pendant que son jeton est posé : l'état d'une vente dans le récapitulatif du champ de saisie, que l'on change en touchant une autre puce, ou la variété et le calibre d'une récolte, où toucher de nouveau la puce retenue la décoche. Dans une recherche, la valeur retenue mène à la liste sans elle, comme la croix de son jeton. Une puce retenue est cernée de la teinte secondaire, une ligne retenue prend l'encre de cette teinte, en gras. La suggestion le demande par selected.").'</p>';
+		$h .= '<p class="util-annotation">'.s("is-selected marque la valeur retenue d'une famille, qui reste à sa place dans la liste pendant que son jeton est posé : la variété et le calibre d'une récolte, où toucher de nouveau la puce retenue la décoche. Dans une recherche, la valeur retenue mène à la liste sans elle, comme la croix de son jeton. Une puce retenue est cernée de la teinte secondaire, une ligne retenue prend l'encre de cette teinte, en gras. La suggestion le demande par selected.").'</p>';
 
 		$h .= '<div class="util-omnibox-list is-open mb-2" style="position: static; max-width: 26rem;">';
 			$h .= '<div class="util-omnibox-family-chips">';
@@ -10591,27 +10984,7 @@ class DesignUi {
 			$h .= '<div class="util-omnibox-notice">'.s("Vous n'avez encore aucun client.").'</div>';
 		$h .= '</div>';
 
-		$h .= '<h4 class="mt-2">'.s("Une ligne qui se valide, une ligne déjà faite").'</h4>';
-		$h .= '<p class="util-annotation">'.s("Une suggestion qui porte action pose au bout de sa ligne un util-omnibox-item-action, un bouton btn-success avec sa coche et le libellé donné. Une suggestion qui porte done montre à la place une coche util-omnibox-item-done. Ni l'un ni l'autre n'est un second geste : le clic, Entrée ou le doigt choisissent la ligne entière, et la page reçoit l'événement omniboxpick comme pour toute suggestion. Derrière un détail, le bouton et la coche restent collés à lui. Le jeton de la ligne validée prend is-done, plein à la couleur du succès, à côté des jetons de contexte qui n'ont que leur contour, et le reste au survol, puisqu'il se rouvre au lieu de se retirer. Premier emploi, le champ de saisie d'une vente.").'</p>';
-
-		$check = \Asset::icon('check-lg');
-		$carrot = '<svg class="util-omnibox-item-icon"><use xlink:href="'.\plant\PlantUi::getVignetteHref('carotte').'"></use></svg>';
 		$radish = '<svg class="util-omnibox-item-icon"><use xlink:href="'.\plant\PlantUi::getVignetteHref('radis-botte').'"></use></svg>';
-
-		$h .= '<div class="util-omnibox-list is-open mb-2" style="position: static; max-width: 26rem;">';
-			$h .= '<div class="util-omnibox-group">'.s("Article en cours").'</div>';
-			$h .= '<a class="util-omnibox-item is-cursor">'.$carrot.s("Carotte botte").'<span class="util-omnibox-item-detail">'.s("8 bottes · 17,60 €").'</span><span class="btn btn-sm btn-success util-omnibox-item-action">'.$check.' '.s("Valider l'article").'</span></a>';
-			$h .= '<div class="util-omnibox-group">'.s("Cette vente").'</div>';
-			$h .= '<a class="util-omnibox-item">'.$radish.s("Radis botte").'<span class="util-omnibox-item-detail">'.s("12 bottes · 24,30 €").'</span><span class="util-omnibox-item-done">'.$check.'</span></a>';
-		$h .= '</div>';
-
-		$h .= '<div class="util-omnibox is-filled mb-2" style="max-width: 22rem;">';
-			$h .= '<div class="util-omnibox-field form-control">';
-				$h .= \Asset::icon('search');
-				$h .= '<a class="util-omnibox-token"><span class="util-omnibox-token-label">'.s("Marché du samedi").'</span>'.\Asset::icon('x-lg').'</a>';
-				$h .= '<a class="util-omnibox-token is-done"><span class="util-omnibox-token-label">'.s("Radis botte 12 bottes").'</span>'.\Asset::icon('x-lg').'</a>';
-			$h .= '</div>';
-		$h .= '</div>';
 
 		$h .= '<h4 id="design-omnibox-action" class="mt-2">'.s("Un bouton qui conclut la saisie").'</h4>';
 		$h .= '<p class="util-annotation">'.s("Une suggestion qui porte button sort de la liste : UtilOmnibox.renderButton() en fait un bouton btn-primary btn-lg util-omnibox-action collé au champ, du côté où la liste s'ouvre, et toujours au même endroit quelle que soit la longueur de la liste. Il ne porte que son verbe, « Enregistrer la récolte ». Son détail ouvre la liste en util-omnibox-notice, du côté du bouton, et se lit sans se choisir. Quand il tient le curseur, le bouton prend is-cursor, un contour à la couleur de son texte, et Entrée le choisit ; une suggestion sous le curseur passe avant lui. Premier emploi, le champ de saisie.").'</p>';
@@ -10637,7 +11010,7 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h4 id="design-omnibox-aside" class="mt-2">'.s("Un bouton à côté de la liste").'</h4>';
-		$h .= '<p class="util-annotation">'.s("Avec aside, OmniboxUi::get() pose entre le champ et la liste une place util-omnibox-aside, où la page range ce qui accompagne la saisie, l'aperçu de ce qui sera écrit, et où UtilOmnibox.renderButton() range le bouton sous lui, précédé de son détail. La page place cette colonne à côté de la liste : le bouton n'est plus entre le champ et les choix, qui ne bougent pas quand il paraît. Il prend la largeur de la place, et son verbe passe à la ligne plutôt que d'être coupé. Sans place à côté, en plein écran, elle suit le champ comme le bouton collé. Au plein écran posé en bas, elle s'efface, et le bouton, son détail puis l'aperçu se rangent un par un entre le champ et la liste : quand le clavier serre l'écran, la liste cède la première, puis l'aperçu, jamais le bouton. La page range alors à gauche du bouton, sur sa rangée, ce qu'elle y marque util-omnibox-beside, et le détail passe au-dessus d'eux : le bouton qui ouvre le panier d'une vente, « 2 articles », à côté de « Valider la vente ». Premier emploi, le panneau du champ de saisie.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Avec aside, OmniboxUi::get() pose entre le champ et la liste une place util-omnibox-aside, où la page range ce qui accompagne la saisie, l'aperçu de ce qui sera écrit, et où UtilOmnibox.renderButton() range le bouton sous lui, précédé de son détail. La page place cette colonne à côté de la liste : le bouton n'est plus entre le champ et les choix, qui ne bougent pas quand il paraît. Il prend la largeur de la place, et son verbe passe à la ligne plutôt que d'être coupé. Sans place à côté, en plein écran, elle suit le champ comme le bouton collé. Au plein écran posé en bas, elle s'efface, et le bouton, son détail puis l'aperçu se rangent un par un entre le champ et la liste : quand le clavier serre l'écran, la liste cède la première, puis l'aperçu, jamais le bouton. Premier emploi, le panneau du champ de saisie.").'</p>';
 
 		$h .= '<div class="util-omnibox is-filled mb-2" style="display: grid; grid-template-columns: minmax(0, 1fr) 14rem; column-gap: var(--space-sm); row-gap: var(--util-omnibox-list-gap); max-width: 38rem;">';
 			$h .= '<div class="util-omnibox-field form-control">';
@@ -10656,12 +11029,11 @@ class DesignUi {
 		$h .= '<div class="util-omnibox-wrapper-bottom mb-2" style="height: auto; max-width: 24rem;">';
 			$h .= '<div class="util-omnibox is-fullscreen is-filled">';
 				$h .= '<div class="util-omnibox-field form-control">';
-					$h .= '<a class="util-omnibox-token"><span class="util-omnibox-token-label">'.s("Vente").'</span>'.\Asset::icon('x-lg').'</a>';
-					$h .= '<a class="util-omnibox-token"><span class="util-omnibox-token-label">'.s("Biovic").'</span>'.\Asset::icon('x-lg').'</a>';
+					$h .= '<a class="util-omnibox-token"><span class="util-omnibox-token-label">'.s("Récolte").'</span>'.\Asset::icon('x-lg').'</a>';
+					$h .= '<a class="util-omnibox-token"><span class="util-omnibox-token-label">'.s("Carotte").'</span>'.\Asset::icon('x-lg').'</a>';
 				$h .= '</div>';
 				$h .= '<div class="util-omnibox-aside">';
-					$h .= '<div class="util-omnibox-beside"><a class="btn btn-outline-primary btn-lg">'.s("2 articles").'</a></div>';
-					$h .= '<a class="btn btn-primary btn-lg util-omnibox-action">'.s("Valider la vente · 46,00 € HT").'</a>';
+					$h .= '<a class="btn btn-primary btn-lg util-omnibox-action">'.s("Enregistrer la récolte").'</a>';
 				$h .= '</div>';
 				$h .= '<div class="util-omnibox-list is-open">'.$actionChips.'</div>';
 			$h .= '</div>';
@@ -10814,6 +11186,26 @@ class DesignUi {
 						['#', '<span>'.s("Promotion 2025").'</span>'.\main\DesignUi::getCounter(22), FALSE, NULL, ['class' => 'util-scope-line-item']],
 						NULL,
 						['#', '<span>'.s("Promotion 2024").'</span>'.\main\DesignUi::getCounter(19), FALSE, NULL, ['class' => 'util-scope-line-item util-scope-line-item-closed']],
+					]);
+				$h .= '</div>';
+			$h .= '</div>';
+		$h .= '</div>';
+
+		$h .= '<p class="util-annotation">'.s("Une liste qui mêle deux familles de portées, comme les sous-groupes et les départements de la bibliothèque d'un réseau, ouvre chaque famille par un intertitre : une ligne texte déjà encodée, précédée d'un filet.").'</p>';
+
+		$h .= '<div class="util-scope-line mb-2">';
+			$h .= '<div class="util-scope-line-title">'.s("Tout le réseau").'</div>';
+			$h .= '<div class="util-scope-line-change">';
+				$h .= '<div>';
+					$h .= \main\DesignUi::getChipDropdown(s("Changer"), [
+						['#', '<span>'.s("Tout le réseau").'</span>'.\main\DesignUi::getCounter(6), TRUE, NULL, ['class' => 'util-scope-line-item']],
+						NULL,
+						s("Sous-groupes"),
+						['#', '<span>'.s("Maraichage bio").'</span>'.\main\DesignUi::getCounter(4), FALSE, NULL, ['class' => 'util-scope-line-item']],
+						NULL,
+						s("Départements"),
+						['#', '<span>'.s("Allier").'</span>'.\main\DesignUi::getCounter(2), FALSE, NULL, ['class' => 'util-scope-line-item']],
+						['#', '<span>'.s("Haute-Loire").'</span>'.\main\DesignUi::getCounter(3), FALSE, NULL, ['class' => 'util-scope-line-item']],
 					]);
 				$h .= '</div>';
 			$h .= '</div>';
@@ -11017,6 +11409,24 @@ class DesignUi {
 		$h .= \main\DesignUi::getFigures([
 			\main\DesignUi::getFigure('7', s("Commandes"), class: 'hide-xs-down'),
 		]);
+
+		$h .= '<h4 class="mt-2">'.s("Deux tuiles par rangée au téléphone").'</h4>';
+		$h .= '<p class="util-annotation">'.s("Avec layout à 2-sm-down, les tuiles vont par deux sous 768 px, dans des colonnes de même largeur. Un intitulé long passe à la ligne sans élargir sa colonne, et la dernière tuile d'un nombre impair reste à gauche. Au bureau, chaque tuile garde la largeur de son contenu.").'</p>';
+
+		$h .= \main\DesignUi::getFigures([
+			\main\DesignUi::getFigure('412', s("commandes passées aujourd'hui"), labelTop: TRUE),
+			\main\DesignUi::getFigure('15 284', s("commandes passées en 30&nbsp;jours"), labelTop: TRUE),
+			\main\DesignUi::getFigure('12', s("points de retrait"), labelTop: TRUE),
+		], layout: '2-sm-down');
+
+		$h .= '<h4 class="mt-2">'.s("Deux tuiles par rangée au téléphone, trois colonnes au bureau").'</h4>';
+		$h .= '<p class="util-annotation">'.s("Avec layout à 3-2-sm-down, les tuiles vont par deux sous 768 px, comme avec 2-sm-down, et prennent la grille de util-figures-3 au-dessus, avec trois colonnes à partir de 992 px. Les trois chiffres du livre des recettes la prennent.").'</p>';
+
+		$h .= \main\DesignUi::getFigures([
+			\main\DesignUi::getFigure('13 631,17 €', s("Recettes HT"), labelTop: TRUE),
+			\main\DesignUi::getFigure('1 747,72 €', s("Dépenses HT"), labelTop: TRUE),
+			\main\DesignUi::getFigure('11 883,45 €', s("Recettes moins dépenses"), labelTop: TRUE),
+		], layout: '3-2-sm-down');
 
 		$h .= '<h4 class="mt-2">'.s("Un bouton à la place de la valeur").'</h4>';
 		$h .= '<p class="util-annotation">'.s("\\main\\DesignUi::getFigureQuick() prend les mêmes tons que getFigure(), et en ton muted, la tuile du bouton qui tient lieu de valeur passe en retrait.").'</p>';
@@ -11389,7 +11799,7 @@ class DesignUi {
 
 		$h .= \main\DesignUi::getChips($chips);
 
-		$h .= '<p class="util-annotation">'.s("is-link is-solid pour l'entrée principale d'une rangée de raccourcis, en tête, comme le tableau de bord sur la tuile d'une structure de l'accueil du compte. Plein, il ne dit pas un filtre actif, puisqu'un jeton is-link qui filtre marque son choix par is-active, jamais par is-solid.").'</p>';
+		$h .= '<p class="util-annotation">'.s("is-link is-solid pour l'entrée principale d'une rangée de raccourcis, en tête, comme le tableau de bord sur la tuile d'une structure de l'accueil du compte. Plein, il ne dit pas un filtre actif, puisqu'un jeton is-link qui filtre marque son choix par is-active, qui lui donne un fond pâle à l'encre de l'espace, jamais par is-solid.").'</p>';
 
 		$chips = \main\DesignUi::getChip('a', \Asset::icon('grid-1x2').' '.s("Tableau de bord"), states: ['link', 'solid'], attributes: ['href' => '#design-chips']);
 		$chips .= \main\DesignUi::getChip('a', \Asset::icon('bank').' '.s("Banque"), states: ['link'], attributes: ['href' => '#design-chips']);
@@ -11840,6 +12250,12 @@ class DesignUi {
 			$h .= \learning\HelpUi::getButton('#design-help', size: 'btn-xs');
 		$h .= '</div>';
 
+		$h .= '<h4 class="mt-2">'.s("Dans un bloc").'</h4>';
+		$h .= '<div class="util-block-info">';
+			$h .= '<p>'.s("Le fichier que vous importez doit respecter le format décrit dans l'aide.").'</p>';
+			$h .= \learning\HelpUi::getButtonLabel('#design-help', s("Lire l'aide sur le format"));
+		$h .= '</div>';
+
 		$h .= '<h4 class="mt-2">'.s("Dans une phrase").'</h4>';
 		$h .= \main\DesignUi::getCallout('info', s("Les prix de base que vous donnez à vos produits ne sont pas prioritaires par rapport aux prix des catalogues (<link>en savoir plus</link>).", ['link' => \learning\HelpUi::getLinkOpening('#design-help')]));
 
@@ -12059,7 +12475,7 @@ class DesignUi {
 		$h .= '<div style="max-width: 16rem">'.\main\DesignUi::getCarousel($slides).'</div>';
 
 		$h .= '<h4 class="mt-2">'.s("Plusieurs cartes à la fois").'</h4>';
-		$h .= '<p class="util-annotation">'.s("Avec layout: 'cards', util-carousel-cards montre en une seule rangée trois cartes au bureau, deux sur une tablette et une au téléphone, à l'écart et aux paliers d'util-cards. La carte est la diapositive elle-même, l'appelant lui passant la classe util-card : elle prend la hauteur de la plus haute, et son util-card-foot descend au bas. Les points marquent les cartes visibles et disparaissent quand toutes tiennent dans la rangée. C'est le bloc Notes des écrans de production, NoteUi::getLinked().").'</p>';
+		$h .= '<p class="util-annotation">'.s("Avec layout: 'cards', util-carousel-cards montre en une seule rangée trois cartes au bureau, deux sur une tablette et une au téléphone, à l'écart et aux paliers d'util-cards. La carte est la diapositive elle-même, l'appelant lui passant la classe util-card : elle prend la hauteur de la plus haute, et son util-card-foot descend au bas. Les points marquent les cartes visibles et disparaissent quand toutes tiennent dans la rangée. C'est le bloc Notes des écrans de production, NoteUi::getLinked(). Avec layout: 'cards-rows-sm-down', la rangée du bureau est la même, et le téléphone montre toutes les cartes en rangs, comme util-cards-rows-sm-down.").'</p>';
 
 		$slides = [];
 
@@ -12166,16 +12582,18 @@ class DesignUi {
 	public function figuresState(): string {
 
 		$h = '<p class="util-annotation">'.s("util-figure-state fait ressortir le chiffre qui attend un geste, comme util-table-row-state le rang d'une table. Il prend la teinte d'un util-deck-accent-* posé sur le même élément, todo pour ce qui est à traiter, warning ou danger pour un retard, et sa valeur prend l'encre de cet accent. L'accent hérité d'un deck qui porte le chiffre dirait l'état du deck, et non ce que le chiffre attend.").'</p>';
-		$h .= '<p class="util-annotation">'.s("Sur une tuile, la teinte remplace le fond, et le survol l'éclaircit de moitié vers le blanc, pour qu'elle reste plus foncée que la page et garde la couleur de son état. En ligne, elle ne teinte que la valeur, comme celle d'un chiffre choisi, pour ne pas être rognée quand le chiffre ouvre un rang. Un chiffre en retrait ou choisi ne porte jamais l'état.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Sur une tuile, la teinte remplace le fond, et le survol l'éclaircit de moitié vers le blanc, pour qu'elle reste plus foncée que la page et garde la couleur de son état. En ligne, elle ne teinte que la valeur, comme celle d'un chiffre choisi, pour ne pas être rognée quand le chiffre ouvre un rang. Un chiffre en retrait ne porte jamais l'état.").'</p>';
+		$h .= '<p class="util-annotation">'.s("La tuile d'état qui filtre la liste dessous garde sa teinte et l'encre de son état, et prend le filet d'util-figure-selected, à l'encre de l'univers. Elle garde son fond au survol. Un chiffre en ligne reste sans filet, car son choix est un fond, qui recouvrirait la teinte d'état.").'</p>';
 
 		$h .= '<div>';
 			$h .= \main\DesignUi::getFigures([
 				\main\DesignUi::getFigure('3', p("inscription à confirmer", "inscriptions à confirmer", 3), '#design-figuresState', tone: 'todo'),
 				\main\DesignUi::getFigure('28', s("contrats signés"), '#design-figuresState'),
 				\main\DesignUi::getFigure('2', p("règlement en retard", "règlements en retard", 2), '#design-figuresState', tone: 'warning'),
-				\main\DesignUi::getFigure('13', s("contrats suivis"), '#design-figuresState', tone: 'selected'),
+				\main\DesignUi::getFigure('13', s("contrats suivis"), '#design-figuresState'),
 				\main\DesignUi::getFigure('41', s("contrats clos"), '#design-figuresState', tone: 'muted'),
 				\main\DesignUi::getFigure('1', p("prélèvement refusé", "prélèvements refusés", 1), '#design-figuresState', tone: 'danger'),
+				\main\DesignUi::getFigure('4', p("pièce à importer", "pièces à importer", 4), '#design-figuresState', tone: 'order', selected: TRUE),
 			], layout: 'overflow');
 		$h .= '</div>';
 
@@ -12335,7 +12753,7 @@ class DesignUi {
 		$h .= \main\DesignUi::getDays($days);
 
 		$h .= '<h4 class="mt-2">'.s("Une semaine, puis son jour").'</h4>';
-		$h .= '<p class="util-annotation">'.s("util-week-picker propose quelques semaines en onglets, nommées d'après la semaine en cours et datées, puis un dernier onglet qui ouvre les autres. L'onglet choisi descend sur le tiroir util-week-picker-days, une rangée util-days des jours de sa semaine. Une semaine prise par le dernier onglet le renomme d'après elle. Quand la rangée d'onglets est plus large que les jours, ce sont les pastilles qui s'élargissent pour remplir le tiroir, l'écart restant le même. Au téléphone, « Non défini » rejoint la ligne des sept jours quand le panneau la tient, et prend sinon la sienne au-dessus d'eux. « Quand », dans « Nouvelle intervention » et « Modifier une intervention » du planning, s'en sert.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-week-picker propose quelques semaines en onglets, nommées d'après la semaine en cours et datées, puis un dernier onglet qui ouvre les autres. L'onglet choisi descend sur le tiroir util-week-picker-days, une rangée util-days des jours de sa semaine. Une semaine prise par le dernier onglet le renomme d'après elle. Quand la rangée d'onglets est plus large que les jours, ce sont les pastilles qui s'élargissent pour remplir le tiroir, l'écart restant le même. Au téléphone, « Sans jour » rejoint la ligne des sept jours quand le panneau la tient, et prend sinon la sienne au-dessus d'eux. « Quand », dans « Nouvelle intervention » et « Modifier une intervention » du planning, s'en sert.").'</p>';
 
 		$h .= '<div class="util-week-picker">';
 			$h .= '<div class="util-week-picker-weeks">';
@@ -12806,7 +13224,7 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<p class="util-annotation">'.s("util-deck-1, util-deck-2 et util-deck-3 dessinent une, deux ou trois feuilles sous un bloc fermé : elles disent qu'il en cache.").'</p>';
-		$h .= '<p class="util-annotation">'.s("util-deck-fold-sm-down, sur un dépliable, ne garde le pli qu'au téléphone : à partir de 768 px, son contenu est toujours montré, sans chevron ni util-deck-summary, et le clic sur la tête ne change rien. La tête bascule par toggle : elle ne porte ni lien ni champ, et son seul bouton est son chevron.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-deck-fold-sm-down, sur un dépliable, ne garde le pli qu'au téléphone : à partir de 768 px, son contenu est toujours montré, sans chevron ni util-deck-summary, et le clic sur la tête ne change rien. La tête bascule par toggle : elle ne porte ni lien ni champ, et son seul bouton est son chevron. Quand le titre est un lien au bureau, la tête est celle du rang à déplier de util-cards-rows-sm-down.").'</p>';
 
 		$h .= '<p class="util-annotation">'.s("Le seul ouvreur du dépliable est sa tête, util-deck-head-toggle, que getDeckHead() pose avec toggle et qu'un écran n'écrit jamais : un clic n'importe où sur elle bascule util-deck-open sur le bloc. Une tête qui porte des gestes (un interrupteur, une roue) ne bascule pas entière : avec fold, ses deux ouvreurs, le corps a.util-deck-body et le chevron, basculent chacun le bloc de part et d'autre de util-deck-aside, ou mènent tous deux à la page où il est ouvert quand le serveur pose util-deck-open. Au clavier, un pli qui bascule sur place a un seul arrêt de Tab, son chevron, un button.util-deck-chevron, et Entrée ou Espace y basculent le pli. Quand fold porte une adresse, le corps et le chevron restent deux liens. Un bloc dépliable qui n'est pas un util-deck prend le même bouton par \\main\\DesignUi::getDeckChevron(). Son résumé est un paragraphe sous le titre ; ce qui appelle un geste sur l'objet (ce qui reste à traiter, une alerte) va à droite dans util-deck-aside, qui prend la largeur de son message sans dépasser 45 % de la tête. L'étage déplié aligne des util-deck-row : util-deck-row-name prend la place, ce qu'il porte se range à droite. Une ligne qui porte un bouton garde son nom pour lien et ne réagit pas au survol ; une ligne qui n'a qu'une destination est tout entière le lien, a.util-deck-row, avec util-deck-arrow et un fond au survol, ou avec util-deck-chevron quand elle mène à la page où elle est dépliée à sa place. Un tableau ou un formulaire y prend util-deck-content, qui peut suivre des lignes.").'</p>';
 
@@ -12950,7 +13368,7 @@ class DesignUi {
 			$h .= \main\DesignUi::getDeckFold($reviews);
 		$h .= '</div>';
 
-		$thread = '<div class="util-deck-row util-deck-row-top">';
+		$thread = '<div class="util-deck-row util-deck-row-top util-table-row-open">';
 			$thread .= \user\UserUi::getVignette(new \user\User(['id' => 1, 'vignette' => NULL, 'firstName' => s("Léa"), 'lastName' => s("Dubois")]), '1.75rem');
 			$thread .= '<div class="util-deck-row-name">';
 				$thread .= '<b>'.s("Léa Dubois").'</b>';
@@ -12959,7 +13377,7 @@ class DesignUi {
 			$thread .= '</div>';
 			$thread .= '<div class="util-thread-side">';
 				$thread .= '<span class="util-annotation">'.s("18/09").'</span>';
-				$thread .= \main\DesignUi::getGear('<a href="#" class="dropdown-item">'.s("Modifier le commentaire").'</a><div class="dropdown-divider"></div><a href="#" class="dropdown-item" data-confirm="'.s("Supprimer ce commentaire ?").'">'.s("Supprimer le commentaire").'</a>', s("Commentaire de {value}", ['value' => s("Léa Dubois")]));
+				$thread .= \main\DesignUi::getGear('<a href="#" class="dropdown-item">'.s("Modifier le commentaire").'</a><div class="dropdown-divider"></div><a href="#" class="dropdown-item" data-confirm="'.s("Supprimer ce commentaire ?").'">'.s("Supprimer le commentaire").'</a>', s("Commentaire de {value}", ['value' => s("Léa Dubois")]), rowMenu: TRUE);
 			$thread .= '</div>';
 		$thread .= '</div>';
 		$thread .= '<div class="util-deck-row util-deck-row-top">';
@@ -12978,7 +13396,8 @@ class DesignUi {
 			$h .= \main\DesignUi::getDeckFold($thread);
 		$h .= '</div>';
 
-		$h .= '<p class="util-annotation">'.s("util-thread est un fil de messages signés : util-deck-row-top pour chaque message, ouvert par la vignette de l'auteur ou, pour un message signé d'un nom collectif, par une pastille util-icon de la même taille, et util-thread-side pour sa colonne de droite, la date au-dessus des gestes. Modifier et supprimer le message se rangent dans la roue, « Modifier le commentaire », un séparateur, puis « Supprimer le commentaire », qui demande confirmation, et un geste qui répond au message, comme « Répondre », se pose à côté d'elle en bouton ; la modification ouvre le message sur place, le champ et ses deux boutons à la place du texte. Sous 576px, la colonne passe sous le texte, alignée sur lui. Employé par le fil d'une leçon de formation et les commentaires des formations d'un groupe.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-thread est un fil de messages signés : util-deck-row-top pour chaque message, ouvert par la vignette de l'auteur ou, pour un message signé d'un nom collectif, par une pastille util-icon de la même taille, et util-thread-side pour sa colonne de droite, la date au-dessus des gestes. Modifier et supprimer le message se rangent dans la roue, « Modifier le commentaire », un séparateur, puis « Supprimer le commentaire », qui demande confirmation, et un geste qui répond au message, comme « Répondre », se pose à côté d'elle en bouton ; la modification ouvre le message sur place, le champ et ses deux boutons à la place du texte. Sous 576px, la colonne passe sous le texte, alignée sur lui. Un message qui n'ouvre aucune fiche prend util-table-row-open, avec getGear(rowMenu: TRUE) : au téléphone, il ouvre son menu, un chevron sur la ligne du nom, et ses liens et ses boutons gardent leur geste. Employé par le fil d'une leçon de formation, les commentaires des formations d'un groupe et les avis d'une formation.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Dans un bloc de l'administration, util-thread prend admin-list à la place de util-cards et touche les bords du bloc, comme une liste : ses util-deck-row et son util-deck-band prennent le retrait du bloc, et un filet sépare deux messages. Employé par les échanges d'une demande d'aide, du côté de l'équipe.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Seuls un util-deck lien et la tête d'un dépliable se soulèvent au survol : un deck à portes ou sans nature ne répond pas au clic et reste immobile.").'</p>';
 
 		$h .= '<p class="util-annotation">'.s("Un interrupteur que le titre et le résumé suffisent à nommer se pose à droite de la tête, dans util-deck-aside : une bande par réglage allongerait une liste de fonctionnalités sans rien dire de plus. Il descend dans une bande quand il porte son propre libellé, une bande par interrupteur, pour plusieurs choix sur un même objet par exemple.").'</p>';
@@ -13225,7 +13644,7 @@ class DesignUi {
 			$h .= '</div>';
 		$h .= '</div>';
 
-		$h .= '<p class="util-annotation">'.s("util-deck-aside-below-xs-down, posé sur le deck, fait passer sous 576 px la pastille seule de l'aside sous la phrase, dans la colonne du titre, qui reprend la largeur que la pastille lui prenait. L'icône et la flèche restent au milieu de la tête, et au bureau la pastille reste à droite. Un aside à gestes passe sous le corps par sa propre règle (util-deck-gestures) ; plusieurs pastilles, ou une pastille qui ouvre un menu, ne prennent pas la variante.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-deck-aside-below-xs-down, posé sur le deck, fait passer sous 576 px la pastille seule de l'aside sous la phrase, dans la colonne du titre, qui reprend la largeur que la pastille lui prenait. L'icône et la flèche restent au milieu de la tête, et au bureau la pastille reste à droite. Un aside à gestes passe sous le corps par sa propre règle (util-deck-gestures) ; plusieurs pastilles ne prennent pas la variante, une pastille seule qui ouvre un menu la prend.").'</p>';
 
 		$h .= '<div class="util-stack util-stack-xs mb-2">';
 			$h .= '<a href="#design-cards" class="util-deck util-deck-aside-below-xs-down">';
@@ -13341,7 +13760,60 @@ class DesignUi {
 
 		$h .= '</div>';
 
-		$h .= '<p class="util-annotation">'.s("util-deck-line fait d'un deck une ligne dont toute la surface ouvre la page, à toutes les largeurs, quand il porte en plus des gestes qu'une balise a ne peut contenir : une roue dans util-deck-aside, un bouton ou un lien sortant dans une bande. Le bloc reste un div, son lien util-deck-arrow util-deck-line-open vient en dernier dans la tête et couvre le deck, et la roue, les boutons et les liens des bandes passent au-dessus. Un clic sur un geste fait ce geste, partout ailleurs il ouvre la page. Le deck n'a ni porte ni pli, et ses bandes restent visibles sous la tête.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-deck-rows-sm-down, sur la util-stack la plus haute, fait au téléphone de chaque deck, à tous les niveaux, une ligne d'un bloc blanc d'un bord à l'autre. Au bureau, rien ne change. Un deck qui n'ouvre aucune page porte util-table-row-open, et la roue de getGear(rowMenu: TRUE) dans un util-deck-aside que le bureau ne montre pas : la ligne entière ouvre son menu, sauf sur la poignée. getListSwipe(), avec div, vient en dernier dans le deck et ne répète que des gestes de ce menu. Les boutons du bureau partent en hide-sm-down. Pendant un déplacement, util-deck-selected marque le deck qui reçoit, et le script pose util-deck-rows-sm-down sur la copie que Sortable met dans body.").'</p>';
+
+		$row = function(string $title, string $line, bool $selected = FALSE): string {
+
+			$h = '<div class="util-deck util-table-row-open'.($selected ? ' util-deck-selected' : '').'">';
+				$h .= \main\DesignUi::getDeckHeadVisual(
+					\main\DesignUi::getDragHandle(),
+					$title,
+					$line,
+					aside: '<a class="btn btn-outline-primary">'.s("Retirer").'</a>',
+					// Au téléphone, la roue du rang tient lieu du bouton du bureau : le CSS ne range pas un bouton dans un menu
+					after: '<div class="util-deck-aside hide-md-up">'.\main\DesignUi::getGear('<a href="#design-decks" class="dropdown-item">'.s("Renommer").'</a><a href="#design-decks" class="dropdown-item">'.s("Retirer").'</a>', $title, rowMenu: TRUE).'</div>',
+					asideAttributes: ['class' => 'hide-sm-down']
+				);
+				$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('trash', s("Retirer"), 'danger', 'href="#design-decks"'), 'div');
+			$h .= '</div>';
+
+			return $h;
+
+		};
+
+		$h .= '<div class="util-stack util-stack-xs util-deck-rows-sm-down mb-2">';
+
+			foreach([
+				[s("Accueil"), '/', []],
+				[s("Nos champignons"), '/nos-champignons', [[s("Pleurotes"), '/pleurotes'], [s("Les marchés et les points de retrait de la semaine"), '/marches']]],
+				[s("Contact"), '/contact', []],
+			] as [$parent, $line, $children]) {
+
+				$h .= '<div>';
+
+					$h .= $row($parent, $line, selected: $children !== []);
+
+					if($children !== []) {
+
+						$h .= '<div class="util-deck-branch">';
+							$h .= '<div class="util-stack util-stack-xs">';
+
+								foreach($children as [$child, $childLine]) {
+									$h .= $row($child, $childLine);
+								}
+
+							$h .= '</div>';
+						$h .= '</div>';
+
+					}
+
+				$h .= '</div>';
+
+			}
+
+		$h .= '</div>';
+
+		$h .= '<p class="util-annotation">'.s("util-deck-line fait d'un deck une ligne dont toute la surface ouvre la page, à toutes les largeurs, quand il porte en plus des gestes qu'une balise a ne peut contenir : une roue dans util-deck-aside, un bouton ou un lien sortant dans une bande. Le bloc reste un div, son lien util-deck-arrow util-deck-line-open vient en dernier dans la tête et couvre le deck, et la roue, les boutons et les liens des bandes passent au-dessus. Un clic sur un geste fait ce geste, partout ailleurs il ouvre la page. Le deck n'a ni porte ni pli, et ses bandes restent visibles sous la tête. util-deck-figures-inline-sm-down, posé avec util-deck-figures dans une liste de decks de même forme, fait suivre chaque chiffre de son intitulé en minuscules sous 768 px, et la rangée devient une phrase. Il ne va qu'aux chiffres suivis de leur intitulé (« 12 inscrits », « 2 à confirmer ») ; un statut, un solde ou une date gardent leur intitulé au-dessus.").'</p>';
 
 		$h .= '<div class="mb-2">';
 
@@ -13356,7 +13828,7 @@ class DesignUi {
 						$line,
 						'chevron-right',
 						\main\DesignUi::getGear('<a href="#design-decks" class="dropdown-item">'.s("Voir les inscrits").'</a><a href="#design-decks" class="dropdown-item">'.s("Modifier la date").'</a>', $title),
-						more: '<div class="util-deck-figures">'.\main\DesignUi::getDeckFigure(s("Inscrits"), $enrolled).'</div>',
+						more: '<div class="util-deck-figures util-deck-figures-inline-sm-down">'.\main\DesignUi::getDeckFigure(s("Inscrits"), $enrolled).($bands ? \main\DesignUi::getDeckFigure(s("À confirmer"), '2') : '').'</div>',
 						arrowUrl: '#design-decks',
 						arrowAttributes: ['class' => 'util-deck-line-open']
 					);
@@ -13644,11 +14116,12 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h4 class="mt-2">'.s("L'état qu'on lit, en texte au téléphone").'</h4>';
-		$h .= '<p class="util-annotation">'.s("badge-text-sm-down, posé à côté de la teinte sur un état qu'on lit sans y répondre (une adhésion valide, expirée ou à venir), retire la pastille sous 768 px : la marque s'écrit en texte, au corps de la seconde rangée d'une carte, dans sa teinte assombrie et précédée du point de badge-dot. Sur une carte, les seules pastilles qui restent sont alors celles qui attendent une réponse. Une marque qui se clique (btn-badge) ou en contour n'est jamais touchée. Au bureau, rien ne change.").'</p>';
+		$h .= '<p class="util-annotation">'.s("badge-text-sm-down, posé à côté de la teinte sur un état qu'on lit sans y répondre (une adhésion valide, expirée ou à venir), retire la pastille sous 768 px : la marque s'écrit en texte, au corps de la seconde rangée d'une carte, dans sa teinte assombrie et précédée du point de badge-dot. Sur une carte, les seules pastilles qui restent sont alors celles qui attendent une réponse. Une marque qui se clique (btn-badge) ou en contour n'est jamais touchée. Au bureau, rien ne change. badge-text-md-down fait de même jusqu'à 991 px, pour une liste util-table-stack-md-down, dont la carte va jusque-là.").'</p>';
 		$h .= '<div class="util-block flex-align-center flex-wrap">';
 			$h .= '<span class="badge badge-success badge-text-sm-down">'.s("Valide").'</span>';
 			$h .= '<span class="badge badge-neutral badge-text-sm-down">'.s("Expirée").'</span>';
 			$h .= '<span class="badge badge-info badge-text-sm-down">'.s("À venir").'</span>';
+			$h .= '<span class="badge badge-success badge-text-md-down">'.s("Accepté").'</span>';
 			$h .= '<a href="#design-marks" class="btn btn-badge btn-sm badge badge-neutral">'.s("Cotisation à régler").'</a>';
 		$h .= '</div>';
 
@@ -13661,7 +14134,7 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h4 style="margin-top: 1.5rem;">'.s("Une référence").'</h4>';
-		$h .= '<p class="util-annotation">'.s("badge-reference est la marque d'un code : un numéro de pièce, une référence de rapprochement. Elle se lit caractère par caractère, donc en chasse fixe, et garde l'arrondi court de la marque même portée par un bouton, dont l'arrondi long ferait lire le code comme une action.").'</p>';
+		$h .= '<p class="util-annotation">'.s("badge-reference est la marque d'un code : un numéro de pièce, une référence de rapprochement. Elle se lit caractère par caractère, donc en chasse fixe, et garde l'arrondi court de la marque même portée par un bouton, dont l'arrondi long ferait lire le code comme une action. Son fond et son liseré pèsent moins que ceux d'une marque ordinaire et laissent voir le fond de sa ligne.").'</p>';
 		$h .= '<div class="util-block flex-align-center flex-wrap">';
 			$h .= '<span class="badge badge-reference">FA-2026-0154</span>';
 			$h .= '<a href="#design-marks" class="btn btn-badge btn-xs badge badge-reference">'.\Asset::icon('bank').' VIR-880214</a>';
@@ -13717,6 +14190,22 @@ class DesignUi {
 		$h .= '<div class="util-block design-badge-long-frame mt-1">';
 			$h .= '<span class="badge badge-long badge-sm">'.s("Frais de livraison de {value}, offerts au-delà de {until} de commande", ['value' => '5,00 €', 'until' => '50,00 €']).'</span>';
 		$h .= '</div>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Une marque qui est le sujet d'une carte (util-list-subject), comme le nom d'un groupe de clients, revient à la ligne au téléphone sans badge-long. Au bureau, elle reste sur une ligne.").'</p>';
+		$h .= '<table class="util-table-stack util-list-cards util-list-cards-surface">';
+			$h .= '<thead><tr><th>'.s("Groupe").'</th><th class="text-end">'.s("Clients").'</th></tr></thead>';
+			$h .= '<tbody>';
+				foreach([
+					[s("Restaurants et cantines scolaires du Val de Fleury"), 12],
+					[s("Épiceries"), 3],
+				] as [$name, $customers]) {
+					$h .= '<tr>';
+						$h .= '<td class="td-min-content util-list-subject"><a href="#design-marks" class="badge">'.$name.'</a></td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text util-table-unit" data-unit="'.p("client", "clients", $customers).'">'.$customers.'</td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
 
 		$h .= '<h4 class="mt-2">'.s("Une nature").'</h4>';
 		$h .= '<p class="util-annotation">'.s("badge-lg est la marque d'un cran plus grande qui dit la nature d'un objet en tête de sa carte ou de sa fiche : au corps du texte, en gras, en pastille, son pictogramme devant elle. Avec badge-tint, elle prend la teinte d'un util-tint-* posé sur elle, entière sur un fond dilué à 10 % ; une nature sans univers qui lui corresponde prend util-tint-neutral. Les huit natures d'une aide, la plus longue comprise :").'</p>';
@@ -14545,7 +15034,7 @@ class DesignUi {
 		));
 
 		$h .= '<h4 class="mt-2">'.s("Avec l'ardoise à la place de l'ami").'</h4>';
-		$h .= '<p class="util-annotation">'.s("L'ardoise util-start-slate montre ce que la structure a déjà et que la fonctionnalité reprendrait une fois l'offre souscrite. Au bureau, le pied se pose sous elle comme sous l'ami. Sur une affiche étroite, elle ne monte pas dans le coin comme l'ami, elle reste dans le flux sous le texte, et le pied seul geste passe au-dessus d'elle.").'</p>';
+		$h .= '<p class="util-annotation">'.s("L'ardoise util-start-slate montre ce que la structure a déjà et que la fonctionnalité reprendrait une fois l'offre souscrite. Au bureau, le pied se pose sous elle comme sous l'ami. Sur une affiche étroite, l'ami change de place, l'ardoise reste dans le flux sous le texte, et le pied seul geste passe au-dessus d'elle.").'</p>';
 
 		$h .= $this->getStartPosterFrame(\main\DesignUi::getStartPoster(
 			title: s("Tenez vos cahiers de caisse à partir de vos ventes"),
@@ -14657,6 +15146,14 @@ class DesignUi {
 			$h .= '<a href="#" class="btn btn-primary btn-lg">'.self::getOffers('basketPay', s("Payer 144 € TTC")).'</a>';
 		$h .= '</div>';
 
+		$h .= '<h4 class="mt-2">'.s("La barre au téléphone seulement").'</h4>';
+		$h .= '<p class="util-annotation">'.s("util-basket-bar-sm-down, posé sur util-basket-bar, ne garde la barre que sous 768 px : au bureau, son bouton reprend sa place au pied du formulaire et le reste est masqué, sans que le bouton soit écrit deux fois. Une barre collée sous des champs appelle MainBasketBar.hold() (main/main/static/js/basketBar.js) à son rendu : le champ que le clavier amène à l'écran reste au-dessus d'elle. MainBasketBar.count() écrit dans chaque data-count de la barre le nombre que l'écran a compté sous ce nom, au singulier ou au pluriel, d'après data-singular et data-plural.").'</p>';
+
+		$h .= '<div class="util-basket-bar util-basket-bar-sm-down">';
+			$h .= '<div><b>'.s("26 prix remplis").'</b><br/>'.s("2 périmés").'</div>';
+			$h .= '<button type="button" class="btn btn-primary btn-xl">'.s("Confirmer mes prix").'</button>';
+		$h .= '</div>';
+
 		$h .= '<h4 class="mt-2">'.s("Les lignes d'un ticket").'</h4>';
 		$h .= '<p class="util-annotation">'.s("Avec un sous-titre, getBasketHead() écrit le nom du ticket en gras et le sous-titre dessous, en atténué, comme sub sous le libellé d'une ligne. link fait de la ligne un lien à la hauteur du doigt, que le survol marque d'un fond (util-basket-row-link). tone: 'muted' atténue et resserre une ligne secondaire sous son total (util-basket-row-muted), annotation écrit une précision entre les lignes. tone: 'danger' teinte une ligne qui alerte (util-basket-row-danger), comme l'écart aux montants lus du récapitulatif d'un import.").'</p>';
 
@@ -14698,7 +15195,7 @@ class DesignUi {
 
 		$h .= '<h4 class="mt-2">'.s("Fixée au bas de la fenêtre").'</h4>';
 		$h .= '<p class="util-annotation">'.s("util-basket-bar-fixed, posé sur util-basket-bar, garde la barre au bas de la fenêtre jusqu'en fin de page, sur la bande du contenu, là où util-basket-bar seule reste dans son bloc. Au téléphone, le gabarit d'une structure la place sur la barre des univers. L'écran règle sa couche, et par --util-basket-bar-floor ce qu'il empile sous elle, au-dessus de cette barre. La barre appelle MainBasketBar.fix() (main/main/static/js/basketBar.js) à son rendu : le pied de page prend util-basket-bar-reserve et garde sous lui la hauteur de la barre, et la perd quand la barre quitte la page.").'</p>';
-		$h .= '<p class="util-annotation">'.s("L'écran fait aussi réserver au pied de page, par --util-basket-bar-under posé sur un de ses ancêtres, ce qui est empilé entre la barre et le bas de la fenêtre et que le pied ne réserve pas déjà : les jetons de la recherche et la barre de pose sous la barre de l'assolement.").'</p>';
+		$h .= '<p class="util-annotation">'.s("L'écran fait aussi réserver au pied de page, par --util-basket-bar-under posé sur ce pied, ce qui est empilé entre la barre et le bas de la fenêtre et que le pied ne réserve pas déjà, comme la barre de pose de l'assolement.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Ici, le bouton fixe la barre au bas de la fenêtre, puis la rend à la page.").'</p>';
 
 		\Asset::js('main', 'basketBar.js');
@@ -14740,6 +15237,7 @@ class DesignUi {
 
 		$h .= '<h4 class="mt-2">'.s("Deux sections de même part").'</h4>';
 		$h .= '<p class="util-annotation">'.s("util-split-equal, posé sur util-split, partage la largeur en deux colonnes égales, quel que soit leur contenu, chacune sous son titre et à sa hauteur, écartées de var(--space-xl). Sous 768 px, elles passent l'une sous l'autre sans écart de rang, et ne s'élargissent pas au-delà du conteneur quand un bloc en stick-xs y prend la largeur de l'écran. Un mot sans espace, comme une adresse web, ne tiendrait pas dans sa colonne : text-break, posé sur ce qui le porte, le coupe à la largeur de la colonne. Premier emploi : les modes de livraison d'une boutique.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-split-equal-gap, posé avec util-split-equal, écarte de var(--space-md) les deux rangs. L'écart apparaît seulement quand les colonnes passent l'une sous l'autre. Il sert aux colonnes dont les enfants ne portent pas leur propre marge basse : sans lui, les deux colonnes sont collées l'une à l'autre. Premier emploi : la synthèse d'un essai variétal.").'</p>';
 
 		$h .= '<div class="util-split util-split-equal">';
 
@@ -14755,6 +15253,20 @@ class DesignUi {
 			$h .= '<div>';
 				$h .= '<h3>'.s("Livraison à domicile").'</h3>';
 				$h .= '<div class="util-block stick-xs">'.s("Tournée du vendredi dans les communes voisines.").'</div>';
+			$h .= '</div>';
+
+		$h .= '</div>';
+
+		$h .= '<div class="util-split util-split-equal util-split-equal-gap">';
+
+			$h .= '<div>';
+				$h .= '<h4>'.s("Conditions").'</h4>';
+				$h .= '<div class="util-block mb-0">'.s("Saisie ouverte jusqu'au 30 septembre.").'</div>';
+			$h .= '</div>';
+
+			$h .= '<div>';
+				$h .= '<h4>'.s("Variétés").'</h4>';
+				$h .= '<div class="util-block mb-0">'.s("Six variétés comparées.").'</div>';
 			$h .= '</div>';
 
 		$h .= '</div>';
@@ -14812,13 +15324,14 @@ class DesignUi {
 
 		$h .= '<h4 class="mt-2">'.s("Plusieurs pages d'un document").'</h4>';
 		$h .= '<p class="util-annotation">'.s("util-previews range plusieurs aperçus en vignettes. Chaque util-previews-item porte son aperçu, un libellé dessous et, quand la page peut se retirer, la croix util-previews-remove, dont le nom est écrit dans util-previews-remove-name, lu par un lecteur d'écran et masqué à l'œil. Un fichier sans aperçu, un PDF, montre son icône dans le cadre. La page montrée en grand à côté est cerclée (util-previews-selected). La dernière vignette peut ajouter une page (util-previews-add), au bord pointillé : un label qui porte le champ fichier, ou un lien vers le sélecteur d'une autre pièce. util-previews-large agrandit les vignettes quand elles sont le seul contenu du panneau, sans page en grand à côté. Premier emploi : les pages d'un justificatif, puis les photos d'un ticket de balance.").'</p>';
-		$h .= '<p class="util-annotation">'.s("Le refus d'une page envoyée, que Lime.Alert écrit en form-error-message à la fin du libellé, suit l'icône au corps du libellé, sans la marge d'un message de formulaire.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Le refus d'une page envoyée, que Lime.Alert écrit en form-error-message à la fin du libellé, suit l'icône au corps du libellé, sans la marge d'un message de formulaire. La vignette refusée occupe une rangée entière sous les autres : elle garde sa taille et sa croix, et le refus est écrit à côté d'elle.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Une vignette d'ajout prend util-drop-over pendant que des fichiers glissés la survolent (MainDrop), comme la dernière de l'exemple du bas.").'</p>';
 
 		$items = '';
 		foreach([1, 2, 3] as $page) {
 			$items .= \main\DesignUi::getPreviewsItem(\Asset::image('main', 'producers.webp'), s("Page {value}", $page), remove: \main\DesignUi::getPreviewsRemove(s("Retirer la page {value}", $page)), selected: ($page === 1));
 		}
-		$items .= \main\DesignUi::getPreviewsItem(\Asset::icon('file-pdf'), '<span class="color-danger">'.\Asset::icon('x-circle').' </span><p class="form-error-message">'.s("Doublon").'</p>', remove: \main\DesignUi::getPreviewsRemove(s("Retirer la page")));
+		$items .= \main\DesignUi::getPreviewsItem(\Asset::icon('file-pdf'), '<span class="color-danger">'.\Asset::icon('x-circle').' </span><p class="form-error-message">'.s("Ce justificatif a été rapproché ou rangé, ses pages ne peuvent plus changer.").'</p>', remove: \main\DesignUi::getPreviewsRemove(s("Retirer la page")));
 		$items .= \main\DesignUi::getPreviewsAdd('camera', s("Ajouter une page"));
 
 		$h .= '<div style="max-width: 24rem;">'.\main\DesignUi::getPreviews($items).'</div>';
@@ -14836,8 +15349,15 @@ class DesignUi {
 		foreach([1, 2] as $page) {
 			$items .= \main\DesignUi::getPreviewsItem(\Asset::image('main', 'producers.webp'), s("Photo {value}", $page));
 		}
+		$items .= \main\DesignUi::getPreviewsAdd('camera', s("Ajouter"), class: 'util-drop-over');
 
 		$h .= \main\DesignUi::getPreviews($items, TRUE, 'mt-2');
+
+		$h .= '<h4 class="mt-2">'.s("Une photo que le serveur ne rend plus").'</h4>';
+		$h .= '<p class="util-annotation">'.s("DesignUi::getPreviewsImage() écrit la photo d'une vignette. Quand l'image échoue, elle est retirée et le cadre montre une icône à sa place, comme un fichier sans aperçu.").'</p>';
+
+		// Une image vide échoue sans appeler le serveur
+		$h .= '<div style="max-width: 24rem;">'.\main\DesignUi::getPreviews(\main\DesignUi::getPreviewsItem(\main\DesignUi::getPreviewsImage('data:image/png;base64,'), s("Photo {value}", 3))).'</div>';
 
 		return $h;
 
@@ -14880,7 +15400,9 @@ class DesignUi {
 
 	public function panelWidth(): string {
 
-		$h = '<p class="util-annotation">'.s("Au bureau, un panneau est une fenêtre centrée en largeur, bornée par la largeur qu'il déclare à sa construction : new \\Panel(width: \\Panel::SHORT) pour un formulaire de quelques champs ou une confirmation, \\Panel::RECORD pour la fiche d'un objet ou un formulaire en deux colonnes. Un panneau qui ne déclare rien est large, pour une liste ou un tableau. Sans placement, son haut est à 3 rem de celui de l'écran, quelle que soit sa hauteur, et ne bouge pas quand son contenu grandit ou rétrécit. Au téléphone, la feuille prend toute la largeur. Modèles : \\hr\\AbsenceUi::create() en court, \\series\\TaskUi::getOne() en fiche. Les trois fenêtres ci-dessous sont dessinées à la moitié de leur taille.").'</p>';
+		$h = '<div class="util-stack">';
+
+		$h .= '<p class="util-annotation">'.s("Au bureau, un panneau est une fenêtre centrée en largeur, bornée par la largeur qu'il déclare à sa construction : new \\Panel(width: \\Panel::SHORT) pour un formulaire de quelques champs ou une confirmation, \\Panel::RECORD pour la fiche d'un objet ou un formulaire en deux colonnes. Un panneau qui ne déclare rien est large, pour une liste ou un tableau. Sans placement, son haut est à 3 rem de celui de l'écran, quelle que soit sa hauteur, et ne bouge pas quand son contenu grandit ou rétrécit. Au téléphone, la feuille prend toute la largeur. Modèles : \\hr\\AbsenceUi::create() en court, \\series\\TaskUi::getOne() en fiche. Les trois fenêtres ci-dessous sont dessinées à la moitié de leur taille.").'</p>';
 
 		$widths = [
 			[\Panel::SHORT, 'SHORT', s("Court, 48 rem"), s("Ajouter une absence")],
@@ -14892,7 +15414,7 @@ class DesignUi {
 		// lit data-panel-width sur le parent du dialogue, quel qu'il soit.
 		foreach($widths as [$width, $constant, $label, $title]) {
 
-			$h .= '<h4 class="mt-2">'.$label.'</h4>';
+			$h .= '<h4>'.$label.'</h4>';
 			$h .= '<div class="design-panel-frame" data-panel-width="'.$width.'">';
 				$h .= '<div class="panel-dialog">';
 					$h .= '<div class="panel-header">';
@@ -14908,7 +15430,7 @@ class DesignUi {
 
 		}
 
-		$h .= '<h4 class="mt-2">'.s("Sous son lien").'</h4>';
+		$h .= '<h4>'.s("Sous son lien").'</h4>';
 		$h .= '<p class="util-annotation">'.s("Avec placement: \\Panel::BOTTOM_END, la fenêtre apparaît au bureau sous le lien qui a ouvert le panneau, son bord droit sur celui du lien, comme un menu en bottom-end, et reste dans le conteneur de la page. Comme un menu, elle passe en bottom-start quand elle ne tient pas à gauche du bord du lien, et passe au-dessus du lien quand l'écran manque de place dessous et qu'elle tient au-dessus. Le voile, la croix, Échap et l'appui à côté la ferment comme une fenêtre centrée. Un panneau qu'aucun lien visible n'a demandé, comme celui d'une requête lancée par un script, est centré. Au téléphone, la feuille ne change pas. La connexion (base/user/view/log.v.php) en est le modèle, en court, dessinée ci-dessous à sa vraie taille.").'</p>';
 
 		$h .= '<div class="design-panel-anchor">';
@@ -14927,13 +15449,45 @@ class DesignUi {
 			$h .= '</div>';
 		$h .= '</div>';
 
+		$h .= '<h4>'.s("Plein écran").'</h4>';
+		$h .= '<p class="util-annotation">'.s("Avec expandable: TRUE, la tête porte au bureau un bouton plein écran avant la croix. Il agrandit la fenêtre à tout l'écran, sans marge, arrondi ni ombre, puis l'y ramène, et son icône dit ce qu'il fera. Chaque ouverture repart à la taille déclarée. Au téléphone, la feuille prend déjà toute la largeur et le bouton n'y paraît pas. Modèle : la fenêtre « Nouvelle annonce » de la communauté. Les deux têtes ci-dessous sont celles d'une fenêtre à sa taille, puis agrandie.").'</p>';
+
+		$h .= '<div class="util-stack">';
+
+		foreach([[FALSE, ''], [TRUE, s("Annonces")]] as [$expanded, $subTitle]) {
+
+			$h .= '<div class="design-panel-frame" data-panel-width="'.\Panel::RECORD.'"'.($expanded ? ' data-panel-expanded' : '').'>';
+				$h .= '<div class="panel-dialog">';
+					$h .= '<div class="panel-header">';
+						$h .= '<div class="panel-header-content">';
+							$h .= '<h2 class="panel-title">'.s("Nouvelle annonce").'</h2>';
+							if($subTitle !== '') {
+								$h .= '<div class="panel-header-subtitle">'.$subTitle.'</div>';
+							}
+						$h .= '</div>';
+						$h .= '<button type="button" class="panel-expand">'.\Asset::icon('fullscreen').\Asset::icon('fullscreen-exit').'<span class="util-icon-name">'.s("Plein écran").'</span></button>';
+						$h .= '<a class="panel-close-desktop" href="#design-panelWidth">'.\Asset::icon('x').'</a>';
+						$h .= '<a class="panel-close-sheet util-sheet-close" href="#design-panelWidth">'.\Asset::icon('x-lg').'</a>';
+					$h .= '</div>';
+					$h .= '<div class="panel-body">';
+						$h .= '<p><code>new \\Panel(expandable: TRUE)</code></p>';
+					$h .= '</div>';
+				$h .= '</div>';
+			$h .= '</div>';
+
+		}
+
+		$h .= '</div>';
+
+		$h .= '</div>';
+
 		return $h;
 
 	}
 
 	public function publicHero(): string {
 
-		$h = '<p class="util-annotation">'.s("util-page-hero ouvre une page publique, hors d'une structure, comme les tutoriels ou la FAQ. Elle ouvre aussi le tableau de bord d'une AMAP, dont la bande porte ses chiffres, et les autres écrans d'un réseau ou d'une AMAP, ramenée à la hauteur d'une tête (plus bas). Un écran de structure ou de groupe s'ouvre par util-masthead seule (« Mettre en page un écran »). DesignUi::getPageHero() la rend, et pose seule le h1. Dans util-page-hero-inner, posé avec container, la colonne de gauche porte util-page-hero-top (le retour util-page-header-back, une tuile d'icône et le surtitre en util-label), le titre, le chapô util-page-hero-lead et, au besoin, la recherche ou les boutons de la page (argument actions). La colonne de droite se cale en bas et porte les chiffres. Sous 768 px, elle passe sous la première.").'</p>';
+		$h = '<p class="util-annotation">'.s("util-page-hero ouvre une page publique, hors d'une structure, comme les tutoriels ou la FAQ. Elle ouvre aussi les écrans d'un réseau ou d'une AMAP, ramenée à la hauteur d'une tête (plus bas). Un écran de structure ou de groupe s'ouvre par util-masthead seule (« Mettre en page un écran »). DesignUi::getPageHero() la rend, et pose seule le h1. Dans util-page-hero-inner, posé avec container, la colonne de gauche porte util-page-hero-top (le retour util-page-header-back, une tuile d'icône et le surtitre en util-label), le titre, le chapô util-page-hero-lead et, au besoin, la recherche ou les boutons de la page (argument actions). La colonne de droite se cale en bas et porte les chiffres. Sous 768 px, elle passe sous la première.").'</p>';
 		$h .= '<p class="util-annotation">'.s("La bande pose --heading-weight à 700, comme util-band, et ses titres le lisent, ceux d'un util-title compris. Hors d'elles, le lighter des titres d'écran ne change pas. Son fond est --color-bg-turquoise et son titre --color-encre, un cran sous la marque. Les deux disques sont décoratifs et tirés de la lavande et de la marque.").'</p>';
 		$h .= '<p class="util-annotation">'.s("util-icon-raised fait d'util-icon une tuile blanche, ombrée, à l'icône de la marque, qui se détache d'un fond teinté. util-figures-line-card met les chiffres d'util-figures-line dans une carte blanche à filet --border-brand ; deux ou trois chiffres restent côte à côte à toutes les largeurs. Quatre s'écrivent en deux util-figures-line-pair : la carte passe à la ligne par paire selon la longueur des chiffres, et une paire trop large pour la carte empile les siens. Elle se pose dans un bloc, jamais dans une colonne à la largeur de son contenu : la carte y prendrait la largeur de ses quatre chiffres sur un rang et écraserait sa voisine. util-omnibox-hero donne à util-omnibox la forme d'une pilule à la largeur de sa colonne, et rien d'autre : la marge reste à l'appelant.").'</p>';
 
@@ -14978,11 +15532,11 @@ class DesignUi {
 			$item([\util\TextUi::money(62960), s("chiffre d'affaires des contrats")]),
 		], layout: 'card');
 
-		$h .= $hero('calendar-week', s("AMAP des Tilleuls"), s("Tableau de bord"), '', '', $annotated);
+		$h .= '<div class="mb-2">'.$annotated.'</div>';
 
 		$back = '#design-publicHero';
 
-		$h .= '<p class="util-annotation">'.s("Ramenée à la hauteur d'une tête d'écran par util-masthead, que DesignUi::getPageMasthead() pose avec elle, la bande ouvre les écrans d'un réseau et d'une AMAP. Elle garde son fond, sans disque, porte à gauche la vignette util-masthead-thumb, l'icône de l'onglet ouvert, ou le logo d'une structure dans util-masthead-logo, et range les outils et la roue dans la barre util-masthead-bar, comme la tête d'un groupe. util-masthead-network lui donne la teinte d'un réseau (--network-background), util-masthead-amap celle d'une AMAP (--amap-background), et aucune ne pose de filet. La bande ne porte pas de filtre : celui de l'écran ouvre son corps, sous elle, dans util-page-filter, comme sous Adhérents plus bas. Sous 768 px, les gestes sortis restent au bout de la ligne du titre, ou passent au rang suivant, au bord droit, quand le titre n'y tiendrait pas sans se couper, et la vignette se cale en haut ; sous 576 px, la carte de chiffres passe sous la vignette ; sous 450 px, la vignette sort, le logo d'une structure restant. Une tête qui nomme son retour sans porter de logo, comme la fiche d'un contrat plus bas, tient sous 768 px sur deux étages : le retour et son surtitre, puis le titre avec ses gestes au bout de sa ligne, ou dessous quand ils lui laisseraient moins de 15rem. L'état et le contexte passent dessous, sur toute la largeur, et la vignette sort, le menu du bandeau nommant déjà l'onglet ouvert. Le bureau d'une AMAP, plus bas, porte dans sa bande le menu du rôle et ses chiffres : à partir de 576 px, les gestes restent au bord droit et la carte de chiffres se pose à leur gauche.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Ramenée à la hauteur d'une tête d'écran par util-masthead, que DesignUi::getPageMasthead() pose avec elle, la bande ouvre les écrans d'un réseau et d'une AMAP. Elle garde son fond, sans disque, porte à gauche la vignette util-masthead-thumb, l'icône de l'onglet ouvert, ou le logo d'une structure dans util-masthead-logo, et range les outils et la roue dans la barre util-masthead-bar, comme la tête d'un groupe. util-masthead-network lui donne la teinte d'un réseau (--network-background), util-masthead-amap celle d'une AMAP (--amap-background), et aucune ne pose de filet. La bande ne porte pas de filtre : celui de l'écran ouvre son corps, sous elle, dans util-page-filter, comme sous Adhérents plus bas. Sous 768 px, les gestes sortis restent au bout de la ligne du titre, ou passent au rang suivant, au bord droit, quand le titre n'y tiendrait pas sans se couper, et la vignette se cale en haut ; sous 576 px, la carte de chiffres passe sous la vignette ; sous 450 px, la vignette sort, le logo d'une structure restant. Une tête qui nomme son retour sans porter de logo, comme la fiche d'un contrat plus bas, tient sous 768 px sur deux étages : le retour et son surtitre, puis le titre avec ses gestes au bout de sa ligne, ou dessous quand ils lui laisseraient moins de 15rem. L'état et le contexte passent dessous, sur toute la largeur, et la vignette sort, le menu du bandeau nommant déjà l'onglet ouvert. Le bureau d'une AMAP, plus bas, porte dans sa bande le menu du rôle et ses chiffres : à partir de 576 px, la vignette se cale en haut, les gestes restent au bord droit et la carte de chiffres à leur gauche ; quand le titre n'a pas la place à côté des deux, les gestes restent sur sa ligne et la carte passe dessous, comme dans la bande Adhérents, et quand il ne l'a pas non plus à côté des gestes, ce sont eux qui passent au dernier rang.").'</p>';
 
 		$h .= $this->getBandFrame(\main\DesignUi::getPageMasthead(
 			\main\DesignUi::getPageHeader(
@@ -15013,8 +15567,16 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= $this->getBandFrame(\main\DesignUi::getPageMasthead(
-			\main\DesignUi::getPageHeader(s("Adhérents")),
+			\main\DesignUi::getPageHeader(
+				s("Adhérents"),
+				tools: '<a href="'.$back.'" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('download', s("Exporter")).'</a>',
+				create: \main\DesignUi::getCreateButton($back, s("Ajouter un adhérent"))
+			),
 			'people-fill',
+			figures: \main\DesignUi::getFiguresLine([
+				\main\DesignUi::getFiguresLineItem(\util\TextUi::money(142.5), s("de cotisations à encaisser")),
+				\main\DesignUi::getFiguresLineItem(\util\TextUi::money(30), s("dont anciens adhérents")),
+			], layout: 'card'),
 			class: 'util-masthead-amap'
 		));
 
@@ -15071,8 +15633,9 @@ class DesignUi {
 	public function masthead(): string {
 
 		$h = '<p class="util-annotation">'.s("util-masthead ouvre un écran d'une structure ou d'un groupe : un seul élément, sans la bande de util-page-hero, que gardent les pages publiques, un réseau et une AMAP (section util-page-hero), ni ses disques, que seule garde la bande sans util-masthead. DesignUi::getMasthead() la rend autour d'un DesignUi::getPageHeader() déjà rendu, qui pose seul le h1 ; un écran la reçoit de son gabarit, qui la pose sur structure-template-main-title et la remplit de mainTitle, mainTabs, mainFigures et, sur un écran de structure, mainFilter. Son titre garde la taille et la graisse de celui de la tête du socle, avec la police et l'encre des titres de bande, et ses autres titres, un h2 de tête ou un util-title, prennent --heading-weight à 700.").'</p>';
-		$h .= '<p class="util-annotation">'.s("util-masthead-head aligne la tête et la carte util-masthead-figures. Au-dessus de 767 px, des gestes sortis ferment la rangée, au bord droit, et la carte se pose à leur gauche ; de 576 à 767 px aussi, quand ils tiennent sur la ligne du titre ; sous 768 px, une tête qui nomme son retour sans porter de logo garde son propre ordre, la carte sous ses gestes. La tête d'un écran de structure garde ses gestes à sa place, sur la ligne du titre et en boutons séparés, à toutes les largeurs, comme util-page-header seule. Celle d'un groupe les sort dans util-masthead-actions : les outils et la roue se rangent dans la barre util-masthead-bar, le geste principal après elle, et sous 768 px ils restent au bout de la ligne du titre, ou passent dessous, au bord droit, quand le titre n'y tiendrait pas. Le relevé de la démonstration porte les gestes d'un écran de groupe courant : sa roue seule dans la barre, puis sa création. Le retour nommé par util-page-header-back-label garde le disque des autres têtes, et son nom se pose à côté, en surtitre sur une rangée au-dessus du titre ; hors de util-masthead, seul un lecteur d'écran le lit. util-masthead-back-plain, que posent les gabarits d'un réseau, d'une AMAP et d'un groupe, comme sur le relevé d'un groupe plus bas, retire le disque, et la flèche nue forme avec son nom, s'il en a un, un seul geste sur la rangée du dessus ; le titre n'a plus de retrait, et la cible du retour garde la hauteur d'un doigt sans que la rangée la prenne. util-masthead-foot porte les onglets util-masthead-tabs d'un groupe, en .tab-item ; l'onglet ouvert prend le fond de la page. Sous 768 px, ces onglets gardent leur forme et prennent la rangée de tabs-page, sur une seule ligne qui défile jusqu'aux bords de l'écran et ne se replie plus. Une ombre posée sur un bord est le signe que la rangée a une suite de ce côté, et l'onglet ouvert y est amené en vue par Lime.Tab.reveal(). Sur un groupe, un réseau ou une AMAP, les onglets ne portent que la navigation d'une page à l'autre : le filtre de la page ouverte ouvre son corps, sous la tête, dans util-page-filter, que le gabarit pose (MastheadTemplate::getMainFilter()), son libellé à côté de sa valeur. Seule la tête d'un écran de structure garde le sien, à droite, comme sur la tête de démonstration à huit onglets ci-dessous. Une rangée qui ne tient pas à côté du filtre prend alors toute la ligne, quelle que soit la largeur. Le filtre passe au-dessus d'elle, au bord droit, puisqu'elle ferme la tête. Au-dessus de 767 px, une rangée à repli reste à côté du filtre et range dans son menu ce qui n'y tient pas. Le filtre est un util-filter à menu, ou un util-filter-options quand ses choix et leurs compteurs doivent rester visibles, posé seul ou dans un util-filter, ou, quand ses choix passent à la ligne, une rangée util-chips de jetons is-link. Seul dans la tête, sans onglets, il n'a sous lui que le retrait de la bande.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-masthead-head aligne la tête et la carte util-masthead-figures. À partir de 576 px, des gestes sortis ferment la rangée, au bord droit, et la carte est à leur gauche ; quand le titre, la carte et les gestes n'y tiennent pas ensemble, la carte passe sous le titre, les gestes passent au dernier rang, toujours au bord droit, ou les deux ; sous 768 px, une tête qui nomme son retour sans porter de logo garde son propre ordre, la carte sous ses gestes. La tête d'un écran de structure garde ses gestes à sa place, sur la ligne du titre et en boutons séparés, à toutes les largeurs, comme util-page-header seule, sauf quand sa vue les sort dans la barre posée sous elle par \$t->pullGesturesBar(). Celle d'un groupe les sort dans util-masthead-actions : les outils et la roue se rangent dans la barre util-masthead-bar, le geste principal après elle, et sous 768 px ils restent au bout de la ligne du titre, ou passent dessous, au bord droit, quand le titre n'y tiendrait pas. Le relevé de la démonstration porte les gestes d'un écran de groupe courant : sa roue seule dans la barre, puis sa création. Le retour nommé par util-page-header-back-label garde le disque des autres têtes, et son nom se pose à côté, en surtitre sur une rangée au-dessus du titre ; hors de util-masthead, seul un lecteur d'écran le lit. util-masthead-back-plain, que posent les gabarits d'un réseau, d'une AMAP et d'un groupe, comme sur le relevé d'un groupe plus bas, retire le disque, et la flèche nue forme avec son nom, s'il en a un, un seul geste sur la rangée du dessus ; le titre n'a plus de retrait, et la cible du retour garde la hauteur d'un doigt sans que la rangée la prenne. Sous 768 px, un nom trop long pour la rangée passe à la ligne. À partir de 768 px, et à côté d'un logo, il finit par des points de suspension. util-masthead-foot porte les onglets util-masthead-tabs d'un groupe, en .tab-item ; l'onglet ouvert prend le fond de la page. Sous 768 px, ces onglets gardent leur forme et prennent la rangée de tabs-page, sur une seule ligne qui défile jusqu'aux bords de l'écran et ne se replie plus. Une ombre posée sur un bord est le signe que la rangée a une suite de ce côté, et l'onglet ouvert y est amené en vue par Lime.Tab.reveal(). Sur un groupe, un réseau ou une AMAP, les onglets ne portent que la navigation d'une page à l'autre : le filtre de la page ouverte ouvre son corps, sous la tête, dans util-page-filter, que le gabarit pose (MastheadTemplate::getMainFilter()), son libellé à côté de sa valeur. Seule la tête d'un écran de structure garde le sien, à droite, comme sur la tête de démonstration à huit onglets ci-dessous. Une rangée qui ne tient pas à côté du filtre prend alors toute la ligne, quelle que soit la largeur. Le filtre passe au-dessus d'elle, au bord droit, puisqu'elle ferme la tête. Au-dessus de 767 px, une rangée à repli reste à côté du filtre et range dans son menu ce qui n'y tient pas. Le filtre est un util-filter à menu, ou un util-filter-options quand ses choix et leurs compteurs doivent rester visibles, posé seul ou dans un util-filter, ou, quand ses choix passent à la ligne, une rangée util-chips de jetons is-link. Seul dans la tête, sans onglets, il n'a sous lui que le retrait de la bande.").'</p>';
 		$h .= '<p class="util-annotation">'.s("util-masthead-production, util-masthead-commercialisation, util-masthead-accounting et util-masthead-settings donnent à la tête d'une structure 2 % de la couleur claire de l'univers ouvert, mêlée au fond de la page, util-masthead-home celle du Bureau, tirée de --primary, pour tout écran hors des univers, et util-masthead-community celle d'un groupe, tirée de --community. util-masthead-bordered ferme la tête d'un filet, que l'onglet ouvert recouvre, bordé sur ses côtés et son haut. Une tête sans onglets, ni les siens ni ceux d'un écran qui y montent, n'a ni teinte ni filet et prend le fond de la page. Ici, Ventes prend la teinte de la commercialisation sous les onglets de son écran, qui y montent, et le relevé d'un groupe celle du groupe sous ses propres onglets. Les onglets d'un écran qui montent dans la tête s'y posent sur son bord bas, à la place que le gabarit lui réserve par --masthead-tabs-height. Un gabarit qui veut une tête plus haute pose --masthead-padding-block (le haut, et le bas d'une tête sans onglets ; --space-lg sinon) et --masthead-foot-gap (l'écart entre la tête et ses onglets ; --space-md sinon).").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-masthead-sticky garde la tête en haut de l'écran quand la page défile, son retour avec elle, sur une page plus haute que plusieurs écrans comme celle-ci dans Construire. Le gabarit la pose par \$t->mainSticky. Ce qui colle sous la tête, un sommaire ou l'en-tête d'un tableau, lit --mainSticky, que la tête augmente de sa hauteur.").'</p>';
 
 		$back = '#design-masthead';
 
@@ -15115,6 +15678,16 @@ class DesignUi {
 			),
 			tabs: '<a href="'.$back.'" class="tab-item selected">'.s("Collecte").'</a><a href="'.$back.'" class="tab-item">'.s("Départements").'</a>',
 			class: 'structure-template-main-title util-masthead-community util-masthead-bordered util-masthead-back-plain'
+		));
+
+		$h .= $this->getBandFrame(\main\DesignUi::getMasthead(
+			\main\DesignUi::getPageHeader(
+				s("Régler la pression d'un réseau de goutte à goutte"),
+				back: $back,
+				settings: \main\DesignUi::getGear('<a href="'.$back.'" class="dropdown-item">'.s("Modifier la leçon").'</a>'),
+				backLabel: s("Concevoir, installer et conduire une irrigation économe en maraichage diversifié, du forage à la parcelle (niveau 2)")
+			),
+			class: 'structure-template-main-title util-masthead-community util-masthead-back-plain'
 		));
 
 		$record = '<ul class="util-record-list">';
@@ -15254,16 +15827,16 @@ class DesignUi {
 		}
 
 		$h .= '<h4 class="mt-2">'.s("Une colonne de côté qu'on retire").'</h4>';
-		$h .= '<p class="util-annotation">'.s("util-layout-aside-hidden, sur util-layout-aside-start, retire la colonne de côté, et le contenu prend toute la largeur. Un seul bouton, posé au-dessus de la colonne et du contenu, la retire puis la rend, à la même place dans les deux états, et seul son libellé change, ses deux libellés empilés par util-btn-labels pour qu'il garde sa largeur. Sous 992 px, la colonne passe au-dessus du contenu sans lui prendre de largeur, et la page n'y montre pas le bouton, en hide-md-down. La page qui pose la colonne garde le choix, et la leçon d'une formation le garde dans le navigateur.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-layout-aside-hidden, sur util-layout-aside-start, retire la colonne de côté, et le contenu prend toute la largeur. Un seul bouton, posé au-dessus de la colonne et du contenu, la retire puis la rend, à la même place dans les deux états, et seul son libellé change, ses deux libellés empilés par util-btn-labels pour qu'il garde sa largeur. Sous 992 px, la colonne passe au-dessus du contenu, ou au-dessous avec util-layout-aside-below-md-down quand elle mène à d'autres pages, sans lui prendre de largeur, et la page n'y montre pas le bouton, en hide-md-down. La page qui pose la colonne garde le choix, et la leçon d'une formation le garde dans le navigateur.").'</p>';
 
 		foreach([FALSE, TRUE] as $hidden) {
 
 			$h .= '<div class="util-label">'.($hidden ? s("Colonne retirée") : s("Colonne affichée")).'</div>';
 			$h .= '<p class="mb-1">'.$this->getLabelsToggle($hidden, ' mr-1 hide-md-down').s("Leçon&nbsp;1 sur&nbsp;2").'</p>';
-			$h .= '<div class="util-layout-aside-start mb-2'.($hidden ? ' util-layout-aside-hidden' : '').'" style="--aside-width: 15.5rem;">';
+			$h .= '<div class="util-layout-aside-start util-layout-aside-below-md-down mb-2'.($hidden ? ' util-layout-aside-hidden' : '').'" style="--aside-width: 15.5rem;">';
 
 				$h .= '<div class="util-layout-aside-side">';
-					$h .= '<div class="util-filter-options util-filter-options-column util-filter-options-nav">';
+					$h .= '<div class="util-filter-options util-filter-options-column util-filter-options-nav util-filter-options-menu">';
 						$h .= '<a href="#design-publicBands" class="util-filter-option is-selected">'.s("1. Créer son premier jardin").'</a>';
 						$h .= '<a href="#design-publicBands" class="util-filter-option">'.s("2. Tracer ses planches").'</a>';
 					$h .= '</div>';
@@ -15335,6 +15908,19 @@ class DesignUi {
 			$h .= '</div>';
 		$h .= '</div>';
 
+		$h .= '<h4 class="mt-2">'.s("Des bandes dont les listes n'en font qu'une au téléphone").'</h4>';
+		$h .= '<p class="util-annotation">'.s("util-band-rows-sm-down est à poser sur chaque bande dont le seul contenu est une liste util-cards-rows-sm-down. Au téléphone, deux bandes voisines perdent l'écart qui les sépare et partagent leur trait. Au bureau, elles gardent leur rythme.").'</p>';
+		foreach([
+			[s("Les premiers pas"), s("Se connecter et trouver son chemin")],
+			[s("Le compte et la structure"), s("Régler ce que l'équipe voit")],
+		] as [$title, $text]) {
+			$h .= '<div class="util-band util-band-rows-sm-down">';
+				$h .= '<div class="util-cards util-cards-1 util-cards-rows-sm-down">';
+					$h .= '<div class="util-card"><div class="util-card-title">'.$title.'</div><p>'.$text.'</p></div>';
+				$h .= '</div>';
+			$h .= '</div>';
+		}
+
 		$h .= '<h4 class="mt-2">'.s("Une tête sans titre, à deux chapôs").'</h4>';
 		$h .= '<p class="util-annotation">'.s("getBandHead() ne pose pas de h2 quand son titre est vide, et pose un util-band-lead par entrée quand son chapô est une liste. util-band-lead + util-band-lead écarte deux chapôs de suite de --space-md. Une tête qui n'a rien sous elle, dernier enfant de sa bande, ne réserve pas d'écart sous elle : il doublerait le bas de la bande.").'</p>';
 		$h .= '<div class="util-band util-band-intro">';
@@ -15351,8 +15937,8 @@ class DesignUi {
 				$h .= '<ul class="util-points">';
 					foreach([
 						['person-check', s("Vous choisissez"), s("Rien n'est partagé sans votre accord.")],
-						['key', s("Vous gardez la main"), s("Un groupe ne lit que ce que vous lui ouvrez, et il le lit avec votre nom. Vous retirez cet accès quand vous le souhaitez, depuis les réglages de votre structure, sans avoir à prévenir qui que ce soit.")],
-						['eye', s("Vous voyez qui lit"), s("La liste des groupes qui lisent vos données reste visible.")],
+						['key', s("Vous gardez la main"), s("Un réseau ou un groupe ne lit que ce que vous lui ouvrez, et il le lit avec votre nom. Vous retirez cet accès quand vous le souhaitez, depuis les réglages de votre structure, sans avoir à prévenir qui que ce soit.")],
+						['eye', s("Vous voyez qui lit"), s("La liste des réseaux et groupes qui lisent vos données reste visible.")],
 					] as [$icon, $title, $text]) {
 						$h .= '<li class="util-point">';
 							$h .= '<div class="util-point-icon">'.\Asset::icon($icon).'</div>';
@@ -15505,6 +16091,18 @@ class DesignUi {
 			$h .= '</div>';
 		$h .= '</div>';
 
+		$h .= '<h4 class="mt-2">'.s("Les points séparés d'un filet").'</h4>';
+		$h .= '<p class="util-annotation">'.s("util-check-list-divided, que pose getCheckList(layout: 'divided'), sépare d'un filet des points d'une phrase ou deux, des règles plus que des mots. --check-divider-color règle le filet, et --check-item-gap l'écart sous chaque point.").'</p>';
+		$h .= '<div class="util-cards util-cards-2">';
+			$h .= '<div class="util-card">';
+				$h .= \main\DesignUi::getCheckList([
+					s("Passez chaque valeur saisie par un champ du formulaire, qui la valide."),
+					s("Affichez une valeur saisie encodée, jamais telle quelle."),
+					s("Ne chargez aucun script d'une autre adresse."),
+				], layout: 'divided');
+			$h .= '</div>';
+		$h .= '</div>';
+
 		return $h;
 
 	}
@@ -15526,7 +16124,23 @@ class DesignUi {
 	public function publicAnswer(): string {
 
 		$h = '<p class="util-annotation">'.s("util-filter-options-column met le rail d'util-filter-options en colonne, dans la colonne de côté d'une liste : chaque util-filter-option prend la largeur et cale son util-counter à droite. Sous 992 px, la colonne passe au-dessus de la liste et le rail redevient une rangée, qui défile au doigt. L'option rendue avec is-selected y est amenée dans la vue, au chargement comme en ajax ; un écran qui change is-selected en JS l'amène lui-même par Lime.Tab.reveal([option]). Un filtre d'un clic sans menu reste util-filter-option, sauf dans une rangée posée sous une barre util-chips, ou dans une rangée posée seule au-dessus d'une liste dont les options passent à la ligne, où il peut prendre util-chip is-link. Dans la colonne de côté, util-filter-options-wrap-md-down fait passer le rail à la ligne. Hors de ce cas, util-chip porte le chevron d'un menu, et seul is-link n'en a pas.").'</p>';
-		$h .= '<p class="util-annotation">'.s("util-deck-kicker précède le titre d'un bloc d'une rangée qui le situe, une marque et l'écran dont il parle, à la taille du texte. util-split pose le propos à gauche et ce qui l'accompagne à droite, en 1,4 et 1 ; une colonne seule prend la largeur, et les deux passent l'une sous l'autre sous 768 px. util-stack met des blocs les uns sous les autres à var(--space-md), util-stack-xs à var(--space-xs), sans toucher à leurs marges.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-deck-kicker précède le titre d'un bloc d'une rangée qui le situe, une marque et l'écran dont il parle, à la taille du texte. util-split pose le propos à gauche et ce qui l'accompagne à droite, en 1,4 et 1 ; une colonne seule prend la largeur, et les deux passent l'une sous l'autre sous 768 px. util-stack met des blocs les uns sous les autres à var(--space-md), util-stack-xs à var(--space-xs), sans toucher à leurs marges, sauf aux marges d'un titre h2, h3 ou h4, à la marge basse d'un util-title qui commence par l'un d'eux, et à la marge haute d'un bloc qui commence par un titre. Placé après un autre bloc d'une util-stack, ce bloc prend var(--space-xs) de marge haute : s'il porte un titre puis son contenu, le titre est à 1,5rem du bloc d'avant et à 1rem de son contenu. Un h2, h3 ou h4 posé dans la pile perd sa marge basse : l'écart de la pile le sépare à lui seul de son contenu. Un util-title qui commence par l'un d'eux la perd aussi. Les blocs d'une util-stack-xs ne prennent aucun de ces réglages, et un util-title qui ne porte qu'un util-label n'en prend aucun. La pile n'a qu'une colonne, de largeur minmax(0, 1fr) : un enfant qui défile de côté, une rangée d'ancres par exemple, ne lui impose pas sa largeur de contenu et ne pousse pas la page hors de l'écran.").'</p>';
+
+		$h .= '<div class="util-stack mb-2">';
+			$h .= '<div class="util-block mb-0">'.s("Un bloc, premier enfant de la pile").'</div>';
+			$h .= '<div>';
+				$h .= '<h4>'.s("Un titre de section").'</h4>';
+				$h .= '<div class="util-block mb-0">'.s("Le bloc que ce titre ouvre").'</div>';
+			$h .= '</div>';
+			// La rangée qui défile est enveloppée, comme dans la synthèse des essais : l'enveloppe ne défile pas, et sa largeur minimale reprend celle de la rangée.
+			$h .= '<div>';
+				$h .= '<div class="tabs-item">';
+					foreach([s("Présentation"), s("Synthèse"), s("Note globale"), s("Qualité gustative"), s("Rendement"), s("Résistance aux maladies"), s("Conservation après récolte")] as $label) {
+						$h .= '<a href="#" class="tab-item">'.$label.'</a>';
+					}
+				$h .= '</div>';
+			$h .= '</div>';
+		$h .= '</div>';
 		$h .= '<p class="util-annotation">'.s("Une icône en tête de util-deck-kicker garde son texte à côté d'elle. Le texte se replie sous lui-même, et l'icône reste calée sur sa première ligne.").'</p>';
 		$h .= '<p class="util-annotation">'.s("util-link-path mène à un écran avec le chemin qui y conduit dans le menu, en small sous le libellé. Le fond doux qui accompagne la réponse est util-block-inside, et l'appel en fin de page util-block-dark : ni l'un ni l'autre ne demande de variante.").'</p>';
 		$h .= '<p class="util-annotation">'.s("util-link-arrow nomme la destination d'un lien de page publique, avec sa flèche dessinée, à la couleur du lien. \\main\\DesignUi::getLinkArrow() la rend en span, à poser dans le lien qui la porte. Sur un fond sombre, --util-link-arrow donne l'encre. Un util-block-dark donne son blanc à l'anneau du clavier, un autre fond pose le sien par --surface-focus-ink.").'</p>';
@@ -15621,6 +16235,7 @@ class DesignUi {
 
 		$h .= '<h4 class="mt-2">'.s("Une réponse sur la page publique d'un réseau, à sa couleur, avec son titre de bloc et l'appel de fin").'</h4>';
 		$h .= '<p class="util-annotation">'.s("util-brand-scope se pose sur l'élément qui redéfinit --color-brand, comme la page publique d'un réseau à sa couleur : --border-brand et --color-encre y sont recalculés, et le filet d'un util-deck-round suit la marque. util-page-hero et util-band le font déjà d'elles-mêmes. Une bande d'accueil posée dedans prend la couleur de la portée par --primary-on-light, que la page publique d'un réseau pose avec sa marque. --page-hero-background et --page-hero-ink se lisent aussi dans toute la portée, pour qu'un repère de la page prenne la teinte de la bande.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-brand-always, posé avec util-brand-scope sur l'élément racine d'une page publique, redonne la marque à l'utilisateur connecté, que reboot.css réserve au visiteur déconnecté : --primary-on-light, --secondary et --btn-light-background. La leçon à sommaire et l'essai public d'un réseau la posent, par DatePublicUi::getPublic(brandAlways: TRUE). La couleur d'un univers posée sur le même élément garde la main.").'</p>';
 		$h .= '<p class="util-annotation">'.s("Le gabarit public d'un réseau, ses formations, ses relevés de prix et sa page, porte learning-public dans data-template : son main se range en colonne pour pousser le pied en bas d'une page courte, et l'enfant de main qui porte util-main-grow, la portée du thème du réseau (CustomizeUi::getPublic()), grandit avec lui, son fond compris. Elle ne vaut que sous ce gabarit, et ne se montre donc pas ici.").'</p>';
 		$h .= '<p class="util-annotation">'.s("util-deck-title-heading écrit le titre d'un bloc comme les titres des pages publiques : leur fonte, leur graisse et l'encre de la marque. Un état du deck garde la main sur lui.").'</p>';
 		$h .= '<p class="util-annotation">'.s("util-block-round arrondit et aère un util-block comme util-deck-round le fait d'un deck. L'appel en fin de page est un util-block util-block-dark util-block-round.").'</p>';
@@ -15764,7 +16379,7 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h4 class="mt-2">'.s("La navigation au voile blanc").'</h4>';
-		$h .= '<p class="util-annotation">'.s("util-filter-options-veil, posé en plus d'util-filter-options-nav, pose la navigation sur un voile blanc flouté, comme le sommaire des articles d'aide. Il sert la liste des leçons, que la bande d'un exemple ou d'un résumé traverse au bureau. Le voile déborde d'un pas de chaque côté des entrées, qui gardent leur aplomb, et le conteneur lui laisse cette place. Sous 992 px, la navigation devient une rangée sans voile, dont un fondu efface le bord du côté de sa suite. \\main\\DesignUi::getFilterNav() pose le voile et ce fondu avec 'veil'.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-filter-options-veil, posé en plus d'util-filter-options-nav, pose la navigation sur un voile blanc flouté, comme le sommaire des articles d'aide. Il sert la liste des leçons, que la bande d'un exemple ou d'un résumé traverse au bureau. Le voile déborde d'un pas de chaque côté des entrées, qui gardent leur aplomb, et le conteneur lui laisse cette place. Sous 992 px, la navigation devient une rangée sans voile, dont un fondu efface le bord du côté de sa suite. \\main\\DesignUi::getFilterNav() pose le voile et ce fondu avec 'veil'. La liste des leçons, qui suit la leçon sous 992 px, y reste en colonne : elle ajoute le voile à 'menu'.").'</p>';
 
 		$h .= '<div class="util-band mt-2" style="--band-background: var(--color-bg-rose-poudre);">';
 			$h .= '<div style="max-width: 18rem; margin-inline: var(--space-lg);">';
@@ -15817,7 +16432,7 @@ class DesignUi {
 
 		$h .= '<p class="util-annotation">'.s("Trois confirmations, une question chacune. data-confirm ouvre le confirm() du navigateur et suffit à un geste sans conséquence pour autrui. getDeletePanel() pèse une perte, au registre danger de util-weigh. Ce panneau se place entre les deux : le geste atteint d'autres personnes, qui vont recevoir quelque chose, mais personne ne perd rien. Ni registre coloré ni inventaire, donc : le rouge mentirait, et une liste de pertes vide ferait douter.").'</p>';
 
-		$h .= '<p class="util-annotation">'.s("Le texte chiffre ce que la page a déjà sous la main, comme le panneau de suppression : la date, le nombre de destinataires. Le bouton plein est écrit par l'appelant, qui connaît l'adresse et ses paramètres ; « Annuler » ferme le panneau sans rien faire partir. Premier emploi : l'envoi du relevé d'un groupe aux fermes.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Le texte chiffre ce que la page a déjà sous la main, comme le panneau de suppression : la date, le nombre de destinataires. Le bouton plein est écrit par l'appelant, qui connaît l'adresse et ses paramètres ; « Annuler » ferme le panneau sans rien faire partir. L'appelant ne change ce second libellé que si « Annuler » laisse croire qu'on annule un geste déjà fait, comme « Ne pas bloquer » après un signalement. Premier emploi : l'envoi du relevé d'un groupe aux fermes.").'</p>';
 
 		$panel = \main\DesignUi::getConfirmPanel(
 			'panel-design-confirm',
@@ -16392,6 +17007,22 @@ class DesignUi {
 					$form->inputGroup($form->number('design-number-short'.($short ? '-with' : ''), 1.5, ['step' => 0.01] + ($short ? ['class' => 'form-number-short'] : [])).$form->unit(s("kg")))
 				);
 			}
+		$h .= '</div>';
+
+		$h .= '<div class="util-block">';
+			$h .= '<form class="form-columns form-columns-33 form-columns-xs">';
+				foreach([FALSE, TRUE] as $fill) {
+					$attributes = ['step' => 0.01] + ($fill ? ['class' => 'form-number-fill'] : []);
+					$h .= $form->group(
+						$fill ? s("Avec form-number-fill") : s("Sans form-number-fill"),
+						$form->number('design-number-fill'.($fill ? '-with' : ''), 1.5, $attributes)
+					);
+					$h .= $form->group(
+						$fill ? s("Avec form-number-fill et une unité") : s("Sans form-number-fill et une unité"),
+						$form->inputGroup($form->number('design-number-fill-unit'.($fill ? '-with' : ''), 1.5, $attributes).$form->unit(s("kg")))
+					);
+				}
+			$h .= $form->close();
 		$h .= '</div>';
 
 		return $h;
@@ -17096,6 +17727,15 @@ class DesignUi {
 			$h .= '<div style="color: var(--primary); max-width: 32rem; margin-bottom: 1.25rem">'.$demo.'</div>';
 		}
 
+		$h .= '<h4 class="mt-2">'.s("Des réponses posées sur l'axe").'</h4>';
+		$h .= '<p class="util-annotation">'.s("util-rail-dot pose une réponse sur l'axe, à sa place en pour cent (\\main\\DesignUi::getRailDot(), dans le \$track de getRail()). Le point porte le nombre de réponses égales qu'il regroupe, quand il en regroupe plusieurs. Le rail qui porte des points reçoit util-rail-dotted (le paramètre dotted de getRail()), qui étend sa marge de rognage (--util-rail-reach) à leur débord. Le repère de la moyenne reste util-rail-marker, la plage d'appoint l'étendue des réponses. getLegendItem() légende les points avec getRailDot() sans place, et le repère avec util-legend-mark-marker. Modèle : la synthèse d'un essai variétal.").'</p>';
+		$h .= \main\DesignUi::getLegend([
+			\main\DesignUi::getLegendItem(s("une réponse"), \main\DesignUi::getRailDot()),
+			\main\DesignUi::getLegendItem(s("deux réponses égales"), \main\DesignUi::getRailDot(count: 2)),
+			\main\DesignUi::getLegendItem(s("la moyenne"), \main\DesignUi::getLegendMark('util-legend-mark-marker')),
+		]);
+		$h .= '<div style="max-width: 32rem; margin: var(--space-sm) 0 1.25rem">'.\main\DesignUi::getRail(100, [[24, 78, ['light' => TRUE]]], 51, \main\DesignUi::getGraduation(['0', '50', '100', '150', '200']), 'chart', track: \main\DesignUi::getRailDot(24).\main\DesignUi::getRailDot(46, 2).\main\DesignUi::getRailDot(78), dotted: TRUE).'</div>';
+
 		$years = [2022 => TRUE, 2023 => FALSE, 2024 => TRUE, 2025 => FALSE, 2026 => TRUE, 2027 => FALSE, 2028 => TRUE];
 		$today = 64.3;
 
@@ -17550,7 +18190,7 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<h4 class="mt-2">'.s("Le tableau à côté de son graphique").'</h4>';
-		$h .= '<p class="util-annotation">'.s("analyze-chart-table met les chiffres et leur graphique côte à côte à partir de 768 px, le tableau analyze-values sur trois cinquièmes et le cadre analyze-bar sur deux, puis les empile en dessous, le tableau d'abord.").'</p>';
+		$h .= '<p class="util-annotation">'.s("analyze-chart-table met les chiffres et leur graphique côte à côte à partir de 768 px, le tableau analyze-values sur trois cinquièmes et le cadre analyze-bar sur deux, puis les empile en dessous, le tableau d'abord, ou le graphique avec analyze-chart-table-lead.").'</p>';
 
 		$values = [3.2, 3.7, 3.0, 2.4];
 		$labels = [s("Compost 20\u{00A0}t"), s("Compost 40\u{00A0}t"), s("Fumier 30\u{00A0}t"), s("Témoin sans apport")];
@@ -17674,10 +18314,10 @@ class DesignUi {
 	public function heat(): string {
 
 		$h = '<p class="util-annotation">'.s("util-heat : le fond d'une cellule est proportionnel à une seule variable posée dessus, --heat de 0 à 1. util-heat-strong repasse le texte en blanc au-delà de 0.95 seulement : mesuré sur ce dégradé, le texte foncé contraste mieux que le blanc partout en dessous.").'</p>';
-		$h .= '<p class="util-annotation">'.s("À poser sur un tableau table-unstyled : le fond par défaut des cellules, posé par reboot.css, a une spécificité supérieure à une classe seule et gagnerait sans cela, et le zebra se disputerait de toute façon le fond avec le dégradé. util-heat-table rend alors au tableau le fond, le rayon, l'ombre et le filet de thead que table-unstyled lui retire dans reboot.css, @media screen compris ; à l'impression la matrice perd son habillage comme tous les autres tableaux du produit. Dans un util-overflow, pour que la matrice défile à toutes les largeurs et pas seulement sous 450 px.").'</p>';
+		$h .= '<p class="util-annotation">'.s("À poser sur un tableau table-unstyled : le fond par défaut des cellules, posé par reboot.css, a une spécificité supérieure à une classe seule et gagnerait sans cela, et le zebra se disputerait de toute façon le fond avec le dégradé. util-heat-table rend alors au tableau le fond, le rayon, l'ombre et le filet de thead que table-unstyled lui retire dans reboot.css, @media screen compris ; à l'impression la matrice perd son habillage comme tous les autres tableaux du produit. Dans un util-overflow, pour que la matrice défile à toutes les largeurs et pas seulement sous 450 px. td-sticky-first, posé sur la table, fige la première colonne : elle prend le blanc de la table et les colonnes passent dessous.").'</p>';
 
 		$h .= '<div class="util-overflow-xs">';
-			$h .= '<table class="table-unstyled util-heat-table">';
+			$h .= '<table class="table-unstyled util-heat-table td-sticky-first">';
 				$h .= '<thead><tr><th>'.s("Cohorte").'</th>';
 				for($age = 0; $age <= 5; $age++) {
 					$h .= '<th class="text-end">'.s("T+{age}", ['age' => $age]).'</th>';
@@ -17795,6 +18435,32 @@ class DesignUi {
 				$h .= '</tbody>';
 			$h .= '</table>';
 		$h .= '</div>';
+
+		$h .= '<h4 class="mt-2">'.s("Semaine servie").'</h4>';
+		$h .= '<p class="util-annotation">'.s("data-served sur une cellule y pose un rond à l'indigo de la commercialisation, au centre de la case, pour marquer une semaine où le produit est servi, comme dans la grille de l'outil Paniers de l'année et dans la synthèse d'un panier. data-served=\"neutral\" le passe en gris, pour un rang qui réunit d'autres rangs, comme l'espèce au-dessus de ses produits.").'</p>';
+
+		$h .= '<table class="table-unstyled util-heat-table util-heat-table-stack-sm-down util-heat-table-stack-last" style="--heat-table-stack-columns: 6; --heat-table-stack-summary: 3">';
+			$h .= '<thead><tr><th>'.s("Produit").'</th>';
+			for($week = 20; $week <= 25; $week++) {
+				$h .= '<th class="text-center">'.$week.'</th>';
+			}
+			$h .= '<th class="text-end">'.s("Semaines").'</th></tr></thead>';
+			$h .= '<tbody>';
+
+			foreach([[s("Carotte"), [1, 0, 1, 1, 0, 1], 'neutral'], [s("Carotte botte"), [1, 0, 0, 1, 0, 0], ''], [s("Carotte vrac"), [0, 0, 1, 0, 0, 1], '']] as [$name, $weeks, $served]) {
+
+				$h .= '<tr><td>'.$name.'</td>';
+
+				foreach($weeks as $week) {
+					$h .= '<td'.($week ? ' data-served="'.$served.'"' : '').'></td>';
+				}
+
+				$h .= '<td class="text-end"><b>'.array_sum($weeks).'</b></td></tr>';
+
+			}
+
+			$h .= '</tbody>';
+		$h .= '</table>';
 
 		$h .= '<h4 class="mt-2">'.s("Des graphiques en tête d'un écran").'</h4>';
 		$h .= '<p class="util-annotation">'.s("analyze-charts-compact, posé avec analyze-charts, borne à 220 px la hauteur des barres analyze-bar quand les graphiques ouvrent un écran dont le contenu suit dessous, comme la tête du prévisionnel financier. L'anneau analyze-pie-canvas prend toute la hauteur de la colonne voisine, titre du bloc compris quand il ouvre cette colonne, dans une largeur bornée (--chart-pie-compact-width) qui garde ses libellés près de lui. À partir de 768 px, un bloc qui porte un anneau donne trois cinquièmes de la largeur aux barres et le reste à l'anneau, et deux graphiques en barres gardent des parts égales. buildPie() reçoit NULL pour titre quand l'écran dit déjà ce que montre l'anneau. Un écran d'analyse garde la hauteur de départ.").'</p>';
@@ -18421,7 +19087,7 @@ class DesignUi {
 
 			$h .= '<div>';
 				$h .= '<div class="util-label">'.s("La même liste, vide").'</div>';
-				$h .= '<div class="util-block-empty">';
+				$h .= '<div class="util-block-empty mb-0">';
 					$h .= '<h3>'.s("Aucune échéance").'</h3>';
 					$h .= '<p>'.s("Les échéances paraissent ici dès qu'un adhérent souscrit à un contrat payable en plusieurs fois.").'</p>';
 				$h .= '</div>';
@@ -18655,7 +19321,7 @@ class DesignUi {
 					$h .= '</div>';
 					$h .= '<div class="onboarding-field">';
 						$h .= '<label class="onboarding-field-label" for="design-onboarding-sequence-mode">'.s("Mode").'</label>';
-						$h .= $form->select('design-onboarding-sequence-mode', ['onsite' => s("Présentiel"), 'remote' => s("Visio")], 'onsite', ['id' => 'design-onboarding-sequence-mode', 'mandatory' => TRUE]);
+						$h .= $form->select('design-onboarding-sequence-mode', ['onsite' => s("Présentiel"), 'remote' => s("Visio")], 'onsite', ['id' => 'design-onboarding-sequence-mode', 'required' => TRUE]);
 					$h .= '</div>';
 					$h .= '<div class="onboarding-field">';
 						$h .= '<label class="onboarding-field-label" for="design-onboarding-sequence-place">'.s("Lieu").'</label>';
@@ -19141,7 +19807,7 @@ class DesignUi {
 			$h .= '</tbody>';
 		$h .= '</table>';
 
-		$h .= '<p class="util-annotation">'.s("util-list-row complète util-list-cards, présentée plus bas, pour une table dont les colonnes ne tiendraient pas dans l'écran. Posé sur chaque rang, avec util-list-cards-rows sur la table, il la lit en cartes sous 768 px, et le bureau garde sa table. Le rang passe sur deux lignes. La première prend ses cellules sans data-label, dans l'ordre, la case puis le sujet (util-list-subject), qui occupe la place qui reste. La seconde porte les cellules à data-label, chacune sous son libellé et à parts égales, pour que les colonnes s'alignent d'une carte à l'autre, hors des variantes, décalées sous leur famille, puis la dernière cellule du rang, son geste, calée à droite. Une cellule vide tombe, sauf une valeur vide d'un rang qui en porte d'autres, qui garde sa part. De l'en-tête ne restent que ses gestes, la case qui sélectionne tout et le tri. Le volet qui défilait de côté autour de la table n'a plus rien à faire défiler. La comparaison des cultures d'un groupe (CompareUi) en est le modèle, et la liste des produits prend la variante util-list-cards-inline, juste après.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-list-row complète util-list-cards, présentée plus bas, pour une table dont les colonnes ne tiendraient pas dans l'écran. Posé sur chaque rang, avec util-list-cards-rows sur la table, il la lit en cartes sous 768 px, et le bureau garde sa table. Le rang passe sur deux lignes. La première prend ses cellules sans data-label, dans l'ordre, la case puis le sujet (util-list-subject), qui occupe la place qui reste. La seconde porte les cellules à data-label, chacune sous son libellé et à parts égales, pour que les colonnes s'alignent d'une carte à l'autre, hors des variantes, décalées sous leur famille, puis la dernière cellule du rang, son geste, calée à droite. Une cellule vide tombe, sauf une valeur vide d'un rang qui en porte d'autres, qui garde sa part. De l'en-tête ne restent que ses gestes, la case qui sélectionne tout et le tri. Le volet qui défilait de côté autour de la table n'a plus rien à faire défiler. Les écritures d'une opération bancaire (CashflowUi) en sont le modèle, et la variante util-list-cards-inline est juste après.").'</p>';
 
 		\Asset::js('main', 'listInline.js');
 
@@ -19165,7 +19831,7 @@ class DesignUi {
 			$h .= '</tbody>';
 		$h .= '</table>';
 
-		$h .= '<p class="util-annotation">'.s("util-list-cards-inline, posé sur une table en util-list-row, lit au téléphone chaque libellé devant sa valeur, sur sa ligne de base : la seconde rangée de la carte tient sur une ligne de texte, et ce qui précise la valeur sans être elle, les paliers d'un prix (badges) et le prix barré d'avant une remise, passe dessous sans compter dans la largeur de la part. Chaque part prend la largeur de la plus longue de sa colonne dans la liste, pour commencer au même endroit d'une carte à l'autre, et le geste du rang prend la place qui reste. Aucun sélecteur ne lisant la largeur d'un voisin, MainListInline (main/static/js/listInline.js) la mesure et la pose en --util-list-cards-inline-width : un écran qui emploie la classe charge ce script par \\Asset::js('main', 'listInline.js'), et sans lui chaque part garde la largeur de son texte. Au bureau, rien ne change. La liste des produits (ProductUi::getListRow()) en est le modèle.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-list-cards-inline, posé sur une table en util-list-row, lit au téléphone chaque libellé devant sa valeur, sur sa ligne de base : la seconde rangée de la carte tient sur une ligne de texte, et ce qui précise la valeur sans être elle, les paliers d'un prix (badges) et le prix barré d'avant une remise, passe dessous sans compter dans la largeur de la part. Chaque part prend la largeur de la plus longue de sa colonne dans la liste, pour commencer au même endroit d'une carte à l'autre, et le geste du rang prend la place qui reste. Aucun sélecteur ne lisant la largeur d'un voisin, MainListInline (main/static/js/listInline.js) la mesure et la pose en --util-list-cards-inline-width : un écran qui emploie la classe charge ce script par \\Asset::js('main', 'listInline.js'), et sans lui chaque part garde la largeur de son texte. Au bureau, rien ne change.").'</p>';
 
 		$h .= '<table id="design-list-swipe" class="tr-bordered util-list-cards util-list-cards-rows design-button-universe-commercialisation mt-1">';
 			$h .= '<thead><tr><th>'.s("Nom").'</th><th>'.s("Unité").'</th><th class="text-end">'.s("Particulier").'</th><th></th><th></th></tr></thead>';
@@ -19212,12 +19878,15 @@ class DesignUi {
 		$h .= '<p class="util-annotation">'.s("util-list-swipe, rendu par DesignUi::getListSwipe() dans un rang de util-list-cards, est la place au téléphone des gestes que la roue porte au bureau : la carte, tirée vers la gauche au doigt ou à la souris, découvre leur plateau. Chaque geste y est un aplat de la hauteur de la carte, util-list-swipe-action, l'icône au-dessus du mot en blanc, rendu par DesignUi::getListSwipeAction(), dont la teinte dit le geste : primary pour éteindre (désactiver, mettre hors ligne), success pour allumer (activer, mettre en ligne), secondary, la couleur de l'univers de l'écran, pour modifier (ici la vente), danger pour supprimer, derrière un data-confirm, comme sur la Tomate ancienne, dont la roue porte la même suppression au bureau. Relâchée au-delà de la moitié du plateau, elle reste ouverte ; un glissé vers la droite, un toucher ailleurs ou l'ouverture d'une autre carte la referment, et le toucher qui la referme n'ouvre pas la carte touchée. Au téléphone, la roue part en hide-sm-down, un chevron util-link-cover ouvre la fiche, et un badge-neutral dit l'état d'un rang désactivé : l'estompé de tr-disabled épargne le badge et le plateau. Un rang sans geste n'a pas de plateau et ne glisse pas. Au clavier, Tab atteint les gestes qui ont un lien : le premier qui prend le focus découvre le plateau comme un glissé, et le focus qui quitte le plateau referme la carte. Le script pose util-list-swiped sur le rang décalé, et util-list-dragging tant que le doigt le tient. Dans une util-table-stack util-list-cards qui porte util-table-stack-md-down, le plateau et le glissé vivent tant que la liste est en cartes, et la roue part en util-table-stack-table-only. Au bureau, rien ne change. La liste des produits (ProductUi::getListRow()) et celle des pages du site (ManageUi::getPages()) en sont les modèles.").'</p>';
 
 		// Sans écran derrière elle, les cases appellent Batch.changeSelection() là où un écran passe par sa propre méthode.
+		// Les trois rangs du groupe se teintent ensemble, d'après la seule case qu'ils ont
+		$mark = 'qsa(\'#design-list-press > [data-list-press-group]\', node => node.classList.toggle("util-tr-group-selected", qs(\'#design-list-press [name="batch[]"][value="5"]\').checked))';
+
 		$h .= '<div id="design-list-press" class="util-table util-table-stack util-table-stack-compact util-list-cards mt-1" style="grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr) auto" data-batch="#design-list-press-batch" '.\main\DesignUi::getListPress().'>';
 
 			$h .= '<div class="util-table-head">';
 				$h .= '<div>'.\main\DesignUi::getCheckbox(
 					'label',
-					$form->inputCheckbox(NULL, '1', ['class' => 'batch-all', 'oninput' => 'CheckboxField.all(this.firstParent(".util-table"), this.checked, \'[name="batch[]"]:not(:disabled)\'); Batch.changeSelection("#design-list-press-batch")'])
+					$form->inputCheckbox(NULL, '1', ['class' => 'batch-all', 'oninput' => 'CheckboxField.all(this.firstParent(".util-table"), this.checked, \'[name="batch[]"]:not(:disabled)\'); '.$mark.'; Batch.changeSelection("#design-list-press-batch")'])
 				).'</div>';
 				$h .= '<div>'.s("Justificatif").'</div>';
 				$h .= '<div class="text-end">'.s("Montant").'</div>';
@@ -19238,12 +19907,12 @@ class DesignUi {
 				$h .= '<div class="util-table-title">'.$period.'</div>';
 
 				foreach($proofs as [$value, $name, $amount, $disabled]) {
-					$h .= '<div class="util-table-row util-table-row-open">';
-						if($value === NULL) {
-							$h .= '<div></div>';
-						} else {
-							$h .= '<div>'.\main\DesignUi::getCheckbox('label', $form->inputCheckbox('batch[]', $value, ['oninput' => 'Batch.changeSelection("#design-list-press-batch")'] + ($disabled ? ['disabled' => 'disabled'] : []))).'</div>';
-						}
+
+					$check = ($value === NULL) ? '' : \main\DesignUi::getCheckbox('label', $form->inputCheckbox('batch[]', $value, ['oninput' => 'Batch.changeSelection("#design-list-press-batch")'] + ($disabled ? ['disabled' => 'disabled'] : [])));
+
+					// Une case désactivée ne se coche pas : son rang est sans case active
+					$h .= '<div class="util-table-row util-table-row-open '.\main\DesignUi::getListPressIdle($disabled ? '' : $check).'">';
+						$h .= '<div>'.$check.'</div>';
 						$h .= '<div><a href="#design-list-press" class="util-list-subject">'.$name.'</a></div>';
 						$h .= '<div class="text-end" data-label="'.s("Montant").'">'.$amount.'</div>';
 						$h .= '<div class="text-end util-table-stack-action"><a href="#design-list-press" class="util-link-cover">'.\Asset::icon('chevron-right').'</a></div>';
@@ -19252,13 +19921,32 @@ class DesignUi {
 
 			}
 
+			$check = \main\DesignUi::getCheckbox('label', $form->inputCheckbox('batch[]', 5, ['oninput' => $mark.'; Batch.changeSelection("#design-list-press-batch")']));
+
+			$h .= '<div class="util-table-title">'.s("Septembre 2026").'</div>';
+
+			foreach([
+				[$check, s("Facture de la quincaillerie"), '86,40 €'],
+				['', s("Outillage"), '72,00 €'],
+				['', s("TVA à 20 %"), '14,40 €'],
+			] as [$rowCheck, $name, $amount]) {
+				$h .= '<div class="util-table-row util-table-row-open '.\main\DesignUi::getListPressIdle($check).'" '.\main\DesignUi::getListPressGroup('design-list-press-invoice').'>';
+					$h .= '<div>'.$rowCheck.'</div>';
+					$h .= '<div><a href="#design-list-press" class="util-list-subject">'.$name.'</a></div>';
+					$h .= '<div class="text-end" data-label="'.s("Montant").'">'.$amount.'</div>';
+					$h .= '<div class="text-end util-table-stack-action"><a href="#design-list-press" class="util-link-cover">'.\Asset::icon('chevron-right').'</a></div>';
+				$h .= '</div>';
+			}
+
 		$h .= '</div>';
 
-		$h .= \util\BatchUi::group('design-list-press-batch', '<a class="batch-item">'.\Asset::icon('folder').'<span>'.s("Ranger").'</span></a>', title: s("Pour les justificatifs sélectionnés"));
+		$h .= \util\BatchUi::group('design-list-press-batch', '<a class="batch-item">'.\Asset::icon('folder').'<span>'.s("Ranger").'</span></a>', title: s("Pour les justificatifs sélectionnés"), hide: 'Batch.hideSelection("#design-list-press-batch"); '.$mark);
 
 		$h .= '<p class="util-annotation">'.s("data-list-press, posé par DesignUi::getListPress() sur l'élément dont les enfants sont les rangs, le div d'une util-table ou le tbody d'une table, donne au téléphone l'appui long aux rangs d'une liste à cases : tenu 500 ms, il coche la case du rang, son batch[], et ouvre le mode de sélection. Tant qu'une case du groupe de la barre reste cochée, un toucher sur un rang, ses liens compris, bascule sa case au lieu de l'ouvrir ; la dernière décochée, le toucher ouvre de nouveau le rang. Le doigt qui bouge de plus de 8 px défile et n'appuie pas, et le clic qui termine l'appui n'ouvre rien. Un rang sans case, ou à la case désactivée comme le Relevé d'électricité, garde son toucher, de même que l'en-tête et les intertitres. Sous 768 px, la feuille du socle retire aux rangs à case la sélection du texte et le menu du navigateur, qui prendraient l'appui. Dans une liste util-table-stack-md-down, l'appui et ce retrait valent tant que la liste est en cartes. Au bureau, rien ne change. Une liste qui a déjà son propre mode de sélection, comme le mode Modifier du Plan de culture, prend DesignUi::getListPress(mode: TRUE) : l'appui long émet listpress sur le rang, où la liste ouvre son mode, puis coche la case du rang, et les touchers restent aux gestes de ce mode. Au téléphone, elle garde ses cases et ses fonds, que la feuille du socle ne lui retire pas. Un doigt qu'un autre geste a déjà pris, comme le glisser d'une pastille de frise, n'appuie pas.").'</p>';
 
-		$h .= '<p class="util-annotation mt-2">'.s("Au téléphone, la case de la carte reste dans le formulaire, cachée, avec sa valeur : la carte cochée prend le fond et le liseré de util-tr-group-selected. Un rang sans case active, comme le Relevé d'électricité ou l'Avoir en attente de sa facture, refuse son appui long, et son toucher tant que le mode est ouvert, par un bref tremblement, MainJuiciness.refuse(), joué en un instant quand le système demande moins de mouvement ; le mode ouvert, il passe sur le fond --background, à l'encre --text-intermediate, nom compris. Aucun de ces rangs ne sélectionne son texte. La case du titre d'un groupe, batch-all, n'apparaît que le mode ouvert ; une liste sans titre de groupe, comme celle des justificatifs, la place dans sa barre de sélection, au téléphone seulement.").'</p>';
+		$h .= '<p class="util-annotation mt-2">'.s("Au téléphone, la case de la carte reste dans le formulaire, cachée, avec sa valeur : la carte cochée prend le fond et le liseré de util-tr-group-selected. Un rang sans case active, comme le Relevé d'électricité ou l'Avoir en attente de sa facture, refuse son appui long, et son toucher tant que le mode est ouvert, par un bref tremblement, MainJuiciness.refuse(), joué en un instant quand le système demande moins de mouvement ; le mode ouvert, il passe sur le fond --background, à l'encre --text-intermediate, nom compris. Ce rang a la classe util-list-press-idle, que rend DesignUi::getListPressIdle() quand le HTML de la case qu'on lui passe est vide. Aucun de ces rangs ne sélectionne son texte. La case du titre d'un groupe, batch-all, n'apparaît que le mode ouvert : l'étiquette de cette case a la classe util-list-press-all, et les autres cellules du titre la classe util-list-press-title ; une liste sans titre de groupe, comme celle des justificatifs, la place dans sa barre de sélection, au téléphone seulement.").'</p>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Plusieurs rangs qui n'ont qu'une case pour eux tous, comme la Facture de la quincaillerie et ses deux lignes, ou une écriture du livre-journal, ont le même data-list-press-group, rendu par DesignUi::getListPressGroup(). L'appui long et le toucher de n'importe lequel vont à la case du groupe, et le clic qui termine l'appui n'ouvre aucun de ses rangs. Un groupe sans case active est refusé en entier, tous ses rangs tremblent. getListPressIdle() reçoit sur chacun la case du groupe, et la liste pose elle-même util-tr-group-selected sur tous ses rangs quand la case change.").'</p>';
 
 		$h .= '<p class="util-annotation mt-2">'.s("util-list-cards-end-top, posé sur la table, remonte au téléphone la dernière cellule sans data-label sur la première ligne du rang, à côté du sujet, au lieu de la caler à droite après les parts : elle qualifie le sujet et ne se range pas avec elles. Au bureau, rien ne bouge. La Liste des cultures de la comparaison d'un groupe en est le modèle (CompareUi).").'</p>';
 
@@ -19496,6 +20184,35 @@ class DesignUi {
 			}
 		$h .= '</table>';
 
+		$h .= '<p class="util-annotation mt-2">'.s("L'image d'une tête util-table-stack-title-check porte util-table-stack-lead-cell, comme celle d'un rang util-table-stack-lead : au téléphone, sa cellule tient la même largeur, même vide, et le nom d'une famille de produits tombe à l'aplomb de celui de ses variantes. La tête centre l'image et le libellé, et --table-stack-title-align: start, sur la table, les cale en haut quand le libellé tient sur plusieurs lignes. Au bureau, le tableau ne change pas.").'</p>';
+
+		$h .= '<div class="design-paper-frame">';
+			$h .= '<div class="util-paper">';
+				foreach([
+					['', ''],
+					[' style="--table-stack-title-align: start"', '<div class="util-annotation">'.s("Du 04/01/2027 au 28/02/2027, pour les paniers des adhérents et les commandes du mercredi").'</div>'],
+				] as [$align, $detail]) {
+					$h .= '<table class="util-table-stack util-list-cards mb-1"'.$align.'>';
+						$h .= '<tbody class="tbody-group tbody-group-head">';
+							$h .= '<tr class="tr-title util-table-stack-title-inline util-table-stack-title-check">';
+								$h .= '<td class="td-min-content util-table-stack-lead-cell"><div class="util-icon util-icon-round">'.\Asset::icon('egg').'</div></td>';
+								$h .= '<td colspan="2">'.s("Œufs de poules élevées en plein air").$detail.'</td>';
+							$h .= '</tr>';
+						$h .= '</tbody>';
+						$h .= '<tbody class="tbody-group-sub">';
+							foreach([[s("Boite de 6"), '2,40 €'], [s("Boite de 12"), '4,50 €']] as [$name, $price]) {
+								$h .= '<tr class="tr-sub util-table-stack-lead">';
+									$h .= '<td class="util-table-stack-lead-cell"></td>';
+									$h .= '<td class="util-list-subject">'.$name.'</td>';
+									$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$price.'</td>';
+								$h .= '</tr>';
+							}
+						$h .= '</tbody>';
+					$h .= '</table>';
+				}
+			$h .= '</div>';
+		$h .= '</div>';
+
 		$h .= '<p class="util-annotation mt-2">'.s("util-list-cards-subject-md-up, posé avec util-list-cards, garde au bureau la police du sujet de la carte du téléphone : util-list-subject et son lien prennent la police du texte (--font-text) en graisse 500, là où le tableau les laisse dans la sienne. Le corps et l'encre du sujet restent ceux du rang, et un sujet non lu (util-table-row-unread) garde son gras. La variante écarte aussi d'un quart de rem la ligne posée sous un sujet qui n'est pas sa cellule, comme dans la carte. La liste des sujets de la communauté (TopicUi::getTable()) en est le modèle.").'</p>';
 
 		$h .= '<table class="tr-bordered util-table-stack util-list-cards util-list-cards-rows util-list-cards-subject-md-up util-link-cover-wide">';
@@ -19514,12 +20231,12 @@ class DesignUi {
 			$h .= '</tbody>';
 		$h .= '</table>';
 
-		$h .= '<p class="util-annotation mt-2">'.s("util-list-state, sur la cellule d'état d'une carte dont la seconde rangée ne porte que l'état, pose la pastille sous le montant, au bout de la seconde ligne du sujet, au lieu de lui donner une rangée à elle : la carte perd une ligne. Le sujet garde au moins la moitié de la carte, un état plus long passe à la ligne sous le montant, et les montants restent alignés d'une carte à l'autre. Une autre cellule sur la seconde rangée prendrait une rangée de plus. util-list-cards-value-regular, posé sur la table, rend au montant de la carte sa graisse normale, et le bureau garde son gras. Au bureau, rien d'autre ne change.").'</p>';
+		$h .= '<p class="util-annotation mt-2">'.s("util-list-state, sur la cellule d'état d'une carte dont la seconde rangée ne porte que l'état, pose la pastille sous le montant, au bout de la seconde ligne du sujet, au lieu de lui donner une rangée à elle : la carte perd une ligne. Le sujet garde au moins la moitié de la carte, un état plus long passe à la ligne sous le montant, et les montants restent alignés d'une carte à l'autre. L'image d'un rang util-table-stack-lead, posée dans une util-table-stack-lead-cell, tient en haut de la carte, devant les deux lignes du sujet, et une cellule vide garde la place de l'image. Une autre cellule sur la seconde rangée prendrait une rangée de plus. util-list-cards-value-regular, posé sur la table, rend au montant de la carte sa graisse normale, et le bureau garde son gras. Au bureau, rien d'autre ne change.").'</p>';
 
 		$h .= '<table class="tr-even util-table-stack util-list-cards util-list-cards-surface util-list-cards-value-regular">';
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th>'.s("Fournisseur").'</th>';
+					$h .= '<th colspan="2">'.s("Fournisseur").'</th>';
 					$h .= '<th class="text-end">'.s("Montant (€)").'</th>';
 					$h .= '<th>'.s("Règlement").'</th>';
 					$h .= '<th></th>';
@@ -19527,11 +20244,12 @@ class DesignUi {
 			$h .= '</thead>';
 			$h .= '<tbody>';
 				foreach([
-					[s("Coopérative des producteurs des vallées"), 'FA-2026-0145', '1 046,00', '<span class="badge badge-confirmed badge-dot">'.s("Payée").'</span>'],
-					[s("Épicerie des Essais"), 'FA-2026-0144', '128,40', '<span class="badge badge-info badge-dot">'.s("À régler").'</span>'],
-					[s("Anne Testeur"), 'FA-2026-0143', '36,90', '<span class="badge badge-info badge-dot">'.s("Mise à disposition").'</span>'],
-				] as [$supplier, $number, $amount, $state]) {
-					$h .= '<tr>';
+					['people-fill', s("Coopérative des producteurs des vallées"), 'FA-2026-0145', '1 046,00', '<span class="badge badge-confirmed badge-dot">'.s("Payée").'</span>'],
+					['shop', s("Épicerie des Essais"), 'FA-2026-0144', '128,40', '<span class="badge badge-info badge-dot">'.s("À régler").'</span>'],
+					[NULL, s("Anne Testeur"), 'FA-2026-0143', '36,90', '<span class="badge badge-info badge-dot">'.s("Mise à disposition").'</span>'],
+				] as [$icon, $supplier, $number, $amount, $state]) {
+					$h .= '<tr class="util-table-stack-lead">';
+						$h .= '<td class="td-min-content util-table-stack-lead-cell">'.(($icon === NULL) ? '' : '<div class="util-icon util-icon-round">'.\Asset::icon($icon).'</div>').'</td>';
 						$h .= '<td class="util-list-subject"><div class="util-text-ellipsis">'.$supplier.'</div><div class="util-annotation">'.$number.'</div></td>';
 						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text"><b>'.$amount.'</b></td>';
 						$h .= '<td class="td-min-content util-list-state">'.$state.'</td>';
@@ -19540,6 +20258,52 @@ class DesignUi {
 				}
 			$h .= '</tbody>';
 		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Un rang qui finit par deux gestes, un interrupteur et un crayon, les réunit dans sa cellule du bout. La table porte alors --list-state-columns: minmax(0, 1fr) auto auto, qui donne à cette cellule la largeur de ses gestes.").'</p>';
+
+		$h .= '<table class="tr-even util-table-stack util-list-cards util-list-cards-surface" style="--list-state-columns: minmax(0, 1fr) auto auto">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th colspan="2">'.s("Produit").'</th>';
+					$h .= '<th class="text-end">'.s("Prix").'</th>';
+					$h .= '<th>'.s("Stock").'</th>';
+					$h .= '<th class="text-center">'.s("En vente").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				$h .= '<tr class="util-table-stack-lead">';
+					$h .= '<td class="td-min-content util-table-stack-lead-cell"><div class="util-icon util-icon-round">'.\Asset::icon('flower1').'</div></td>';
+					$h .= '<td class="util-list-subject">'.s("Potimarron").'</td>';
+					$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">2,70 €</td>';
+					$h .= '<td class="td-min-content util-list-state"><span class="badge badge-neutral">12 kg</span></td>';
+					$h .= '<td class="text-center util-table-stack-action">'.\util\TextUi::switch([], TRUE).' <a href="#design-tableStack" class="ml-1 util-table-stack-card-only util-link-cover">'.\Asset::icon('pencil-fill').'</a></td>';
+				$h .= '</tr>';
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Dans une util-table-stack-compact, une liste en div, util-list-state a le même effet, et la seconde ligne dit aussi, à gauche de l'état, ce qui précise le rang. L'état laisse à sa droite la place du geste qui clôt le rang, et tient le bord de la carte dans une liste dont aucun rang n'en porte.").'</p>';
+
+		$h .= '<div class="util-table util-table-hover util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up" style="grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto auto auto">';
+			$h .= '<div class="util-table-head">';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Client").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Facture").'</div>';
+				$h .= '<div class="text-end">'.s("Montant (€)").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Règlement").'</div>';
+				$h .= '<div></div>';
+			$h .= '</div>';
+			foreach([
+				[s("Coopérative des producteurs des vallées"), 'FA-2026-0145', '1 046,00', s("Payée")],
+				[s("Anne Testeur"), 'FA-2026-0143', '36,90', s("À régler")],
+			] as [$customer, $number, $amount, $state]) {
+				$h .= '<div class="util-table-row util-table-row-open">';
+					$h .= '<div class="util-list-subject">'.$customer.'</div>';
+					$h .= '<div class="color-muted">'.$number.'</div>';
+					$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text">'.$amount.'</div>';
+					$h .= '<div class="util-list-state">'.$state.'</div>';
+					$h .= '<div class="util-table-stack-action"><a href="#design-tableStack">'.\Asset::icon('chevron-right').'</a></div>';
+				$h .= '</div>';
+			}
+		$h .= '</div>';
 
 		$h .= '<p class="util-annotation mt-2">'.s("Quand le bureau range l'image dans une autre colonne que la première (le bandeau d'une page de site, après son adresse), sa cellule porte util-table-stack-lead-cell : au téléphone, c'est elle qui ouvre le rang, et la première cellule passe sur la seconde rangée.").'</p>';
 
@@ -19567,6 +20331,8 @@ class DesignUi {
 
 		$h .= '<p class="util-annotation mt-2">'.s("Une cellule qui porte util-table-stack-block prend sa rangée entière dans la carte du téléphone, comme util-table-stack-line-block dans la version en div : une valeur longue, ou un motif écrit au bas de la dernière cellule, ne se lit pas à côté d'une autre valeur. Les cellules sans la classe se suivent sur une même rangée. Dans un tableau HTML, une feuille de package qui passe une cellule en display: contents pose la classe sur ses enfants. Dans util-table-stack-compact, plus bas, on pose la classe sur le repère lui-même, jamais sur le sujet du rang. Au bureau, rien ne change.").'</p>';
 
+		$h .= '<p class="util-annotation">'.s("util-table-stack-dot, sur une valeur de la seconde rangée, la sépare de la suivante par un point, qui reste au bout de la ligne quand la suite passe dessous. Une cellule vide n'a pas de point. La dernière valeur que la carte montre ne porte pas la classe : le point resterait seul au bout.").'</p>';
+
 		$h .= '<table class="tr-even util-table-stack util-list-cards">';
 			$h .= '<thead>';
 				$h .= '<tr>';
@@ -19584,7 +20350,7 @@ class DesignUi {
 				] as [$name, $basket, $frequency, $email, $address, $message]) {
 					$h .= '<tr>';
 						$h .= '<td class="util-list-subject"><b>'.$name.'</b></td>';
-						$h .= '<td data-label="'.s("Panier").'">'.$basket.'</td>';
+						$h .= '<td class="util-table-stack-dot" data-label="'.s("Panier").'">'.$basket.'</td>';
 						$h .= '<td>'.$frequency.'</td>';
 						$h .= '<td class="util-table-stack-block">'.$email.'</td>';
 						$h .= '<td class="util-table-stack-block">';
@@ -19593,6 +20359,221 @@ class DesignUi {
 								$h .= '<div class="color-danger">'.$message.'</div>';
 							}
 						$h .= '</td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Les marques empilées par badges-stacked, calées à droite sous un prix, partent au téléphone du bord gauche dans une cellule util-table-stack-block. Modèle : VariantUi::getUnifyTable() du package product.").'</p>';
+
+		$h .= '<table class="tr-even util-table-stack util-list-cards">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Variante").'</th>';
+					$h .= '<th class="text-end">'.s("Remise sur volume").'</th>';
+					$h .= '<th class="text-end">'.s("Prix pro").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				$h .= '<tr>';
+					$h .= '<td class="util-list-subject">'.s("Boite de 6").'</td>';
+					$h .= '<td class="util-table-stack-block text-end" data-label="'.s("Remise sur volume").'">';
+						$h .= '<div class="badges badges-stacked">';
+							$h .= '<span class="badge badge-info">'.s("dès 10 boites 2,20 € / bte").'</span>';
+							$h .= '<span class="badge badge-info">'.s("dès 20 boites 2,00 € / bte").'</span>';
+						$h .= '</div>';
+					$h .= '</td>';
+					$h .= '<td class="util-table-stack-block text-end" data-label="'.s("Prix pro").'">'.s("1,90 € HT").'</td>';
+				$h .= '</tr>';
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("util-table-stack-parts, sur une cellule ou sur une enveloppe posée dans elle, l'efface de la carte : ses lignes sont rangées comme des cellules, celle qui porte util-list-subject à côté de la valeur du bout. util-table-stack-below pose une cellule ou une de ces lignes au pied de la carte. util-table-stack-field, la cellule d'un champ à remplir, prend deux parts de la seconde rangée, et la valeur util-table-stack-muted qui le précède une seule ; deux champs prennent chacun la moitié de la rangée, sous leur form-control-label. La raison qui retient une ligne, écrite une seule fois, est sous son nom au bureau et sous le champ au téléphone. Le titre d'un groupe en util-table-stack-card-only laisse au bureau le filet du rang qui le suit. Modèle : LineUi::getTable() du package external.").'</p>';
+
+		$form = new \util\FormUi();
+
+		$h .= '<table class="tr-even util-table-stack util-list-cards">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Article").'</th>';
+					$h .= '<th class="text-end">'.s("Quantité").'</th>';
+					$h .= '<th class="text-end">'.s("Montant").'</th>';
+					$h .= '<th>'.s("Produit").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach([
+					[s("À corriger"), [[s("Laitue batavia"), '10 p.', '20,00 €', s("Le produit Laitue est vendu par kg.")]]],
+					[s("À associer"), [[s("Courge potimarron de conservation, calibre 1 à 2 kg"), '19,385 kg', '58,18 €', ''], [s("Radis botte"), '23 p.', '41,40 €', '']]],
+				] as [$group, $rows]) {
+					$h .= '<tr class="tr-title util-table-stack-card-only"><td colspan="4">'.$group.' '.\main\DesignUi::getCounter(count($rows)).'</td></tr>';
+					foreach($rows as [$name, $quantity, $amount, $reason]) {
+						$h .= '<tr>';
+							$h .= '<td class="util-table-stack-parts">';
+								$h .= '<span class="util-list-subject">'.$name.'</span>';
+								if($reason !== '') {
+									$h .= '<div class="util-table-stack-below color-danger-on-light">'.$reason.'</div>';
+								}
+							$h .= '</td>';
+							$h .= '<td class="text-end util-table-stack-muted">'.$quantity.'</td>';
+							$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$amount.'</td>';
+							$h .= '<td class="util-table-stack-field">'.$form->text('', NULL, ['placeholder' => s("Choisir un produit")]).'</td>';
+						$h .= '</tr>';
+					}
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$prices = [s("Vente directe"), s("Vente en magasin")];
+
+		$h .= '<table class="tr-even util-table-stack util-list-cards mt-2">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Produit").'</th>';
+					foreach($prices as $price) {
+						$h .= '<th>'.$price.'</th>';
+					}
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach([s("Carotte botte"), s("Tomate ancienne")] as $name) {
+					$h .= '<tr>';
+						$h .= '<td class="util-list-subject">'.$name.'</td>';
+						foreach($prices as $price) {
+							$field = $form->text('', NULL, ['placeholder' => '0,00 €']);
+							$h .= '<td class="util-table-stack-field"><label for="'.$form->getLastFieldId().'" class="form-control-label util-table-stack-card-only">'.$price.'</label>'.$field.'</td>';
+						}
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("util-table-stack-inset, sur une table posée dans une util-card ou un util-block, met au téléphone la liste au bord du texte de la carte et sur son fond, avec un trait après chaque rang et la première rangée en gras, la valeur du bout face à la première ligne du nom, ou centrée derrière une image (util-table-stack-lead). Le trait du haut est celui de la tête avec util-table-stack-headed ou util-table-stack-equal-head, sinon celui de la liste. util-table-stack-muted y est écrit au téléphone à la taille d'une annotation, et util-annotation, posée dedans, vaut pour le bureau. util-table-stack-below-inline, sur la cellule d'un second geste, le range après util-table-stack-below sur la même ligne, et son contenu est un élément, jamais un texte nu. Ne la pose pas sur la même table que util-list-cards, qui mène la liste aux bords de l'écran. Posée dans un rang d'une util-list-cards, elle prend le fond de ce rang et le clôt : rien ne vient après elle dans la carte, son dernier rang n'y a pas de trait.").'</p>';
+
+		$h .= '<div class="util-card">';
+			$h .= '<table class="util-table-stack util-table-stack-headed util-table-stack-inset">';
+				$h .= '<thead>';
+					$h .= '<tr>';
+						$h .= '<th class="util-table-stack-headed-subject"><span class="util-table-stack-table-only">'.s("Compte").'</span></th>';
+						$h .= '<th class="text-end">'.s("En comptabilité").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Sur le relevé").'</th>';
+						$h .= '<th class="util-table-stack-table-only"></th>';
+						$h .= '<th class="util-table-stack-table-only"></th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
+				$h .= '<tbody>';
+					foreach([
+						[s("Coopérative des Essais"), '40110000', '1 240,00 €', TRUE, s("Déposer le relevé"), NULL],
+						[s("Assurance des Essais"), '40120000', '386,50 €', TRUE, s("Déposer l'avis"), s("Associer un tiers")],
+						[s("Compte d'attente"), '47100000', '0,00 €', FALSE, NULL, NULL],
+					] as [$name, $number, $amount, $isEditable, $file, $link]) {
+						$h .= '<tr>';
+							$h .= '<td class="util-table-stack-parts">';
+								$h .= '<a class="util-list-subject">'.$name.'</a>';
+								$h .= '<div class="util-table-stack-muted"><span class="util-annotation">'.$number.'</span></div>';
+							$h .= '</td>';
+							$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$amount.'</td>';
+							if($isEditable) {
+								$field = $form->inputGroup($form->number('', NULL, ['step' => 0.01]).$form->unit('€'));
+								$h .= '<td class="util-table-stack-field"><label for="'.$form->getLastFieldId().'" class="form-control-label util-table-stack-card-only">'.s("Sur le relevé").'</label>'.$field.'</td>';
+							} else {
+								$h .= '<td></td>';
+							}
+							$h .= '<td class="util-table-stack-below">'.($file === NULL ? '' : '<a class="btn btn-xs btn-outline-primary">'.$file.'</a>').'</td>';
+							$h .= ($link === NULL) ? '<td></td>' : '<td class="util-table-stack-below-inline"><a class="btn btn-xs btn-outline-primary">'.$link.'</a></td>';
+						$h .= '</tr>';
+					}
+				$h .= '</tbody>';
+			$h .= '</table>';
+		$h .= '</div>';
+
+		$h .= '<div class="util-card mt-2">';
+			$h .= '<table class="util-table-stack util-table-stack-inset">';
+				$h .= '<thead>';
+					$h .= '<tr>';
+						$h .= '<th>'.s("Compte").'</th>';
+						$h .= '<th class="text-end">'.s("Solde").'</th>';
+					$h .= '</tr>';
+				$h .= '</thead>';
+				$h .= '<tbody>';
+					foreach([
+						[s("Emprunt du tunnel, de ses ouvrants et de l'arrosage"), '16410000', '8 400,00 €'],
+						[s("Emprunt du tracteur"), '16420000', '15 250,00 €'],
+						[s("Dépôt de garantie"), '27500000', '600,00 €'],
+					] as [$name, $number, $amount]) {
+						$h .= '<tr>';
+							$h .= '<td class="util-table-stack-parts">';
+								$h .= '<div class="util-list-subject">'.$name.'</div>';
+								$h .= '<div class="util-table-stack-muted"><span class="util-annotation">'.$number.'</span></div>';
+							$h .= '</td>';
+							$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$amount.'</td>';
+						$h .= '</tr>';
+					}
+				$h .= '</tbody>';
+			$h .= '</table>';
+		$h .= '</div>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("util-table-stack-below-end, sur une cellule, pose au téléphone un montant seul sur sa rangée, à droite, sous celui de la première : un solde progressif. Il laisse la place du chevron qui ouvre le menu, et un rang sans menu la garde vide. util-table-stack-total, sur le rang d'un total, lui donne au téléphone le fond d'une bande, dans un tbody ou un tfoot. Modèle : ThirdPartyBalanceUi::getOperations().").'</p>';
+
+		$chevron = '<span class="util-table-stack-card-only not-visible">'.\Asset::icon('chevron-right').'</span>';
+
+		$h .= '<table class="util-table-stack util-list-cards util-list-cards-surface">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Description").'</th>';
+					$h .= '<th class="text-end">'.s("Débit").'</th>';
+					$h .= '<th class="text-end">'.s("Solde progressif").'</th>';
+					$h .= '<th></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach([
+					[s("Facture de paniers"), '640,00 €', '640,00 €', TRUE],
+					[s("Facture de plants"), '85,50 €', '725,50 €', FALSE],
+				] as [$name, $amount, $balance, $hasMenu]) {
+					$h .= '<tr'.($hasMenu ? ' class="util-table-row-open"' : '').'>';
+						$h .= '<td class="util-list-subject">'.$name.'</td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$amount.'</td>';
+						$h .= '<td class="text-end util-annotation util-table-stack-below-end" data-label="'.s("solde").'">'.$balance.'</td>';
+						$h .= '<td class="td-min-content util-table-stack-action">'.($hasMenu ? \main\DesignUi::getGear('<a class="dropdown-item">'.s("Voir la facture").'</a>', $name, 'btn-xs', rowMenu: TRUE) : $chevron).'</td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+			$h .= '<tfoot>';
+				$h .= '<tr class="tr-bold util-table-stack-total">';
+					$h .= '<td class="util-list-subject">'.s("Total").'</td>';
+					$h .= '<td class="text-end util-table-stack-table-only">725,50 €</td>';
+					$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">725,50 €</td>';
+					$h .= '<td class="util-table-stack-action">'.$chevron.'</td>';
+				$h .= '</tr>';
+			$h .= '</tfoot>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("util-table-stack-ahead, sur une cellule, la garde au téléphone devant le sujet, sur sa première ligne. --table-stack-ahead-width, posé sur le tableau, aligne les noms quand les numéros n'ont pas la même longueur, et garde alors la place d'une cellule vide. util-table-stack-second-end met une valeur au bord droit de la seconde rangée. Quand la place manque, elle descend sur sa propre ligne et reste à droite. La valeur qui la précède ne porte pas util-table-stack-dot. Prenez util-table-stack-below-end quand la valeur doit être à la même place sur tous les rangs, util-table-stack-second-end quand elle fait face à une seconde rangée courte. Une liste dont les rangs ont un chevron donne sa place dans --table-stack-second-end-inset. Modèle : AccountUi::list().").'</p>';
+
+		$h .= '<table class="util-table-stack util-list-cards" style="--table-stack-ahead-width: 4.5rem">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Compte").'</th>';
+					$h .= '<th>'.s("Libellé").'</th>';
+					$h .= '<th>'.s("Tiers").'</th>';
+					$h .= '<th>'.s("TVA").'</th>';
+					$h .= '<th class="text-end">'.s("Opérations").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach([
+					['606', s("Achats non stockés"), '', '20 %', 13],
+					['60630', s("Fournitures d'entretien et de petit équipement pour les serres et les tunnels"), '', '20 %', 1],
+					['', s("Compte à choisir"), '', '10 %', 4],
+					['40100', s("Fournisseurs"), s("Coopérative des maraichers et des arboriculteurs de la vallée"), '5,5 %', 1284],
+				] as [$number, $name, $thirdParty, $rate, $count]) {
+					$h .= '<tr>';
+						$h .= '<td class="util-table-stack-ahead">'.($number === '' ? '' : '<span class="badge badge-reference">'.$number.'</span>').'</td>';
+						$h .= '<td class="util-list-subject">'.$name.'</td>';
+						$h .= '<td class="util-table-stack-muted'.($thirdParty === '' ? '' : ' util-table-stack-dot').'">'.$thirdParty.'</td>';
+						$h .= '<td class="util-table-stack-muted" data-label="'.s("TVA").'">'.$rate.'</td>';
+						$h .= '<td class="text-end util-table-stack-second-end util-table-stack-muted util-table-unit" data-unit="'.p("opération", "opérations", $count).'">'.$count.'</td>';
 					$h .= '</tr>';
 				}
 			$h .= '</tbody>';
@@ -19635,6 +20616,188 @@ class DesignUi {
 			$h .= '</tbody>';
 		$h .= '</table>';
 
+		$h .= '<p class="util-annotation mt-2">'.s("util-table-stack-second-fill, sur la valeur longue de la seconde rangée, la fait revenir à la ligne dans sa colonne, et util-table-stack-second-end reste en face. La valeur qui la précède porte util-table-stack-dot, et util-table-stack-muted pour rester sur sa première ligne. Une cellule vide ne prend pas de place. Modèle : VatUi::getTableContainer().").'</p>';
+
+		$h .= '<table class="util-table-stack util-list-cards">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Date").'</th>';
+					$h .= '<th>'.s("Libellé").'</th>';
+					$h .= '<th>'.s("Tiers").'</th>';
+					$h .= '<th class="text-end">'.s("Montant HT").'</th>';
+					$h .= '<th class="text-end">'.s("TVA").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach([
+					['05/11/2026', s("Semences et plants"), s("Coopérative des maraichers et des arboriculteurs de la vallée"), '410,90 €', '22,60 €'],
+					['12/11/2026', s("Carburant"), '', '110,17 €', '22,03 €'],
+				] as [$date, $name, $thirdParty, $amount, $vat]) {
+					$h .= '<tr>';
+						$h .= '<td class="util-table-stack-muted'.($thirdParty === '' ? '' : ' util-table-stack-dot').'">'.$date.'</td>';
+						$h .= '<td class="util-list-subject">'.$name.'</td>';
+						$h .= '<td class="util-table-stack-second-fill util-table-stack-muted">'.$thirdParty.'</td>';
+						$h .= '<td class="text-end util-table-stack-second-end util-table-stack-muted">'.$amount.'</td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$vat.'</td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Dans une liste en div, util-table-stack-compact prend les mêmes noms : util-table-stack-dot, util-table-stack-second-fill, util-table-stack-second-end, et util-table-stack-total sur le rang du total. Quand la date est la première cellule du rang, util-list-subject désigne le sujet. La date porte util-table-stack-dot devant un tiers, et util-table-stack-date quand rien ne la suit.").'</p>';
+
+		$h .= '<div class="util-table util-table-stack util-table-stack-compact util-list-cards" style="grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto auto">';
+			$h .= '<div class="util-table-head">';
+				$h .= '<div>'.s("Date").'</div>';
+				$h .= '<div>'.s("Libellé").'</div>';
+				$h .= '<div>'.s("Tiers").'</div>';
+				$h .= '<div class="text-end">'.s("Montant").'</div>';
+				$h .= '<div class="text-end">'.s("Solde progressif").'</div>';
+			$h .= '</div>';
+			foreach([
+				['05/11/2026', s("Semences et plants"), s("Coopérative des maraichers et des arboriculteurs de la vallée"), '1 045 680,00 €', '1 242 643,59 €'],
+				['12/11/2026', s("Carburant"), '', '110,17 €', '1 242 753,76 €'],
+			] as [$date, $name, $thirdParty, $amount, $balance]) {
+				$h .= '<div class="util-table-row">';
+					$h .= '<div class="util-table-stack-muted '.($thirdParty === '' ? 'util-table-stack-date' : 'util-table-stack-dot').'">'.$date.'</div>';
+					$h .= '<div class="util-list-subject">'.$name.'</div>';
+					$h .= '<div class="util-table-stack-second-fill util-table-stack-muted">'.$thirdParty.'</div>';
+					$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text">'.$amount.'</div>';
+					$h .= '<div class="text-end util-table-stack-second-end util-table-stack-muted">'.$balance.'</div>';
+				$h .= '</div>';
+			}
+			$h .= '<div class="util-table-row util-table-stack-total">';
+				$h .= '<div class="util-list-subject" style="grid-column: span 3">'.s("Total").'</div>';
+				$h .= '<div class="text-end util-table-stack-pair" data-label="'.s("Montant").'">'.\util\TextUi::money(1045790.17).'</div>';
+				$h .= '<div class="text-end util-table-stack-pair" data-label="'.s("Solde progressif").'">'.\util\TextUi::money(1242753.76).'</div>';
+			$h .= '</div>';
+		$h .= '</div>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("util-table-stack-pair, sur une cellule nommée par data-label, lui donne sa rangée dans la carte, le nom à gauche et le montant à droite, dans l'ordre du balisage, en tableau comme en util-table-stack-compact. Un nom trop long passe à la ligne et le montant descend sous lui. Prenez-la pour un montant nommé seul sur sa rangée, util-table-stack-below-end pour un montant sans nom sous celui de la première, et util-table-stack-second-end pour une valeur face à une seconde rangée courte. Le montant va au bord droit du rang : une liste dont les rangs ont un chevron donne sa place dans --table-stack-second-end-inset. Modèle : BookUi::getSubTotal().").'</p>';
+
+		$h .= '<table class="util-table-stack util-list-cards">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Immobilisation").'</th>';
+					$h .= '<th class="text-end">'.s("Valeur d'acquisition").'</th>';
+					$h .= '<th class="text-end">'.s("Amortissements cumulés à l'ouverture de l'exercice").'</th>';
+					$h .= '<th class="text-end">'.s("Résultat de la cession").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				$h .= '<tr>';
+					$h .= '<td class="util-list-subject">'.s("Serre multichapelle").'</td>';
+					$h .= '<td class="text-end util-table-stack-pair" data-label="'.s("Valeur d'acquisition").'">'.\util\TextUi::money(1045680).'</td>';
+					$h .= '<td class="text-end util-table-stack-pair" data-label="'.s("Amortissements cumulés à l'ouverture de l'exercice").'">'.\util\TextUi::money(1012340).'</td>';
+					$h .= '<td class="text-end util-table-stack-pair" data-label="'.s("Résultat de la cession").'">'.\util\TextUi::money(-3240).'</td>';
+				$h .= '</tr>';
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("util-table-stack-headed garde au téléphone la tête du bureau : un nom de colonne y est écrit une fois, et non dans chaque carte, et ses liens de tri restent. Le titre du sujet porte util-table-stack-headed-subject et prend la place libre, même quand sa colonne n'est pas la première, et celui d'une colonne que la carte ne montre pas porte util-table-stack-table-only. Son tri disparait avec lui : on le met aussi dans un titre que le téléphone montre, en util-table-stack-card-only. Une valeur rangée au bout de la première ligne par util-table-stack-action est placée sous son titre. Avec thead-sticky, la tête reste visible au défilement.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Une liste n'a qu'une tête au téléphone. util-table-stack-headed convient quand la valeur à lire est au bout de la première ligne, et util-table-stack-equal-head quand la seconde ligne range les valeurs à parts égales. util-table-stack-sort ne garde que des liens de tri, et une liste neuve ne la prend plus.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Au bout de la première ligne, util-table-stack-action-text garde à l'encre du texte la valeur qu'on vient lire, un nombre, un montant ou une échéance. Un numéro ne sert qu'à repérer le rang et reste atténué. util-table-stack-muted atténue de même une cellule de la seconde ligne, comme la dernière commande de cet exemple, et le bureau la garde à l'encre du texte. Dans une liste en div, le rang porte util-table-row-open.").'</p>';
+
+		$h .= '<table class="tr-even util-table-stack util-table-stack-headed util-list-cards util-list-cards-subject-md-up">';
+			$h .= '<thead class="thead-sticky">';
+				$h .= '<tr>';
+					$h .= '<th class="text-center"><a href="#design-tableStack">#</a></th>';
+					$h .= '<th class="util-table-stack-headed-subject"><a href="#design-tableStack">'.s("Client").'</a></th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Inscription").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Dernière commande").'</th>';
+					$h .= '<th></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach([
+					['133051', s("Les paniers de la vallée de la Haute-Bourbince"), '12/03/2026', '14/12/2026'],
+					['7', s("Anne Roy"), '02/01/2024', '19/12/2026'],
+				] as [$id, $name, $signUp, $last]) {
+					$h .= '<tr class="util-table-row-open">';
+						$h .= '<td class="text-center util-table-stack-action">'.$id.'</td>';
+						$h .= '<td class="util-list-subject">'.$name.'</td>';
+						$h .= '<td class="util-table-stack-table-only">'.$signUp.'</td>';
+						$h .= '<td class="util-table-stack-muted">'.$last.'</td>';
+						$h .= '<td class="util-table-stack-action"><a href="#design-tableStack">'.\Asset::icon('chevron-right').'</a></td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Avec util-table-stack-lead-cell sur la cellule de tête, la case qui coche toute la liste reste devant le titre du sujet, dans l'axe de celles des rangs util-table-stack-lead.").'</p>';
+
+		$h .= '<table class="util-table-stack util-table-stack-headed util-list-cards util-list-cards-check util-list-cards-subject-md-up">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th class="text-center util-table-stack-lead-cell"><label>'.$form->inputCheckbox().'</label></th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Client").\main\DesignUi::getHeadBelow(s("Dernière commande")).'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Dernière commande").'</th>';
+					$h .= '<th class="text-end">'.s("Ventes").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach([[s("Les paniers de la vallée de la Haute-Bourbince"), '14/12/2026', 48], [s("Anne Roy"), '19/12/2026', 7]] as [$name, $last, $sales]) {
+					$h .= '<tr class="util-table-stack-lead">';
+						$h .= '<td class="td-checkbox"><label>'.$form->inputCheckbox().'</label></td>';
+						$h .= '<td class="util-list-subject">'.$name.'</td>';
+						$h .= '<td class="util-table-stack-muted">'.$last.'</td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$sales.'</td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("\\main\\DesignUi::getHeadBelow() écrit sous un titre, au téléphone, le nom d'une valeur de la seconde ligne, quand ce nom vaut pour tous les rangs. Une valeur qui a une unité n'en a pas besoin, util-table-unit l'écrit à sa suite.").'</p>';
+
+		$h .= '<div class="util-table util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up" style="grid-template-columns: minmax(0, 1fr) auto auto auto auto">';
+			$h .= '<div class="util-table-head">';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Produit").\main\DesignUi::getHeadBelow(s("Fourchette")).'</div>';
+				$h .= '<div class="util-table-stack-table-only text-end">'.s("Fourchette").'</div>';
+				$h .= '<div class="util-table-stack-table-only text-end">'.s("Producteurs").'</div>';
+				$h .= '<div class="util-table-stack-table-only text-end">'.s("Avant").'</div>';
+				$h .= '<div class="text-end">'.s("Prix").\main\DesignUi::getHeadBelow(s("Avant")).'</div>';
+			$h .= '</div>';
+			foreach([
+				[s("Carotte"), s("2,55 € à 3,15 €"), 21, '2,80 €', '2,88 €'],
+				[s("Mâche"), s("12,50 € à 15,90 €"), 6, '14,20 €', '14,11 €'],
+			] as [$name, $range, $producers, $before, $price]) {
+				$h .= '<div class="util-table-row">';
+					$h .= '<div class="util-list-subject">'.$name.'</div>';
+					$h .= '<div class="util-table-stack-muted text-end">'.$range.'</div>';
+					$h .= '<div class="util-table-stack-muted util-table-unit text-end" data-unit="'.s("producteurs").'">'.$producers.'</div>';
+					$h .= '<div class="util-table-stack-action util-table-stack-action-below util-table-stack-muted text-end">'.$before.'</div>';
+					$h .= '<div class="util-table-stack-action util-table-stack-action-text text-end">'.$price.'</div>';
+				$h .= '</div>';
+			}
+		$h .= '</div>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Un rang qui n'ouvre aucune fiche n'a que ses gestes, que le bureau range dans une roue. \\main\\DesignUi::getGear() avec rowMenu à TRUE remplace la roue par un chevron au téléphone, et le rang, qui porte util-table-row-open, ouvre alors le même menu, touché n'importe où. La poignée et les liens du rang restent au-dessus. La dernière cellule de la tête prend la largeur de ce qui clôt le rang, un chevron, ou la poignée et son chevron comme ici. Une liste dont la dernière cellule est plus large donne cette largeur dans --table-stack-head-end.").'</p>';
+
+		$h .= '<div class="util-table util-table-hover util-table-middle util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards util-list-cards-subject-md-up" style="grid-template-columns: minmax(0, 1fr) auto auto">';
+			$h .= '<div class="util-table-head">';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Catégorie").'</div>';
+				$h .= '<div class="text-end">'.s("Produits").'</div>';
+				$h .= '<div></div>';
+			$h .= '</div>';
+			foreach([
+				[s("Légumes racines, tubercules et bulbes de conservation"), '1 204'],
+				[s("Fruits"), '3'],
+			] as [$name, $products]) {
+				$h .= '<div class="util-table-row util-table-row-open">';
+					$h .= '<div class="util-list-subject">'.$name.'</div>';
+					$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text">'.$products.'</div>';
+					$h .= '<div class="util-table-stack-action flex-align-center" style="gap: var(--space-xs)">';
+						$h .= \main\DesignUi::getDragHandle();
+						$h .= \main\DesignUi::getGear('<a class="dropdown-item">'.s("Renommer").'</a><a class="dropdown-item">'.s("Fusionner avec une autre catégorie").'</a>', $name, rowMenu: TRUE);
+					$h .= '</div>';
+				$h .= '</div>';
+			}
+		$h .= '</div>';
+
+		$h .= $this->getStackValues();
+
+		$h .= $this->getStackFold();
+
 		$h .= '<p class="util-annotation">'.s("\\main\\DesignUi::getStack() pose une liste de rangs sans colonnes, getStackRow() ses rangs et getStackGroup() ses têtes de groupe. Elle porte util-table-stack-flat, et garde donc sa forme de carte à toutes les largeurs : rien n'y est à aligner d'un rang à l'autre. Un rang qui commence par une image la passe en lead : il porte util-table-stack-lead, et ses lignes suivantes partent du nom, décalées de --util-table-stack-lead, la taille de l'image. Le rang qui ouvre la fiche d'un objet est un lien a.util-table-row, touché entier, sa valeur dans util-table-stack-action à toutes les largeurs, et son chevron sous 768 px. Le rang qui ouvre le formulaire de modification de l'objet, et non une page, finit sur un crayon au lieu du chevron, par le paramètre edit. Le repère du rang (la période d'une personne) ouvre sa seconde ligne par util-table-stack-mark, au corps et au ton du texte, posé par le paramètre mark. La tête d'un groupe est une util-table-group, sans le filet des grilles du bureau, son compte un util-counter ; util-table-group-fold la rend repliable, util-table-group-toggle est son geste et util-table-group-open l'état ouvert, et les rangs du groupe portent util-table-group-sub, que le script (MainTableGroup) cache par hide. Un groupe est déplié à l'ouverture de la page.").'</p>';
 
 		$h .= $this->getStackAnswer();
@@ -19644,6 +20807,81 @@ class DesignUi {
 		$h .= $this->getStackChevron();
 
 		$h .= $this->getStackUnit();
+
+		return $h;
+
+	}
+
+	/**
+	 * Deux valeurs au bout du rang, chacune sous son titre au téléphone.
+	 */
+	private function getStackValues(): string {
+
+		$h = '<p class="util-annotation mt-2">'.s("Deux valeurs sont au bout du rang. --table-stack-value-width, sur la liste, leur donne au téléphone la même largeur dans toutes les cartes, et chacune est alors sous son titre. Les titres et les cellules util-table-stack-action-text la lisent, le bureau garde ses colonnes. Une colonne qui a une autre largeur la donne sur ses propres cellules, ou auto quand elle est la première des valeurs.").'</p>';
+
+		$h .= '<table class="tr-even util-table-stack util-table-stack-headed util-list-cards util-list-cards-subject-md-up" style="--table-stack-value-width: 5.5rem">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Catégorie").'</th>';
+					$h .= '<th class="text-end">'.s("Produits").'</th>';
+					$h .= '<th class="text-end">'.s("Ventes").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach([
+					[s("Légumes racines, tubercules et bulbes de conservation"), 1204, 8415.5],
+					[s("Fruits"), 3, 96],
+				] as [$name, $products, $sales]) {
+					$h .= '<tr>';
+						$h .= '<td class="util-list-subject">'.$name.'</td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::number($products, 0).'</td>';
+						$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($sales).'</td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le rang d'un tableau qui se déplie sur place : une colonne que la carte range dans le détail, et un contenu replié
+	 * à toutes les largeurs.
+	 */
+	private function getStackFold(): string {
+
+		$h = '<p class="util-annotation mt-2">'.s("util-table-row-fold, avec util-fold et util-table-row-open, déplie le rang d'un tableau sur place. Son chevron est \\main\\DesignUi::getFoldHead() avec un libellé vide, dans une cellule util-table-stack-action. Au bureau, seul le chevron déplie. Dans la carte, un toucher n'importe où sur le rang fait de même, et le chevron est au bout. util-fold-content porte ce qui est replié à toutes les largeurs, comme le message envoyé dans cet exemple. Posez util-table-row-detail sur une colonne du bureau que la carte range dans le détail, avec le nom de la colonne dans data-label. Les valeurs commencent alors à --table-row-detail-label, la largeur du nom le plus long, 8rem par défaut. Un second rang posé sous le premier peut aussi porter util-table-row-detail. Dans une table à lignes alternées, chaque paire est alors dans son propre tbody, et la table porte tbody-even à la place de tr-even. Le nom du client porte util-table-row-name : il ouvre sa fiche au bureau, et la carte l'ouvre par le bouton du détail.").'</p>';
+
+		$h .= '<table class="tr-even util-table-stack util-table-stack-headed util-list-cards util-list-cards-subject-md-up" style="--table-row-detail-label: 6rem">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th></th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Client").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Adresse").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Ouvert le").'</th>';
+					$h .= '<th>'.s("Envoyé le").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
+				foreach([
+					[s("Épicerie du Pont"), 'contact@example.org', \util\DateUi::numeric('2026-12-21'), \util\DateUi::numeric('2026-12-20')],
+					[s("Cantine des Tilleuls"), 'cantine@example.org', '', \util\DateUi::numeric('2026-12-18')],
+				] as [$name, $email, $openedAt, $sentAt]) {
+					$h .= '<tr class="util-fold util-table-row-open util-table-row-fold">';
+						$h .= '<td class="td-min-content util-table-stack-action">'.\main\DesignUi::getFoldHead('').'</td>';
+						$h .= '<td class="util-list-subject">';
+							$h .= '<a href="#design-tableStack" class="util-table-row-name">'.$name.'</a>';
+							$h .= '<div class="util-fold-content util-annotation">'.s("Bonjour, votre commande est prête.").'</div>';
+						$h .= '</td>';
+						$h .= '<td class="util-table-row-detail" data-label="'.s("Adresse").'">'.$email.'</td>';
+						$h .= '<td class="util-table-row-detail" data-label="'.s("Ouvert le").'">'.$openedAt.'</td>';
+						$h .= '<td class="util-table-stack-action util-table-stack-action-text">'.$sentAt.'</td>';
+						$h .= '<td class="util-table-row-detail util-table-stack-card-only"><a href="#design-tableStack" class="btn btn-outline-primary btn-sm">'.s("Voir le client").'</a></td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
 
 		return $h;
 
@@ -19879,8 +21117,10 @@ class DesignUi {
 			$h .= '</div>';
 
 			foreach($proofs as $position => [$checkable, $name, $about, $state, $date, $amount, $folder, $target, $menu]) {
-				$h .= '<div class="util-table-row util-table-row-open util-table-stack-lead">';
-					$h .= '<div>'.($checkable ? \main\DesignUi::getCheckbox('label', new \util\FormUi()->inputCheckbox($field.'[]', $position)) : '').'</div>';
+				$check = $checkable ? \main\DesignUi::getCheckbox('label', new \util\FormUi()->inputCheckbox($field.'[]', $position)) : '';
+
+				$h .= '<div class="util-table-row util-table-row-open util-table-stack-lead'.($mdDown ? ' '.\main\DesignUi::getListPressIdle($check) : '').'">';
+					$h .= '<div>'.$check.'</div>';
 					$h .= '<div class="util-table-stack-lead-cell"><div class="util-icon util-icon-round util-icon-proof">'.\Asset::icon('receipt').'</div></div>';
 					$h .= '<div><div class="util-list-subject">'.$name.'</div><div class="util-annotation">'.$about.'</div></div>';
 					$h .= '<div>'.$state.'</div>';
@@ -20022,6 +21262,193 @@ class DesignUi {
 				$h .= '</div>';
 			}
 		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	public function limeTableCompare(): string {
+
+		$getValue = fn(float $value) => \util\TextUi::money($value, precision: 0);
+
+		// Le rang, commun aux deux exemples : le nom et sa seconde ligne, la valeur, celle d'avant, le chevron ou ce que `$end` met à sa place
+		$getCells = function(string $name, string $detail, float $value, ?float $before, string $fold = '', ?string $end = NULL) use($getValue): string {
+
+			$h = '<td>'.\main\DesignUi::getCompareSubject($name, $detail, $fold).'</td>';
+			$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$getValue($value).'</td>';
+			$h .= '<td class="text-end util-table-stack-table-only">'.($before === NULL ? \util\TextUi::none() : $getValue($before)).'</td>';
+			$h .= '<td class="text-end util-table-stack-table-only">'.\main\DesignUi::getVariationPercent($value, $before).'</td>';
+			$h .= '<td class="util-table-compare-before util-table-stack-card-only">'.($before === NULL ? \util\TextUi::none() : \main\DesignUi::getVariationPercent($value, $before).' '.$getValue($before)).'</td>';
+			$h .= ($end === NULL) ? \main\DesignUi::getCompareOpen('#design-tableCompare') : '<td class="util-table-stack-action util-table-stack-card-only">'.$end.'</td>';
+
+			return $h;
+
+		};
+
+		$getHead = function(string $label, string $detail) {
+
+			$year = '<a data-dropdown="bottom-end" class="dropdown-toggle">2025</a>';
+			$year .= '<div class="dropdown-list">';
+				$year .= '<a class="dropdown-item selected">2025</a>';
+				$year .= '<a class="dropdown-item">2024</a>';
+			$year .= '</div>';
+
+			$h = '<thead>';
+				$h .= \main\DesignUi::getCompareHead($label, s("Ventes {value}", 2026), $detail, $year);
+				$h .= '<tr>';
+					$h .= '<th>'.$label.'</th>';
+					$h .= '<th class="text-end">'.s("Ventes {value}", 2026).'</th>';
+					$h .= '<th class="text-end">'.s("Ventes {value}", 2025).'</th>';
+					$h .= '<th class="text-end">'.s("Écart").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+
+			return $h;
+
+		};
+
+		$h = '<p class="util-annotation">'.s("util-table-compare, posée avec util-table-stack util-list-cards, garde le tableau au bureau. Sous 384 px, la valeur tient le bout de la première rangée et celle d'avant est dessous, au gris, précédée de son écart. À partir de 384 px, la valeur, celle d'avant et l'écart ont chacun leur colonne, dans l'ordre du bureau. Écrivez l'écart en enfant direct de la cellule, et entourez d'un span ce qui doit rester une phrase, un écart suivi du prix qu'il compare par exemple. La tête nomme les deux une fois, reste en haut de l'écran, et porte au besoin le choix de l'année. Quand la valeur d'avant est d'une autre année, util-table-compare-years met la gauche du rang à l'encre du texte, et la tête date aussi la mesure de gauche. util-table-compare-open garde la place du chevron à la tête et aux rangs qui n'ouvrent rien. Un sujet qui a une valeur par unité prend un rang pour chacune, et util-table-compare-more ôte aux suivants leur trait. Dans un cadre qui défile, la tête reste aussi en haut de l'écran au téléphone.").'</p>';
+
+		$h .= '<table class="util-table-stack util-list-cards util-table-compare util-table-compare-years util-table-compare-open util-table-stack-bands tbody-even">';
+			$h .= $getHead(s("Produit"), s("Volume et prix {value}", 2026));
+			$h .= '<tbody class="tbody-group tbody-group-fold tbody-group-open">';
+				$h .= '<tr>'.$getCells(s("Pommes de terre"), s("1 480 kg à 1,20 €"), 1776, 1629, '<a class="btn btn-outline-primary btn-sm util-table-compare-fold" onclick="this.firstParent(\'tbody\').classList.toggle(\'tbody-group-open\')">'.p("{value} variante", "{value} variantes", 2).' '.\Asset::icon('chevron-down').'</a>').'</tr>';
+			$h .= '</tbody>';
+			$h .= '<tbody class="tbody-group-sub">';
+				$h .= '<tr class="tr-sub">'.$getCells(s("Charlotte"), s("900 kg à 1,30 €"), 1170, 1204).'</tr>';
+				$h .= '<tr class="tr-sub">'.$getCells(s("Désirée"), s("580 kg à 1,04 €"), 606, 425).'</tr>';
+			$h .= '</tbody>';
+			$h .= '<tbody>';
+				$h .= '<tr>'.$getCells(s("Tomates anciennes en mélange, plein champ, en cagette"), s("634 kg à 4,51 €"), 2859, 2859).'</tr>';
+			$h .= '</tbody>';
+			$h .= '<tbody>';
+				$h .= '<tr>'.$getCells(s("Fenouil"), s("42 kg à 3,10 €"), 130, NULL).'</tr>';
+				$h .= '<tr class="util-table-compare-more">'.$getCells('', s("35 pièces à 1,37 €"), 48, 52, end: '').'</tr>';
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Avec util-table-stack-bare, le bureau n'a ni bandes ni filet. Un total y prend le fond et le trait de la feuille de l'écran. Avec util-table-compare-years, un total tr-bold garde en gras, au téléphone, la valeur et l'écart, et la valeur d'avant n'est pas en gras.").'</p>';
+
+		$h .= '<table class="util-table-stack util-list-cards util-table-compare util-table-compare-years util-table-compare-open util-table-stack-bare">';
+			$h .= $getHead(s("Culture"), '');
+			$h .= '<tbody>';
+				$h .= '<tr>'.$getCells(s("Carottes de garde"), '', 1150, 1480, end: '').'</tr>';
+				$h .= '<tr>'.$getCells(s("Tomates cerises"), '', 6240, 5980, end: '').'</tr>';
+				$h .= '<tr class="tr-bold">'.$getCells(s("Total"), '', 7390, 7460, end: '').'</tr>';
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Un rang sans seconde ligne est centré en face de ses deux valeurs. Celui qui a d'autres valeurs les montre sur place, par util-table-row-fold : la fiche passe sous ses deux rangées.").'</p>';
+
+		$record = \main\DesignUi::getRecordItem(s("Surface"), s("{value} m²", 48));
+		$record .= \main\DesignUi::getRecordItem(s("Coûts directs"), $getValue(210));
+
+		$h .= '<table class="util-table-stack util-list-cards util-table-compare util-table-compare-years util-table-compare-open util-table-stack-bands tbody-even">';
+			$h .= $getHead(s("Culture"), '');
+			$h .= '<tbody>';
+				$h .= '<tr>'.$getCells(s("Carottes de garde"), '', 1150, 1480).'</tr>';
+				$h .= '<tr class="util-fold util-table-row-open util-table-row-fold">';
+					$h .= $getCells(s("Tomates cerises"), '', 6240, 5980, end: \main\DesignUi::getFoldHead(''));
+					$h .= '<td class="util-table-row-detail util-table-stack-card-only">'.\main\DesignUi::getRecord('<ul class="util-record-list">'.$record.'</ul>', layout: 'plain').'</td>';
+				$h .= '</tr>';
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= $this->getCompareVariants();
+
+		return $h;
+
+	}
+
+	/**
+	 * Deux prix d'un même objet, l'image en tête du rang : une liste où une famille déplie ses variantes, puis les
+	 * variantes seules, qu'on ordonne à la poignée et dont le prix se corrige sur place.
+	 */
+	private function getCompareVariants(): string {
+
+		$getImage = fn(string $icon, string $class = '') => '<div class="util-icon util-icon-round'.$class.'">'.\Asset::icon($icon).'</div>';
+		$getPrice = fn(float $value) => \util\TextUi::money($value);
+
+		$getHead = function(string $label, string $end = '') {
+
+			$h = '<thead>';
+				$h .= \main\DesignUi::getCompareHead($label, s("Particulier TTC"), s("Unité"), s("Pro HT"));
+				$h .= '<tr>';
+					$h .= '<th colspan="2">'.$label.'</th>';
+					$h .= '<th class="text-end">'.s("Particulier TTC").'</th>';
+					$h .= '<th class="text-end">'.s("Pro HT").'</th>'.$end;
+				$h .= '</tr>';
+			$h .= '</thead>';
+
+			return $h;
+
+		};
+
+		$getPrices = function(string $private, string $pro) {
+
+			$h = '<td class="text-end util-table-stack-action util-table-stack-action-text">'.$private.'</td>';
+			$h .= '<td class="text-end util-table-compare-before color-text">'.$pro.'</td>';
+
+			return $h;
+
+		};
+
+		$fold = '<a class="btn btn-outline-primary btn-sm util-table-compare-fold" onclick="this.firstParent(\'tbody\').classList.toggle(\'tbody-group-open\')">'.p("{value} variante", "{value} variantes", 2).' '.\Asset::icon('chevron-down').'</a>';
+
+		$h = '<h4 class="mt-2">'.s("Un produit et ses variantes").'</h4>';
+		$h .= '<p class="util-annotation">'.s("Deux prix d'un même objet ont la même encre : la cellule util-table-compare-before porte color-text. L'image d'un rang util-table-stack-lead est la première cellule, ou celle qui porte util-table-stack-lead-cell, et --util-table-stack-lead donne sa largeur. Dans un tbody-group-sub, l'image plus petite d'une variante est calée contre son nom, à l'aplomb de celui de la famille. La tête de famille porte tr-title-md-up et non tr-title : intertitre au bureau, elle reste un rang dans la carte.").'</p>';
+
+		$h .= '<table class="util-table-stack util-list-cards util-table-compare util-table-compare-open tbody-even" style="--util-table-stack-lead: 3.5rem">';
+			$h .= $getHead(s("Produit"));
+			$h .= '<tbody>';
+				$h .= '<tr class="util-table-stack-lead">';
+					$h .= '<td class="td-vignette util-table-stack-lead-cell">'.$getImage('flower1', ' util-icon-lg').'</td>';
+					$h .= '<td>'.\main\DesignUi::getCompareSubject(s("Tomates anciennes en mélange, plein champ"), s("kg")).'</td>';
+					$h .= $getPrices($getPrice(4.5), $getPrice(3.2));
+					$h .= \main\DesignUi::getCompareOpen('#design-tableCompare');
+				$h .= '</tr>';
+			$h .= '</tbody>';
+			$h .= '<tbody class="tbody-group tbody-group-fold tbody-group-open">';
+				$h .= '<tr class="util-table-stack-lead tr-title-md-up">';
+					$h .= '<td class="td-vignette util-table-stack-lead-cell">'.$getImage('egg', ' util-icon-lg').'</td>';
+					$h .= '<td>'.\main\DesignUi::getCompareSubject(s("Œufs de poules élevées en plein air"), after: $fold).'</td>';
+					$h .= $getPrices('', '');
+					$h .= \main\DesignUi::getCompareOpen('#design-tableCompare');
+				$h .= '</tr>';
+			$h .= '</tbody>';
+			$h .= '<tbody class="tbody-group-sub">';
+				foreach([[s("Boite de 6"), 2.4, 1.9], [s("Boite de 12"), 4.6, 3.7]] as [$name, $private, $pro]) {
+					$h .= '<tr class="util-table-stack-lead tr-sub">';
+						$h .= '<td class="td-vignette util-table-stack-lead-cell">'.$getImage('egg').'</td>';
+						$h .= '<td>'.\main\DesignUi::getCompareSubject($name, s("boite")).'</td>';
+						$h .= $getPrices($getPrice($private), $getPrice($pro));
+						$h .= \main\DesignUi::getCompareOpen('#design-tableCompare');
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Une liste qu'on ordonne pose sa poignée (DesignUi::getDragHandle()) devant l'image, dans la première cellule : au téléphone, la poignée part du bord du rang, et --util-table-stack-lead compte les deux largeurs moins la marge du rang. Un prix modifiable sur place est un a.util-quick, souligné dès le repos, et le reste du rang ouvre le menu de sa roue (DesignUi::getGear(), rowMenu). Ce qu'une variante est seule à porter prend une troisième rangée, une cellule util-annotation util-table-row-detail util-table-stack-card-only.").'</p>';
+
+		$items = '<a class="dropdown-item">'.s("Modifier la variante").'</a>';
+		$items .= '<a class="dropdown-item">'.s("Désactiver la variante").'</a>';
+
+		$h .= '<table class="util-table-stack util-list-cards util-table-compare util-table-compare-open tbody-even" style="--util-table-stack-lead: calc(var(--touch-target) + 2.5rem - var(--space-md))">';
+			$h .= $getHead(s("Nom de la variante"), '<th></th>');
+			foreach([[s("Boite de 6"), 2.4, 1.9, ''], [s("Boite de 12"), 4.6, 3.7, s("Particulier dès 10 boites 4,20 € / bte").'&nbsp;· '.s("Pas de remise")]] as [$name, $private, $pro, $detail]) {
+				$h .= '<tbody>';
+					$h .= '<tr class="util-table-stack-lead util-table-row-open">';
+						$h .= '<td class="td-min-content">'.\main\DesignUi::getDragHandle().$getImage('egg').'</td>';
+						$h .= '<td>'.\main\DesignUi::getCompareSubject($name, s("boite")).'</td>';
+						$h .= $getPrices('<a class="util-quick">'.$getPrice($private).'</a>', '<a class="util-quick">'.$getPrice($pro).'</a>');
+						if($detail !== '') {
+							$h .= '<td class="util-annotation util-table-row-detail util-table-stack-card-only">'.$detail.'</td>';
+						}
+						$h .= '<td class="text-end util-table-stack-action">'.\main\DesignUi::getGear($items, $name, rowMenu: TRUE).'</td>';
+					$h .= '</tr>';
+				$h .= '</tbody>';
+			}
+		$h .= '</table>';
 
 		return $h;
 
@@ -20189,6 +21616,8 @@ class DesignUi {
 		$h .= '</div>';
 
 		$h .= '<p class="util-annotation mt-2">'.s("Le libellé de la case de tête, « Tout sélectionner », s'écrit dans un label qui ne paraît qu'au téléphone, posé à côté de la zone de la case et non dedans, pour que la case reste au-dessus de celles des rangs. La tête le range alors sur la ligne de la case, à l'écart qui sépare la case du sujet dans les rangs.").'</p>';
+
+		$h .= '<p class="util-annotation mt-2">'.s("Deux cellules util-table-stack-field prennent chacune la moitié de la seconde rangée d'un rang util-table-row, comme dans un tableau. Chaque champ est sous son form-control-label, que util-table-stack-card-only ne montre qu'au téléphone. Modèle : SuggestionUi::getPriceCell() du package quotation.").'</p>';
 
 		\Asset::js('main', 'tableGroup.js');
 
@@ -20502,7 +21931,7 @@ class DesignUi {
 		\Asset::js('main', 'stickyColumn.js');
 
 		$h .= '<h4 class="mt-2">'.s("Première colonne qui reste en vue").'</h4>';
-		$h .= '<p class="util-annotation">'.s("util-table-sticky-column garde la première colonne d'une util-table en vue quand la table défile en largeur dans son util-overflow, pour qu'on sache toujours de quelle ligne on lit les valeurs. La cellule fixe prend le fond de son rang, alternance comprise, et une ombre au bord dit que les colonnes passent dessous. Quand la table tient dans son enveloppe, rien ne passe dessous et l'ombre s'éteint, par MainStickyColumn (main/static/js/stickyColumn.js) qui pose alors is-fitted sur la table. Un écran qui emploie la classe charge ce script par \\Asset::js('main', 'stickyColumn.js'), et sans lui l'ombre reste, donc une colonne n'est jamais sans repère. Un écran qui fige une cellule de plus, la case qui passe sous le nom sur un téléphone par exemple, lui donne z-index: var(--table-sticky-column-layer), la couche que la table déclare à ses cellules fixes, et son ombre par box-shadow: var(--table-sticky-column-shadow), que is-fitted éteint avec la leur. Modèle : ProgressUi::getTrack(), le suivi des stagiaires d'une formation. td-sticky-first fait la même chose, posé sur la balise table, ombre éteinte par is-fitted comprise. Chaque cellule y porte déjà son fond, une table-unstyled doit donc en donner un à sa première colonne. Modèles : RoleUi, les rôles d'une structure, et les tableaux des statistiques.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-table-sticky-column garde la première colonne d'une util-table en vue quand la table défile en largeur dans son util-overflow, pour qu'on sache toujours de quelle ligne on lit les valeurs. La cellule fixe prend le fond de son rang, alternance comprise, et une ombre au bord dit que les colonnes passent dessous. Quand la table tient dans son enveloppe, rien ne passe dessous et l'ombre s'éteint, par MainStickyColumn (main/static/js/stickyColumn.js) qui pose alors is-fitted sur la table. Un écran qui emploie la classe charge ce script par \\Asset::js('main', 'stickyColumn.js'), et sans lui l'ombre reste, donc une colonne n'est jamais sans repère. Un écran qui fige une cellule de plus, la case qui passe sous le nom sur un téléphone par exemple, lui donne z-index: var(--table-sticky-column-layer), la couche que la table déclare à ses cellules fixes, et son ombre par box-shadow: var(--table-sticky-column-shadow), que is-fitted éteint avec la leur. Modèle : ProgressUi::getTrack(), le suivi des stagiaires d'une formation. td-sticky-first fait la même chose, posé sur la balise table, ombre éteinte par is-fitted comprise. Chaque cellule y porte déjà son fond. Une table-unstyled, qui n'en a pas, donne à sa première colonne le blanc de la table, comme à son en-tête : l'écran n'écrit rien. Modèles : la synthèse d'un essai variétal et les tableaux des statistiques.").'</p>';
 
 		$weeks = [s("S12"), s("S13"), s("S14"), s("S15"), s("S16"), s("S17"), s("S18"), s("S19")];
 
@@ -20566,7 +21995,7 @@ class DesignUi {
 				$h .= '<div class="design-sticky-group">';
 					$h .= '<div class="util-table-title">';
 						$h .= '<label>'.$form->inputCheckbox(NULL).'</label>';
-						$h .= '<h4>'.$action.'</h4>';
+						$h .= '<h4 class="mb-0">'.$action.'</h4>';
 					$h .= '</div>';
 					foreach($crops as $position => $crop) {
 						$h .= '<div class="util-table-row">';
@@ -20635,7 +22064,7 @@ class DesignUi {
 		$h .= '<p class="util-annotation">'.s("util-table-cross garde un tableau à deux entrées dans un seul balisage à 360, 767 et 1199 px. Au-dessus de 768 px, c'est la table du bureau. Dessous, à voir en ouvrant cette page sur un téléphone, la tête devient la liste des objets qu'on modifie, chacun avec son geste, et chaque ligne de l'autre entrée devient un bloc, son libellé en tête puis la valeur de chaque objet, deux par rang, le nom de l'objet imprimé devant par data-label, sur une piste que tous les blocs d'un groupe partagent, pour que les valeurs d'une colonne partent du même bord. Un nom long se coupe dans sa piste. L'alternance et la colonne mise en évidence tombent, l'intertitre reste. La feuille de l'écran pose ses largeurs et son défilement sous min-width: 768px. Il ne sert qu'à comparer des objets entrée par entrée : un objet qu'on lit seul prend sa fiche.").'</p>';
 
 		$h .= '<h4 class="mt-2">'.s("Tableau large et long qui garde son en-tête").'</h4>';
-		$h .= '<p class="util-annotation">'.s("util-overflow-frame fait défiler un tableau dans un cadre haut au plus comme l'écran, en largeur comme en hauteur : thead-sticky y reste en vue, parce que le cadre lui sert de conteneur défilant, et la barre de défilement horizontale est toujours visible au pied du cadre. Un util-overflow ne peut pas garder l'en-tête : un cadre qui défile en largeur défile aussi en hauteur pour le navigateur, et un en-tête collé à un cadre qui ne défile pas en hauteur ne colle plus à rien. Sous 576 px, le cadre perd sa hauteur et l'en-tête ne colle plus, un défilement dans le défilement piégeant le doigt. Avec td-sticky-first, une cellule fusionnée qui ouvre un rang d'en-tête défile avec les autres. Ici le cadre est borné à 14rem pour la démonstration. Modèle : AmortizationUi::getDepreciationTable(), le tableau des immobilisations.").'</p>';
+		$h .= '<p class="util-annotation">'.s("util-overflow-frame fait défiler un tableau dans un cadre haut au plus comme l'écran, en largeur comme en hauteur : thead-sticky y reste en vue, parce que le cadre lui sert de conteneur défilant, et la barre de défilement horizontale est toujours visible au pied du cadre. Un util-overflow ne peut pas garder l'en-tête : un cadre qui défile en largeur défile aussi en hauteur pour le navigateur, et un en-tête collé à un cadre qui ne défile pas en hauteur ne colle plus à rien. Sous 576 px, le cadre perd sa hauteur et l'en-tête ne colle plus, un défilement dans le défilement piégeant le doigt. Une util-table-stack util-list-cards posée dans le cadre défile avec la page, sans cadre ni en-tête collant, jusqu'à 767 px, et jusqu'à 991 px quand elle porte util-table-stack-md-down. Avec td-sticky-first, une cellule fusionnée qui ouvre un rang d'en-tête défile avec les autres. Ici le cadre est borné à 14rem pour la démonstration. Modèle : AmortizationUi::getDepreciationTable(), le tableau des immobilisations.").'</p>';
 
 		$h .= '<div class="util-overflow-frame design-sticky-frame design-sticky-frame-column">';
 			$h .= '<table class="tr-even td-sticky-first" style="min-width: calc(15rem + 5rem * '.count($weeks).')">';
@@ -20698,6 +22127,7 @@ class DesignUi {
 		};
 
 		$h = '<p class="util-annotation">'.s("Un en-tête de colonne est en graisse 600, à 0,9 rem et à l'encre --text-intermediate, dans la casse de sa phrase, posé sur un filet de 1 px à la couleur --border. Un thème change la casse par --table-head-case, l'encre par --table-head-color, et le filet d'une util-table par --table-head-border.").'</p>';
+		$h .= '<p class="util-annotation">'.s("tr-disabled estompe tout le rang d'un objet désactivé, images et pastilles comprises. tr-muted ne passe au gris que son texte, qui reste lisible, pour un objet dont la fermeture est prévue. Quand l'objet est fermé ou supprimé, tr-struck barre aussi le rang.").'</p>';
 
 		$h .= '<div class="design-pair design-pair-lg">';
 			$h .= $makeTable('', 'table, défaut');
@@ -20706,6 +22136,7 @@ class DesignUi {
 			$h .= $makeTable('tr-bordered', 'table.tr-bordered, bordures de ligne');
 			$h .= $makeTable('', 'tr.tr-bold · tr.tr-light · tr.tr-title', ['tr-bold', 'tr-light', 'tr-title']);
 			$h .= $makeTable('', 'tr.tr-upper · tr.row-highlight · tr.tr-disabled', ['tr-upper', 'row-highlight', 'tr-disabled']);
+			$h .= $makeTable('', 'tr.tr-muted · tr.tr-muted.tr-struck', ['', 'tr-muted', 'tr-muted tr-struck']);
 
 			$h .= '<div>';
 				$h .= '<h4><code>'.self::getName(s("tr.tr-title + tr.tr-sub, une ligne de tête et ses sous-lignes")).'</code></h4>';
@@ -20779,6 +22210,68 @@ class DesignUi {
 							foreach($amounts as $amount) {
 								$h .= '<td class="text-end">'.\util\TextUi::money($amount, precision: 0).'</td>';
 							}
+						$h .= '</tr>';
+					}
+				$h .= '</tbody>';
+			$h .= '</table>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	public function overflowAuto(): string {
+
+		$h = '<p class="util-annotation">'.s("util-overflow-lg-auto accompagne util-overflow-lg pour que le tableau prenne la largeur de l'écran sous 992 px, au lieu de garder celle d'un bureau. Sur une tablette, les colonnes d'un aperçu d'import (immobilisations, clients, prix, séries) passent à la ligne avant que le cadre défile.").'</p>';
+
+		$h .= '<div class="util-overflow-lg util-overflow-lg-auto">';
+			$h .= '<table class="tr-even">';
+				$h .= '<thead><tr>';
+					$h .= '<th>'.s("Nom").'</th>';
+					$h .= '<th>'.s("Unité").'</th>';
+					$h .= '<th class="text-end">'.s("Prix particulier").'</th>';
+					$h .= '<th class="text-end">'.s("Prix professionnel").'</th>';
+					$h .= '<th>'.s("Autres données").'</th>';
+				$h .= '</tr></thead>';
+				$h .= '<tbody>';
+					foreach([[s("Carotte en botte"), s("botte"), 3.5, 2.8, s("Bio")], [s("Courge butternut de plein champ"), s("kg"), 2.9, 2.2, ''], [s("Pomme Gala"), s("kg"), 3.2, 2.5, s("Verger")]] as [$name, $unit, $private, $pro, $other]) {
+						$h .= '<tr>';
+							$h .= '<td>'.$name.'</td>';
+							$h .= '<td>'.$unit.'</td>';
+							$h .= '<td class="text-end">'.\util\TextUi::money($private).'</td>';
+							$h .= '<td class="text-end">'.\util\TextUi::money($pro).'</td>';
+							$h .= '<td>'.$other.'</td>';
+						$h .= '</tr>';
+					}
+				$h .= '</tbody>';
+			$h .= '</table>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	public function overflowContent(): string {
+
+		$h = '<p class="util-annotation">'.s("util-overflow-lg-content accompagne util-overflow-lg pour que le tableau prenne la largeur de ses colonnes sur une ligne sous 992 px, au plus celle du plancher de util-overflow-lg, où une cellule plus longue passe à la ligne. Sur une tablette, la liste des ventes ne défile que de ce que ses colonnes demandent au-delà de l'écran, et ne défile plus quand elles tiennent. Le cadre garde son seuil et l'en-tête collant de util-overflow-lg.").'</p>';
+
+		$h .= '<div class="util-overflow-lg util-overflow-lg-content">';
+			$h .= '<table class="tr-even">';
+				$h .= '<thead><tr>';
+					$h .= '<th>'.s("Numéro").'</th>';
+					$h .= '<th>'.s("Client").'</th>';
+					$h .= '<th>'.s("Date").'</th>';
+					$h .= '<th class="text-end">'.s("Montant").'</th>';
+					$h .= '<th>'.s("Règlement").'</th>';
+				$h .= '</tr></thead>';
+				$h .= '<tbody>';
+					foreach([['2026-0142', s("Épicerie coopérative du plateau"), '2026-11-14', 12480.00, s("Virement")], ['2026-0141', s("Cantine scolaire"), '2026-11-12', 86.40, s("Chèque")], ['2026-0140', s("Association des producteurs et des consommateurs du plateau de Saint-Christophe-en-Oisans"), '2026-11-10', 35.00, s("Commande restée à l'état de panier et non confirmée par le client.")]] as [$number, $customer, $date, $amount, $payment]) {
+						$h .= '<tr>';
+							$h .= '<td>'.$number.'</td>';
+							$h .= '<td>'.$customer.'</td>';
+							$h .= '<td>'.\util\DateUi::numeric($date, \util\DateUi::DATE).'</td>';
+							$h .= '<td class="text-end">'.\util\TextUi::money($amount).'</td>';
+							$h .= '<td>'.$payment.'</td>';
 						$h .= '</tr>';
 					}
 				$h .= '</tbody>';

@@ -65,6 +65,39 @@ class Delivery extends DeliveryElement {
 	}
 
 	/**
+	 * À faire à une date que son offre a fermée : remise à livrer après la fermeture, ou d'un abonnement résilié, que
+	 * fermer la date ne reporte pas (`DeliveryLib::closeDate()`). Elle ne se prépare plus ce jour-là : ni vente à créer
+	 * (`acceptCreateSale()`), ni ligne sur la feuille de distribution ou l'export.
+	 */
+	public function isOnClosedDate(): bool {
+
+		$this->expects(['status', 'date', 'pass' => ['offer' => ['closedDates']]]);
+
+		return (
+			$this['status'] === Delivery::PLANNED and
+			$this['date'] !== NULL and
+			$this['pass']['offer']->isClosedDate($this['date'])
+		);
+
+	}
+
+	/**
+	 * Ce que devient une livraison restée sur une date fermée : elle se décale quand son abonnement court et qu'une date
+	 * peut la recevoir (`moveDates`, `DeliveryLib::fillMoveDates()`), sinon elle s'annule.
+	 */
+	public function isToMove(): bool {
+
+		$this->expects(['moveDates']);
+
+		return (
+			$this->isOnClosedDate() and
+			$this->acceptMove() and
+			$this['moveDates'] !== []
+		);
+
+	}
+
+	/**
 	 * La date du geste tombe dans un exercice clos, dont la clôture a compté cette livraison
 	 * (`DeliveryLib::isFrozen()`). Faite, c'est sa date ; à faire, la date qu'elle prendra, le jour du geste sur un
 	 * nombre de livraisons, sa date prévue sur une offre à dates.
@@ -73,6 +106,58 @@ class Delivery extends DeliveryElement {
 
 		$this->expects(['structure', 'date']);
 		return DeliveryLib::isFrozen($this['structure'], $this['date'] ?? \Clock::date());
+
+	}
+
+	/**
+	 * L'état que montrent la liste des dates et la page d'une date, celui de la vente : `Sale::CONFIRMED` à faire, avec ou sans
+	 * vente, `Sale::PREPARED` à faire quand la vente est préparée, `Sale::DELIVERED` livrée. `NULL` annulée, sans date, ou restée
+	 * sur une date que son offre a fermée, où elle attend un autre geste (`isToMove()`).
+	 */
+	public function getSaleStatus(): ?string {
+
+		$this->expects(['status', 'date', 'sale']);
+
+		if($this['status'] === Delivery::DONE) {
+			return \selling\Sale::DELIVERED;
+		}
+
+		if(
+			$this['status'] === Delivery::CANCELED or
+			$this['date'] === NULL or
+			$this->isOnClosedDate()
+		) {
+			return NULL;
+		}
+
+		return ($this['sale']->notEmpty() and $this['sale']['preparationStatus'] === \selling\Sale::PREPARED) ? \selling\Sale::PREPARED : \selling\Sale::CONFIRMED;
+
+	}
+
+	// Entre Confirmé et Préparé, dans les deux sens (`DeliveryLib::updateSaleStatus()`). Livré a `acceptDone()` et `acceptUndo()`
+	public function acceptSaleStatus(string $status): bool {
+
+		$from = match($status) {
+			\selling\Sale::PREPARED => \selling\Sale::CONFIRMED,
+			\selling\Sale::CONFIRMED => \selling\Sale::PREPARED,
+		};
+
+		return (
+			$this->getSaleStatus() === $from and
+			$this->isFrozen() === FALSE
+		);
+
+	}
+
+	// La vente qui reste à créer refuserait ce client (`\selling\Sale`, étape `required`)
+	public function isCustomerInactive(): bool {
+
+		$this->expects(['sale', 'pass' => ['customer' => ['status']]]);
+
+		return (
+			$this['sale']->empty() and
+			$this['pass']['customer']['status'] !== \selling\Customer::ACTIVE
+		);
 
 	}
 
@@ -89,12 +174,33 @@ class Delivery extends DeliveryElement {
 	}
 
 	/**
+	 * Ce que dit le refus de « Marquer livrée » (`DeliveryLib::doneOnce()`), par la clé de son message, sur l'état relu après
+	 * lui : annulée, dans un exercice clos, ou décalée entre la lecture et le verrou, à une date à venir ou non.
+	 */
+	public function getDoneRefusal(): string {
+
+		$this->expects(['status', 'date']);
+
+		if($this['status'] === Delivery::CANCELED) {
+			return 'doneCanceled';
+		}
+
+		if($this->isFrozen()) {
+			return 'frozen';
+		}
+
+		return ($this['date'] !== NULL and DeliveryLib::isDue($this['date']) === FALSE) ? 'future' : 'selection';
+
+	}
+
+	/**
 	 * Remise à livrer, la livraison peut faire de nouveau courir son abonnement (`Pass::isRunning()`) : sur un abonnement
 	 * en cours ou terminé (`acceptUndoState()`), ou sur le résilié que le marquage de sa dernière livraison a clos
-	 * (`acceptUndoCanceled()`). Refusé quand le carnet suivant est déjà pris (`renewed`, `PassLib::fillRenew()`), le
-	 * client en aurait deux en cours sur l'offre. Refusé aussi quand la fiche du client est passée pro :
-	 * `\selling\Customer::properties()` (étape `category.pass`) l'a laissée faire sur un abonnement terminé, que la
-	 * livraison remise à livrer rouvrirait (`PassLib::updateStatus()`), et sa vente comme son avoir prendraient le type pro.
+	 * (`acceptUndoCanceled()`). Une fois l'abonnement suivant pris (`renewed`, `PassLib::fillRenew()`), le geste reste
+	 * ouvert, sauf quand c'est la seule livraison de l'abonnement, sans compter les annulées. Refusé aussi quand la fiche
+	 * du client est passée pro : `\selling\Customer::properties()` (étape `category.pass`) l'a laissée faire sur un
+	 * abonnement terminé, que la livraison remise à livrer rouvrirait (`PassLib::updateStatus()`), et sa vente comme son
+	 * avoir prendraient le type pro.
 	 */
 	public function acceptUndo(): bool {
 
@@ -111,8 +217,8 @@ class Delivery extends DeliveryElement {
 	 * L'abonnement redevient en cours, résilié, cette livraison à faire, comme avant le marquage : la facture finale,
 	 * l'avoir des livraisons annulées et la carte arrêtée ne bougent pas. Hors cagnotte, son réglé doit tenir sous la
 	 * règle d'un abonnement en cours (`paidAcceptedActive`) ; en cagnotte, `undo()` rend la part. La formule de `renewed`
-	 * d'`acceptUndoState()` n'est pas reprise : sans livraison à faire, elle laisserait rouvrir l'abonnement à côté d'un
-	 * carnet suivant en cours.
+	 * d'`acceptUndoState()` n'est pas reprise : elle laisserait rouvrir un abonnement résilié à côté de celui par lequel
+	 * le client s'est réabonné.
 	 */
 	public function acceptUndoCanceled(): bool {
 
@@ -148,6 +254,31 @@ class Delivery extends DeliveryElement {
 
 	}
 
+	/**
+	 * Ce que dit le refus de « Remettre à livrer » (`acceptUndo()`), par la clé de son message. La cagnotte désactivée ne se
+	 * dit que quand elle ferme seule le geste : autrement, la réactiver ne le rouvrirait pas. À côté du bouton éteint d'une
+	 * livraison faite, `DeliveryUi::getUndoRefusal()` donne la raison en deux mots.
+	 */
+	public function getUndoRefusal(): string {
+
+		$this->expects(['status']);
+
+		if($this['status'] === Delivery::PLANNED) {
+			return 'undo';
+		}
+
+		if($this['status'] === Delivery::CANCELED) {
+			return 'undo.refused';
+		}
+
+		if($this->isFrozen()) {
+			return 'frozen';
+		}
+
+		return ($this->acceptUndoState() or $this->acceptUndoCanceled()) ? 'undo.wallet' : 'undo.refused';
+
+	}
+
 	// Ce que « Remettre à livrer » et la correction de la date d'une livraison faite (`acceptUpdateDate()`) demandent
 	// tous deux à la livraison et à son abonnement, ni l'un ni l'autre sur un résilié. Corriger une date ne rouvre
 	// rien, la cagnotte n'y compte pas, et elle reste fermée sur la livraison que `acceptUndoCanceled()` remet.
@@ -155,35 +286,33 @@ class Delivery extends DeliveryElement {
 
 		$this->expects(['status', 'pass' => ['status', 'renewed', 'planned', 'done', 'customer' => ['type']]]);
 
-		// Après le geste : une livraison à faire de plus, une faite de moins
-		$running = ($this['pass']['planned'] > 0 or $this['pass']['done'] === 1);
-
 		return (
 			$this['status'] === Delivery::DONE and
 			$this['pass']['status'] !== Pass::CANCELED and
 			$this['pass']['customer']->isPrivate() and
-			($this['pass']['renewed'] === FALSE or $running === FALSE) and
+			($this['pass']['renewed'] === FALSE or $this['pass']['planned'] > 0 or $this['pass']['done'] > 1) and
 			$this->isFrozen() === FALSE
 		);
 
 	}
 
 	/**
-	 * « Annuler la livraison » : à faire, sur un abonnement en cours dont la souscription a sa facture finale, que
-	 * l'avoir corrige (`PassLib::refund()`), ou qui est réglé par la cagnotte, dont la souscription n'a jamais de
-	 * facture et dont la livraison annulée n'est pas débitée (`DeliveryLib::cancel()`). Résilié à une livraison à venir,
-	 * l'abonnement court encore jusqu'à elle (`PassLib::cancel()`), et chaque livraison laissée à faire s'annule comme
-	 * une autre : une date fermée ne la décale pas (`acceptMove()`), le producteur ne doit pas être obligé de la faire.
+	 * « Annuler la livraison » : à faire, sur un abonnement en cours, dont un avoir corrige la vente avec ou sans facture
+	 * (`PassLib::refund()`), ou qui est réglé par la cagnotte, dont la livraison annulée n'est pas débitée
+	 * (`DeliveryLib::cancel()`). Fermée tant qu'un acompte facturé attend la facture finale, qui seule le reprend
+	 * (`Pass::isDepositInvoiced()`). Résilié à une livraison à venir, l'abonnement court encore jusqu'à elle
+	 * (`PassLib::cancel()`), et chaque livraison laissée à faire s'annule comme une autre : une date fermée ne la décale
+	 * pas (`acceptMove()`), le producteur ne doit pas être obligé de la faire.
 	 */
 	public function acceptCancel(): bool {
 
-		$this->expects(['status', 'pass' => ['status', 'offer' => ['paymentMode'], 'sale' => ['invoice']]]);
+		$this->expects(['status', 'pass' => ['status']]);
 
 		return (
 			$this['status'] === Delivery::PLANNED and
 			$this['pass']['status'] === Pass::ACTIVE and
-			($this['pass']['sale']['invoice']->notEmpty() or $this['pass']['offer']->isWallet()) and
-			$this->isFrozen() === FALSE
+			$this->isFrozen() === FALSE and
+			$this['pass']->isDepositInvoiced() === FALSE
 		);
 
 	}
@@ -210,6 +339,11 @@ class Delivery extends DeliveryElement {
 
 	}
 
+	// Le panneau « Corriger une livraison » a au moins un geste pour elle
+	public function acceptCorrect(): bool {
+		return ($this->acceptUndo() or $this->acceptUpdateDate());
+	}
+
 	// Résilié à une livraison à venir, l'abonnement a réglé son compte à ses dates : la livraison laissée à faire
 	// s'annule (`acceptCancel()`), elle ne se décale pas
 	public function acceptMove(): bool {
@@ -231,7 +365,8 @@ class Delivery extends DeliveryElement {
 		return (
 			$this['status'] === Delivery::PLANNED and
 			$this['date'] !== NULL and
-			$this['sale']->empty()
+			$this['sale']->empty() and
+			$this->isOnClosedDate() === FALSE
 		);
 
 	}

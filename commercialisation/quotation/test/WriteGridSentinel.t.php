@@ -36,15 +36,24 @@ namespace quotation;
 class WriteGridSentinelTest extends \Test {
 
 	/**
-	 * Les appelants de production de `ResponseLib::getQuotations()`, leur nombre d'appels, et ce
-	 * que chacun construit.
+	 * Les appelants de production de `ResponseLib::getScreen()`, qui construit la grille par
+	 * `ResponseLib::getQuotations()`, et de celle-ci en direct, leur nombre d'appels, et ce que
+	 * chacun construit.
 	 *
-	 * Un seul existe, et c'est ce qui rend le contrat tenable : la grille se construit une fois.
-	 * Un appel de plus se déclare ici, et il passe par `getForWrite()` comme le premier, sinon
-	 * il rouvre l'effacement de prix sans qu'aucun test ne rougisse.
+	 * Un appel de plus se déclare ici, et il passe par `getForWrite()`, sinon il rouvre
+	 * l'effacement de prix sans qu'aucun test ne rougisse.
 	 */
 	const CALLERS = [
-		'commercialisation/quotation/page/response.p.php' => [1, 'le tunnel public, seul endroit où une grille de réponse se construit'],
+		'commercialisation/quotation/page/community.p.php' => [1, 'la page d\'un membre du réseau, à l\'affichage comme à l\'envoi'],
+		'commercialisation/quotation/page/response.p.php' => [1, 'le tunnel public, à l\'affichage comme à l\'envoi'],
+	];
+
+	/**
+	 * Les appelants qui n'ont pas à passer par `getForWrite()` : leur affichage n'a pas de repli à
+	 * écarter d'une écriture, la collecte étant désignée par son identifiant dans les deux cas.
+	 */
+	const WITHOUT_FALLBACK = [
+		'commercialisation/quotation/page/community.p.php' => 'l\'adresse et l\'envoi nomment la collecte par son identifiant, et une collecte absente ou terminée est refusée avant la grille (`$prepareCollect`, `$prepareAnswerWrite`)',
 	];
 
 	/**
@@ -64,7 +73,7 @@ class WriteGridSentinelTest extends \Test {
 		$undeclared = array_diff(array_keys($found), array_keys(self::CALLERS));
 		$gone = array_diff(array_keys(self::CALLERS), array_keys($found));
 
-		$this->assertEquals([], array_values($undeclared), 'appelant de ResponseLib::getQuotations() non déclaré dans CALLERS : le code fait foi, et les deux gestes vont dans cet ordre, faire passer sa grille par '.self::RESOLVER.') puis ajouter sa ligne ici, parce que le déclarer sans l\'y faire passer laisse rouge testEveryGridIsResolvedThroughTheLib() et rouvre l\'effacement de prix : '.implode(', ', $undeclared));
+		$this->assertEquals([], array_values($undeclared), 'appelant de ResponseLib::getScreen() ou getQuotations() non déclaré dans CALLERS : le code fait foi, et les deux gestes vont dans cet ordre, faire passer sa grille par '.self::RESOLVER.') puis ajouter sa ligne ici, parce que le déclarer sans l\'y faire passer laisse rouge testEveryGridIsResolvedThroughTheLib() et rouvre l\'effacement de prix : '.implode(', ', $undeclared));
 		$this->assertEquals([], array_values($gone), 'appelant déclaré dans CALLERS qui a disparu du code : le code fait foi, retirer sa ligne de la déclaration : '.implode(', ', $gone));
 
 		$counted = [];
@@ -77,7 +86,7 @@ class WriteGridSentinelTest extends \Test {
 
 		}
 
-		$this->assertEquals([], $counted, 'nombre d\'appels à ResponseLib::getQuotations() différent de ce que CALLERS déclare : un appel ajouté sous un autre est la forme même du défaut, donc le relire d\'abord, le faire passer par '.self::RESOLVER.') ensuite, et ne monter le nombre qu\'en dernier, sinon testEveryGridIsResolvedThroughTheLib() reste rouge : '.implode(', ', $counted));
+		$this->assertEquals([], $counted, 'nombre d\'appels à ResponseLib::getScreen() ou getQuotations() différent de ce que CALLERS déclare : un appel ajouté sous un autre est la forme même du défaut, donc le relire d\'abord, le faire passer par '.self::RESOLVER.') ensuite, et ne monter le nombre qu\'en dernier, sinon testEveryGridIsResolvedThroughTheLib() reste rouge : '.implode(', ', $counted));
 
 	}
 
@@ -110,7 +119,7 @@ class WriteGridSentinelTest extends \Test {
 
 			foreach($calls as $index => $arguments) {
 
-				if(str_contains($arguments, self::RESOLVER) === FALSE) {
+				if((str_contains($arguments, self::RESOLVER) or array_key_exists($path, self::WITHOUT_FALLBACK)) === FALSE) {
 					$bypassing[] = $path.' (appel '.($index + 1).')';
 				}
 
@@ -123,8 +132,8 @@ class WriteGridSentinelTest extends \Test {
 	}
 
 	/**
-	 * Les appels de production à `ResponseLib::getQuotations()`, fichier par fichier, avec le
-	 * texte de leurs arguments.
+	 * Les appels de production à `ResponseLib::getScreen()` et à `ResponseLib::getQuotations()`,
+	 * fichier par fichier, avec le texte de leurs arguments.
 	 *
 	 * Le nom qualifié, et non `getQuotations(` nu : deux autres méthodes du paquet le portent,
 	 * qui ne construisent pas la grille d'une réponse.
@@ -135,7 +144,7 @@ class WriteGridSentinelTest extends \Test {
 
 		foreach(self::getSources() as $file => $source) {
 
-			if(preg_match_all('/ResponseLib::getQuotations\((.*?)\);/s', $source, $matches) > 0) {
+			if(preg_match_all('/ResponseLib::(?:getScreen|getQuotations)\((.*?)\);/s', $source, $matches) > 0) {
 				$calls[$file] = $matches[1];
 			}
 
@@ -161,8 +170,10 @@ class WriteGridSentinelTest extends \Test {
 
 		foreach(self::getSources() as $file => $source) {
 
-			if(substr_count($source, 'ResponseLib::getQuotations(') > 0) {
-				$occurrences[$file] = substr_count($source, 'ResponseLib::getQuotations(');
+			$count = substr_count($source, 'ResponseLib::getScreen(') + substr_count($source, 'ResponseLib::getQuotations(');
+
+			if($count > 0) {
+				$occurrences[$file] = $count;
 			}
 
 		}

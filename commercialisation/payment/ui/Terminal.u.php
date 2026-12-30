@@ -20,34 +20,7 @@ class TerminalUi {
 	 */
 	public static function getProvider(): ?string {
 
-		self::$terminal ??= self::check(self::notify('getTerminalUi'));
-
-		return (self::$terminal === []) ? NULL : self::$terminal[0];
-
-	}
-
-	/**
-	 * Les mêmes refus que `TerminalLib::check()`, sur le contrat de l'écran.
-	 *
-	 * @return array<class-string<TerminalProviderUi>> vide ou d'une seule classe
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one terminal provider can be declared, '.count($declarations).' are');
-		}
-
-		$class = first($declarations);
-
-		if(is_subclass_of($class, TerminalProviderUi::class) === FALSE) {
-			throw new \Exception('Terminal provider \''.$class.'\' does not extend TerminalProviderUi');
-		}
-
-		return [$class];
+		return array_first(self::$terminal ??= self::notifyProvider('getTerminalUi', TerminalProviderUi::class));
 
 	}
 
@@ -78,16 +51,37 @@ class TerminalUi {
 		return self::get()?->getBadge($eElement) ?? '';
 	}
 
+	/**
+	 * Un débit de la carte sans issue connue (`passCardAwaited`) ferme l'envoi au TPE, jamais le suivi d'un envoi déjà parti.
+	 */
 	public static function getReader(\selling\Sale|\selling\Invoice $eElement, string $origin): string {
+
+		if($eElement['passCardAwaited'] ?? FALSE) {
+			$eElement = (clone $eElement)->merge(['isReaderSendable' => FALSE]);
+		}
+
 		return self::get()?->getReader($eElement, $origin) ?? '';
+
 	}
 
 	public static function getSendItems(\selling\Sale $eSale, string $origin): string {
+
+		if($eSale['passCardAwaited'] ?? FALSE) {
+			return '';
+		}
+
 		return self::get()?->getSendItems($eSale, $origin) ?? '';
+
 	}
 
 	public static function getSendDisc(\selling\Invoice $eInvoice, string $origin): string {
+
+		if($eInvoice['passCardAwaited'] ?? FALSE) {
+			return '';
+		}
+
 		return self::get()?->getSendDisc($eInvoice, $origin) ?? '';
+
 	}
 
 	public static function getPaymentReader(\selling\Sale|\selling\Invoice $eElement, Payment $ePayment, string $origin, bool $isRefundShown): string {

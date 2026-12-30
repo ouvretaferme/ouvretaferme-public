@@ -9,6 +9,19 @@ class OperationAsset extends OperationAssetElement {
 	 */
 	const ACQUISITION = [OperationAsset::ADD, OperationAsset::MATCH];
 
+	/** Les modes que le champ d'immobilisation d'une ligne pose, et les seuls qu'il puisse déplacer ou retirer. */
+	const SELECTION = [OperationAsset::MATCH, OperationAsset::DISPOSAL, OperationAsset::SETTLEMENT];
+
+	/** Ce qui reste à faire d'une écriture qu'un exercice antérieur encore ouvert empêche de rattacher (`getPreviousOpenIssue()`). */
+	const ISSUE_CLOSE = 'close';
+	const ISSUE_REOPEN = 'reopen';
+	const ISSUE_LOCKED = 'locked';
+	const ISSUE_REDUCTION = 'reduction';
+	const ISSUE_REDUCTION_KEPT = 'reductionKept';
+	const ISSUE_GRANT = 'grant';
+	const ISSUE_CHARGE = 'charge';
+	const ISSUE_ASSET = 'asset';
+
 	public function canRead(): bool {
 		return \structure\Structure::getConnected()->canObserveAccounting();
 	}
@@ -22,6 +35,9 @@ class OperationAsset extends OperationAssetElement {
 	 * ses dotations. Les écritures qui soldent une immobilisation en cours dans le bien fini ne se dissocient
 	 * pas non plus, ni d'un côté ni de l'autre, puisque c'est la suppression du bien fini qui les retire.
 	 * Un complément rattaché ensuite au bien fini (ADD) n'appartient pas à ce solde et se dissocie.
+	 *
+	 * Un complément reste sur la fiche que fige un bilan clos arrêté à sa date ou après : le retirer changerait la valeur
+	 * que ce bilan porte. Rouvrir son exercice ne suffit pas quand le bilan suivant est clos lui aussi.
 	 */
 	public function acceptUnattach(): bool {
 
@@ -30,7 +46,67 @@ class OperationAsset extends OperationAssetElement {
 		return (
 			$eAsset['cAmortization']->empty() and
 			$eAsset['asset']->empty() and
-			($eAsset['assetInProgress']->empty() or $this['mode'] === self::ADD)
+			($eAsset['assetInProgress']->empty() or $this['mode'] === self::ADD) and
+			($this['mode'] !== self::ADD or $eAsset->getClosedBalanceFinancialYears()->contains(fn($e) => $e['endDate'] >= $this['operation']['date']) === FALSE)
+		);
+
+	}
+
+	/**
+	 * Une fiche que cet exercice encore ouvert n'amortit pas, parce qu'elle est sans amortissement ou mise en service plus
+	 * tard, reçoit l'écriture une fois l'exercice clos, sauf si celui de l'écriture l'est déjà
+	 * (`Operation::acceptAttachAssetAdd()`). Celle qu'il amortit est alors dotée et n'en reçoit plus : une dépense ou un
+	 * versement a sa propre fiche, qu'une charge n'ouvre pas avant d'être passée à un compte d'immobilisation
+	 * (`Operation::acceptCreateAsset()`), et une réduction n'en a pas. Ces deux dernières se corrigent d'abord, ce qu'un
+	 * exercice clos ne permet pas, alors que la fiche s'y crée.
+	 */
+	public function getPreviousOpenIssue(\financialYear\FinancialYear $eFinancialYearOpen): string {
+
+		$isGrant = $this['asset']['isGrant'];
+
+		if($this['asset']->isAmortizable() === FALSE or $this['asset']['startDate'] > $eFinancialYearOpen['endDate']) {
+			return $this['operation']->acceptAttachAssetAdd() ? self::ISSUE_CLOSE : self::ISSUE_REOPEN;
+		}
+
+		if($this['operation']['type'] === ($isGrant ? Operation::DEBIT : Operation::CREDIT)) {
+
+			if($this['operation']['financialYear']->isClosed()) {
+				return self::ISSUE_LOCKED;
+			}
+
+			return $this->acceptReplaceReduction() ? self::ISSUE_REDUCTION : self::ISSUE_REDUCTION_KEPT;
+
+		}
+
+		if($isGrant) {
+			return self::ISSUE_GRANT;
+		}
+
+		if(\asset\AssetLib::isAsset($this['operation']['accountLabel'])) {
+			return self::ISSUE_ASSET;
+		}
+
+		return $this['operation']['financialYear']->isClosed() ? self::ISSUE_LOCKED : self::ISSUE_CHARGE;
+
+	}
+
+	/**
+	 * L'avoir d'un bien peut-il être supprimé, une fois dissocié de cette fiche, puis saisi dans un autre exercice ? Pas
+	 * quand une ligne de l'écriture est validée ou déclarée, ni quand elle est reliée à une opération bancaire, qui garde
+	 * sa date, ou à une autre fiche, ni quand un import l'a écrite : supprimée, elle serait de nouveau à importer. Le
+	 * reversement d'une subvention n'est pas un avoir.
+	 */
+	private function acceptReplaceReduction(): bool {
+
+		return (
+			$this['asset']['isGrant'] === FALSE and
+			$this['operation']['cash']->empty() and
+			in_array(mb_substr($this['operation']['hash'], -1), [JournalSetting::HASH_LETTER_WRITE, JournalSetting::HASH_LETTER_FEC_IMPORT], TRUE) and
+			$this['operation']['cOperationHash']->contains(fn($eOperation) => (
+				$eOperation->acceptWrite() === FALSE or
+				$eOperation['cOperationCashflow']->notEmpty() or
+				$eOperation['cOperationAsset']->contains(fn($e) => $e->isAcquisition() and $e['asset']->is($this['asset']) === FALSE)
+			)) === FALSE
 		);
 
 	}
@@ -44,6 +120,8 @@ class OperationAsset extends OperationAssetElement {
 				// d'amortissement et la base amortissable : sans elles, rappeler la fiche rattachée
 				// dans le formulaire de saisie lève une notice sur chaque ligne.
 				'acquisitionDate', 'value', 'endedDate', 'residualValue',
+				// Le cumul repris et sa date : l'autocomplétion affiche les amortissements cumulés par sumAmortizations()
+				'economicAmortization', 'resumeDate',
 				'asset' => new \asset\AssetModel()
 					->select('id')->delegateElement('assetInProgress'),
 				'cAmortization' => new \asset\AmortizationModel()
@@ -51,7 +129,7 @@ class OperationAsset extends OperationAssetElement {
 						->sort(['date' => SORT_ASC])
 						->delegateCollection('asset'),
 			],
-			'operation' => ['id', 'accountNumber', 'accountLabel', 'hash'],
+			'operation' => ['id', 'accountNumber', 'accountLabel', 'hash', 'date', 'description', 'type', 'isOpening', 'financialYear'],
 		];
 
 	}
@@ -101,6 +179,15 @@ class OperationAsset extends OperationAssetElement {
 				return $eOperation->acceptAssetLink($eOperation['financialYear']);
 
 			})
+			->addAfterCheck('closedAdd', function(Operation $eOperation, \PropertyList $l): bool {
+
+				if($eOperation->exists() === FALSE or $l->isBuilt('mode') === FALSE or $this['mode'] !== OperationAsset::ADD) {
+					return TRUE;
+				}
+
+				return $eOperation->acceptAttachAssetAdd();
+
+			})
 			->addAfterCheck('alreadySold', function(Operation $eOperation, \PropertyList $l): bool {
 
 				if($this->isDisposalProductBuilt($eOperation, $l) === FALSE) {
@@ -117,6 +204,39 @@ class OperationAsset extends OperationAssetElement {
 				}
 
 				return \asset\AssetLib::isSaleWrittenFromSheet($this['asset']) === FALSE;
+
+			})
+			// Une écriture n'a qu'un lien par fiche (clé unique operation, asset) : le reste à ventiler d'une écriture
+			// rattachée en partie va à une autre fiche, ou le lien se refait au bon montant.
+			->addAfterCheck('alreadyAttached', function(Operation $eOperation, \PropertyList $l): bool {
+
+				if($eOperation->exists() === FALSE or $l->isBuilt('asset') === FALSE or $this['asset']->exists() === FALSE) {
+					return TRUE;
+				}
+
+				return OperationAssetLib::getByOperationAndAsset($eOperation, $this['asset'])->empty();
+
+			})
+			->addAfterCheck('previousOpen', function(Operation $eOperation, \PropertyList $l): bool {
+
+				if(
+					$eOperation->exists() === FALSE or
+					$l->isBuilt('mode') === FALSE or $this['mode'] !== OperationAsset::ADD or
+					$l->isBuilt('asset') === FALSE or $this['asset']->exists() === FALSE
+				) {
+					return TRUE;
+				}
+
+				$eFinancialYearOpen = $this['asset']->getPreviousOpen($eOperation);
+
+				if($eFinancialYearOpen->empty()) {
+					return TRUE;
+				}
+
+				$issue = new OperationAsset(['asset' => $this['asset'], 'operation' => $eOperation])->getPreviousOpenIssue($eFinancialYearOpen);
+
+				// Sous le champ de la fiche, le seul des deux que le panneau montre
+				throw new \FailException('journal\OperationAsset::operation.previousOpen', [$eFinancialYearOpen, $issue], 'asset');
 
 			});
 
@@ -138,10 +258,16 @@ class OperationAsset extends OperationAssetElement {
 					return TRUE;
 				}
 
-				return match($this['mode']) {
+				$isAccepted = match($this['mode']) {
 					OperationAsset::ADD => $eAsset->acceptAttach(),
 					OperationAsset::MATCH, OperationAsset::AMORTIZATION, OperationAsset::DISPOSAL, OperationAsset::SETTLEMENT => TRUE,
 				};
+
+				if($isAccepted === FALSE and $eAsset['isGrant']) {
+					throw new \FailException('journal\OperationAsset::asset.canAttachGrant');
+				}
+
+				return $isAccepted;
 
 			})
 			// Justifier une valeur brute suppose qu'il en reste à justifier. L'augmenter, l'amortir ou

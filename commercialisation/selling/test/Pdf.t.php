@@ -1,6 +1,8 @@
 <?php
 namespace selling;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Photographie du contenu des documents PDF d'une vente, avant leur rendu par
  * Chrome : les étiquettes (PdfUi::getLabels(), une par article de plant), le
@@ -8,6 +10,9 @@ namespace selling;
  * getDeliveryNote()). Le test lit le HTML que le navigateur headless reçoit
  * (selling/view/pdf.v.php), le fichier PDF lui-même relève du contrôle Chrome
  * de tests/recette.md (PdfLib::build() lance node sur l'URL de dev).
+ *
+ * Les textes du bon de livraison se règlent par leur page (`selling/configuration:doUpdateDeliveryNote`),
+ * et le bon suivant les porte.
  *
  * Écrit sur l'existant avant le chantier variantes-de-produits, à rejouer avant
  * chaque lot.
@@ -19,8 +24,29 @@ namespace selling;
  */
 class PdfTest extends \catalog\CatalogFixtureTest {
 
+	use \structure\PageReplayFixture;
+
+	/** Les fichiers des bons créés, que l'annulation de la transaction laisse dans le stockage. */
+	private array $hashes = [];
+
 	protected function getTransactionModel(): \ModuleModel {
 		return new ItemModel();
+	}
+
+	public function tearDown(): void {
+
+		parent::tearDown();
+
+		// Propriétés de processus : la transaction ne les annule pas
+		ConfigurationLib::forgetAll();
+		\main\PdfLib::setBlank(FALSE);
+
+		foreach($this->hashes as $hash) {
+			\media\MediaSetting::$mediaDriver->delete(new \media\PdfContentUi()->getBasenameByHash($hash));
+		}
+
+		$this->hashes = [];
+
 	}
 
 	private function createProductWithProfile(string $name, string $profile, array $more = []): \product\Product {
@@ -60,6 +86,23 @@ class PdfTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/** Étiquettes : une par article de plant, autant que de colis, jamais pour les autres profils. */
+	/**
+	 * Une facture sans document enregistré n'a rien à rendre. La lecture du contenu passe un élément vide à get(), qui
+	 * ne borne alors rien : elle rendait la première ligne de PdfContent, le document d'une autre structure.
+	 */
+	public function testAnInvoiceWithoutDocumentReadsNothing(): void {
+
+		$ePdfContent = new PdfContent();
+		PdfContent::model()->insert($ePdfContent);
+
+		$this->assertTrue(PdfContent::model()->count() > 0, 'précondition : la table porte un document');
+
+		$eInvoice = new Invoice(['content' => new PdfContent()]);
+
+		$this->assertEquals(NULL, PdfLib::getContentByInvoice($eInvoice), 'aucun document lu');
+
+	}
+
 	public function testLabels(): void {
 
 		$eSale = $this->createSale(properties: ['preparationStatus' => Sale::DRAFT]);
@@ -165,6 +208,8 @@ class PdfTest extends \catalog\CatalogFixtureTest {
 		$eSale['deliveryNoteHeader'] = $this->eStructure->conf(Configuration::class)['deliveryNoteHeader'];
 		$eSale['deliveryNoteFooter'] = $this->eStructure->conf(Configuration::class)['deliveryNoteFooter'];
 
+		PdfLib::fillVatNumber($eSale);
+
 		$cItem = ItemLib::getBySaleForDocument($eSale, Pdf::ORDER_FORM);
 		$this->assertEquals(3, $cItem->count());
 
@@ -211,6 +256,156 @@ class PdfTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/** Les textes réglés pour le bon de livraison s'impriment sur le bon suivant, et ceux du devis restent les siens. */
+	public function testDeliveryNoteTextsAreSetByTheirPage(): void {
+
+		$texts = [
+			'deliveryNoteHeader' => '<main><p>Ancien haut du bon</p></main>',
+			'deliveryNoteFooter' => '<main><p>Ancien bas du bon</p></main>',
+			'orderFormHeader' => '<main><p>Haut du devis</p></main>',
+			'orderFormFooter' => '<main><p>Bas du devis</p></main>',
+		];
+
+		// Sans build() : il mettrait le HTML de l'éditeur sous la forme que ces textes ont déjà, et jugerait une cible de l'enum
+		Configuration::model()
+			->whereStructure($this->eStructure)
+			->update($texts + ['documentTarget' => Configuration::ALL]);
+
+		ConfigurationLib::forgetAll();
+
+		$thrown = $this->replayPage('selling/configuration', 'doUpdateDeliveryNote', 'POST', $this->getAdmin(), [
+			'id' => (string)$this->getConfiguration()['id'],
+			'deliveryNoteHeader' => '<p>Merci de vérifier les colis</p>',
+			'deliveryNoteFooter' => '<p>Caisses consignées</p>',
+		]);
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'la page enregistre ('.$this->describeThrown($thrown).')');
+
+		$this->assertEquals([
+			'deliveryNoteHeader' => '<main><p>Merci de vérifier les colis</p></main>',
+			'deliveryNoteFooter' => '<main><p>Caisses consignées</p></main>',
+			'orderFormHeader' => '<main><p>Haut du devis</p></main>',
+			'orderFormFooter' => '<main><p>Bas du devis</p></main>',
+		], $this->getConfiguration()->extracts(array_keys($texts)), 'les deux textes du bon sont écrits, ceux du devis ne bougent pas');
+
+		// Le bon se prépare dans une autre requête, qui relit le réglage
+		ConfigurationLib::forgetAll();
+
+		$eSale = $this->createSale(properties: ['preparationStatus' => Sale::CONFIRMED]);
+		$this->addItems($eSale, [
+			0 => ['product' => $this->getProduct()['id'], 'number' => 2],
+		]);
+
+		$thrown = $this->replayPage('selling/sale', 'generateDeliveryNote', 'GET', $this->getAdmin(), ['id' => (string)$eSale['id']]);
+
+		if($thrown instanceof \ViewAction === FALSE) {
+			$this->assertFail('le bon se prépare ('.$this->describeThrown($thrown).')');
+			return;
+		}
+
+		$eSaleForm = $this->getElementReplayed();
+
+		// Une page vide tient lieu de PDF : Chrome lirait une vente que la transaction du cas lui cache
+		\main\PdfLib::setBlank(TRUE);
+
+		$thrown = $this->replayPage('selling/sale', 'doGenerateDocument', 'POST', $this->getAdmin(), [
+			'id' => (string)$eSale['id'],
+			'type' => Pdf::DELIVERY_NOTE,
+			'deliveryNoteDate' => $eSaleForm['deliveryNoteDate'],
+			'deliveryNoteHeader' => $eSaleForm['deliveryNoteHeader'],
+			'deliveryNoteFooter' => $eSaleForm['deliveryNoteFooter'],
+		]);
+
+		$ePdf = PdfLib::getOne($eSale, Pdf::DELIVERY_NOTE);
+
+		if($this->assertTrue($thrown instanceof \ViewAction and $ePdf->notEmpty(), 'le bon se crée ('.$this->describeThrown($thrown).')') === FALSE) {
+			return;
+		}
+
+		$this->hashes[] = PdfContent::model()
+			->whereId($ePdf['content'])
+			->getValue('hash');
+
+		// Le document se rend d'après la vente enregistrée, relue par une autre requête
+		$eSaleNote = SaleLib::getById($eSale['id']);
+		$eSaleNote['customer']['user'] = \user\UserLib::getById($eSaleNote['customer']['user']);
+
+		$this->assertEquals([
+			'deliveryNoteHeader' => '<main><p>Merci de vérifier les colis</p></main>',
+			'deliveryNoteFooter' => '<main><p>Caisses consignées</p></main>',
+		], $eSaleNote->extracts(['deliveryNoteHeader', 'deliveryNoteFooter']), 'la vente garde les deux textes du formulaire');
+
+		PdfLib::fillVatNumber($eSaleNote);
+
+		$html = new PdfUi()->getDeliveryNote($eSaleNote, 'BL-TEST', $this->eStructure, ItemLib::getBySaleForDocument($eSaleNote, Pdf::DELIVERY_NOTE));
+
+		$this->assertEquals(1, preg_match('#Merci de vérifier les colis.*Courgette du décor.*Caisses consignées#s', $html), 'le bon porte le premier texte au-dessus de son article, et le second dessous');
+		$this->assertFalse(str_contains($html, 'Ancien'), 'les textes remplacés ne s\'impriment plus');
+		$this->assertFalse(str_contains($html, 'du devis'), 'ni ceux du devis');
+
+	}
+
+	/** Relue en base et non par `ConfigurationLib::getByStructure()`, qui rend l'élément de la première lecture. */
+	private function getConfiguration(): Configuration {
+
+		return Configuration::model()
+			->select(Configuration::getSelection())
+			->whereStructure($this->eStructure)
+			->get();
+
+	}
+
+	/**
+	 * Le certificateur bio est un texte libre de la structure, saisi dans ses réglages ou par l'API.
+	 * Il s'imprime sur les étiquettes et sur les documents remis aux clients, que le Chrome du
+	 * serveur rend : une balise qu'il laissait passer entrait dans le document, et une ressource
+	 * qu'elle citait partait du serveur.
+	 */
+	public function testOrganicCertifierIsPrintedAsText(): void {
+
+		$certifier = '<img src="http://127.0.0.1/interne"> Certis';
+		$escaped = '&lt;img src=&quot;http://127.0.0.1/interne&quot;&gt; Certis';
+
+		$eSale = $this->createSale(properties: ['preparationStatus' => Sale::DRAFT]);
+		$eProductPlant = $this->createProductWithProfile('Plant certifié', \product\Product::PLANT, ['organic' => \product\Product::YES]);
+
+		$this->addItems($eSale, [
+			0 => ['product' => $eProductPlant['id'], 'organic' => \product\Product::YES, 'number' => 1],
+		]);
+
+		$cSale = SaleLib::getForLabelsByIds($this->eStructure, [$eSale['id']], selectItems: TRUE);
+
+		$eSale = SaleLib::getById($eSale['id']);
+		$eSale['customer']['user'] = \user\UserLib::getById($eSale['customer']['user']);
+		$eSale['organic'] = TRUE;
+		$eSale['conversion'] = TRUE;
+		$eSale['deliveryNoteDate'] = $eSale['deliveredAt'];
+		$eSale['deliveryNoteHeader'] = NULL;
+		$eSale['deliveryNoteFooter'] = NULL;
+
+		PdfLib::fillVatNumber($eSale);
+
+		$cItem = ItemLib::getBySaleForDocument($eSale, Pdf::DELIVERY_NOTE);
+
+		// Le réglage se pose sur l'élément mémoïsé que les rendus relisent, le temps des rendus
+		$eConfiguration = $this->eStructure->conf();
+		$organicCertifier = $eConfiguration['organicCertifier'];
+		$eConfiguration['organicCertifier'] = $certifier;
+
+		try {
+			$htmlLabels = new PdfUi()->getLabels($this->eStructure, $cSale);
+			$htmlNote = new PdfUi()->getDeliveryNote($eSale, 'BL-TEST', $this->eStructure, $cItem);
+		} finally {
+			$eConfiguration['organicCertifier'] = $organicCertifier;
+		}
+
+		$this->assertTrue(str_contains($htmlLabels, $escaped), 'l\'étiquette imprime le certificateur en texte');
+		$this->assertFalse(str_contains($htmlLabels, $certifier), 'aucune balise du certificateur n\'entre dans l\'étiquette');
+		$this->assertEquals(2, substr_count($htmlNote, $escaped), 'le bon de livraison imprime le certificateur en texte, en conversion et en bio');
+		$this->assertFalse(str_contains($htmlNote, $certifier), 'aucune balise du certificateur n\'entre dans le bon de livraison');
+
+	}
+
 	/**
 	 * Un rendu qui échoue ne laisse rien derrière lui : ni le document qu'il créait, qui resterait sans
 	 * contenu et s'afficherait comme expiré, ni la perte du bon de livraison qu'il devait remplacer
@@ -245,7 +440,7 @@ class PdfTest extends \catalog\CatalogFixtureTest {
 
 				try {
 					PdfLib::generateBusiness($type, $eSale);
-					$this->fail('le rendu '.$type.' devait échouer');
+					$this->assertFail('le rendu '.$type.' devait échouer');
 				} catch(\Exception $e) {
 					$this->assertEquals('Missing remote key \'selling\'', $e->getMessage());
 				}

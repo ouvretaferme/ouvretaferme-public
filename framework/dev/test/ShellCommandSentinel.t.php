@@ -67,14 +67,9 @@ class ShellCommandSentinelTest extends SentinelTest {
 		// Le point d'entrée générique des commandes de dev : son argument porte déjà plusieurs
 		// arguments, il ne peut pas être échappé d'un bloc
 		'framework/dev/lib/System.l.php' => 1,
-		'framework/dev/lib/Cron.l.php' => 1,
-		'framework/dev/lib/Minify.l.php' => 1,
 		// Extraction et réécriture des fichiers de langue, par git
-		'framework/language/lib/Csv.l.php' => 1,
 		'framework/language/lib/Prepare.l.php' => 5,
 		// Chemins portés par une propriété de l'objet, que la sentinelle ne suit pas
-		'framework/core/Cache.php' => 1,
-		'framework/core/Reflection/ReflectionPackage.php' => 1,
 		'framework/storage/lib/Buffer.l.php' => 1,
 		'main/main/lib/Backup.l.php' => 1,
 		// Une commande en tableau, que `proc_open()` lance sans shell : chaque argument part tel quel, et

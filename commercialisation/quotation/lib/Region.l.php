@@ -362,10 +362,7 @@ class RegionLib {
 	}
 
 	/**
-	 * L'ordre alphabétique, insensible aux accents.
-	 *
-	 * `sort()` rangerait « Épinard » après « Тomate » : la comparaison binaire place
-	 * les caractères accentués au-delà de z.
+	 * L'ordre alphabétique, insensible aux accents, celui de `sort()` sur une collection.
 	 */
 	public static function compareNames(Quotation $first, Quotation $second): int {
 

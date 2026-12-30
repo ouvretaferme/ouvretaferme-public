@@ -369,6 +369,7 @@ class ContractReviewTest extends SubscriptionFixtureTest {
 		$eContractRead['eCampaign'] = new \selling\Campaign();
 		$eContractRead['invoicePeriods'] = [];
 		$eContractRead['invoiceMixed'] = 0;
+		$eContractRead['continuationCustomers'] = 0;
 
 		$this->assertTrue($this->asksConfirmation(new ContractUi()->getHeader($eProducer['producer'], $eProducer, $eContractRead, Contract::PRODUCER), $eContract), 'la tête de la fiche publie sans confirmation');
 

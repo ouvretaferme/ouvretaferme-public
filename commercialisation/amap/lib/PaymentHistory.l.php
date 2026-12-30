@@ -47,6 +47,7 @@ class PaymentHistoryLib {
 		$cSubscription = Subscription::model()
 			->select([
 				'id', 'paymentMode', 'invoicing',
+				'customer' => ['name'],
 				'contract' => ['name', 'paymentMode', 'invoicing']
 			])
 			->whereContract('IN', new ContractModel()->select('id')->whereProducer($eProducer)->getSql())
@@ -70,6 +71,11 @@ class PaymentHistoryLib {
 
 		$eCustomer['cSubscription'] = $cSubscription;
 
+		// Le bureau connait l'adhérent par sa fiche dans l'AMAP (`WalletLib::sortForCollective()`).
+		if($forCollective) {
+			$eCustomer['name'] = $cSubscription->first()['customer']->getName();
+		}
+
 		return $eCustomer;
 
 	}
@@ -78,9 +84,10 @@ class PaymentHistoryLib {
 	 * Ce que le panneau montre, lu pour la fiche que `getCustomer()` a rendue. Le rattachement porte ses
 	 * cagnottes (`WalletLib::fillByProducer()`).
 	 *
-	 * - `ask`, ce qui est à demander, et `balance`, le solde de la cagnotte, `NULL` sans cagnotte du
-	 *   rattachement : les chiffres de sa ligne du tableau (`SubscriptionPaymentLib::getCustomersByProducer()`),
-	 *   pour que le panneau dise les mêmes ;
+	 * - `ask`, ce qui est à demander, `toReturn`, ce qui est à lui rendre, `balance`, le solde libre de la
+	 *   cagnotte, `NULL` sans cagnotte du rattachement, et `balanceReserved`, ce que l'échéancier réserve à
+	 *   côté : les chiffres de sa ligne du tableau (`SubscriptionPaymentLib::getCustomersByProducer()`), pour
+	 *   que le panneau dise les mêmes ;
 	 * - `upcoming`, le reste à venir par souscription (`SubscriptionPaymentLib::getUpcomingByCustomer()`),
 	 *   de la cagnotte seule au bureau ;
 	 * - `lines`, les vingt lignes les plus récentes, la plus récente en tête, chacune avec sa sorte
@@ -91,10 +98,11 @@ class PaymentHistoryLib {
 	 * - `withBalance` et `withAuthor`, vrais quand une de ces lignes a un solde ou un auteur : sans
 	 *   quoi la colonne n'a rien à dire.
 	 *
-	 * La cagnotte ne se lit que quand l'adhérent en a une sur le rattachement (`cCustomerWallet`) : un
-	 * producteur qui ne règle aucun contrat par la cagnotte ne montre pas celle de sa boutique.
+	 * Les lignes de la cagnotte ne se lisent que quand elle règle un contrat du rattachement
+	 * (`cCustomerWallet`). Le solde, lui, reste dit au producteur tant qu'il y a de l'argent à rendre ou à
+	 * demander (`WalletLib::getRemainingByProducer()`).
 	 *
-	 * @return array{ask: float, balance: ?float, upcoming: array, lines: array, withBalance: bool, withAuthor: bool}
+	 * @return array{ask: float, toReturn: float, balance: ?float, balanceReserved: float, upcoming: array, lines: array, withBalance: bool, withAuthor: bool}
 	 */
 	public static function getByCustomer(Producer $eProducer, \selling\Customer $eCustomer, bool $forCollective): array {
 
@@ -136,7 +144,9 @@ class PaymentHistoryLib {
 
 		return [
 			'ask' => $eCustomerRow->empty() ? 0.0 : $eCustomerRow['ask'],
+			'toReturn' => $eCustomerRow->empty() ? 0.0 : $eCustomerRow['toReturn'],
 			'balance' => $eCustomerRow->empty() ? NULL : $eCustomerRow['balance'],
+			'balanceReserved' => $eCustomerRow->empty() ? 0.0 : $eCustomerRow['balanceReserved'],
 			'upcoming' => array_values($upcoming),
 			'lines' => $lines,
 			'withBalance' => array_any($lines, fn(array $line) => $line['balance'] !== NULL),
@@ -153,10 +163,21 @@ class PaymentHistoryLib {
 	 * Au bureau, les crédits ne restent que notés par un membre de l'AMAP, et les débits de vente
 	 * seuls avec eux : il ne lit ni les débits notés à la main ni les factures du producteur. Une ligne
 	 * notée par l'équipe du producteur y prend le nom du producteur, et aucune ligne n'y porte son solde.
+	 *
+	 * De l'adhérent dont aucun contrat ne se règle par la cagnotte, le producteur ne lit que les sommes qu'il lui a
+	 * rendues (`WalletLib::refund()`), sans le solde, que la boutique et les échéances partagent.
 	 */
 	private static function getWalletLines(Producer $eProducer, \selling\Customer $eCustomer, bool $forCollective, \Collection $cItem): array {
 
-		if($eProducer['cCustomerWallet']->offsetExists($eCustomer['id']) === FALSE) {
+		$isWallet = $eProducer['cCustomerWallet']->offsetExists($eCustomer['id']);
+
+		if($isWallet === FALSE and $forCollective) {
+			return [];
+		}
+
+		$walletsReturned = $isWallet ? [] : WalletRefundLib::getWalletIds($eCustomer);
+
+		if($isWallet === FALSE and $walletsReturned === []) {
 			return [];
 		}
 
@@ -189,7 +210,7 @@ class PaymentHistoryLib {
 				\payment\Wallet::OUT_MANUAL, \payment\Wallet::OUT_PAYMENT, \payment\Wallet::OUT_OVERPAID => ($forCollective === FALSE)
 			};
 
-			if($kept === FALSE) {
+			if($kept === FALSE or ($isWallet === FALSE and in_array($eWallet['id'], $walletsReturned, TRUE) === FALSE)) {
 				continue;
 			}
 
@@ -209,7 +230,7 @@ class PaymentHistoryLib {
 				'date' => ($eWallet['source'] === \payment\Wallet::OUT_SALE and $eWallet['createdBy']->empty()) ? substr($eWallet['createdAt'], 0, 10) : $eWallet['createdAt'],
 				'amount' => $eWallet['amount'],
 				// Au bureau, le solde de chaque ligne ferait lire par différence les lignes qu'il ne voit pas.
-				'balance' => $forCollective ? NULL : $eWallet['balance'],
+				'balance' => ($forCollective or $isWallet === FALSE) ? NULL : $eWallet['balance'],
 				'eElementAuthor' => $eElementAuthor,
 				'contracts' => ($eWallet['source'] === \payment\Wallet::OUT_SALE) ? $contractsBySale[$eWallet['sale']['id']] : [],
 				// Ce que le producteur écrit sur la ligne (banque, numéro de chèque) ne regarde que lui.
@@ -271,6 +292,7 @@ class PaymentHistoryLib {
 				'amount' => 0.0,
 				'contracts' => [],
 				'paid' => 0.0,
+				'paidWallet' => 0.0,
 				'paidAmap' => 0.0
 			];
 
@@ -320,6 +342,9 @@ class PaymentHistoryLib {
 
 		}
 
+		SubscriptionPaymentLib::fillSettledByInvoices($cInvoice);
+		SaleLib::fillSettledBySales($cSale);
+
 		foreach(SaleLib::getPaymentsByPayers($eProducer['producer'], $cSale, $cInvoice) as $ePayment) {
 
 			// Le règlement d'une facture d'une seule vente porte aussi la vente : la facture l'emporte.
@@ -327,17 +352,30 @@ class PaymentHistoryLib {
 			$eElementPayer = $isSale ? $cSale[$ePayment['sale']['id']] : $cInvoice[$ePayment['invoice']['id']];
 			$key = $eElementPayer::class.'-'.$eElementPayer['id'];
 
-			// Le règlement d'une pièce qui porte d'autres lignes revient à l'AMAP au prorata de sa part,
-			// comme ce qui reste dû d'une pièce réglée en partie (`SubscriptionPaymentLib::getOwedByItems()`).
+			// Le règlement d'une pièce qui porte d'autres lignes ne compte ici que pour la part de celles de
+			// l'historique, comme ce qui reste dû d'une pièce réglée en partie (`SubscriptionPaymentLib::getOwedByItems()`).
 			// Le prorata s'arrondit sur le cumul des règlements, dans leur ordre, et chacun prend la différence :
 			// arrondis un à un, cinq règlements d'une pièce soldée rendraient un centime de plus que sa part.
 			if($payers[$key]['total'] === NULL) {
 				$amount = $ePayment['amountIncludingVat'];
 			} else {
+
 				$payers[$key]['paid'] = round($payers[$key]['paid'] + $ePayment['amountIncludingVat'], 2);
-				$paidAmap = round($payers[$key]['paid'] * $payers[$key]['amount'] / $payers[$key]['total'], 2);
+
+				if($ePayment['method']['fqn'] === \payment\MethodLib::WALLET) {
+					$payers[$key]['paidWallet'] = round($payers[$key]['paidWallet'] + $ePayment['amountIncludingVat'], 2);
+				}
+
+				$paidAmap = SubscriptionPaymentLib::getSettledShare($eElementPayer, $payers[$key]['amount'], $payers[$key]['paid'], $payers[$key]['paidWallet']);
+
 				$amount = round($paidAmap - $payers[$key]['paidAmap'], 2);
 				$payers[$key]['paidAmap'] = $paidAmap;
+
+				// Tout ce règlement revient aux autres lignes de la pièce, celles que la cagnotte règle par exemple.
+				if($amount === 0.0) {
+					continue;
+				}
+
 			}
 
 			$lines[] = [
@@ -345,7 +383,7 @@ class PaymentHistoryLib {
 				'at' => $ePayment['paidAt'].' 23:59:59',
 				'date' => $ePayment['paidAt'],
 				'amount' => $amount,
-				'total' => ($payers[$key]['total'] === NULL) ? NULL : $ePayment['amountIncludingVat'],
+				'total' => ($amount === $ePayment['amountIncludingVat']) ? NULL : $ePayment['amountIncludingVat'],
 				'balance' => NULL,
 				'eElementAuthor' => new \user\User(),
 				'contracts' => $payers[$key]['contracts'],
@@ -389,7 +427,7 @@ class PaymentHistoryLib {
 				'kind' => self::WALLET_UNPAID,
 				'at' => $eSale['deliveredAt'].' 00:00:00',
 				'date' => $eSale['deliveredAt'],
-				'amount' => -$eSale['priceIncludingVat'],
+				'amount' => -round($eSale['schedulePart'] + $eSale['walletPart'], 2),
 				'balance' => NULL,
 				'eElementAuthor' => new \user\User(),
 				'contracts' => $contractsBySale[$eSale['id']],
@@ -413,7 +451,7 @@ class PaymentHistoryLib {
 		$today = \Clock::date();
 		$lines = [];
 
-		$cSubscriptionPaymentDue = $eCustomerRow->empty() ? new \Collection() : $eCustomerRow['cSubscriptionPaymentDue'];
+		$cSubscriptionPaymentDue = $eCustomerRow->empty() ? new \Collection() : SubscriptionPaymentLib::findDue($eCustomerRow['cSubscriptionPaymentDue']);
 		$cSubscriptionPaymentPaid = SubscriptionPaymentLib::getPaidByCustomer($eProducer, $eCustomer);
 
 		foreach([$cSubscriptionPaymentDue, $cSubscriptionPaymentPaid->find(fn(SubscriptionPayment $e) => $e['dueAt'] <= $today)] as $cSubscriptionPayment) {
@@ -441,7 +479,7 @@ class PaymentHistoryLib {
 				'kind' => self::SCHEDULED_PAID,
 				'at' => $eSubscriptionPayment['paidAt'],
 				'date' => $eSubscriptionPayment['paidAt'],
-				'amount' => $eSubscriptionPayment['amount'],
+				'amount' => $eSubscriptionPayment->getCredited(),
 				'balance' => NULL,
 				'eElementAuthor' => $eSubscriptionPayment['paidBy'],
 				'contracts' => [$eSubscriptionPayment['subscription']['contract']['name']],

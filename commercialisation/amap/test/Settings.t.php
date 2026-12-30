@@ -39,17 +39,21 @@ namespace amap;
 class SettingsTest extends AmapFixtureTest {
 
 	/** Les états masqués sur une AMAP, avec la décision de la planche qui les masque. */
-	const HIDDEN = [
-		'acceptVat' => '1C, TVA',
-		'acceptUnits' => '2B, unités de vente',
-		'acceptDocuments' => '3B, devis, bons de livraison et factures',
-		'acceptPaymentSettings' => '4B, modes de règlement et paiement par carte',
-		'acceptWalletSettings' => '4B, cagnottes, jamais rouvertes',
-		'acceptExportSettings' => 'export-commandes, grille et tri des PDF de commandes, retirés du paramétrage de l\'AMAP',
-		'acceptMarketSettings' => 'export-commandes, caisse enregistreuse',
-		'acceptPresentation' => '6B, présentation, année de création et site internet',
-		'acceptApiAccess' => '7B, intégrations',
-	];
+	private static function getHidden(): array {
+
+		return [
+			'acceptVat' => [fn(\structure\Structure $eStructure) => $eStructure->acceptVat(), '1C, TVA'],
+			'acceptUnits' => [fn(\structure\Structure $eStructure) => $eStructure->acceptUnits(), '2B, unités de vente'],
+			'acceptDocuments' => [fn(\structure\Structure $eStructure) => $eStructure->acceptDocuments(), '3B, devis, bons de livraison et factures'],
+			'acceptPaymentSettings' => [fn(\structure\Structure $eStructure) => $eStructure->acceptPaymentSettings(), '4B, modes de règlement et paiement par carte'],
+			'acceptWalletSettings' => [fn(\structure\Structure $eStructure) => $eStructure->acceptWalletSettings(), '4B, cagnottes, jamais rouvertes'],
+			'acceptExportSettings' => [fn(\structure\Structure $eStructure) => $eStructure->acceptExportSettings(), 'export-commandes, grille et tri des PDF de commandes, retirés du paramétrage de l\'AMAP'],
+			'acceptMarketSettings' => [fn(\structure\Structure $eStructure) => $eStructure->acceptMarketSettings(), 'export-commandes, caisse enregistreuse'],
+			'acceptPresentation' => [fn(\structure\Structure $eStructure) => $eStructure->acceptPresentation(), '6B, présentation, année de création et site internet'],
+			'acceptApiAccess' => [fn(\structure\Structure $eStructure) => $eStructure->acceptApiAccess(), '7B, intégrations'],
+		];
+
+	}
 
 	public function testStates(): void {
 
@@ -60,9 +64,9 @@ class SettingsTest extends AmapFixtureTest {
 		$eStructureAmap = $this->getAmap();
 		$eStructureProducer = $this->getProducer();
 
-		foreach(self::HIDDEN as $method => $decision) {
-			$this->assertFalse($eStructureAmap->$method(), 'une AMAP : '.$method.' ('.$decision.')');
-			$this->assertTrue($eStructureProducer->$method(), 'une structure productrice : '.$method.' ('.$decision.')');
+		foreach(self::getHidden() as $method => [$accept, $decision]) {
+			$this->assertFalse($accept($eStructureAmap), 'une AMAP : '.$method.' ('.$decision.')');
+			$this->assertTrue($accept($eStructureProducer), 'une structure productrice : '.$method.' ('.$decision.')');
 		}
 
 		$this->assertFalse($eStructureAmap->acceptApi(), 'une AMAP n\'a pas de clé d\'API, bêta ou non');
@@ -509,7 +513,7 @@ class SettingsTest extends AmapFixtureTest {
 
 	/**
 	 * Les réglages de commercialisation d'une structure productrice, chacun par l'adresse où sa carte
-	 * mène, dont tous ceux que les états de `HIDDEN` retirent à une AMAP.
+	 * mène, dont tous ceux que les états de `getHidden()` retirent à une AMAP.
 	 */
 	private function getProducerSettings(\structure\Structure $eStructure): array {
 

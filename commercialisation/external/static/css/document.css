@@ -29,47 +29,33 @@
 	display: block;
 }
 
+/* Au bureau, la pastille « À corriger » de la colonne d'état porte l'alerte. La carte du téléphone, qui n'a pas cette
+   colonne, la donne à la raison qui retient la ligne. */
+@media not all and (min-width: 768px) {
+
+	.external-line-blocked {
+		color: var(--danger-on-light);
+	}
+
+}
+
 .external-line-figure {
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
 
-/* Sous le libellé, au téléphone, la quantité se coupe plutôt que de pousser le montant hors de la première rangée de
-   la carte ; l'espace insécable garde la marque avec son chiffre. */
-.external-line-detail.hide-md-up > .external-line-figure {
-	white-space: normal;
-}
+@media (min-width: 768px) {
 
-/* Le champ de produit garde au moins la largeur d'un nom suivi de son unité et se partage la place libre avec le
-   libellé, sans la prendre toute, ce qui ferait passer le libellé sur plusieurs lignes. */
-.external-line-table .external-line-product {
-	min-width: 16rem;
-}
-
-/* Au téléphone, chaque ligne est une carte (util-table-stack) : le libellé, le montant et la roue sur la première
-   rangée, le champ de produit et l'état sur la seconde, où le champ prend la place qu'une pastille seule lui
-   laisse. */
-@media not all and (min-width: 768px) {
-
-	.external-line-table.util-table-stack > tbody > tr > .external-line-amount {
-		order: 2;
+	/* Le champ de produit garde au moins la largeur d'un nom suivi de son unité et se partage la place libre avec le
+	   libellé, sans la prendre toute, ce qui ferait passer le libellé sur plusieurs lignes. */
+	.external-line-table .external-line-product {
+		min-width: 16rem;
 	}
 
-	.external-line-table.util-table-stack > tbody > tr > .external-line-product {
-		flex: 1 1 0;
-		min-width: 0;
+	.external-order-table td.item-item-unit-price .input-group {
+		min-width: 10rem;
 	}
 
-	/* Le geste sous « À corriger » partage la rangée avec le champ, au lieu de la prendre sur une seule ligne. */
-	.external-line-table.util-table-stack > tbody > tr > .external-line-state:has(> .util-annotation) {
-		flex: 1 1 0;
-		min-width: 0;
-	}
-
-}
-
-.external-order-table td.item-item-unit-price .input-group {
-	min-width: 10rem;
 }
 
 /* Une suggestion se lit en bleu, entre le rouge de ce qui attend et le vert de ce qui est fait. Deux
@@ -77,12 +63,6 @@
  * l'ordre des feuilles. */
 .badge.external-state-suggested {
 	--badge-tint: var(--commercialisation-light);
-}
-
-/* Au pied du document, l'abandon reste à droite quand l'import, que la barre du téléphone porte déjà,
-   se retire. */
-.external-document-end > :last-child {
-	margin-left: auto;
 }
 
 /* Les règlements : un champ par moyen de paiement, autant par rang que la largeur en tient. */
@@ -120,15 +100,15 @@
    jamais une date ni un montant : un numéro de facture fournisseur peut compter 50 caractères sans espace. Le nom
    prend sa largeur jusqu'à 20 rem, pour qu'un nom à date, « Feuille de distribution du 18/11/2026 », tienne sur une
    ligne à 1199 px, et ce qui reste à faire prend le reste. Le client, absent sur la plupart des lignes, ne retient
-   que 7 rem et passe à la ligne au-delà. Sous 768 px, util-table-stack range chaque ligne en carte, la date de dépôt
-   et l'état en tête, et la corbeille part : la carte mène à la fiche, qui porte l'abandon. */
+   que 7 rem et passe à la ligne au-delà. Sous 768 px, util-table-stack-compact range chaque ligne en carte, le client
+   et le montant en tête, et la corbeille part : la carte mène à la fiche, qui porte l'abandon. */
 @media (min-width: 768px) {
 
 	.external-waiting {
 		grid-template-columns: max-content fit-content(20rem) fit-content(7rem) max-content max-content minmax(8rem, 1fr) max-content;
 	}
 
-	/* L'état se centre dans sa colonne ; dans une carte, util-table-stack-action le pose en tête à droite. */
+	/* L'état se centre dans sa colonne ; dans une carte, util-list-state le pose sous le montant. */
 	.external-waiting-state {
 		text-align: center;
 	}
@@ -180,9 +160,4 @@ a#external-document-bar:hover {
 /* L'affiche d'une structure sans l'offre se pose sur la forme du tableau, une seule colonne de rangées. */
 .external-locked .util-locked-poster {
 	--util-locked-poster-columns: 1;
-}
-
-tr.external-register-deleted td {
-	text-decoration: line-through;
-	color: var(--muted);
 }

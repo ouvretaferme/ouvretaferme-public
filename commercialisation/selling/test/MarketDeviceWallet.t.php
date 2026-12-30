@@ -5,8 +5,9 @@ namespace selling;
  * La cagnotte d'une vente envoyée par l'appareil (chantier caisse, lot cagnotte-en-ligne) : elle se débite à la
  * réception, sous le verrou de la fiche du client, du montant que le vendeur a choisi, jusque sous zéro quand il a
  * débité la totalité. Une cagnotte fermée depuis le choix, ou un client retiré de la vente, ne se débite pas : la vente
- * se met de côté (WALLET_REFUSED) sans rien écrire au solde, comme une vente de l'API réglée par la cagnotte. Une
- * vente mise de côté pour un autre motif ne se reprend pas sur une cagnotte fermée depuis.
+ * se met de côté (WALLET_REFUSED) sans rien écrire au solde. Celle d'une clé personnelle ou d'une application
+ * tierce aussi, dans `MarketDeviceCorrectApi`. Une vente mise de côté pour un autre motif ne se reprend pas sur une
+ * cagnotte fermée depuis.
  *
  * Lancement : dev/test package=selling file=MarketDeviceWallet
  */
@@ -90,7 +91,7 @@ class MarketDeviceWalletTest extends MarketDeviceFixtureTest {
 
 	}
 
-	/** L'envoi par la session de l'appareil, seule à débiter une cagnotte (`MarketLib::sendFromMarketDevice()`). */
+	/** L'envoi par la session de l'appareil (`MarketLib::sendFromMarketDevice()`). */
 	protected function send(Sale $eSaleMarket, array $input): Sale {
 
 		$fw = new \FailWatch();
@@ -196,37 +197,6 @@ class MarketDeviceWalletTest extends MarketDeviceFixtureTest {
 		$this->assertTrue($fw->ok(), 'aucun refus : '.$fw);
 		$this->assertSetAside($eSaleMarket, $eSale, 'vente annulée sur une cagnotte fermée');
 		$this->assertEquals(NULL, $this->getBalance($eCustomer), 'la cagnotte reste fermée');
-
-	}
-
-	/**
-	 * L'API n'a aucun solde sous les yeux : une vente qu'elle envoie réglée par la cagnotte se met de côté, avant le
-	 * service rendu, pour ne jamais devenir reprenable.
-	 */
-	public function testApiSaleSetsAside(): void {
-
-		$eSaleMarket = $this->openMarket();
-		$eMarketDevice = $this->takeService($eSaleMarket, self::KEY);
-
-		$eCustomer = $this->createCustomerWallet(10.0);
-
-		$input = $this->getInput(1, $eCustomer, [
-			['method' => $this->getMethodWallet()['id'], 'amount' => 300],
-		]);
-
-		$fw = new \FailWatch();
-
-		$eSale = $this->sendFromDevice($eSaleMarket, $input);
-
-		$this->assertTrue($fw->ok(), 'aucun refus : '.$fw);
-		$this->assertSetAside($eSaleMarket, $eSale, 'vente de l\'API');
-		$this->assertEquals(10.0, $this->getBalance($eCustomer), 'le solde ne bouge pas');
-
-		$this->returnService($eMarketDevice, 1);
-
-		$eSale = $this->sendFromDevice($eSaleMarket, $this->getInput(2, $eCustomer, $input['payments']));
-
-		$this->assertSetAside($eSaleMarket, $eSale, 'vente de l\'API après le service rendu');
 
 	}
 

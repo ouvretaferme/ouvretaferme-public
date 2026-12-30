@@ -49,6 +49,7 @@ new Page()
 
 			$data->hash = $hash;
 			$data->email = $eUser['email'];
+			$data->emailHash = GET('emailHash');
 
 			throw new ViewAction($data);
 
@@ -84,6 +85,8 @@ new Page()
 		user\SignUpLib::updatePassword($eUser, $hash);
 
 		$fw->validate();
+
+		user\EmailLib::verifyByReset($eUser, POST('emailHash'));
 
 		throw new RedirectAction('/?success=user\\User::passwordReset');
 

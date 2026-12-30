@@ -2,7 +2,7 @@
 /**
  * Compute migrations
  * php framework/lime.php -e prod data/migrate
- * php framework/lime.php -e dev data/migrate replay=<N> [structure=<id>]
+ * php framework/lime.php -e dev data/migrate replay=<N> [structure=<id>] [timeout=<secondes>]
  * php framework/lime.php -e dev data/migrate amont=<dossier>
  *
  * `amont=` migre toutes les bases de dev jusqu'aux seuls doNN poussés (`MigrateLib::getUpstreamBound()`), d'après
@@ -15,16 +15,23 @@
 new Page()
 	->cli('index', function($data) {
 
+		\data\CommandLib::check(['replay', 'structure', 'timeout', 'amont'], 'php framework/lime.php -e '.LIME_ENV.' data/upgrade:status');
+
+		// Avant le verrou : hors dev, rien n'attend et rien ne retient une passe
+		if((get_exists('replay') or get_exists('amont')) and LIME_ENV !== ENV_DEV) {
+			throw new \Exception('data/migrate replay= and amont= migrate dev databases only');
+		}
+
 		if(get_exists('replay')) {
 
 			$eStructure = get_exists('structure') ? \structure\StructureLib::getById(GET('structure'))->validate() : new \structure\Structure();
+
+			// Le verrou se prend ici : `dev/test:wait` joué avant n'en pose aucun, et attend sans fin des passes qui se relaient.
+			\dev\TestLockLib::take(\dev\TestLockLib::SCHEMA, 'data/migrate replay='.GET('replay', 'int'), GET('timeout', 'int', \dev\TestLockLib::TIMEOUT));
+
 			\data\MigrateLib::replay(GET('replay', 'int'), $eStructure);
 
 		} else if(get_exists('amont')) {
-
-			if(LIME_ENV !== ENV_DEV) {
-				throw new \Exception('data/migrate amont= migrates dev databases only');
-			}
 
 			$directory = rtrim(GET('amont'), '/');
 

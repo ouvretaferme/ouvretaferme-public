@@ -658,8 +658,10 @@ class CompositionLib {
 	}
 
 	/**
-	 * Les espèces de la structure que désignent les espèces de plan `$plantIds`, de la plus ancienne à
-	 * la plus récente, chacune avec `plantPlan`, l'id de l'espèce de plan qu'elle sert.
+	 * Les espèces de la structure que désignent les espèces de plan `$plantIds`, chacune avec `plantPlan`,
+	 * l'id de l'espèce de plan qu'elle sert. Plusieurs espèces de la structure peuvent renvoyer à la même
+	 * espèce du référentiel : celle qui porte son `fqn` vient la première, en activité ou non, puis les
+	 * autres de la plus ancienne à la plus récente. Qui n'en veut qu'une par espèce de plan garde la première.
 	 *
 	 * Un plan de paniers désigne une espèce du référentiel partagé par l'id du référentiel, que la
 	 * structure recopie (`reference`), et une espèce propre à la structure par son id à elle (r48c,
@@ -682,7 +684,7 @@ class CompositionLib {
 				fn() => $this->whereReference('IN', $plantIds),
 				fn() => $this->whereId('IN', $plantIds)
 			)
-			->sort(['id' => SORT_ASC])
+			->sort(['fqn' => SORT_DESC, 'id' => SORT_ASC])
 			->getCollection();
 
 		foreach($cPlant as $ePlant) {
@@ -741,8 +743,8 @@ class CompositionLib {
 			->whereId('IN', $plantIds)
 			->getColumn('storage', index: 'id');
 
-		// Une structure n'a qu'une copie par espèce partagée ; la plus ancienne est gardée si
-		// l'historique en a laissé deux.
+		// Quand plusieurs espèces de la structure renvoient à la même espèce partagée, la première,
+		// celle qui en porte le `fqn`, donne la durée.
 		$plantsStructure = [];
 
 		foreach(self::getPlantsStructure($eStructure, $plantIds) as $ePlantStructure) {
@@ -1930,7 +1932,8 @@ class CompositionLib {
 
 			foreach(self::WEIGHED as $fqn => $property) {
 
-				if($cultivation[$property] !== NULL) {
+				// Un poids nul, tapé ou arrondi sous le gramme, ne pèse rien : le stock s'en déduit par division
+				if($cultivation[$property] !== NULL and round($cultivation[$property], 3) > 0.0) {
 					$weights[$cultivation['plant']][$fqn][] = round($cultivation[$property], 3);
 				}
 

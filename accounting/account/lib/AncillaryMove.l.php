@@ -108,7 +108,7 @@ class AncillaryMoveLib extends AncillaryMoveCrud {
 
 		$cOperation = \journal\Operation::model()
 			->select([
-				'id', 'hash', 'number', 'date', 'description', 'document', 'amount', 'type', 'lettering', 'accountNumber',
+				'id', 'hash', 'number', 'vatDeclaration', 'date', 'description', 'document', 'amount', 'type', 'lettering', 'accountNumber',
 				'financialYear' => \financialYear\FinancialYear::getSelection(),
 				'cOperationAsset' => \journal\OperationAssetLib::delegateByOperation(),
 			])
@@ -516,7 +516,8 @@ class AncillaryMoveLib extends AncillaryMoveCrud {
 	 *
 	 * Le critère est le compte, jamais `updatedAt` : un libellé corrigé depuis n'empêche pas de remettre
 	 * l'écriture, un compte changé à la main l'empêche. Une écriture revient aux mêmes conditions qu'elle
-	 * est partie (`acceptMoveAccount()`) : validée, lettrée ou liée à une immobilisation depuis, elle reste.
+	 * est partie (`acceptMoveAccount()`) : validée, rattachée à une déclaration de TVA, lettrée ou liée à une
+	 * immobilisation depuis, elle reste.
 	 * Une ligne de cahier, qui n'a pas d'`updatedAt`, se compare par son `accountingHash` : importée depuis
 	 * le déplacement, elle a ses écritures sur le sous-compte et doit y rester avec elles. Comme au
 	 * déplacement, une ligne importée et ses écritures reviennent ensemble ou restent ensemble. Une ligne
@@ -546,7 +547,7 @@ class AncillaryMoveLib extends AncillaryMoveCrud {
 
 		$cOperationAll = \journal\Operation::model()
 			->select([
-				'id', 'hash', 'date', 'document', 'description', 'amount', 'type', 'number', 'lettering', 'accountNumber',
+				'id', 'hash', 'date', 'document', 'description', 'amount', 'type', 'number', 'vatDeclaration', 'lettering', 'accountNumber',
 				'financialYear' => \financialYear\FinancialYear::getSelection(),
 				'cOperationAsset' => \journal\OperationAssetLib::delegateByOperation(),
 			])

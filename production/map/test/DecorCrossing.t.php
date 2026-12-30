@@ -273,6 +273,7 @@ class DecorCrossingTest extends \Test {
 				journal: [], closed: true, queue: Promise.resolve(),
 				adopt: () => {},
 				queueWalk: () => {},
+				refresh: () => {},
 				cost: () => 0,
 				send: (route, body) => { sent.push(route); return Promise.resolve(null); }
 			});

@@ -264,7 +264,8 @@ class WebhookEventTest extends WebhookFixtureTest {
 	 * L'interblocage est simulé : un `SIGNAL` de code 1213 joué dans la transaction du cas, que `Database`
 	 * note comme une transaction défaite sans que MySQL ait rien défait. Un vrai demande une seconde
 	 * connexion et des lignes validées (`framework/dev/test/TransactionAborted.t.php`), que la transaction de
-	 * `TransactionTest` n'admet pas. `tearDown()` annule ensuite la transaction, ce qui ôte le refus.
+	 * `TransactionTest` n'admet pas. `recoverFromDeadlock()` renouvelle ensuite la transaction, ce qui ôte le
+	 * refus : tant qu'il tient, une assertion en échec lève elle aussi `\TransactionAbortedException`.
 	 */
 	public function testEmitRaisesWhenTheTransactionIsLost(): void {
 
@@ -277,34 +278,27 @@ class WebhookEventTest extends WebhookFixtureTest {
 			$this->assertPass();
 		}
 
+		$caught = NULL;
+
 		try {
 			WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT);
-			$this->assertFail('emit() avale la levée d\'une transaction défaite, et le geste continue');
-		} catch(\TransactionAbortedException) {
-			$this->assertPass();
+		} catch(\TransactionAbortedException $e) {
+			$caught = $e;
 		}
 
-		$exceptionDeadlock = new \PDOException('Deadlock found when trying to get lock');
-		$exceptionDeadlock->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock'];
+		$this->recoverFromDeadlock();
 
-		$exceptionGone = new \PDOException('MySQL server has gone away');
-		$exceptionGone->errorInfo = ['HY000', 2006, 'MySQL server has gone away'];
-
-		$exceptionLost = new \PDOException('Lost connection to MySQL server during query');
-		$exceptionLost->errorInfo = ['HY000', 2013, 'Lost connection to MySQL server during query'];
+		$this->assertTrue($caught !== NULL, 'emit() avale la levée d\'une transaction défaite, et le geste continue');
 
 		// 1205 : une attente de verrou dépassée ne défait que l'instruction
 		$exceptionTimeout = new \PDOException('Lock wait timeout exceeded');
 		$exceptionTimeout->errorInfo = ['HY000', 1205, 'Lock wait timeout exceeded'];
 
 		$raised = [
-			'un interblocage sur une écriture' => new \DeadLockException('Deadlock found when trying to get lock'),
-			'une connexion perdue sur une écriture' => new \LostServerException('MySQL server has gone away'),
+			'un interblocage' => new \DeadLockException('Deadlock found when trying to get lock'),
+			'une connexion perdue' => new \LostServerException('MySQL server has gone away'),
 			'le refus d\'une requête après une transaction défaite' => new \TransactionAbortedException('Transaction rolled back by MySQL'),
 			'une connexion perdue qui ne se rouvre pas' => new \ConnectionDatabaseException('SQLSTATE[HY000] [2002] Connection refused', 9992002),
-			'un interblocage sur une lecture' => $exceptionDeadlock,
-			'un serveur parti sur une lecture' => $exceptionGone,
-			'une connexion perdue sur une lecture' => $exceptionLost,
 		];
 
 		foreach($raised as $case => $throwable) {
@@ -382,7 +376,7 @@ class WebhookEventTest extends WebhookFixtureTest {
 
 		$this->assertEquals([1, 2, 2], $this->countAll(), 'témoin : le premier fait écrit son événement, un envoi par abonné et leurs tâches');
 
-		$queries = $this->countQueries(fn() => WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT));
+		$queries = $this->countQueries(fn() => $this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT)));
 
 		$this->assertEquals([1, 2, 2], $this->countAll(), 'le second fait n\'écrit ni événement, ni envoi, ni tâche');
 		$this->assertEquals(5, $queries, 'en cinq lectures');
@@ -414,7 +408,7 @@ class WebhookEventTest extends WebhookFixtureTest {
 		$this->assertEquals([9, 18, 18], $this->countAll(), 'six éléments de plus');
 		$this->assertEquals([9, 12], [$queriesThree, $queriesSix], 'trois éléments coutent 9 requêtes, six en coutent 12 : un événement de plus par élément');
 
-		$queriesMerged = $this->countQueries(fn() => WebhookEventLib::emitByElements(self::REFERENCE, self::TYPE, self::RESOURCE, range(self::ELEMENT + 10, self::ELEMENT + 15)));
+		$queriesMerged = $this->countQueries(fn() => $this->inCallerTransaction(fn() => WebhookEventLib::emitByElements(self::REFERENCE, self::TYPE, self::RESOURCE, range(self::ELEMENT + 10, self::ELEMENT + 15))));
 
 		$this->assertEquals([9, 18, 18], $this->countAll(), 'refaits avant leur envoi, les six n\'écrivent rien');
 		$this->assertEquals(5, $queriesMerged, 'en cinq lectures pour les douze envois');
@@ -425,7 +419,7 @@ class WebhookEventTest extends WebhookFixtureTest {
 	 * La relecture sous verrou (`WebhookDeliveryLib::lockUntried()`) passe par la clé primaire, quoi qu'en pense
 	 * l'optimiseur : lue par l'index des états ou en entier, elle tiendrait jusqu'à la fin du geste les envois en
 	 * attente de toutes les structures. Le choix de l'optimiseur dépend du volume de la table, qu'un décor ne
-	 * reproduit pas : le cas lit donc la requête rendue, par le mode debug (modèle : `framework/dev/test/QueryCount.t.php`).
+	 * reproduit pas : le cas lit donc la requête rendue (`\Database::capture()`).
 	 */
 	public function testLockUntriedReadsByPrimaryKey(): void {
 
@@ -434,24 +428,18 @@ class WebhookEventTest extends WebhookFixtureTest {
 		WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT);
 
 		$ids = $this->getDeliveries(self::REFERENCE)->getIds();
-		$debug = \Database::getDebug();
+		$idsLocked = [];
 
-		\Database::setDebug(TRUE);
-		ob_start();
-
-		try {
+		$queries = \Database::capture(function() use($ids, &$idsLocked) {
 			$idsLocked = WebhookDeliveryLib::lockUntried($ids);
-		} finally {
-			$output = ob_get_clean();
-			\Database::setDebug($debug);
-		}
+		});
 
 		$this->assertEquals($ids, $idsLocked, 'l\'envoi qui attend son premier essai est rendu');
 
-		$lines = preg_grep('/'.preg_quote(WebhookDelivery::model()->getTable(), '/').'/', explode("\n", $output));
+		$queriesDelivery = preg_grep('/'.preg_quote(WebhookDelivery::model()->getTable(), '/').'/', $queries);
 
-		$this->assertEquals(1, count($lines), 'une seule lecture des envois : '.$output);
-		$this->assertTrue(str_contains(implode('', $lines), 'FORCE INDEX(PRIMARY)'), 'elle force la clé primaire : '.implode('', $lines));
+		$this->assertEquals(1, count($queriesDelivery), 'une seule lecture des envois : '.json_encode($queries));
+		$this->assertTrue(str_contains(implode('', $queriesDelivery), 'FORCE INDEX(PRIMARY)'), 'elle force la clé primaire : '.implode('', $queriesDelivery));
 
 	}
 
@@ -489,7 +477,7 @@ class WebhookEventTest extends WebhookFixtureTest {
 
 			$change($this->getDeliveries(self::REFERENCE)->last());
 
-			WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, $element);
+			$this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, $element));
 
 			$this->assertEquals(2, $this->countEventsOf($element), $case.' : le second fait écrit son événement');
 
@@ -502,7 +490,7 @@ class WebhookEventTest extends WebhookFixtureTest {
 
 		WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, $element);
 		WebhookDelivery::model()->update($this->getDeliveries(self::REFERENCE)->last(), ['createdAt' => date('Y-m-d H:i:s', \Clock::shift('-'.(ApiSetting::WEBHOOK_RETENTION_DAYS - 2).' days'))]);
-		WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, $element);
+		$this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, $element));
 
 		$this->assertEquals(1, $this->countEventsOf($element), 'né deux jours avant la purge, l\'envoi reçoit le fait suivant');
 
@@ -523,14 +511,14 @@ class WebhookEventTest extends WebhookFixtureTest {
 		// Écritures directes : les essais et le renvoi que le runner et la page des envois écriraient
 		WebhookDelivery::model()->update($eWebhookDeliveryFirst, ['status' => WebhookDelivery::FAILED, 'tries' => 8]);
 
-		WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT);
+		$this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT));
 
 		$eWebhookDeliverySecond = $this->getDeliveries(self::REFERENCE)->last();
 
 		WebhookDelivery::model()->update($eWebhookDeliverySecond, ['status' => WebhookDelivery::SUCCESS, 'tries' => 1]);
 		WebhookDelivery::model()->update($eWebhookDeliveryFirst, ['status' => WebhookDelivery::PENDING, 'tries' => 0]);
 
-		WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT);
+		$this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT));
 
 		$this->assertEquals([2, 2], [$this->countEventsOf(self::ELEMENT), $this->countDeliveries(self::REFERENCE)], 'le troisième fait part dans l\'envoi renvoyé, pas derrière l\'envoi parti');
 
@@ -550,7 +538,7 @@ class WebhookEventTest extends WebhookFixtureTest {
 
 		WebhookDeliveryLib::createVerify($eWebhookNew);
 
-		WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT);
+		$this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT));
 
 		$cWebhookDelivery = $this->getDeliveries(self::REFERENCE)->find(fn(WebhookDelivery $e) => $e['kind'] === WebhookDelivery::EVENT);
 
@@ -570,7 +558,7 @@ class WebhookEventTest extends WebhookFixtureTest {
 		$this->createWebhook(Webhook::ACTIVE, [], self::REFERENCE_OTHER);
 
 		WebhookEventLib::emit(self::REFERENCE_OTHER, self::TYPE, self::RESOURCE, self::ELEMENT);
-		WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT);
+		$this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT));
 
 		$this->assertEquals([1, 1], [$this->countEvents(self::REFERENCE), $this->countEvents(self::REFERENCE_OTHER)], 'le même élément sous une autre structure ne reçoit pas le fait');
 
@@ -586,7 +574,7 @@ class WebhookEventTest extends WebhookFixtureTest {
 
 		\queue\QueueLib::pushByElements(self::REFERENCE, WebhookDeliveryLib::ACTION, WebhookDeliveryLib::getByMessageIds(WebhookDeliveryLib::createByEvents(new \Collection([$eWebhookEvent])))->getIds());
 
-		WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT + 1);
+		$this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT + 1));
 
 		$this->assertEquals(2, $this->countEventsOf(self::ELEMENT + 1), 'ni le même id d\'une autre ressource');
 
@@ -601,13 +589,13 @@ class WebhookEventTest extends WebhookFixtureTest {
 		$this->createWebhook(Webhook::ACTIVE, ['types' => [self::TYPE, self::TYPE_OTHER]]);
 
 		foreach([self::TYPE, self::TYPE_OTHER, self::TYPE] as $type) {
-			WebhookEventLib::emit(self::REFERENCE, $type, self::RESOURCE, self::ELEMENT);
+			$this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, $type, self::RESOURCE, self::ELEMENT));
 		}
 
 		$this->assertEquals([self::TYPE, self::TYPE_OTHER, self::TYPE], $this->getTypes(self::ELEMENT), 'A, B puis A écrivent trois envois, le dernier de type A');
 
 		foreach([self::TYPE, self::TYPE, self::TYPE_OTHER, self::TYPE_OTHER] as $type) {
-			WebhookEventLib::emit(self::REFERENCE, $type, self::RESOURCE, self::ELEMENT + 1);
+			$this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, $type, self::RESOURCE, self::ELEMENT + 1));
 		}
 
 		$this->assertEquals([self::TYPE, self::TYPE_OTHER], $this->getTypes(self::ELEMENT + 1), 'A, A, B puis B en écrivent deux');
@@ -635,14 +623,29 @@ class WebhookEventTest extends WebhookFixtureTest {
 		WebhookDelivery::model()->where('m1.colonneInexistante IS NULL');
 
 		try {
-			WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT);
+			$this->inCallerTransaction(fn() => WebhookEventLib::emit(self::REFERENCE, self::TYPE, self::RESOURCE, self::ELEMENT));
 		} finally {
 			restore_error_handler();
 		}
 
 		$this->assertEquals(1, count($messages), 'la levée part une fois au journal');
 		$this->assertTrue(str_starts_with($messages[0] ?? '', 'Webhook event '.self::TYPE.' of reference '.self::REFERENCE.' could not merge into a pending delivery'), 'en disant que le fait n\'a pas été fusionné : '.($messages[0] ?? ''));
+		$this->assertTrue(str_contains($messages[0] ?? '', 'colonneInexistante'), 'et pourquoi, la requête inachevée et non un refus de verrou : '.($messages[0] ?? ''));
 		$this->assertEquals([2, 2, 2], $this->countAll(), 'et le second fait s\'écrit avec son envoi et sa tâche');
+
+	}
+
+	/**
+	 * Joue `$gesture` dans une transaction ouverte par l'appelant d'`emit()`, au-dessus de celle du test, que la fusion
+	 * refuse seule. Jamais de rollBack() dans `$gesture` : la pile vide, le commit() qui suit ne validerait rien.
+	 */
+	private function inCallerTransaction(\Closure $gesture): void {
+
+		WebhookEvent::model()->beginTransaction();
+
+		$gesture();
+
+		WebhookEvent::model()->commit();
 
 	}
 

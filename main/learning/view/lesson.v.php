@@ -41,7 +41,10 @@ $renderReading = function(BaseTemplate $t, \learning\Lesson $eLesson, \learning\
 
 	$t->template .= ' learning-public';
 
-	echo \learning\DatePublicUi::getPublic($h, $eLesson['chapter']['phase']);
+	// Une leçon des tutoriels se lit aux couleurs qu'elle a pour un visiteur déconnecté, même connecté (`util-brand-always`,
+	// `reboot.css`), comme la page de marque qu'elle est : seulement quand elle porte un sommaire, la compta et l'aide
+	// gardant leurs couleurs (décidé le 2026-11-20).
+	echo \learning\DatePublicUi::getPublic($h, $eLesson['chapter']['phase'], brandAlways: $eLesson['hasSummary']);
 
 };
 
@@ -57,9 +60,11 @@ new AdaptativeView('edition', function($data, AdminTemplate $t) {
 
 	$ui = new \learning\LessonUi();
 
+	// Le contenu s'écrit sur les fonds pâles que le stagiaire verra : l'éditeur ne suit pas l'appareil la nuit
+	$t->template = 'base admin ';
 	$t->title = $data->eLesson['name'];
 
-	$t->header = new \main\AdminUi()->getHeader('learning');
+	$t->header = new \main\AdminUi()->getHeader('learning', \learning\CourseUi::getAdminTabs('courses'));
 
 	// L'éditeur de blocs, partagé, laisse sa marge à l'écran qui l'appelle, là où la formation enchaîne sur une section en `mt-2`.
 	echo '<div class="mb-2">'.$ui->getEditionHead($data->eLesson, $data->cChapter).'</div>';

@@ -1243,7 +1243,7 @@ class OfferVariantTest extends CatalogFixtureTest {
 		// Les deux lecteurs d'écran posent la même question, et c'est lu dans leur source : rendre le
 		// panneau ici demanderait 900 lignes de markup et tout le décor que la page prépare, alors
 		// que l'invariant tient en un appel — le même argument que pour getPriceSourceWording().
-		foreach(['getPriceGroup', 'getFamilyPrice', 'getVariantPrice'] as $method) {
+		foreach(['getPriceGroup', 'getFamilyPrice', 'getVariantPrice', 'getPriceCard'] as $method) {
 
 			$this->assertTrue(
 				$this->hasCall($this->readMethod(OfferUi::class, $method), 'hasOwnPrice'),

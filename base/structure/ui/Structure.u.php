@@ -51,6 +51,7 @@ class StructureUi {
 			'learning' => 'mortarboard-fill',
 			'quotation' => 'clipboard-data',
 			'aid' => 'piggy-bank',
+			'trial' => 'ui-checks-grid',
 			'profile' => 'person-fill',
 			'settings' => 'gear-fill',
 		};
@@ -118,6 +119,22 @@ class StructureUi {
 		} catch(\UnhandledMatchError) {
 			return '';
 		}
+
+	}
+
+	/**
+	 * Le nom d'une liste de réseaux et de groupes : celui du type quand elle n'en porte qu'un, les deux sinon.
+	 */
+	public static function getCommunitiesText(\Collection $cStructure, string $text): string {
+
+		if(count(array_unique($cStructure->getColumn('communityType'))) === 1) {
+			return self::getText($cStructure->first(), $text, $cStructure->count());
+		}
+
+		return match($text) {
+			'my' => s("Mes réseaux et groupes"),
+			'kind' => s("Réseaux et groupes")
+		};
 
 	}
 
@@ -333,6 +350,10 @@ class StructureUi {
 		return self::urlCommunity($eStructure).'/aides';
 	}
 
+	public static function urlCommunityTrial(Structure $eStructure): string {
+		return self::urlCommunity($eStructure).'/essais';
+	}
+
 	// L'adresse ne porte pas le mot de l'écran : le titre vient de getText() et vaut « promotions »,
 	// « groupes de travail » ou « antennes » selon le type, quand l'adresse, elle, ne bouge pas.
 	public static function urlCommunitySections(Structure $eStructure): string {
@@ -379,6 +400,10 @@ class StructureUi {
 		return '/structure/structure:update?id='.$eStructure['id'];
 	}
 
+	public static function urlOrganic(Structure $eStructure): string {
+		return self::urlStructureGeneral($eStructure).'#structure-organic';
+	}
+
 	public static function getSettingsGeneralName(Structure $eStructure): string {
 
 		if($eStructure->isAmap()) {
@@ -412,7 +437,7 @@ class StructureUi {
 	 * voisinaient le SIRET et l'e-mail légal. Ils vivent ici parce qu'ils font une même chose :
 	 * donner un visage. La bascule les gouverne tous.
 	 */
-	public function updateProfile(Structure $eStructure, \structure\System $eSystem, \Collection $cProduction, array $properties): string {
+	public function updateProfile(Structure $eStructure, \structure\System $eSystem, \Collection $cProduction, array $properties, int $networks): string {
 
 		$ui = new \structure\ProfileUi();
 
@@ -425,7 +450,7 @@ class StructureUi {
 		// Le bandeau dit à qui la fiche est montrée, ce qui n'a de sens que là où l'audience se
 		// règle : sans `profileVisibility` dans la liste du formulaire (`getPropertiesProfile()`),
 		// le champ n'existe pas et la phrase annoncerait un réglage introuvable.
-		$h = in_array('profileVisibility', $properties, TRUE) ? '<div class="util-block-info"><p>'.self::getProfileAudience($eStructure).'</p></div>' : '';
+		$h = in_array('profileVisibility', $properties, TRUE) ? '<div class="util-block-info"><p>'.self::getProfileAudience($eStructure, $networks).'</p></div>' : '';
 
 		// Sans son propre .container : la page de réglage est déjà dans celui du gabarit, et
 		// .container se dimensionne sur l'écran, pas sur son parent.
@@ -487,14 +512,14 @@ class StructureUi {
 	 * Un aperçu qui ne dit pas son audience ne renseigne qu'à moitié : on voit ce qui s'affiche
 	 * sans savoir devant qui. Les trois phrases suivent les trois valeurs de `profileVisibility`.
 	 */
-	public static function getProfileAudience(Structure $eStructure): string {
+	public static function getProfileAudience(Structure $eStructure, int $networks): string {
 
 		$eStructure->expects(['profileVisibility']);
 
 		return match($eStructure['profileVisibility']) {
 			Structure::PUBLIC => s("Cette fiche est visible de tout le monde, y compris sans compte."),
-			Structure::NONE => s("Cette fiche n'est visible de personne : seuls les membres de la ferme peuvent l'ouvrir."),
-			default => s("Cette fiche est visible des groupes dont vous êtes membre, et des membres de la communauté que suit une personne qui gère la ferme.")
+			Structure::NONE => s("Seuls les membres de la ferme voient cette fiche.").(($networks > 0) ? ' '.p("L'équipe de votre réseau en voit les ateliers, les surfaces et le système de culture.", "Les équipes de vos réseaux en voient les ateliers, les surfaces et le système de culture.", $networks) : ''),
+			default => s("Cette fiche est visible des réseaux et groupes dont vous êtes membre, et des membres de la communauté que suit une personne qui gère la ferme.")
 		};
 
 	}
@@ -511,7 +536,16 @@ class StructureUi {
 		return '/structure/configuration:updateVat?id='.$eStructure['id'];
 	}
 
+	/**
+	 * La page des intégrations de la structure : celle qu'un package de l'application donne (événement
+	 * `getApiUrlEntries`), sinon celle d'ici (`urlStructureApiManage()`), qui mène à la première quand elle existe
+	 * (`apiKey.p.php`).
+	 */
 	public static function urlStructureApi(Structure $eStructure): string {
+		return self::getObserverEntries('getApiUrlEntries', $eStructure)[0] ?? self::urlStructureApiManage($eStructure);
+	}
+
+	public static function urlStructureApiManage(Structure $eStructure): string {
 		return '/structure/apiKey:manage?structure='.$eStructure['id'];
 	}
 
@@ -624,7 +658,6 @@ class StructureUi {
 			'seedling' => self::urlCultivationSeedling($eStructure),
 			'soil' => self::urlCultivationSoil($eStructure, $subView),
 			'sequence' => self::urlCultivationSequences($eStructure),
-			'map' => \map\PlanUi::urlView($eStructure),
 			'library' => self::urlIntelligenceCropPlan($eStructure)
 		};
 
@@ -1027,7 +1060,7 @@ class StructureUi {
 			$h .= '<div class="onboarding-panel onboarding-panel-plain onboarding-panel-question">';
 				$h .= '<div class="onboarding-steps">';
 
-					$h .= StructureProducerUi::getCreateProgress(NULL, 4);
+					$h .= StructureProducerUi::getCreateProgress(FALSE, 4);
 
 					$h .= '<div class="onboarding-step is-current">';
 
@@ -1041,7 +1074,7 @@ class StructureUi {
 						}
 
 						$h .= \main\DesignUi::getStartPoster(
-							title: s("Bienvenue sur {siteName} !"),
+							title: s("Bienvenue sur {siteName}"),
 							word: s("Bienvenue"),
 							content: \main\DesignUi::getVignette('div', self::getLogo($eStructure, '2.5rem'), '<b>'.encode($eStructure['name']).'</b>').'<p>'.s("Par quoi voulez-vous commencer&nbsp;?").'</p>',
 							friend: 'abeille',
@@ -1151,7 +1184,7 @@ class StructureUi {
 				'url' => self::urlSellingSalesAll($eStructure),
 				'display' => $eStructure->acceptCommercialisation(),
 			],
-			...(StructureSetting::hasAccountingApp() ? [
+			...((StructureSetting::hasAccountingApp() and \invoicing\PlatformUi::url($eStructure) !== NULL) ? [
 				[
 					'name' => 'pdp',
 					// Une icône et non le logo de la réforme : réduit à la taille d'une pastille,
@@ -1341,9 +1374,9 @@ class StructureUi {
 			$h .= \main\DesignUi::getCallout(
 				'info',
 				($onlyCountry ?
-					s("Nous avons besoin que vous confirmiez définitivement le pays de votre structure pour continuer.") :
-					s("Nous avons besoin que vous fournissiez les informations légales de votre structure pour continuer.")
-				).'<br/>'.s("La conformité réglementaire de {siteName} n'est assurée que pour la FRANCE.")
+					s("Confirmez le pays de votre structure pour continuer. Ce choix est définitif.") :
+					s("Indiquez les informations légales de votre structure pour continuer.")
+				).'<br/>'.s("La conformité réglementaire de {siteName} n'est assurée que pour la France.")
 			);
 
 			$h .= $form->hidden('id', $eStructure['id']);
@@ -1402,7 +1435,7 @@ class StructureUi {
 
 			}
 
-			$confirm = $eStructure->isVerifiedCountry() ? [] : ['data-confirm' => s("Le choix du pays est définitif et vous ne pourrez plus le modifier pour {this}. Validez-vous votre choix ?", ['this' => self::getText($eStructure, 'this')])];
+			$confirm = $eStructure->isVerifiedCountry() ? [] : ['data-confirm' => s("Vous ne pourrez plus modifier le pays de {this}. Valider ce choix ?", ['this' => self::getText($eStructure, 'this')])];
 
 			$h .= $form->group(
 				content: $form->submit(s("Valider"), $confirm)
@@ -1424,7 +1457,7 @@ class StructureUi {
 
 			$h .= '<div class="util-block-info">';
 				$h .= \Asset::icon('people-fill', ['class' => 'util-block-icon']);
-				$h .= s("Cette page est basée sur l'échange de données entre les producteurs et les productrices qui utilisent {siteName}.<br/>Nous avons besoin que vous donniez votre accord à {siteName} pour partager les données anonymisées de votre ferme.");
+				$h .= s("Cette page repose sur les données que partagent les producteurs et les productrices qui utilisent {siteName}.<br/>Donnez votre accord au partage des données anonymisées de votre ferme.");
 			$h .= '</div>';
 
 			$h .= $this->updateConsentData($eStructure);
@@ -1577,8 +1610,8 @@ class StructureUi {
 
 	/**
 	 * Les liens qui qualifient tout le paramétrage d'un groupe, dans la bande de l'écran. Une ferme
-	 * trouve ses clés d'API dans le menu de ses réglages, qu'un groupe n'a pas : c'est son seul
-	 * chemin vers elles.
+	 * trouve ses clés d'API dans le menu de ses réglages, un groupe dans l'onglet Intégrations, et ce
+	 * lien est le seul chemin vers elles d'un groupe sans onglets.
 	 *
 	 * Un groupe de formation range l'administration et la participation sous le même onglet,
 	 * « Paramétrage », qui mène son administrateur à la première (`StructureEducationUi::getSettingsItems()`) :
@@ -1598,7 +1631,12 @@ class StructureUi {
 			$h .= '<a href="'.StructureUi::urlConnected('/historique', $eStructure).'" class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('clock-history', s("Historique")).'</a>';
 		}
 
-		if($eStructure->acceptApi() and $eStructure->canManageApi()) {
+		// Un groupe qui a des onglets y trouve les intégrations (`StructureCommunityUi::getUpdateTabs()`).
+		if(
+			$eStructure->acceptCommunitySharing() === FALSE and
+			$eStructure->acceptApi() and
+			$eStructure->canManageApi()
+		) {
 			$h .= '<a href="'.StructureUi::urlStructureApi($eStructure).'" class="btn btn-outline-secondary">'.\Asset::icon('plug-fill').' '.s("Intégrations").'</a>';
 		}
 
@@ -1661,10 +1699,22 @@ class StructureUi {
 			$h .= $form->dynamicGroup($eStructure, 'name');
 
 			if($eStructure->acceptGroupQuotationSetting()) {
-				$h .= $form->dynamicGroup($eStructure->community(), 'fqn');
+				$h .= $form->dynamicGroup($eStructure->community(), 'fqn', function(\PropertyDescriber $d) use($eStructure) {
+					// L'adresse enregistrée, et non celle du champ : la page d'une adresse en cours de saisie n'existe pas.
+					if($eStructure['hasPublicPage']) {
+						$d->after .= '<div class="mt-1"><a href="'.encode(CommunityUi::url($eStructure->community())).'" target="_blank" class="btn btn-sm btn-outline-primary">'.\Asset::icon('box-arrow-up-right').' '.s("Voir la page").'</a></div>';
+					}
+				});
 			}
 
 			$h .= $form->dynamicGroup($eStructure, 'legalEmail');
+
+			if($eStructure->isNetwork()) {
+				$h .= $form->dynamicGroup($eStructure, 'legalName', function(\PropertyDescriber $d) use($eStructure) {
+					$d->label = self::getText($eStructure, 'propertyLegalName');
+					$d->after = \util\FormUi::info(self::getText($eStructure, 'propertyLegalNameEmpty'));
+				});
+			}
 
 			if(
 				$eStructure->isLegal() and
@@ -1748,7 +1798,7 @@ class StructureUi {
 			$h .= '<h3 class="mt-3 mb-2">'.self::getText($eStructure, 'updateLegal').'</h3>';
 
 			$h .= '<p>';
-				$h .= '<a data-ajax="/structure/structure:doEnableLegal" post-id="'.$eStructure['id'].'" data-confirm="'.s("Êtes-vous sûr de vouloir activer la structure juridique pour {value} sur {siteName} ?", encode($eStructure['name'])).'" class="btn btn-outline-primary">'.s("Activer la structure juridique").'</a>';
+				$h .= '<a data-ajax="/structure/structure:doEnableLegal" post-id="'.$eStructure['id'].'" data-confirm="'.s("Activer la structure juridique pour {value} ? Ce choix est irrévocable.", encode($eStructure['name'])).'" class="btn btn-outline-primary">'.s("Activer la structure juridique").'</a>';
 			$h .= '</p>';
 
 		}
@@ -1757,6 +1807,7 @@ class StructureUi {
 
 			$h .= '<h3 id="structure-sharing" class="mt-3 mb-2">'.s("Partage des données").'</h3>';
 			$h .= $this->updateConsentData($eStructure);
+			$h .= $this->getPricesKept($eStructure, $eStructure['cStructureCommunityAttached'] ?? new \Collection());
 			$h .= $this->getCommunitiesAttached($eStructure, $eStructure['cStructureCommunityAttached'] ?? new \Collection());
 
 		}
@@ -1819,7 +1870,7 @@ class StructureUi {
 
 			$confirm = [
 				...self::getObserverEntries('getCloseConfirmEntries', $eStructure),
-				s("Êtes-vous sûr de vouloir supprimer toutes les données de {value} ?", encode($eStructure['name'])),
+				s("Supprimer toutes les données de la structure {value} ?", encode($eStructure['name'])),
 			];
 			$close = 'data-ajax="/structure/structure:doClose" post-id="'.$eStructure['id'].'" data-confirm="'.implode("\n\n", $confirm).'"';
 
@@ -1855,11 +1906,11 @@ class StructureUi {
 		$h .= '</div>';
 
 		if($eStructure->usesAccounting()) {
-			$h .= '<p>'.s("Afin de vous proposer des fonctionnalités mieux adaptées à vos pratiques, nous aimerions utiliser certaines de vos données telles que celles liées à vos productions et vos ventes, ainsi que les comptes que vous choisissez pour classer vos factures en comptabilité. Nous n'utilisons que des données agrégées et anonymisées, qui préservent la confidentialité de votre structure.").'</p>';
+			$h .= '<p>'.s("Pour vous proposer des fonctionnalités mieux adaptées à vos pratiques, l'équipe de Ouvretaferme souhaite utiliser certaines de vos données, comme celles de vos productions et de vos ventes, ainsi que les comptes que vous choisissez pour classer vos factures en comptabilité. Elle n'utilise que des données agrégées et anonymisées, qui préservent la confidentialité de votre structure.").'</p>';
 		} else {
-			$h .= '<p>'.s("Afin de vous proposer des fonctionnalités mieux adaptées à vos pratiques, nous aimerions utiliser certaines de vos données telles que celles liées à vos productions et vos ventes. Nous n'utilisons que des données agrégées et anonymisées, qui préservent la confidentialité de votre structure.").'</p>';
+			$h .= '<p>'.s("Pour vous proposer des fonctionnalités mieux adaptées à vos pratiques, l'équipe de Ouvretaferme souhaite utiliser certaines de vos données, comme celles de vos productions et de vos ventes. Elle n'utilise que des données agrégées et anonymisées, qui préservent la confidentialité de votre structure.").'</p>';
 		}
-		$h .= '<p>'.s("En partageant des données, vous nous aidez à :").'</p>';
+		$h .= '<p>'.s("En partageant des données, vous aidez l'équipe de Ouvretaferme à :").'</p>';
 		$h .= '<ul>';
 			$h .= '<li>'.s("proposer des fonctionnalités communautaires sur {siteName} telles que des plans de culture personnalisés ou des relevés de prix,").'</li>';
 			$h .= '<li>'.s("développer, tester et améliorer de nouvelles fonctionnalités").'</li>';
@@ -1870,8 +1921,30 @@ class StructureUi {
 	}
 
 	/**
+	 * Ce que le retrait de l'accord ne change pas : les prix transmis à un réseau y restent (décidé le 2026-12-23). La carte
+	 * du réseau, plus bas, porte le geste qui les arrête.
+	 */
+	private function getPricesKept(Structure $eStructure, \Collection $cStructureCommunity): string {
+
+		if($eStructure['consentData'] !== TRUE) {
+			return '';
+		}
+
+		$names = $cStructureCommunity
+			->find(fn(Structure $eStructureCommunity) => ($eStructureCommunity['contributes'] and $eStructureCommunity->acceptGroupQuotation()))
+			->makeArray(fn(Structure $eStructureCommunity) => encode($eStructureCommunity['name']));
+
+		if($names === []) {
+			return '';
+		}
+
+		return '<p>'.p("Si vous retirez votre accord, les prix que vous transmettez à {names} restent dans ses relevés de prix.", "Si vous retirez votre accord, les prix que vous transmettez à {names} restent dans leurs relevés de prix.", count($names), ['names' => ConfigurationUi::getEnumeration($names)]).'</p>';
+
+	}
+
+	/**
 	 * Les groupes qui lisent la structure, avec le geste qui l'en retire. La carte est celle d'une
-	 * application reliée (`ApiKeyUi::getApplication()`), qui fait le même geste. Un groupe privé est
+	 * application reliée (`ApiKeyUi::getApplication()`), qui fait le même geste. Chaque groupe est
 	 * nommé : l'administrateur doit savoir ce qu'il retire (décidé le 2026-11-21).
 	 */
 	protected function getCommunitiesAttached(Structure $eStructure, \Collection $cStructureCommunity): string {
@@ -1880,17 +1953,13 @@ class StructureUi {
 			return '';
 		}
 
-		$h = '<h4>'.s("Groupes").'</h4>';
+		$h = '<h4>'.self::getCommunitiesText($cStructureCommunity, 'kind').'</h4>';
 
 		$h .= '<div class="util-cards util-cards-1 mb-2">';
 
 			foreach($cStructureCommunity as $eStructureCommunity) {
 
 				$title = encode($eStructureCommunity['name']);
-
-				if($eStructureCommunity['community']->notEmpty() and $eStructureCommunity['community']['visibility'] === Community::PRIVATE) {
-					$title .= ' <span class="badge badge-neutral badge-outline">'.s("Privé").'</span>';
-				}
 
 				$names = $eStructureCommunity['cUserAffiliation']->makeArray(fn($eUser) => \user\UserUi::name($eUser));
 
@@ -1917,7 +1986,12 @@ class StructureUi {
 					}
 
 					$h .= '<div class="util-deck-band util-deck-band-doors">';
-						$h .= '<a data-ajax="/structure/structure:doRemoveCommunity" post-id="'.$eStructure['id'].'" post-community="'.$eStructureCommunity['id'].'" data-confirm="'.s("{value} ne lira plus les données de votre structure. Ce qui a déjà été lu ne disparaît pas.", encode($eStructureCommunity['name'])).'" class="btn btn-sm btn-danger-light">'.s("Retirer {of}", ['of' => self::getText($eStructureCommunity, 'of')]).'</a>';
+
+						if($eStructureCommunity['contributes'] and $eStructureCommunity->acceptGroupQuotation()) {
+							$h .= '<a data-ajax="/quotation/suggestion:doUpdateContribution" post-id="'.$eStructure['id'].'" post-community="'.$eStructureCommunity['id'].'" post-contributes="0" class="btn btn-sm btn-outline-primary">'.s("Arrêter de transmettre mes prix").'</a>';
+						}
+
+						$h .= '<a data-ajax="/structure/structure:doRemoveCommunity" post-id="'.$eStructure['id'].'" post-community="'.$eStructureCommunity['id'].'" data-confirm="'.s("{value} ne lira plus les données de votre structure. Ce retrait ne change rien pour les données déjà consultées.", encode($eStructureCommunity['name'])).'" class="btn btn-sm btn-danger-light">'.s("Retirer {of}", ['of' => self::getText($eStructureCommunity, 'of')]).'</a>';
 					$h .= '</div>';
 
 				$h .= '</div>';
@@ -1965,7 +2039,8 @@ class StructureUi {
 				$d->values = self::getOrganicChoices();
 				$d->attributes = ['class' => 'structure-marks-organic'];
 			}).$after,
-			['data-wrapper' => 'organic'.$suffix]
+			// L'ancre mène au champ de la structure depuis un écran qui le réclame, comme le registre phytosanitaire.
+			['data-wrapper' => 'organic'.$suffix] + ($e instanceof Structure ? ['id' => 'structure-organic'] : [])
 		);
 
 	}
@@ -1993,7 +2068,10 @@ class StructureUi {
 
 		$form = new \util\FormUi();
 
-		$h = '<h3>'.s("Les données annuelles").'</h3>';
+		// Une carte annuelle où mène la recherche arrête la page sur ce titre, avec le choix de l'année sous lui (search.js)
+		$yearId = 'export-year';
+
+		$h = '<h3 id="'.$yearId.'">'.s("Les données annuelles").'</h3>';
 
 		$h .= $form->openAjax('/structure/structure:export', attributes: ['method' => 'get']);
 			$h .= '<div class="util-block-search" style="display: flex; column-gap: 1rem">';
@@ -2006,84 +2084,146 @@ class StructureUi {
 			$h .= '</div>';
 		$h .= $form->close();
 
-		$h .= '<div class="util-cards util-cards-2 mb-2">';
+		// Chaque carte porte l'ancre de sa clé, où mène le résultat de « Chercher une page » qui la nomme
+		$pages = [];
 
-			if($eStructure->acceptCultivation()) {
+		foreach(self::getExportPages($eStructure) as $key => $page) {
+			$pages[$key] = ['anchor' => self::getExportAnchor($key), 'title' => $page['name']] + $page;
+		}
 
-				$h .= \main\DesignUi::getDeckEntry('/series/csv:exportCultivations?id='.$eStructure['id'].'&year='.$year, 'journals', 'production', s("Exporter le plan de culture"), download: TRUE);
-				$h .= \main\DesignUi::getDeckEntry('/series/csv:exportSoil?id='.$eStructure['id'].'&year='.$year, 'map', 'production', s("Exporter le plan d'assolement"), download: TRUE);
-				$h .= \main\DesignUi::getDeckEntry('/map/csv:exportPlan?id='.$eStructure['id'].'&year='.$year, 'bounding-box', 'production', s("Exporter le plan de la ferme"), download: TRUE);
-				$h .= \main\DesignUi::getDeckEntry('/series/csv:exportTimesheet?id='.$eStructure['id'].'&year='.$year, 'clock', 'production', s("Exporter le temps de travail"), download: TRUE);
-				$h .= \main\DesignUi::getDeckEntry('/series/csv:exportTasks?id='.$eStructure['id'].'&year='.$year, 'calendar3', 'production', s("Exporter les interventions"), download: TRUE);
-				$h .= \main\DesignUi::getDeckEntry('/series/csv:exportHarvests?id='.$eStructure['id'].'&year='.$year, 'basket2-fill', 'production', s("Exporter les récoltes"), download: TRUE);
+		// L'année choisie ne vaut que pour les fichiers annuels, et la recherche, qui mène à cet écran, n'en a pas.
+		$pagesYearly = array_map(fn(array $page) => ['url' => $page['url'].'&year='.$year] + $page, array_filter($pages, fn(array $page) => $page['group'] === 'yearly'));
+		$pagesComplete = array_filter($pages, fn(array $page) => $page['group'] === 'complete');
 
-			}
-
-			$hasCommercialisation = StructureSetting::hasCommercialisationApp();
-
-			if($hasCommercialisation) {
-				$h .= \main\DesignUi::getDeckEntry('/selling/csv:exportSales?id='.$eStructure['id'].'&year='.$year, 'piggy-bank', 'commercialisation', s("Exporter les ventes"), download: TRUE);
-				$h .= \main\DesignUi::getDeckEntry('/selling/csv:exportItems?id='.$eStructure['id'].'&year='.$year, 'boxes', 'commercialisation', s("Exporter les articles vendus"), download: TRUE);
-				$h .= \main\DesignUi::getDeckEntry('/selling/csv:exportInvoices?id='.$eStructure['id'].'&year='.$year, 'receipt', 'commercialisation', s("Exporter les factures"), download: TRUE);
-			}
-
-			if(StructureSetting::hasAccountingApp()) {
-
-				if($eStructure->conf(Feature::class)['hasPdp']) {
-					$h .= \main\DesignUi::getDeckEntry(self::urlConnected('/invoicing/csv:exportInvoicings', $eStructure).'&year='.$year, 'receipt-cutoff', 'accounting', s("Exporter les factures électroniques"), download: TRUE);
-				}
-
-				$h .= \main\DesignUi::getDeckEntry(self::urlConnected('/cash/csv:exportCashes').'&year='.$year, 'journal-text', 'accounting', s("Exporter les cahiers de caisse"), download: TRUE);
-
-			}
-
+		$h .= '<div class="util-cards util-cards-2 mb-2" data-export-year="'.$yearId.'">';
+			$h .= self::getSettingsCards($pagesYearly);
 		$h .= '</div>';
 
 		$h .= '<h3>'.s("Les données complètes").'</h3>';
 
 		$h .= '<div class="util-cards util-cards-2">';
-
-			$h .= \main\DesignUi::getDeckEntry('/product/csv:exportProducts?id='.$eStructure['id'], 'box', 'commercialisation', s("Exporter les produits"), download: TRUE);
-
-			// Le fichier suit le format de l'import des clients, qui ne connaît ni les points de vente ni les clients désactivés
-			// (`CsvLib::getCustomers()`) : il ne les porte donc pas, et l'entrée le dit.
-			if($hasCommercialisation) {
-				$h .= \main\DesignUi::getDeckEntry('/selling/csv:exportCustomers?id='.$eStructure['id'], 'people-fill', 'commercialisation', s("Exporter les clients"), s("Les particuliers et les professionnels activés, au format de l'import"), download: TRUE);
-			}
-
+			$h .= self::getSettingsCards($pagesComplete);
 		$h .= '</div>';
 
 		return $h;
 
 	}
 
+	/**
+	 * Les cartes de Paramètres, Exporter les données : des téléchargements, sans l'année, que l'écran ajoute aux fichiers
+	 * du groupe `yearly`. `title` dit le geste entier, pour la recherche, et `name` le fichier seul, pour l'écran, dont
+	 * le titre dit déjà le geste.
+	 *
+	 * @return array [nom => page], une page au format de `getSettingsCards()`, avec son nom sur l'écran et son groupe
+	 */
+	public static function getExportPages(Structure $eStructure): array {
+
+		$pages = [];
+
+		if($eStructure->acceptCultivation()) {
+			$pages['cultivations'] = ['url' => '/series/csv:exportCultivations?id='.$eStructure['id'], 'icon' => 'journals', 'domain' => 'production', 'title' => s("Exporter le plan de culture"), 'name' => s("Plan de culture")];
+			$pages['soil'] = ['url' => '/series/csv:exportSoil?id='.$eStructure['id'], 'icon' => 'map', 'domain' => 'production', 'title' => s("Exporter le plan d'assolement"), 'name' => s("Plan d'assolement")];
+			$pages['plan'] = ['url' => '/map/csv:exportPlan?id='.$eStructure['id'], 'icon' => 'bounding-box', 'domain' => 'production', 'title' => s("Exporter le plan des parcelles"), 'name' => s("Plan des parcelles")];
+			$pages['timesheet'] = ['url' => '/series/csv:exportTimesheet?id='.$eStructure['id'], 'icon' => 'clock', 'domain' => 'production', 'title' => s("Exporter le temps de travail"), 'name' => s("Temps de travail")];
+			$pages['tasks'] = ['url' => '/series/csv:exportTasks?id='.$eStructure['id'], 'icon' => 'calendar3', 'domain' => 'production', 'title' => s("Exporter les interventions"), 'name' => s("Interventions")];
+			$pages['harvests'] = ['url' => '/series/csv:exportHarvests?id='.$eStructure['id'], 'icon' => 'basket2-fill', 'domain' => 'production', 'title' => s("Exporter les récoltes"), 'name' => s("Récoltes")];
+		}
+
+		$hasCommercialisation = StructureSetting::hasCommercialisationApp();
+
+		if($hasCommercialisation) {
+			$pages['sales'] = ['url' => '/selling/csv:exportSales?id='.$eStructure['id'], 'icon' => 'piggy-bank', 'domain' => 'commercialisation', 'title' => s("Exporter les ventes"), 'name' => s("Ventes")];
+			$pages['items'] = ['url' => '/selling/csv:exportItems?id='.$eStructure['id'], 'icon' => 'boxes', 'domain' => 'commercialisation', 'title' => s("Exporter les articles vendus"), 'name' => s("Articles vendus")];
+			$pages['invoices'] = ['url' => '/selling/csv:exportInvoices?id='.$eStructure['id'], 'icon' => 'receipt', 'domain' => 'commercialisation', 'title' => s("Exporter les factures"), 'name' => s("Factures")];
+		}
+
+		if(StructureSetting::hasAccountingApp()) {
+
+			if($eStructure->conf(Feature::class)['hasPdp']) {
+				$pages['invoicings'] = ['url' => self::urlConnected('/invoicing/csv:exportInvoicings', $eStructure), 'icon' => 'receipt-cutoff', 'domain' => 'accounting', 'title' => s("Exporter les factures électroniques"), 'name' => s("Factures électroniques")];
+			}
+
+			$pages['cashes'] = ['url' => self::urlConnected('/cash/csv:exportCashes', $eStructure), 'icon' => 'journal-text', 'domain' => 'accounting', 'title' => s("Exporter les cahiers de caisse"), 'name' => s("Cahiers de caisse")];
+
+		}
+
+		$pages = array_map(fn(array $page) => $page + ['group' => 'yearly'], $pages);
+
+		$pages['products'] = ['url' => '/product/csv:exportProducts?id='.$eStructure['id'], 'icon' => 'box', 'domain' => 'commercialisation', 'title' => s("Exporter les produits"), 'name' => s("Produits"), 'group' => 'complete'];
+
+		// Le fichier suit le format de l'import des clients, qui ne connaît ni les points de vente ni les clients désactivés
+		// (`CsvLib::getCustomers()`) : il ne les porte donc pas, et l'entrée le dit.
+		if($hasCommercialisation) {
+			$pages['customers'] = ['url' => '/selling/csv:exportCustomers?id='.$eStructure['id'], 'icon' => 'people-fill', 'domain' => 'commercialisation', 'title' => s("Exporter les clients"), 'name' => s("Clients"), 'text' => s("Les particuliers et les professionnels activés, au format de l'import"), 'group' => 'complete'];
+		}
+
+		return array_map(fn(array $page) => $page + ['download' => TRUE], $pages);
+
+	}
+
+	/** L'ancre de la carte `$key` de `getExportPages()` sur l'écran Exporter. */
+	public static function getExportAnchor(string $key): string {
+		return 'export-'.$key;
+	}
+
 	public function import(Structure $eStructure): string {
+
+		$pages = array_map(fn(array $page) => ['title' => $page['name']] + $page, self::getImportPages($eStructure));
 
 		$h = '';
 
 		$h .= '<h3>'.s("Commercialisation").'</h3>';
 
 		$h .= '<div class="util-cards util-cards-2 mb-2">';
-
-			$h .= \main\DesignUi::getDeckEntry('/product/csv:importProducts?id='.$eStructure['id'], 'box', 'commercialisation', s("Importer des produits"));
-
-			if(StructureSetting::hasCommercialisationApp()) {
-				$h .= \main\DesignUi::getDeckEntry('/selling/csv:importCustomers?id='.$eStructure['id'], 'people-fill', 'commercialisation', s("Importer des clients"));
-				$h .= \main\DesignUi::getDeckEntry('/selling/csv:importPrices?id='.$eStructure['id'], 'cash-coin', 'commercialisation', s("Importer des prix"));
-			}
-
+			$h .= self::getSettingsCards(array_filter($pages, fn(array $page) => $page['group'] === 'commercialisation'));
 		$h .= '</div>';
 
-		if($eStructure->acceptCultivation()) {
+		$pagesProduction = array_filter($pages, fn(array $page) => $page['group'] === 'production');
+
+		if($pagesProduction !== []) {
 
 			$h .= '<h3>'.s("Production").'</h3>';
 
 			$h .= '<div class="util-cards util-cards-2 mb-2">';
-
-				$h .= \main\DesignUi::getDeckEntry('/series/csv:importCultivations?id='.$eStructure['id'], 'journals', 'production', s("Importer un plan de culture"), s("Compatible Qrop / Brinjel"));
-
+				$h .= self::getSettingsCards($pagesProduction);
 			$h .= '</div>';
 
+		}
+
+		$pagesAccounting = array_filter($pages, fn(array $page) => $page['group'] === 'accounting');
+
+		if($pagesAccounting !== []) {
+
+			$h .= '<h3>'.s("Comptabilité").'</h3>';
+
+			$h .= '<div class="util-cards util-cards-2">';
+				$h .= self::getSettingsCards($pagesAccounting);
+			$h .= '</div>';
+
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Les cartes de Paramètres, Importer des données, rangées par groupe, `title` et `name` comme dans `getExportPages()`.
+	 *
+	 * @return array [nom => page], une page au format de `getSettingsCards()`, avec son nom sur l'écran et son groupe
+	 */
+	public static function getImportPages(Structure $eStructure): array {
+
+		$pages = [];
+
+		$pages['products'] = ['url' => '/product/csv:importProducts?id='.$eStructure['id'], 'icon' => 'box', 'domain' => 'commercialisation', 'title' => s("Importer des produits"), 'name' => s("Produits"), 'group' => 'commercialisation'];
+
+		if(StructureSetting::hasCommercialisationApp()) {
+			$pages['customers'] = ['url' => '/selling/csv:importCustomers?id='.$eStructure['id'], 'icon' => 'people-fill', 'domain' => 'commercialisation', 'title' => s("Importer des clients"), 'name' => s("Clients"), 'group' => 'commercialisation'];
+			$pages['prices'] = ['url' => '/selling/csv:importPrices?id='.$eStructure['id'], 'icon' => 'cash-coin', 'domain' => 'commercialisation', 'title' => s("Importer des prix"), 'name' => s("Prix"), 'group' => 'commercialisation'];
+		}
+
+		if($eStructure->acceptCultivation()) {
+			$pages['cultivations'] = ['url' => '/series/csv:importCultivations?id='.$eStructure['id'], 'icon' => 'journals', 'domain' => 'production', 'title' => s("Importer un plan de culture"), 'name' => s("Plan de culture"), 'text' => s("Compatible Qrop / Brinjel"), 'group' => 'production'];
 		}
 
 		// La carte suit la page qu'elle ouvre : la liste des tiers, avec ou sans comptabilité quand la structure a la
@@ -2093,16 +2233,10 @@ class StructureUi {
 			$eStructure->canManageAccounting() and
 			($eStructure->conf(Feature::class)['hasPdp'] or $eStructure->hasAccounting())
 		) {
-
-			$h .= '<h3>'.s("Comptabilité").'</h3>';
-
-			$h .= '<div class="util-cards util-cards-2">';
-				$h .= \main\DesignUi::getDeckEntry(self::urlConnected('/thirdParty/csv:importThirdParties', $eStructure), 'person-rolodex', 'accounting', s("Importer des tiers"));
-			$h .= '</div>';
-
+			$pages['thirdParties'] = ['url' => self::urlConnected('/thirdParty/csv:importThirdParties', $eStructure), 'icon' => 'person-rolodex', 'domain' => 'accounting', 'title' => s("Importer des tiers"), 'name' => s("Tiers"), 'group' => 'accounting'];
 		}
 
-		return $h;
+		return $pages;
 
 	}
 
@@ -2117,7 +2251,7 @@ class StructureUi {
 					'date' => \util\DateUi::numeric($eFinancialYearSelected['closeDate'], \util\DateUi::DATE),
 				]);
 			} else {
-				$h .= MenuUi::getFinancialYearLabel($eFinancialYearSelected->getLabel(), $eFinancialYearSelected->isCashReceipts());
+				$h .= MenuUi::getFinancialYearLabel(\financialYear\FinancialYearUi::getUnbreakableLabel($eFinancialYearSelected), $eFinancialYearSelected->isCashReceipts());
 			}
 			if($eFinancialYearSelected['status'] === \financialYear\FinancialYear::CLOSE) {
 				$h .= '  '.\Asset::icon('lock-fill');
@@ -2189,54 +2323,72 @@ class StructureUi {
 		}
 
 		$h = '<div class="util-cards util-cards-2">';
-
-			if($eStructure->canManage()) {
-
-				if(
-					$eStructure->isLegal() and
-					$eStructure->isVerifiedCountry() and
-					$eStructure->acceptDocuments()
-				) {
-					// Les documents portent aussi leur envoi par e-mail, un autre geste que le formulaire.
-					$h .= \main\DesignUi::getDeckEntry('/selling/configuration:updateDocuments?id='.$eStructure['id'], 'journal', 'commercialisation', s("Devis, bons de livraison et factures"), s("Les coordonnées, le détail des articles, les mentions et les textes des documents"));
-				}
-
-				$h .= \main\DesignUi::getDeckEntry('/selling/configuration:updateCommercialisation?id='.$eStructure['id'], 'printer', 'commercialisation', s("L'export des commandes en PDF"), s("Le nombre de commandes par page et leur tri"), edit: TRUE);
-				$h .= \main\DesignUi::getDeckEntry('/shop/point:manage?structure='.$eStructure['id'], 'truck', 'commercialisation', s("Les modes de livraison"), s("Les points de retrait et les livraisons proposés aux clients"));
-
-				$h .= \main\DesignUi::getDeckEntry('/structure/configuration:updateEmail?id='.$eStructure->conf()['id'], 'envelope', 'commercialisation', s("Les e-mails"), s("La personnalisation des messages envoyés aux clients et leur heure d'envoi"), edit: TRUE);
-
-				if($eStructure->isLegal()) {
-
-					if($eStructure->acceptUnits()) {
-						$h .= \main\DesignUi::getDeckEntry('/product/unit:manage?structure='.$eStructure['id'], 'receipt', 'commercialisation', s("Les unités de vente"), s("Les unités dans lesquelles les produits sont vendus"));
-					}
-
-					if($eStructure->acceptPaymentSettings()) {
-						$h .= \main\DesignUi::getDeckEntry('/payment/method:manage?structure='.$eStructure['id'], 'cash-coin', 'commercialisation', s("Les modes de règlement"), s("Les moyens de paiement que vous acceptez"));
-						$h .= \main\DesignUi::getDeckEntry(self::urlPaymentStripe($eStructure), 'stripe', 'commercialisation', s("Stripe"), s("Le paiement par carte dans vos boutiques en ligne et par lien de paiement"));
-						$h .= '<a href="'.self::urlPaymentSumup($eStructure).'" class="util-deck">'.\main\DesignUi::getDeckHeadVisual('<div class="util-icon util-icon-round util-icon-commercialisation">'.\payment\PartnerUi::getLogo(\payment\Link::SUMUP).'</div>', s("SumUp"), s("Le paiement par carte en ligne et sur votre TPE SumUp Solo"), 'chevron-right').'</a>';
-					}
-
-					if(
-						$eStructure->isVerifiedCountry() and
-						$eStructure->acceptWalletSettings()
-					) {
-						$h .= \main\DesignUi::getDeckEntry('/selling/configuration:updateWallet?id='.$eStructure['id'], 'wallet', 'commercialisation', s("Les cagnottes"), s("Leur paramétrage pour les clients et le rechargement en ligne"), edit: TRUE);
-					}
-
-				}
-
-			}
-
-			// Sans comptabilité, la route mène à la présentation du module et non au formulaire.
-			if($eStructure->acceptAccounting()) {
-				$h .= \main\DesignUi::getDeckEntry('/company/configuration:updatePreaccounting?id='.$eStructure['id'], 'file-spreadsheet', 'accounting', s("Précomptabilité"), s("Les numéros de compte affectés aux ventes et aux frais de livraison"), edit: $eStructure->hasAccounting());
-			}
-
+			$h .= self::getSettingsCards(self::getSettingsCommercialisationPages($eStructure));
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Les cartes de Paramètres, Commercialisation, que l'écran rend et que « Chercher une page » propose : chacune
+	 * sous la garde qui la montre sur l'écran. La garde de la page elle-même reste à l'appelant.
+	 *
+	 * @return array [nom => page], une page au format de `getSettingsCards()`
+	 */
+	public static function getSettingsCommercialisationPages(Structure $eStructure): array {
+
+		if(StructureSetting::hasCommercialisationApp() === FALSE) {
+			return [];
+		}
+
+		$pages = [];
+
+		if($eStructure->canManage()) {
+
+			if(
+				$eStructure->isLegal() and
+				$eStructure->isVerifiedCountry() and
+				$eStructure->acceptDocuments()
+			) {
+				// Les documents portent aussi leur envoi par e-mail, un autre geste que le formulaire.
+				$pages['documents'] = ['url' => '/selling/configuration:updateDocuments?id='.$eStructure['id'], 'icon' => 'journal', 'domain' => 'commercialisation', 'title' => s("Devis, bons de livraison et factures"), 'text' => s("Les coordonnées, le détail des articles, les mentions et les textes des documents")];
+			}
+
+			$pages['pdf'] = ['url' => '/selling/configuration:updateCommercialisation?id='.$eStructure['id'], 'icon' => 'printer', 'domain' => 'commercialisation', 'title' => s("L'export des commandes en PDF"), 'text' => s("Le nombre de commandes par page et leur tri"), 'edit' => TRUE];
+			$pages['points'] = ['url' => '/shop/point:manage?structure='.$eStructure['id'], 'icon' => 'truck', 'domain' => 'commercialisation', 'title' => s("Les modes de livraison"), 'text' => s("Les points de retrait et les livraisons proposés aux clients")];
+
+			$pages['emails'] = ['url' => '/structure/configuration:updateEmail?id='.$eStructure->conf()['id'], 'icon' => 'envelope', 'domain' => 'commercialisation', 'title' => s("Les e-mails"), 'text' => s("La personnalisation des messages envoyés aux clients et leur heure d'envoi"), 'edit' => TRUE];
+
+			if($eStructure->isLegal()) {
+
+				if($eStructure->acceptUnits()) {
+					$pages['units'] = ['url' => '/product/unit:manage?structure='.$eStructure['id'], 'icon' => 'receipt', 'domain' => 'commercialisation', 'title' => s("Les unités de vente"), 'text' => s("Les unités dans lesquelles les produits sont vendus")];
+				}
+
+				if($eStructure->acceptPaymentSettings()) {
+					$pages['methods'] = ['url' => '/payment/method:manage?structure='.$eStructure['id'], 'icon' => 'cash-coin', 'domain' => 'commercialisation', 'title' => s("Les modes de règlement"), 'text' => s("Les moyens de paiement que vous acceptez"), 'terms' => [s("encaisser"), s("carte bancaire"), s("carte bleue"), s("CB"), s("terminal")]];
+					$pages['stripe'] = ['url' => self::urlPaymentStripe($eStructure), 'icon' => 'stripe', 'domain' => 'commercialisation', 'title' => s("Stripe"), 'text' => s("Le paiement par carte dans vos boutiques en ligne et par lien de paiement"), 'terms' => [s("encaisser"), s("carte bancaire"), s("carte bleue"), s("CB"), s("terminal")]];
+					$pages['sumup'] = ['url' => self::urlPaymentSumup($eStructure), 'logo' => \payment\PartnerUi::getLogo(\payment\Link::SUMUP), 'domain' => 'commercialisation', 'title' => s("SumUp"), 'text' => s("Le paiement par carte en ligne et sur votre TPE SumUp Solo"), 'terms' => [s("encaisser"), s("carte bancaire"), s("carte bleue"), s("CB"), s("terminal")]];
+				}
+
+				if(
+					$eStructure->isVerifiedCountry() and
+					$eStructure->acceptWalletSettings()
+				) {
+					$pages['wallet'] = ['url' => '/selling/configuration:updateWallet?id='.$eStructure['id'], 'icon' => 'wallet', 'domain' => 'commercialisation', 'title' => s("Les cagnottes"), 'text' => s("Leur paramétrage pour les clients et le rechargement en ligne"), 'edit' => TRUE];
+				}
+
+			}
+
+		}
+
+		// Sans comptabilité, la route mène à la présentation du module et non au formulaire.
+		if($eStructure->acceptAccounting()) {
+			$pages['preaccounting'] = ['url' => '/company/configuration:updatePreaccounting?id='.$eStructure['id'], 'icon' => 'file-spreadsheet', 'domain' => 'accounting', 'title' => s("Précomptabilité"), 'text' => s("Les numéros de compte affectés aux ventes et aux frais de livraison"), 'edit' => $eStructure->hasAccounting()];
+		}
+
+		return $pages;
 
 	}
 
@@ -2245,28 +2397,113 @@ class StructureUi {
 		$h = '';
 		$h .= new SystemUi()->display($eStructure, $eStructure->system(), $eStructure['cProduction']);
 
-		// L'interrupteur de la production est sur la page Fonctionnalités. Éteinte, la page ne garde que la fiche des
-		// productions, où mène encore « Compléter ma fiche » (`Profile.u.php`).
-		if($eStructure->conf(Feature::class)['production']) {
+		$pages = self::getSettingsProductionPages($eStructure);
+
+		if($pages !== []) {
 
 			$h .= '<br/>';
 			$h .= '<h2>'.s("Paramétrage").'</h2>';
 
 			$h .= '<div class="util-cards util-cards-2">';
-
-				$h .= \main\DesignUi::getDeckEntry('/map/configuration:updateCrop?structure='.$eStructure['id'].'&id='.$eStructure->conf(\map\Configuration::class)['id'], 'gear-fill', 'production', s("Les cultures"), s("Les dimensions des planches, la durée des rotations et la saisie des horaires"), edit: TRUE);
-				$h .= \main\DesignUi::getDeckEntry(\plant\PlantUi::urlManage($eStructure), 'flower3', 'production', s("Les espèces"), s("Le référentiel des espèces cultivées"));
-				$h .= \main\DesignUi::getDeckEntry('/work/action:manage?structure='.$eStructure['id'], 'list-task', 'production', s("Les interventions"), s("Les actions réalisées sur les cultures"));
-				$h .= \main\DesignUi::getDeckEntry('/work/tool:manage?structure='.$eStructure['id'], 'hammer', 'production', s("Le matériel"), s("Les outils et équipements mobilisés par les interventions"));
-				$h .= \main\DesignUi::getDeckEntry('/work/tool:manage?structure='.$eStructure['id'].'&routineName=fertilizer', 'stars', 'production', s("Les intrants"), s("Les fertilisants et leur composition"));
-				$h .= \main\DesignUi::getDeckEntry(\work\ToolUi::urlManage($eStructure, 'phyto'), 'capsule', 'production', s("Les produits de traitement"), s("Les produits phytosanitaires, leur dose et leur volume de bouillie par défaut"));
-				$h .= \main\DesignUi::getDeckEntry('/work/supplier:manage?structure='.$eStructure['id'], 'buildings', 'production', s("Les fournisseurs de semences et plants"), s("Les fournisseurs auprès desquels vous achetez semences et plants"));
-
+				$h .= self::getSettingsCards($pages);
 			$h .= '</div>';
 
 		}
 
 		return $h;
+
+	}
+
+	/**
+	 * Les cartes de Paramètres, Production. L'interrupteur de la production est sur la page Fonctionnalités : éteinte,
+	 * l'écran ne garde que la fiche des productions, où mène encore « Compléter ma fiche » (`Profile.u.php`).
+	 *
+	 * @return array [nom => page], une page au format de `getSettingsCards()`
+	 */
+	public static function getSettingsProductionPages(Structure $eStructure): array {
+
+		if($eStructure->conf(Feature::class)['production'] === FALSE) {
+			return [];
+		}
+
+		$pages = [
+			// L'identifiant de la configuration se lit dans la base de la structure : l'adresse ne se calcule qu'au rendu de l'écran
+			'crop' => ['url' => fn(): string => '/map/configuration:updateCrop?structure='.$eStructure['id'].'&id='.$eStructure->conf(\map\Configuration::class)['id'], 'icon' => 'gear-fill', 'domain' => 'production', 'title' => s("Les cultures"), 'text' => s("Les dimensions des planches, la durée des rotations et la saisie des horaires"), 'edit' => TRUE],
+			'plant' => ['url' => \plant\PlantUi::urlManage($eStructure), 'icon' => 'flower3', 'domain' => 'production', 'title' => s("Les espèces"), 'text' => s("Le référentiel des espèces cultivées")],
+		];
+
+		if(\animal\AnimalSetting::isOpen()) {
+			$pages['species'] = ['url' => \animal\SpeciesUi::urlManage($eStructure), 'icon' => 'egg-fill', 'domain' => 'production', 'title' => s("Les espèces et races"), 'text' => s("Le référentiel des espèces et races élevées")];
+		}
+
+		$pages += [
+			'action' => ['url' => '/work/action:manage?structure='.$eStructure['id'], 'icon' => 'list-task', 'domain' => 'production', 'title' => s("Les interventions"), 'text' => s("Les actions réalisées sur les cultures")],
+			'tool' => ['url' => '/work/tool:manage?structure='.$eStructure['id'], 'icon' => 'hammer', 'domain' => 'production', 'title' => s("Le matériel"), 'text' => s("Les outils et équipements mobilisés par les interventions")],
+			'fertilizer' => ['url' => '/work/tool:manage?structure='.$eStructure['id'].'&routineName=fertilizer', 'icon' => 'stars', 'domain' => 'production', 'title' => s("Les intrants"), 'text' => s("Les fertilisants et leur composition")],
+			'supplier' => ['url' => '/work/supplier:manage?structure='.$eStructure['id'], 'icon' => 'buildings', 'domain' => 'production', 'title' => s("Les fournisseurs de semences et plants"), 'text' => s("Les fournisseurs auprès desquels vous achetez semences et plants")],
+		];
+
+		return $pages;
+
+	}
+
+	/**
+	 * Les cartes d'un écran de Paramètres, dans l'ordre de `$pages` : l'icône de son domaine, ou le logo du
+	 * prestataire, le titre, la phrase, puis la flèche, ou le crayon pour un formulaire.
+	 *
+	 * Une page porte `url`, `icon` (nom d'icône) ou `logo` (HTML), `domain`, `title`, et au besoin `text`, `edit`,
+	 * `download`, `terms`, et `search`, que les cartes ignorent : à FALSE, la recherche ne propose pas la page.
+	 * « Chercher une page » reprend les mêmes pages (`search\SearchUi::getEntries()`) et rend `title` et `text` tels
+	 * quels : ce sont des chaînes du produit, jamais une donnée saisie. Une page dont la phrase se calculerait sur la
+	 * structure (un nombre, un état) n'entre pas dans une liste lue par la recherche sans relecture.
+	 *
+	 * La recherche énumère ces listes à chaque lettre tapée, sans lire la base de la structure : une adresse qui la lit
+	 * s'écrit en fonction, que seul l'écran appelle, et la recherche mène alors à l'écran. Une liste ne lit que la
+	 * structure qu'elle reçoit, jamais la structure connectée (`urlConnected()` reçoit donc toujours `$eStructure`) :
+	 * la recherche d'une structure sans comptabilité n'en connecte aucune.
+	 */
+	public static function getSettingsCards(array $pages): string {
+
+		$h = '';
+
+		foreach($pages as $page) {
+
+			$page += self::getSettingsPageDefaults();
+
+			if($page['url'] instanceof \Closure) {
+				$page['url'] = $page['url']();
+			}
+
+			if($page['logo'] !== NULL) {
+				$h .= '<a href="'.$page['url'].'" class="util-deck">'.\main\DesignUi::getDeckHeadVisual('<div class="util-icon util-icon-round util-icon-'.$page['domain'].'">'.$page['logo'].'</div>', $page['title'], $page['text'], 'chevron-right').'</a>';
+			} else if($page['anchor'] !== NULL) {
+				// `getDeckEntry()` ne porte pas d'identifiant : la carte qu'une ancre désigne s'écrit comme lui, avec le sien
+				$h .= '<a href="'.$page['url'].'" id="'.$page['anchor'].'" class="util-deck"'.($page['download'] ? ' data-ajax-download data-waiter' : '').'>';
+					$h .= \main\DesignUi::getDeckHead($page['icon'], $page['domain'], $page['title'], $page['text'], $page['edit'] ? 'pencil' : 'chevron-right');
+				$h .= '</a>';
+			} else {
+				$h .= \main\DesignUi::getDeckEntry($page['url'], $page['icon'], $page['domain'], $page['title'], $page['text'], download: $page['download'], edit: $page['edit']);
+			}
+
+		}
+
+		return $h;
+
+	}
+
+	/** Ce qu'une page de `getSettingsCards()` ne dit pas : une icône sans logo, sans phrase ni ancre, une page qu'on ouvre, que la recherche propose. */
+	public static function getSettingsPageDefaults(): array {
+
+		return [
+			'icon' => NULL,
+			'logo' => NULL,
+			'anchor' => NULL,
+			'text' => '',
+			'edit' => FALSE,
+			'download' => FALSE,
+			'terms' => [],
+			'search' => TRUE,
+		];
 
 	}
 
@@ -2283,6 +2520,7 @@ class StructureUi {
 
 		if(
 			$eStructure->acceptInvoicing() and
+			\invoicing\PlatformUi::url($eStructure) !== NULL and
 			$eStructure['type'] === Structure::PRODUCER and
 			$eStructure->canManage()
 		) {
@@ -2487,14 +2725,14 @@ class StructureUi {
 				$d->field = 'radio';
 				$d->required = TRUE;
 
-				$membres = '<h4>'.s("Vos groupes et les personnes que vous suivez").'</h4>';
-				$membres .= '<p>'.s("Votre fiche n'est lisible que des personnes avec qui vous partagez un groupe, et des membres de la communauté que suit une personne qui gère votre ferme. Chaque groupe décide de ce qu'il en montre.").'</p>';
+				$membres = '<h4>'.s("Vos réseaux, vos groupes et les personnes que vous suivez").'</h4>';
+				$membres .= '<p>'.s("Votre fiche n'est visible que par les membres de vos réseaux et groupes et par les personnes que vous suivez dans la communauté. Chaque réseau ou groupe décide de ce qu'il en montre.").'</p>';
 
 				$public = '<h4>'.s("Tout le monde").'</h4>';
-				$public .= '<p>'.s("Votre nom, votre commune, votre logo et votre présentation deviennent lisibles sans compte. Vos données de production restent réservées à vos groupes : les rendre publiques n'est pas ce que ce réglage fait.").'</p>';
+				$public .= '<p>'.s("Votre nom, votre commune, votre logo et votre présentation deviennent visibles sans compte. Vos données de production restent réservées à vos réseaux et groupes.").'</p>';
 
 				$personne = '<h4>'.s("Personne").'</h4>';
-				$personne .= '<p>'.s("Votre fiche n'est lisible par personne, pas même par les membres de vos groupes. Votre nom reste visible dans les listes où votre ferme apparaît, sans y mener.").'</p>';
+				$personne .= '<p>'.s("Les membres de vos réseaux et groupes voient votre nom dans les listes, sans lien vers votre fiche. Les équipes de vos réseaux et de vos formations voient toujours les ateliers, les surfaces et le système de culture de votre ferme.").'</p>';
 
 				// Du plus ouvert au plus fermé : l'ordre du schéma range PRIVATE avant NONE parce
 				// qu'il énumère, celui-ci se lit comme un curseur et c'est ce que la personne règle.
@@ -2518,7 +2756,7 @@ class StructureUi {
 				];
 
 				$d->displayValues = $d->values + [
-					Structure::PROJECT => s("Ferme projet d'un groupe"),
+					Structure::PROJECT => s("Ferme projet d'un réseau"),
 					Structure::SCHOOL => s("Ferme école"),
 					Structure::TRAINING => s("Structure de formation"),
 				];

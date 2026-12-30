@@ -97,6 +97,7 @@ class DepartmentApiTest extends \dev\ApiTest {
 		// la règle est portée par Department::acceptCreate(), que ModuleApi::create() relaie
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_create', $response['body'][0]['code']);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST shopDepartment']['precondition']['accept_create'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -160,6 +161,39 @@ class DepartmentApiTest extends \dev\ApiTest {
 		$read = $this->callApi('GET', 'shopDepartment/{id}', get: ['id' => $create['body']['id']]);
 
 		$this->assertEquals(404, $read['status']);
+
+	}
+
+	/** La boutique se verrouille avant le rayon, dans l'ordre que suit une page qui déplace ou supprime un rayon. */
+	public function testShopIsLockedFirst(): void {
+
+		$eShop = $this->createSharedShop();
+
+		$id = $this->callApi('POST', 'shopDepartment', [
+			'shop' => $eShop['id'],
+			'name' => 'Légumes',
+			'icon' => 'panier'
+		])['body']['id'] ?? NULL;
+
+		foreach([
+			'la modification' => fn() => $this->callApi('PUT', 'shopDepartment/{id}', ['properties' => ['name'], 'name' => 'Légumes de saison'], get: ['id' => $id]),
+			'la suppression' => fn() => $this->callApi('DELETE', 'shopDepartment/{id}', get: ['id' => $id])
+		] as $gesture => $write) {
+
+			$response = [];
+
+			$queries = \Database::capture(function() use($write, &$response) {
+				$response = $write();
+			});
+
+			$this->assertEquals(200, $response['status'], $gesture.' : '.json_encode($response['body']));
+
+			$shop = $this->findLock($queries, $eShop);
+			$department = $this->findLockOn($queries, Department::model());
+
+			$this->assertTrue($shop !== NULL and $department !== NULL and $shop < $department, $gesture.' verrouille la boutique avant le rayon');
+
+		}
 
 	}
 

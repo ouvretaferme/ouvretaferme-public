@@ -10,8 +10,8 @@ namespace amap;
  *    second passage n'écrit rien ;
  * 2. le jour même de la distribution, et pour une date à venir, rien ne passe ;
  * 3. deux structures sur une même distribution sont livrées chacune sous sa propre garde, et une
- *    structure qui doit des informations légales sans les avoir données est écartée et tracée, sans
- *    arrêter l'autre ;
+ *    structure qui doit des informations légales sans les avoir données est écartée sans notice et
+ *    sans arrêter l'autre, puis livrée au passage qui suit le remplissage de sa fiche ;
  * 4. une vente clôturée reste confirmée, comme le bouton « Livrer » la refuserait, et se trace ; la
  *    vente mère d'une commande passée sur la boutique collective de l'AMAP n'entre pas dans la
  *    tâche, ni dans sa notice, et sa vente fille passe livrée ;
@@ -150,7 +150,7 @@ class SaleDeliverTest extends SubscriptionFixtureTest {
 
 	}
 
-	public function testAStructureWithoutLegalInfoIsSetAsideAndTraced(): void {
+	public function testAStructureWithoutLegalInfoIsSetAsideSilentlyThenDelivered(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -177,14 +177,11 @@ class SaleDeliverTest extends SubscriptionFixtureTest {
 
 		$this->assertFalse(\structure\StructureLib::getById($this->structureSecond)->isLegalInfo(), 'la seconde structure a les informations légales que le test lui retire');
 
-		// Au passage de minuit, la date de la veille se trace, une fois pour la structure.
+		// Au passage de minuit, celui qui trace les refus par l'état de la vente, l'écart reste muet :
+		// l'accueil de la structure lui dit déjà ce qui manque (`DashboardLib::getLegal()`).
 		$this->setClock($this->dayAfter($eDistribution).' 00:00:00');
 
-		$this->assertError(
-			fn() => $this->deliver(),
-			FALSE,
-			'Ventes d\'AMAP non livrées pour la structure #'.$this->structureSecond.' sur la date #'.$eDistribution['shopDate']['id'].', refusées par structure\\Structure::notLegal'
-		);
+		$this->assertNoError(fn() => $this->deliver(), 'la structure sans informations légales est tracée');
 
 		$this->assertEquals(
 			[\selling\Sale::DELIVERED, \selling\Sale::CONFIRMED],
@@ -192,12 +189,14 @@ class SaleDeliverTest extends SubscriptionFixtureTest {
 			'la structure sans informations légales arrête l\'autre, ou voit ses ventes livrées'
 		);
 
-		// À une autre heure, le même refus se tait.
+		// Sa fiche remplie, le passage suivant livre la vente restée confirmée.
+		$this->legalize($this->structureSecond);
+
 		$this->setClock($this->dayAfter($eDistribution).' 05:00:00');
 
-		$this->assertNoError(fn() => $this->deliver(), 'le refus se trace à chaque passage');
+		$this->assertNoError(fn() => $this->deliver(), 'la livraison après remplissage de la fiche lève une notice');
 
-		$this->assertEquals(\selling\Sale::CONFIRMED, $this->readSale($eSaleSecond)['preparationStatus'], 'la vente de la structure sans informations légales est livrée');
+		$this->assertEquals(\selling\Sale::DELIVERED, $this->readSale($eSaleSecond)['preparationStatus'], 'la vente de la structure qui a rempli sa fiche reste confirmée');
 
 	}
 
@@ -522,8 +521,11 @@ class SaleDeliverTest extends SubscriptionFixtureTest {
 		$eDate = \shop\DateLib::getById($eDistribution['shopDate']['id']);
 
 		$eProduct = $this->product(6.0);
-		$eOffer = $this->offer($this->ownCatalog($eShop), $eProduct);
+		$eCatalog = $this->ownCatalog($eShop);
+		$eOffer = $this->offer($eCatalog, $eProduct);
 		$eOffer['product'] = $eProduct;
+
+		\shop\DateLib::updateCatalog($eDate, $eCatalog, TRUE);
 
 		$eSaleCreate = new \selling\Sale([
 			'shop' => $eShop,
@@ -535,7 +537,13 @@ class SaleDeliverTest extends SubscriptionFixtureTest {
 		]);
 		$eSaleCreate['taxes'] = $eSaleCreate->getTaxesFromType();
 
+		// Pendant la période de commande de cette date, hors de laquelle la boutique refuse
+		$now = \Clock::datetime();
+		$this->setClock(new \DateTimeImmutable($eDate['orderStartAt'])->modify('+1 hour')->format('Y-m-d H:i:s'));
+
 		\shop\SaleLib::createForShop($eSaleCreate, $this->getUser($this->userEmployee), []);
+
+		$this->setClock($now);
 
 		$eSaleChild = \selling\Sale::model()
 			->select(\selling\Sale::getSelection())

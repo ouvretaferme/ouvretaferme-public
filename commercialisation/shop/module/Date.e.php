@@ -227,6 +227,10 @@ class Date extends DateElement {
 
 	}
 
+	/**
+	 * Un producteur sorti d'une AMAP ne saisit plus de vente dans sa boutique : à une date lointaine, elle repousserait
+	 * sa sortie et la fermeture de l'AMAP. Les ventes de ses paniers naissent par `acceptSaleBy()`, qui l'admet encore.
+	 */
 	public function canCreateSale(\structure\Structure $eStructure): bool {
 
 		$eShop = $this['shop'];
@@ -236,7 +240,10 @@ class Date extends DateElement {
 			if($this['structure']->is($eStructure)) {
 				return FALSE;
 			} else {
-				return $eShop->canShareRead($eStructure);
+				return (
+					$eShop->canShareRead($eStructure) and
+					\amap\ProducerLib::isRetired($this['structure'], $eStructure) === FALSE
+				);
 			}
 
 
@@ -545,6 +552,30 @@ class Date extends DateElement {
 
 	}
 
+	// Un producteur parti de la boutique reste sur les livraisons qui portent un de ses catalogues : il revient ici sans identifiant
+	public function getShares(\Collection $cShare): \Collection {
+
+		$this->expects(['cCatalog']);
+
+		$cShareDate = new \Collection()->mergeCollection($cShare, reindex: FALSE);
+
+		foreach($this['cCatalog'] as $eCatalog) {
+
+			$eStructure = $eCatalog['structure'];
+
+			if($cShareDate->offsetExists($eStructure['id']) === FALSE) {
+				$cShareDate[$eStructure['id']] = new Share([
+					'id' => NULL,
+					'structure' => $eStructure
+				]);
+			}
+
+		}
+
+		return $cShareDate;
+
+	}
+
 	public function acceptCustomerUpdate(): bool {
 		return ($this['orderEndAt'] !== NULL and $this['orderEndAt'] > \Clock::datetime());
 	}
@@ -559,11 +590,17 @@ class Date extends DateElement {
 		$l->property('continuous')
 			->replaceCheck(function(mixed $continuous): bool {
 
-				if($continuous === NULL) {
+				if(\Filter::check('bool', $continuous) === FALSE) {
 					return FALSE;
 				}
 
 				$this['continuous'] = (bool)$continuous;
+
+				// La ligne En continu n'a pas de jour de livraison par définition, et `DateLib::create()` la reconnait
+				// à ce jour vide
+				if($this['continuous']) {
+					$this['deliveryDate'] = NULL;
+				}
 
 				return TRUE;
 
@@ -601,6 +638,23 @@ class Date extends DateElement {
 					'create' => ($value !== NULL),
 					'update' => ($this['deliveryDate'] === NULL) ? TRUE : ($value !== NULL)
 				};
+			})
+			// Construite avec l'ouverture, la fermeture la juge par son étape `consistency`. Seule, l'ouverture
+			// se juge contre la fermeture en base, qu'une modification partielle par l'API laisse en place.
+			->addAfterCheck('consistency', function(mixed $orderStartAt, \PropertyList $l): bool {
+
+				if($l->hasProperty('orderEndAt')) {
+					return TRUE;
+				}
+
+				$this->expects(['orderEndAt']);
+
+				return (
+					$orderStartAt === NULL or
+					$this['orderEndAt'] === NULL or
+					$this['orderEndAt'] > $orderStartAt
+				);
+
 			});
 
 		$l->property('orderEndAt')
@@ -643,8 +697,12 @@ class Date extends DateElement {
 			})
 			->addAfterCheck('consistency', function($deliveryDate, \PropertyList $l): bool {
 
+				// Une fermeture refusée ne dit rien de juste. Non construite, c'est celle en base que la livraison
+				// doit suivre, qu'une modification partielle par l'API laisse en place ; sauf sous la distribution,
+				// qui recalcule la fenêtre des commandes d'après le nouveau jour (`amap\DistributionLib::updateDay()`).
 				if(
-					$l->isBuilt('orderEndAt') === FALSE or
+					$l->for === 'distribution' or
+					($l->hasProperty('orderEndAt') and $l->isBuilt('orderEndAt') === FALSE) or
 					$l->isInvalid('deliveryDate')
 				) {
 					return TRUE;
@@ -652,7 +710,10 @@ class Date extends DateElement {
 
 				$this->expects(['orderEndAt']);
 
-				return $deliveryDate >= substr($this['orderEndAt'], 0, 10);
+				return (
+					$this['orderEndAt'] === NULL or
+					$deliveryDate >= substr($this['orderEndAt'], 0, 10)
+				);
 			})
 			// Le jour d'une date qu'une distribution porte est celui des paniers que ses souscriptions attendent
 			// et des ventes qui en naissent : il ne change que par la distribution, sous la liste `distribution`
@@ -672,7 +733,8 @@ class Date extends DateElement {
 
 				return $this->acceptUpdateDeliveryDate();
 
-			});
+			})
+			->acceptStored(['expired'], ['orderEndAt']);
 
 		$l->property('source')
 			->replaceCheck(function(?string $source) {
@@ -693,6 +755,8 @@ class Date extends DateElement {
 			});
 
 		$l->property('catalogs')
+			// L'étape `source` compare des nombres de catalogues : un `true`, égal à tous, les prendrait sans qu'ils soient nommés
+			->addAfterCast('ids', fn(?array $catalogs): bool => array_all($catalogs ?? [], fn(mixed $catalog): bool => \Filter::check('serial32', $catalog)))
 			->addAfterCast('source', function(?array &$catalogs, \PropertyList $l) {
 
 				switch($l->for) {
@@ -749,7 +813,9 @@ class Date extends DateElement {
 					return TRUE;
 				}
 
-			});
+			})
+			// Une liste vide est une vente sur catalogue sans catalogue, et l'étape en ferait une vente directe
+			->keepStored(['source'], []);
 
 		$l->property('productsList')
 			->replaceCheck(function(mixed $value, \PropertyList $l) {
@@ -806,7 +872,9 @@ class Date extends DateElement {
 
 				return ($points !== []);
 
-			});
+			})
+			// La base rend les modes de livraison dans son ordre, pas dans celui de l'envoi
+			->refuseReplaced(fn(?array $points, \PropertyList $l): array => empty($points) ? [] : array_intersect((array)$l->input['points'], $points));
 
 	}
 }

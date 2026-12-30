@@ -78,7 +78,7 @@ class ReconciliationInvoicingPendingTest extends ReconciliationFixtureTest {
 
 		$eCashflowDebit = $this->createBankCashflow(Cashflow::DEBIT, -1 * self::AMOUNT, 'Prélèvement '.$this->getThirdParty()['name'].' '.$eInvoicing['number']);
 		$eCashflowCredit = $this->createBankCashflow(Cashflow::CREDIT, self::AMOUNT, 'Virement reçu du décor de la fiche');
-		$eCashflowOther = $this->createBankCashflow(Cashflow::DEBIT, 987.65, 'Prélèvement étranger du décor de la fiche');
+		$eCashflowOther = $this->createBankCashflow(Cashflow::DEBIT, -987.65, 'Prélèvement étranger du décor de la fiche');
 
 		$gestures = $this->getGestures($eInvoicing);
 
@@ -112,6 +112,45 @@ class ReconciliationInvoicingPendingTest extends ReconciliationFixtureTest {
 
 		$this->assertEquals('create', $gestures[$eCashflowEqual['id']] ?? NULL, 'l\'opération où tient le règlement transmis ne se propose pas');
 		$this->assertFalse(isset($gestures[$eCashflowSmaller['id']]), 'une opération plus petite que le règlement transmis se propose, sans que le panneau coche la facture');
+
+	}
+
+	/**
+	 * Une facture électronique trop payée par un règlement saisi ne se rapproche pas : `Invoicing::acceptReconciliate()`
+	 * la refuse à l'écriture, et le panneau la refuse avant par son montant, sans laisser lever l'écriture. Seules une
+	 * vente et une facture se rapprochent pour le montant d'un règlement saisi au-delà de leur total.
+	 */
+	public function testOverpaidInvoicingIsRefusedByItsAmount(): void {
+
+		if($this->requirePartner() === FALSE) {
+			return;
+		}
+
+		$eInvoicing = $this->createInvoicing(\invoicing\Invoicing::IN, 380, self::AMOUNT);
+		$ePayment = $this->createPayment($eInvoicing);
+
+		$overpaid = round(self::AMOUNT + 0.25, 2);
+
+		// Le trop-perçu tel qu'une saisie le laisse : le décor ne crée qu'un règlement égal au total, et la
+		// vérification du montant par build() n'a rien à juger sur une valeur posée par le test
+		\payment\Payment::model()->update($ePayment, ['amountIncludingVat' => $overpaid]);
+		\invoicing\Invoicing::model()->update($eInvoicing, ['paymentAmount' => $overpaid, 'paymentStatus' => \invoicing\Invoicing::OVERPAID]);
+
+		$eCashflow = $this->createBankCashflow(Cashflow::DEBIT, -1 * $overpaid, 'Prélèvement du règlement trop payé');
+
+		$fw = new \FailWatch();
+
+		$eReconciliation = new Reconciliation(['source' => Reconciliation::INVOICING, 'payment' => new \payment\Payment()]);
+		$eReconciliation->build(ReconciliationLib::getPropertiesCreate(), [
+			'source' => Reconciliation::INVOICING,
+			'cashflow' => $eCashflow['id'],
+			'invoicing' => $eInvoicing['id'],
+			'payment' => $ePayment['id'],
+			'paymentMethod' => $this->getMethod()['id'],
+			'amount' => $overpaid,
+		]);
+
+		$this->assertTrue($fw->has('Reconciliation::amount.tooHigh'), 'le panneau refuse le rapprochement par son montant, refus '.json_encode($fw->get()));
 
 	}
 

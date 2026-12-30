@@ -422,17 +422,23 @@ class CampaignLib {
 	}
 
 	/**
-	 * Le titulaire et le second adhérent de chaque souscription signée qui court encore, qu'ils soient
-	 * encore adhérents ou non : leur contrat les engage jusqu'à sa fin. Le producteur qui écrit depuis sa
-	 * structure écrit à ses propres fiches (`customerProducer`) : un second adhérent n'en a pas chez lui.
+	 * Le titulaire et le second adhérent de chaque souscription qui court encore : une souscription
+	 * résiliée sert jusqu'à sa dernière distribution, sauf résiliée avant la première
+	 * (`Subscription::isCanceledBeforeStart()`). Le producteur qui écrit depuis sa structure écrit à ses
+	 * propres fiches (`customerProducer`) : un second adhérent n'en a pas chez lui.
+	 *
+	 * Aucune campagne ne part vers une fiche inactive (`\mail\ContactLib::applyExport()`). La sortie de
+	 * l'AMAP rend inactive la fiche de l'AMAP et pas celle du producteur : un ancien adhérent encore
+	 * servi ne reçoit plus les campagnes de l'AMAP, et reçoit celles du producteur.
 	 */
 	private static function getSubscribers(\structure\Structure $eStructure, Contract $eContract): array {
 
 		$cSubscription = Subscription::model()
 			->select(['customer', 'customerProducer', 'customerSecond'])
 			->whereContract($eContract)
-			->whereStatus(Subscription::SIGNED)
+			->whereStatus('!=', Subscription::DRAFT)
 			->whereEndAt('>=', \Clock::date())
+			->where('endAt >= startAt')
 			->getCollection();
 
 		$customers = [];
@@ -458,8 +464,8 @@ class CampaignLib {
 	}
 
 	/**
-	 * Le titulaire et le second adhérent de chaque souscription signée qui court encore et porte ce
-	 * point, tous contrats de l'AMAP confondus, comme `getSubscribers()` pour un contrat ; les
+	 * Le titulaire et le second adhérent de chaque souscription qui court encore et porte ce point,
+	 * tous contrats de l'AMAP confondus, comme `getSubscribers()` pour un contrat ; les
 	 * permanenciers n'en sont pas (arbitrage du 15/10). La requête passe par les contrats de
 	 * l'AMAP pour que l'index `(contract, status)` la serve.
 	 */
@@ -475,8 +481,9 @@ class CampaignLib {
 					->getSql('t'))
 				->getSql())
 			->whereShopPoint($ePoint)
-			->whereStatus(Subscription::SIGNED)
+			->whereStatus('!=', Subscription::DRAFT)
 			->whereEndAt('>=', \Clock::date())
+			->where('endAt >= startAt')
 			->getCollection();
 
 		$customers = [];

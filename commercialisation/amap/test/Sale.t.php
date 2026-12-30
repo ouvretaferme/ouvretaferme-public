@@ -26,7 +26,9 @@ namespace amap;
  * 10. une date dont les ventes sont créées mène à la feuille de la date, où se comptent les paniers
  *    par produit ;
  * 11. la liste range ses cartes par prochaine date et heure de créneau, les AMAP sans date en
- *    dernier, et la bande nomme l'état que son accent colore.
+ *    dernier, et la bande nomme l'état que son accent colore ;
+ * 12. le montant annoncé d'une date, ses rangs et celui de ses ventes créées sont la somme des ventes au
+ *    centime, sous un prix à quatre décimales.
  *
  * Décor : `SubscriptionFixtureTest`, qui pose la saison tenue, le contrat ouvert qui la couvre et sa
  * formule dans la transaction de chaque méthode.
@@ -100,7 +102,8 @@ class SaleTest extends SubscriptionFixtureTest {
 
 	/**
 	 * Un produit passé au taux inconnu ferait une ligne sans taux chez un producteur assujetti : sa
-	 * souscription est sautée et comptée, puis servie au passage suivant, une fois le taux renseigné.
+	 * souscription est sautée, puis servie au passage suivant, une fois le taux renseigné. Ce que le
+	 * producteur en lit s'éprouve dans `SaleUntaxed`.
 	 */
 	public function testAnUnknownRateSkipsTheSubscriptionUntilItIsSet(): void {
 
@@ -136,22 +139,17 @@ class SaleTest extends SubscriptionFixtureTest {
 		// Le taux se pose sans `build()` : le formulaire du produit l'accepte, c'est la vente qui le refuse
 		\product\Product::model()->update($eProduct, ['vat' => \product\ProductSetting::VAT_UNKNOWN]);
 
-		$skipped = [];
 		$fw = new \FailWatch();
-		SaleLib::createByDistribution($eProducer, $eDistribution, $skipped);
+		SaleLib::createByDistribution($eProducer, $eDistribution);
 
-		$this->assertEquals([$eProduct['id'] => 1], $skipped, 'la souscription au taux inconnu est comptée comme sautée, sous son produit');
 		$this->assertTrue($fw->has('Distribution::salesVat'), 'tout sauté, le refus nomme la TVA');
 		$this->assertFalse($fw->has('Distribution::salesNone'), 'tout sauté, le refus ne dit pas qu\'il n\'y avait rien à créer');
-		$this->assertTrue(AlertUi::getError('Distribution::salesVat', [$skipped]) !== NULL, 'le refus a son message, sans quoi il ne s\'affiche pas');
 		$this->assertEquals(0, $this->items($eDistribution)->count(), 'aucune ligne sans taux n\'est écrite');
 
 		\product\Product::model()->update($eProduct, ['vat' => array_search(0.0, \product\ProductSetting::getVatRates($eStructureProducer), TRUE)]);
 
-		$skipped = [];
-		SaleLib::createByDistribution($eProducer, $eDistribution, $skipped);
+		SaleLib::createByDistribution($eProducer, $eDistribution);
 
-		$this->assertEquals([], $skipped);
 		$this->assertEquals(1, $this->items($eDistribution)->count(), 'le taux renseigné, la souscription est servie');
 
 	}
@@ -209,11 +207,10 @@ class SaleTest extends SubscriptionFixtureTest {
 
 		$eProducer = $this->producer($eContract);
 
-		// Un prix à quatre décimales, que `amapSubscription.unitPrice` porte (`decimal(10, 4)`) : les
-		// deux montants de la bande somment les mêmes produits regroupés autrement, l'un par ligne
-		// d'engagement et l'autre par ligne de vente, donc seul un prix qui ne tombe pas sur le centime
-		// distingue un arrondi par ligne d'un arrondi unique. À 3,5, les deux découpes s'accordent et
-		// l'assertion du bas ne garderait rien. Sur facture, où la ligne garde ce prix : réglée date
+		// Un prix à quatre décimales, que `amapSubscription.unitPrice` porte (`decimal(10, 4)`) : la ligne
+		// de vente réunit deux lignes d'engagement et ne s'arrondit qu'une fois, donc seul un prix qui ne
+		// tombe pas sur le centime distingue les deux découpes. À 3,5, elles s'accordent et l'assertion du
+		// bas ne garderait rien. Sur facture, où la ligne garde ce prix : réglée date
 		// par date, elle se vend au prix payé d'une date, déjà au centime (`SalePostponedCentTest`).
 		$this->tune($eContract, ['paymentMode' => Contract::INVOICE, 'invoicing' => Contract::MONTHLY]);
 
@@ -276,9 +273,59 @@ class SaleTest extends SubscriptionFixtureTest {
 		$this->assertEquals($pendingAmount, $eDistributionHost['salesAmount'], 'les deux montants de la bande divergent sur un prix à quatre décimales');
 
 		// Témoin de l'assertion ci-dessus, qui la prouve capable d'échouer : deux engagements arrondis
-		// chacun rendent 6,68, l'arrondi unique rend 6,67. Sans lui, l'égalité passerait aussi le jour
+		// chacun rendent 6,68, leur ligne de vente rend 6,67. Sans lui, l'égalité passerait aussi le jour
 		// où les deux côtés se tromperaient de la même façon.
-		$this->assertEquals(6.67, $eDistributionHost['salesAmount'], 'le montant est arrondi par ligne d\'engagement et non une seule fois');
+		$this->assertEquals(6.67, $eDistributionHost['salesAmount'], 'le montant est arrondi par ligne d\'engagement et non par ligne de vente');
+
+	}
+
+	/**
+	 * Deux paniers à 3,335 € font deux ventes de 3,34 €, donc 6,68 € et non les 6,67 € d'une somme arrondie
+	 * une fois : ce que la bande annonce, ses rangs et ce qu'elle dit ensuite sont le montant des ventes.
+	 */
+	public function testTheAnnouncedAmountIsTheOneOfTheSalesCreated(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, , $ePoint, $cDistribution] = $this->scene();
+
+		// Sur facture, la ligne garde le prix à quatre décimales de la souscription.
+		$this->tune($eContract, ['paymentMode' => Contract::INVOICE, 'invoicing' => Contract::MONTHLY]);
+
+		$eProductOdd = $this->formula($eContract, 3.335);
+		$eProducer = $this->producer($eContract);
+		$eDistribution = $this->nth($cDistribution, 0);
+
+		foreach(['Noé', 'Zoé'] as $firstName) {
+			$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, $firstName), $eProductOdd, $ePoint, $cDistribution);
+		}
+
+		SaleLib::fillSales($eProducer, $eDistribution);
+
+		$announced = [$eDistribution['pendingAmount'], $eDistribution['engagedAmount']];
+		$rows = [];
+
+		foreach($eDistribution['cProductPending'] as $eProductPending) {
+			foreach($eProductPending['cCustomer'] as $eCustomer) {
+				$rows[] = $eCustomer['amount'];
+			}
+		}
+
+		SaleLib::createByDistribution($eProducer, $eDistribution);
+
+		$created = round($this->sales($eProducer, $eDistribution)->sum('priceIncludingVat'), 2);
+
+		$this->assertEquals(6.68, $created, 'témoin : les deux ventes ne sont pas arrondies chacune au centime');
+		$this->assertEquals([$created, $created], $announced, 'le montant annoncé n\'est pas celui des ventes créées');
+		$this->assertEquals([3.34, 3.34], $rows, 'un rang du panneau n\'annonce pas le montant de sa vente');
+
+		SaleLib::fillSales($eProducer, $eDistribution);
+
+		$this->assertEquals([$created, $created], [$eDistribution['salesAmount'], $eDistribution['engagedAmount']], 'le montant des ventes d\'une date n\'est pas leur somme');
 
 	}
 
@@ -575,6 +622,7 @@ class SaleTest extends SubscriptionFixtureTest {
 		DistributionHolderLib::fillSalesOpen($eProducer, $cDistributionDeck);
 		DistributionContentLib::fillByProducer($eProducer, $cDistributionDeck);
 		DistributionLib::fillWithYear($cDistributionDeck);
+		DistributionLib::fillOrders($cDistributionDeck, $eProducer);
 
 		DistributionLib::fillPoints(new \Collection([$eDistribution]));
 
@@ -1446,6 +1494,7 @@ class SaleTest extends SubscriptionFixtureTest {
 			'shopDate' => new \shop\Date(['status' => \shop\Date::ACTIVE, 'deliveryDate' => '2026-10-08', 'orderStartAt' => NULL, 'orderEndAt' => $orderEndAt, 'cPoint' => new \Collection()]),
 			'ordersDeadline' => $contracted ? $orderEndAt : NULL,
 			'lockedCustomers' => 0,
+			'cCustomerUntaxed' => new \Collection(),
 			'salesOpen' => TRUE,
 			'salesDeadline' => NULL,
 			'salesDueAt' => NULL

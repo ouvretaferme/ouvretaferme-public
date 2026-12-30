@@ -102,7 +102,12 @@ class CalendarProjectionLib {
 	 * Les espèces du référentiel que le calendrier écarte, par fqn : celles qu'un panier ne livre
 	 * pas, bien qu'elles portent un usage qui les ferait entrer (02/10/2026).
 	 */
-	private const EXCLUDED = ['vigne', 'kiwano', 'achillee-millefeuille', 'calendula', 'bourrache', 'monarde', 'agastache', 'nigelle'];
+	private const EXCLUDED = [
+		'vigne', 'kiwano', 'achillee-millefeuille', 'calendula', 'bourrache', 'monarde', 'agastache', 'nigelle',
+		'alchemille', 'armoise', 'echinacee', 'guimauve', 'mauve', 'millepertuis',
+		'absinthe', 'angelique', 'aubepine', 'cataire', 'geranium-rosat', 'houblon', 'melilot', 'ortie', 'reine-des-pres',
+		'rose-tremiere', 'tanaisie', 'valeriane',
+	];
 
 	/**
 	 * Les espèces du référentiel qui entrent sans porter aucun des usages retenus. Le mesclun n'en

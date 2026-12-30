@@ -1,0 +1,32 @@
+/* Les droits à cocher, posés dans une carte : un filet sépare les rangs, sans bande, au bureau comme au téléphone. */
+.api-request-scopes {
+	--background-odd: transparent;
+	--background-even: transparent;
+	--table-row-rule-light: var(--table-row-rule);
+}
+
+/* Au téléphone, chaque case se tient sous le nom de sa colonne. Sa zone de toucher fait la hauteur du rang, qui n'a donc
+   pas de retrait à lui : elle ne recouvre ni sa voisine, ni le chevron, ni la case du rang d'avant, déplié ou non. */
+@media not all and (min-width: 768px) {
+
+	.api-request-scopes {
+		--table-stack-value-width: var(--touch-target);
+	}
+
+	.api-request-scopes > tbody > .api-request-scope {
+		padding-block: 0;
+	}
+
+	.api-request-scopes > tbody > .api-request-scope + .api-request-scope {
+		border-top: var(--table-row-rule);
+	}
+
+	.api-request-scopes .api-request-scope-check {
+		min-height: var(--touch-target);
+	}
+
+	.api-request-scopes .api-request-scope-consequence {
+		padding-bottom: var(--space-xs);
+	}
+
+}

@@ -27,9 +27,10 @@ class ItemLib extends ItemCrud {
 
 			// Le formulaire d'ajout propose le compte en comptabilité, hors livre des recettes (`ItemUi::create()`), sur
 			// une vente qui en porte (`acceptWriteAccounting()`, comme `update()`). La création par l'API garde son
-			// contrat publié : le compte s'y pose en modification
+			// contrat publié : le compte s'y pose en modification. Un avoir le tient de la vente (`copyOrigin()`)
 			if(
 				$origin !== 'api' and
+				$origin !== 'creditNote' and
 				$e['structure']->hasAccounting() and
 				$e->acceptWriteAccounting() and
 				$e->acceptUpdateAccounting()
@@ -269,26 +270,61 @@ class ItemLib extends ItemCrud {
 	/**
 	 * Une ligne tirée d'un produit prend le taux que porte le produit aujourd'hui, et non celui de la vente copiée : une
 	 * vente se duplique souvent de proche en proche, et le taux d'une seule vente se serait recopié sans fin après un
-	 * changement de taux du produit ou de redevabilité de la structure. Une ligne sans produit n'a que son propre taux.
+	 * changement de taux du produit ou de redevabilité de la structure. Une ligne sans produit n'a que son propre taux, ou
+	 * le taux par défaut de la structure quand la vente copiée était hors TVA : son zéro venait de la vente, pas d'un choix.
+	 *
+	 * Une ligne dont le produit a été supprimé depuis reste dans la copie d'une vente. Un marché copié prépare un marché à venir,
+	 * qui ne le propose plus.
 	 */
 	public static function getBySaleForDuplicate(Sale $e): \Collection {
 
 		$cItem = self::getBySales(new \Collection([$e]))
 			->filter(fn($eItem) => (
 				$eItem['product']->empty() or
-				$eItem['product']->isManipulable()
+				$eItem['product']->isManipulable() or
+				($eItem['product']['status'] === \product\Product::DELETED and $e->isMarket() === FALSE)
 			))
 			->setColumn('grid', new Grid());
 
 		foreach($cItem as $eItem) {
 
 			if($eItem['product']->notEmpty()) {
+
+				if(self::isUnitDuplicated($e, $eItem) === FALSE) {
+					$eItem['unit'] = $eItem['product']['unit'];
+				} else if($eItem['unit']->is($eItem['product']['unit']) === FALSE) {
+
+					$eItem['product']->merge([
+						'unit' => $eItem['unit'],
+						// Les prix de ces paliers valent pour l'unité de la fiche
+						'proPriceSteps' => [],
+						'privatePriceSteps' => [],
+					]);
+
+				}
+
 				$eItem['vatRate'] = \product\ProductSetting::getVatRate($e['structure'], $eItem['product']['vat']);
+
+			} else if($e['hasVat'] === FALSE) {
+				$eItem['vatRate'] = \product\ProductSetting::getVatRate($e['structure'], $e['structure']->conf(Configuration::class)['defaultVat']);
 			}
 
 		}
 
 		return $cItem;
+
+	}
+
+	/**
+	 * Si la copie d'une vente garde l'unité de l'article : elle en reprend la quantité et le prix, qui ne valent que pour cette
+	 * unité. La copie d'un marché prépare un marché à venir, qui suit la fiche du produit.
+	 */
+	private static function isUnitDuplicated(Sale $eSale, Item $eItem): bool {
+
+		return (
+			$eSale->isMarket() === FALSE and
+			$eItem['unit']->notEmpty()
+		);
 
 	}
 
@@ -302,12 +338,38 @@ class ItemLib extends ItemCrud {
 
 	}
 
+	/** Les articles à rendre, leur produit décrit comme il a été vendu : l'avoir reprend cette description (`copyOrigin()`). */
 	public static function getBySaleForCreditNote(Sale $e): \Collection {
 		return self::getBySales(new \Collection([$e]))
 			->filter(fn($eItem) => (
-				($eItem['product']->empty() or $eItem['product']->isManipulable()) and
+				($eItem['product']->empty() or $eItem['product']->isManipulable() or $eItem['product']['status'] === \product\Product::DELETED) and
 				$eItem['price'] > 0
 			))
+			->map(function(Item $eItem) {
+
+				if($eItem['product']->notEmpty()) {
+
+					$eItem['product']->merge([
+						// Le nom de la ligne porte déjà la variété et le produit dont il est une déclinaison
+						'name' => $eItem['name'],
+						'variety' => NULL,
+						'variantOf' => new \product\Product(),
+						'unit' => $eItem['unit'],
+						'reference' => $eItem['reference'],
+						'additional' => $eItem['additional'],
+						'origin' => $eItem['origin'],
+						'distribution' => $eItem['distribution'],
+						'organic' => $eItem['organic'],
+						'qualities' => $eItem['qualities'],
+						'discountable' => $eItem['discountable'],
+						// Le prix rendu est celui de la vente, quelle que soit la quantité rendue
+						'proPriceSteps' => [],
+						'privatePriceSteps' => [],
+					]);
+
+				}
+
+			})
 			->setColumn('grid', new Grid());
 	}
 
@@ -324,7 +386,7 @@ class ItemLib extends ItemCrud {
 			->getCollection(NULL, NULL, ['sale', NULL]);
 
 		$ccItem->sort(function(\Collection $c1, \Collection $c2) {
-			return \L::getCollator()->compare(
+			return \L::getCollator(TRUE)->compare(
 				$c1->first()['customer']->empty() ? '' : $c1->first()['customer']->getName(),
 				$c2->first()['customer']->empty() ? '' : $c2->first()['customer']->getName()
 			);
@@ -927,7 +989,7 @@ class ItemLib extends ItemCrud {
 
 	}
 
-	public static function getForPastStock(\structure\Structure $eStructure): \Collection {
+	public static function getForPastStock(\structure\Structure $eStructure, \product\Product $eProduct = new \product\Product()): \Collection {
 
 		return Item::model()
 			->select([
@@ -936,6 +998,7 @@ class ItemLib extends ItemCrud {
 				'deliveredAt'
 			])
 			->whereStructure($eStructure)
+			->whereProduct($eProduct, if: $eProduct->notEmpty())
 			->whereNumber('!=', NULL)
 			->whereStatus('IN', [Sale::CONFIRMED, Sale::PREPARED, Sale::DELIVERED])
 			->whereProfile('IN', [Sale::MARKET, Sale::SALE, Sale::PASS])
@@ -1099,11 +1162,15 @@ class ItemLib extends ItemCrud {
 			// devient une ligne d'une vente de marché, que l'AMAP ne génère pas.
 			// Elle garde aussi sa coche de préparation : corriger la quantité pesée d'un article déjà préparé ne
 			// le remet pas à préparer.
+			// Un article commandé en boutique garde son offre ou son catalogue : c'est par eux que le client retrouve sa ligne
+			// en modifiant sa commande, et que son annulation rend la quantité à la vente.
 			// Un panier personnalisé garde de même sa marque et sa composition, que `createIngredients()` ne relit pas
 			// pour lui, et ses ingrédients avec elles (`updateSaleCollection()`).
 			if($type === 'standalone') {
 
 				$eItemNew['subscription'] = $eItem['subscription'];
+				$eItemNew['catalog'] = $eItem['catalog'];
+				$eItemNew['offer'] = $eItem['offer'];
 				$eItemNew['prepared'] = $eItem['prepared'];
 				$eItemNew['customized'] = $eItem['customized'];
 
@@ -1123,7 +1190,108 @@ class ItemLib extends ItemCrud {
 
 	}
 
-	public static function createCollection(Sale $eSale, \Collection $c, bool $replace = FALSE, \Collection $cItemKept = new \Collection(), bool $round = TRUE): void {
+	/**
+	 * Écrit sur les lignes d'une vente hors caisse depuis un geste de l'utilisateur, sous le verrou de la vente. `$accept`
+	 * rejuge la garde que la page a lue avant la transaction : une facture créée entre-temps ne s'accorderait plus avec
+	 * les lignes de sa vente. Les écritures internes s'en passent, elles écrivent aussi sur des ventes que la page refuse.
+	 *
+	 * La vente se verrouille avant ses lignes, comme à la création d'une facture (`InvoiceLib::create()`). Un refus ferme
+	 * la transaction par `commit()`, là où `rollBack()` déferait aussi celle d'un appelant. Une vente de caisse a son
+	 * propre verrou (`MarketLib::lockSale()`).
+	 */
+	public static function writeUnderLock(Sale $eSale, \Closure $accept, \Closure $write, string $failLocked = 'saleLocked'): void {
+
+		$eSale->expects(['hasVat']);
+
+		// Les lignes viennent d'être construites avec ou sans TVA : un client changé entre-temps l'a pu inverser (`SaleLib::fillVat()`)
+		$hasVat = $eSale['hasVat'];
+
+		Item::model()->beginTransaction();
+
+			$exists = Sale::model()->reloadForUpdate($eSale, ['invoice', 'preparationStatus', 'overpaidAllocation', 'deliveredAt', 'hasVat']);
+
+			// Calculé sur le choix d'avant le verrou (`Sale::isOverpaidAllocationFrozen()`)
+			$eSale->offsetUnset('overpaidFrozen');
+
+			if(
+				$exists === FALSE or
+				$eSale['hasVat'] !== $hasVat or
+				$accept() === FALSE
+			) {
+				Item::model()->commit();
+				Item::fail($failLocked);
+				return;
+			}
+
+			$write();
+
+		Item::model()->commit();
+
+	}
+
+	/**
+	 * Ajoute à une vente des articles déjà construits, sous son verrou. Sur un marché, un autre envoi a pu y poser le même
+	 * article depuis la construction : il se cherche de nouveau ici. `$keepExisting` laisse l'article déjà posé tel quel et
+	 * ajoute les autres, là où l'écran refuse l'envoi entier.
+	 *
+	 * Un encaissement attend cette vente : les articles de l'envoi se préparent avant le verrou, et ceux du marché se lisent
+	 * en une fois dessous.
+	 */
+	public static function createCollectionUnderLock(Sale $eSale, \Collection $cItem, string $failLocked = 'saleLocked', bool $keepExisting = FALSE): void {
+
+		$keys = $eSale->isMarket() ? self::getMarketKeys($eSale, $cItem) : [];
+		$isSelling = $eSale->isMarketSelling();
+
+		// Un marché ouvert depuis la construction remettrait à zéro la quantité prévue (`preparePricing()`)
+		$accept = fn(): bool => (
+			$eSale->isMarketSelling() === $isSelling and
+			$eSale->acceptCreateItems()
+		);
+
+		self::writeUnderLock($eSale, $accept, function() use($eSale, $cItem, $keys, $keepExisting) {
+
+			if($keepExisting) {
+
+				$cItem = clone $cItem;
+
+				foreach(self::getPositionsOnMarket($eSale, $keys) as $position) {
+					$cItem->offsetUnset($position);
+				}
+
+			} else if(self::checkMarketDuplicate($eSale, $cItem, $keys) === FALSE) {
+				return;
+			}
+
+			if($cItem->notEmpty()) {
+				self::createCollection($eSale, $cItem);
+			}
+
+		}, $failLocked);
+
+	}
+
+	/** Modifie une ligne depuis l'écran, sous le verrou de sa vente. */
+	public static function updateUnderLock(Item $e, array $properties): void {
+		self::writeUnderLock($e['sale'], fn() => $e->acceptUpdate(), fn() => self::update($e, $properties));
+	}
+
+	/** Supprime une ligne depuis l'écran, sous le verrou de sa vente. */
+	public static function deleteUnderLock(Item $e): void {
+
+		// Une vente de caisse se verrouille et se juge dans `delete()`
+		if($e['sale']->isMarketSale()) {
+			self::delete($e);
+		} else {
+			self::writeUnderLock($e['sale'], fn() => $e->acceptDelete(), fn() => self::delete($e));
+		}
+
+	}
+
+	/**
+	 * `$removeAvailable` à FALSE crée sans retirer le disponible des boutiques, quand les lignes en remplacent d'autres
+	 * qui l'ont déjà retiré : corriger une vente ne le remet pas à jour (`delete()`).
+	 */
+	public static function createCollection(Sale $eSale, \Collection $c, bool $replace = FALSE, \Collection $cItemKept = new \Collection(), bool $round = TRUE, bool $removeAvailable = TRUE): void {
 
 		if($c->empty()) {
 			throw new \Exception('Collection must not be empty');
@@ -1144,7 +1312,9 @@ class ItemLib extends ItemCrud {
 			// `$round` à FALSE garde le total qu'un appareil envoie, sans l'arrondi automatique de la structure
 			SaleLib::recalculate($eSale, TRUE, round: $round);
 
-			\catalog\OfferLib::removeAvailable($c);
+			if($removeAvailable) {
+				\catalog\OfferLib::removeAvailable($c);
+			}
 
 		Item::model()->commit();
 
@@ -1180,6 +1350,19 @@ class ItemLib extends ItemCrud {
 
 	public static function create(Item $e): void {
 
+		// L'API juge la vente avant cette transaction : une facture créée entre-temps refuse la ligne, qui prend sinon
+		// l'état et la date de la vente relue
+		if($e['sale']->isMarketSale() === FALSE) {
+
+			self::writeUnderLock($e['sale'], fn() => $e->acceptCreate(), function() use($e) {
+				self::prepareCreate($e);
+				self::createAndRecalculate($e);
+			}, 'saleLockedApi');
+
+			return;
+
+		}
+
 		self::prepareCreate($e);
 
 		Item::model()->beginTransaction();
@@ -1188,25 +1371,30 @@ class ItemLib extends ItemCrud {
 		// pu l'annuler pendant l'attente, et la vente de l'appelant date d'avant. Rien n'est encore écrit, `commit()`
 		// ferme la transaction là où `rollBack()` déferait aussi celle d'un appelant. Sur un avoir, l'origine se verrouille
 		// avant la vente, et l'article ne rend pas plus que ce qu'elle a vendu
-		if($e['sale']->isMarketSale()) {
-			SaleLib::lockCreditNoteOrigin($e['sale']);
-		}
+		SaleLib::lockCreditNoteOrigin($e['sale']);
 
 		if(
-			$e['sale']->isMarketSale() and
-			(
-				MarketLib::lockSale($e['sale']) === FALSE or
-				SaleLib::acceptCreditNoteItems($e['sale'], new \Collection([$e])) === FALSE
-			)
+			MarketLib::lockSale($e['sale']) === FALSE or
+			SaleLib::acceptCreditNoteItems($e['sale'], new \Collection([$e])) === FALSE
 		) {
 			Item::model()->commit();
 			return;
 		}
 
-		self::doCreate($e);
+		self::createAndRecalculate($e);
 
-		$e['sale']['structure'] = $e['structure'];
-		SaleLib::recalculate($e['sale'], TRUE);
+		Item::model()->commit();
+
+	}
+
+	private static function createAndRecalculate(Item $e): void {
+
+		Item::model()->beginTransaction();
+
+			self::doCreate($e);
+
+			$e['sale']['structure'] = $e['structure'];
+			SaleLib::recalculate($e['sale'], TRUE);
 
 		Item::model()->commit();
 
@@ -1289,7 +1477,7 @@ class ItemLib extends ItemCrud {
 
 			} else {
 
-				ItemLib::createCollection($eSale, $cItem);
+				ItemLib::createCollection($eSale, $cItem, removeAvailable: FALSE);
 
 				if($cItemCustomized->notEmpty()) {
 
@@ -1395,6 +1583,7 @@ class ItemLib extends ItemCrud {
 
 		if(in_array('accountNumber', $properties) and $e->acceptWriteAccounting() === FALSE) {
 			Item::fail('canNotUpdate');
+			return;
 		}
 
 		// Le compte que le marché portait avant le geste, que ses ventes tiennent de lui
@@ -1485,7 +1674,8 @@ class ItemLib extends ItemCrud {
 
 		}
 
-		if(in_array('price', $properties)) {
+		// Le taux change les totaux de la vente même quand le montant de l'article ne bouge pas
+		if(array_intersect(['price', 'vatRate'], $properties)) {
 			$e['sale']['structure'] = $e['structure'];
 			SaleLib::recalculate($e['sale'], TRUE);
 		}
@@ -2012,7 +2202,18 @@ class ItemLib extends ItemCrud {
 		$e['vatRate'] = $e['sale']['shippingVatRate'];
 		$e['organic'] = Item::NO;
 
-		\selling\ItemLib::create($e);
+		// Des frais négatifs viennent d'un avoir, qui les rend au compte de ceux de sa vente (`copyOrigin()`), ou
+		// de la copie d'un avoir, qui reprend alors le compte de ceux de cet avoir
+		if($e['unitPrice'] < 0.0) {
+			$e['accountNumber'] = Item::model()
+				->whereSale($e['sale']['duplicateOf'])
+				->whereProduct($eProduct)
+				->getValue('accountNumber');
+		}
+
+		// Les frais de livraison suivent la vente, dont `Item::acceptCreate()` refuse la ligne à l'utilisateur
+		self::prepareCreate($e);
+		self::createAndRecalculate($e);
 
 	}
 
@@ -2108,7 +2309,7 @@ class ItemLib extends ItemCrud {
 
 		$e->expects([
 			'sale' => [
-				'deliveredAt', 'preparationStatus', 'shop', 'shopDate', 'type', 'hasVat', 'profile'
+				'customer', 'deliveredAt', 'preparationStatus', 'shop', 'shopDate', 'type', 'hasVat', 'profile'
 			],
 		]);
 
@@ -2124,12 +2325,16 @@ class ItemLib extends ItemCrud {
 		$eSale = $e['sale'];
 
 		$e['profile'] = $eSale['profile'];
+		// Les chiffres par client lisent le client de la ligne, que les ventes construites hors du formulaire ne posent pas
+		$e['customer'] = $eSale['customer'];
 		$e['deliveredAt'] = $eSale['deliveredAt'];
 		$e['shop'] = $eSale['shop'];
 		$e['shopDate'] = $eSale['shopDate'];
 		$e['catalog'] ??= new \catalog\Catalog();
 		$e['type'] = $eSale['type'];
 		$e['status'] = $eSale['preparationStatus'];
+		$e['copyOf'] ??= new Item();
+		$e['unitDuplicated'] ??= new \product\Unit();
 		self::prepareDiscountable($e);
 		// La composition est affectée à l'étape suivante (`createIngredients()`), sauf au panier personnalisé recréé au pavé,
 		// qui garde la sienne
@@ -2140,7 +2345,20 @@ class ItemLib extends ItemCrud {
 
 		if($e['product']->notEmpty()) {
 
-			$e->fillFromProduct();
+			// Une ligne reprise d'un article (`Item::fillFromItem()`) en garde la description quand la fiche du produit a changé
+			// depuis : son prix, repris avec elle, ne vaut que pour son unité. Un article sans unité la reçoit de la fiche, qui ne
+			// le contredit pas
+			if($e['copyOf']->empty()) {
+
+				$e->fillFromProduct();
+
+				if($e['unitDuplicated']->notEmpty()) {
+					$e['unit'] = $e['unitDuplicated'];
+				}
+
+			} else if($e['unit']->empty()) {
+				$e['unit'] = $e['product']['unit'];
+			}
 
 		} else {
 			$e->expects(['nature']);
@@ -2178,17 +2396,7 @@ class ItemLib extends ItemCrud {
 
 		if($eSale['hasVat'] === FALSE) {
 
-			$e['vatCode'] = match($eSale['vatApplication']) {
-				Sale::NORMAL => Item::E,
-				Sale::INTRACOM => match($e['nature']) {
-					Item::GOOD, Item::SILENT => Item::K,
-					Item::SERVICE => Item::AE
-				},
-				Sale::EXTRACOM => match($e['nature']) {
-					Item::GOOD, Item::SILENT => Item::G,
-					Item::SERVICE => Item::G,
-				},
-			};
+			$e['vatCode'] = $e->calcVatCodeWithoutVat();
 
 		} else {
 
@@ -2202,9 +2410,7 @@ class ItemLib extends ItemCrud {
 
 	/**
 	 * Le taux d'une ligne change aussi hors du formulaire, seul à contrôler le code : frais de port
-	 * recalculés, scripts de redressement. Seuls les couples que refusent vatCode.zero et
-	 * vatCode.notZero sont réécrits, EN 16931 les rejetant à l'envoi (BR-E-05, BR-S-05) ; un code
-	 * compatible choisi à l'édition reste en place.
+	 * recalculés, scripts de redressement.
 	 */
 	public static function prepareVatCode(Item $e): void {
 
@@ -2214,13 +2420,7 @@ class ItemLib extends ItemCrud {
 			return;
 		}
 
-		$isExempting = in_array($e['vatCode'], [Item::Z, Item::E, Item::O]);
-
-		if((float)$e['vatRate'] === 0.0 and $isExempting === FALSE) {
-			$e['vatCode'] = Item::E;
-		} else if((float)$e['vatRate'] !== 0.0 and $isExempting) {
-			$e['vatCode'] = Item::S;
-		}
+		$e['vatCode'] = Item::calcVatCodeByRate($e['vatCode'], (float)$e['vatRate']);
 
 	}
 
@@ -2303,14 +2503,7 @@ class ItemLib extends ItemCrud {
 						throw new \Exception('Unit price must not be null');
 					}
 
-					$number = $e['price'] / $e['unitPrice'];
-
-					if($e['packaging']) {
-						$number /= $e['packaging'];
-					}
-
-					// Une quantité déduite d'un montant n'est pas une pesée : elle s'arrête au centième, quand la colonne en accepte quatre
-					$e['number'] = round($number, 2);
+					$e['number'] = $e->calcNumber();
 
 					$properties[] = 'number';
 
@@ -2322,13 +2515,7 @@ class ItemLib extends ItemCrud {
 						throw new \Exception('Number must not be null');
 					}
 
-					$unitPrice = $e['price'] / $e['number'];
-
-					if($e['packaging']) {
-						$unitPrice /= $e['packaging'];
-					}
-
-					$e['unitPrice'] = round($unitPrice, 4);
+					$e['unitPrice'] = $e->calcUnitPrice();
 
 					$properties[] = 'unitPrice';
 
@@ -2553,8 +2740,22 @@ class ItemLib extends ItemCrud {
 
 	}
 
+	/**
+	 * Une ligne reprise d'un article déjà vendu, qu'un avoir rend ou que sa vente recrée, garde la remise qu'il a eue : la
+	 * fiche du produit a pu en changer depuis. Un article du marché, lui, n'a rien vendu, et sa vente suit la fiche
+	 * (`MarketCalculationLib`).
+	 */
 	public static function prepareDiscountable(Item $e): void {
-		$e['discountable'] = $e['product']->notEmpty() ? $e['product']['discountable'] : TRUE;
+
+		if(
+			$e['copyOf']->notEmpty() and
+			$e['copyOf']['sale']->is($e['sale']['marketParent']) === FALSE
+		) {
+			$e['discountable'] = $e['copyOf']['discountable'];
+		} else {
+			$e['discountable'] = $e['product']->notEmpty() ? $e['product']['discountable'] : TRUE;
+		}
+
 	}
 
 	/**
@@ -2830,9 +3031,32 @@ class ItemLib extends ItemCrud {
 				return new \Collection();
 			}
 
+			$properties = self::getPropertiesCreate($origin)(new Item(['sale' => $eSale]));
+
 			foreach($list as $position => $item) {
 
-				foreach((array)$item as $property => $value) {
+				// `product` donne les positions à construire : sans cette clé, l'article disparaitrait derrière un succès
+				if(is_array($item) === FALSE) {
+					Sale::fail('productsList.object', [\ApiException::getExcerpt('productsList['.$position.']')]);
+					return new \Collection();
+				}
+
+				if(array_key_exists('product', $item) === FALSE) {
+					Sale::fail('productsList.product', [\ApiException::getExcerpt('productsList['.$position.'].product')]);
+					return new \Collection();
+				}
+
+				$property = array_find(array_keys($item), fn(int|string $property): bool => in_array($property, $properties, TRUE) === FALSE);
+
+				// Une clé que la création n'écrit pas disparaitrait derrière un succès, comme un colisage mal écrit : elle se
+				// refuse, même à null, sous les codes que `ModuleApi::validateBodyProperties()` donne au premier niveau
+				if($property !== NULL) {
+					$isKnown = in_array($property, [...Item::model()->getProperties(), ...\Api::getCorrelations(Item::class)], TRUE);
+					$excerpt = \ApiException::getExcerpt('productsList['.$position.'].'.$property);
+					throw new \ApiException('Property \''.$excerpt.'\' is not written', $isKnown ? 'property_not_written' : 'property_unknown', 400, ['property' => $excerpt, 'isRead' => FALSE, 'isPartial' => FALSE]);
+				}
+
+				foreach($item as $property => $value) {
 					$input[$property][$position] = $value;
 				}
 
@@ -2859,7 +3083,12 @@ class ItemLib extends ItemCrud {
 
 		$getProperties = self::getPropertiesCreate($origin);
 
+		// Un marché déjà créé, que la caisse complète par `market/{id}/addProducts`
+		$isMarketCompleted = ($origin === 'api' and $eSale->isMarket() and $eSale->exists());
+
 		foreach($positions as $position) {
+
+			$fails = $fw->count();
 
 			// La date de livraison est celle de la vente, que `prepareCreate()` reporte de toute façon : le compte
 			// se juge sur l'exercice qui la contient (`Item::acceptUpdateAccounting()`), avant la création
@@ -2870,62 +3099,214 @@ class ItemLib extends ItemCrud {
 
 			$eItem->buildIndex($getProperties($eItem), $input, $position, new \PropertyList('create', $origin));
 
+			// Le refus d'un champ ne dit pas de quel article il vient
+			if($isMarketCompleted and $fw->count() > $fails) {
+				Sale::fail('productsList.refused', [\ApiException::getExcerpt('productsList['.$position.']')]);
+			}
+
 			$cItem[$position] = $eItem;
 
 		}
 
 		if($fw->ok()) {
-			self::checkMarketDuplicate($eSale, $cItem);
+
+			if($isMarketCompleted) {
+				self::checkMarketRepeated($eSale, $cItem);
+			} else if(
+				$eSale->isMarket() and
+				// Un marché que l'envoi crée n'a encore aucun article
+				$eSale->exists()
+			) {
+				self::checkMarketDuplicate($eSale, $cItem, self::getMarketKeys($eSale, $cItem));
+			}
+
+			if($origin === 'creditNote') {
+				self::copyOrigin($eSale, $cItem);
+			}
+
 		}
 
 		return $cItem;
 
 	}
 
-	protected static function checkMarketDuplicate(Sale $eSale, \Collection $cItem) {
+	/**
+	 * L'article d'un avoir décrit ce qui a été vendu : il reprend le nom, l'unité et le reste de la description de celui
+	 * qu'il rend, sa clé dans `$cItem`, tant qu'il garde son produit. La fiche du produit a pu changer depuis la vente.
+	 *
+	 * Le PCG débite par l'avoir une subdivision du compte 70 (art. 1214-41). On en déduit que c'est celle où la vente a
+	 * été passée : chaque article reprend aussi le compte. Il ne repasse pas par `build()` : il reste celui de la vente si
+	 * l'exercice de l'avoir ne l'admet plus, et l'import attend alors qu'il soit corrigé, là où le compte du produit
+	 * fausserait les deux sans rien dire.
+	 */
+	private static function copyOrigin(Sale $eSale, \Collection $cItem): void {
 
-		$eSale->expects(['profile']);
+		foreach(self::getOrigins($eSale['duplicateOf'], $cItem) as $position => $eItemOrigin) {
 
-		if($eSale->isMarket() === FALSE) {
-			return;
+			// Le produit de l'article construit est chargé avec sa fiche, que `prepareCreate()` lit
+			$eItemOrigin['product'] = $cItem[$position]['product'];
+
+			$cItem[$position]->fillFromItem($eItemOrigin);
+
 		}
 
-		foreach($cItem as $eItem) {
+	}
 
-			if($eItem['product']->empty()) {
+	/** La copie d'une vente garde l'unité de chaque article dont elle garde le produit, `prepareCreate()` prenant le reste de la fiche. */
+	public static function duplicateUnits(Sale $eSale, \Collection $cItem): void {
 
-				if(
-					Item::model()
-						->whereSale($eSale)
-						->whereName($eItem['name'])
-						->whereProduct(NULL)
-						->exists()) {
+		foreach(self::getOrigins($eSale, $cItem) as $position => $eItemOrigin) {
 
-					Item::fail('createDuplicateNameMarket', ['name' => $eItem['name']]);
-
-				}
-
-			} else {
-
-				if(
-					Item::model()
-						->whereSale($eSale)
-						->whereProduct($eItem['product'])
-						->whereIngredientOf(NULL)
-						->exists()) {
-
-					// build() a déjà posé sur l'article le nom que la grille affiche : le relire
-					// sur le produit rendrait « Grosse » là où l'écran dit « Courge - Grosse ».
-					Item::fail('createDuplicateProductMarket', ['name' => encode($eItem['name'])], 'number['.$eItem['product']['id'].']');
-
-				}
-
+			if(self::isUnitDuplicated($eSale, $eItemOrigin)) {
+				$cItem[$position]['unitDuplicated'] = $eItemOrigin['unit'];
 			}
 
 		}
 
 	}
 
+	/** Les articles de la vente d'origine dont `$cItem` garde le produit, par position : l'identifiant de l'article d'origine. */
+	private static function getOrigins(Sale $eSale, \Collection $cItem): \Collection {
+
+		return Item::model()
+			->select(ItemElement::getSelection())
+			->select([
+				'unit' => \product\Unit::getSelection()
+			])
+			->whereSale($eSale)
+			->whereIngredientOf(NULL)
+			->getCollection(index: 'id')
+			->filter(fn(Item $eItemOrigin) => (
+				$cItem->offsetExists($eItemOrigin['id']) and
+				$eItemOrigin['product']->is($cItem[$eItemOrigin['id']]['product'])
+			));
+
+	}
+
+	/**
+	 * Ce qui reconnait un article d'un marché, par position de `$cItem` : son produit, quels que soient son prix et son
+	 * colisage, ou son nom quand il n'a pas de produit. Un marché ne propose qu'une fois la même clé.
+	 *
+	 * MySQL rend la clé d'un nom, la même pour deux noms que la colonne tient pour égaux : casse, accents et espaces de fin
+	 * n'y comptent pas, et un emoji en vaut un autre.
+	 */
+	private static function getMarketKeys(Sale $eSale, \Collection $cItem): array {
+
+		$keys = [];
+		$names = [];
+
+		foreach($cItem as $position => $eItem) {
+
+			if($eItem['product']->empty()) {
+				$names[$position] = $eItem['name'];
+			} else {
+				$keys[$position] = 'product-'.$eItem['product']['id'];
+			}
+
+		}
+
+		if($names === []) {
+			return $keys;
+		}
+
+		$positions = array_keys($names);
+		$list = Sale::model()->format(json_encode(array_values($names), JSON_UNESCAPED_UNICODE));
+
+		$nameKeys = Sale::model()
+			->select([
+				'nameKeys' => new \Sql(
+					'(SELECT JSON_OBJECTAGG(j.position, '.self::getNameKeySql('j.name').')'
+					.' FROM JSON_TABLE('.$list.', \'$[*]\' COLUMNS(position FOR ORDINALITY, name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci PATH \'$\')) j)'
+				)
+			])
+			->whereId($eSale)
+			->get()['nameKeys'];
+
+		foreach(json_decode($nameKeys, TRUE) as $position => $nameKey) {
+			$keys[$positions[$position - 1]] = 'name-'.$nameKey;
+		}
+
+		return $keys;
+
+	}
+
+	/** Le poids que la collation donne au nom, sans les espaces de fin, qu'elle ignore en comparant. */
+	private static function getNameKeySql(string $field): string {
+		return 'HEX(WEIGHT_STRING(RTRIM('.$field.')))';
+	}
+
+	/**
+	 * Les positions des clés de `$keys` (`getMarketKeys()`) que le marché propose déjà.
+	 *
+	 * @return int[]
+	 */
+	private static function getPositionsOnMarket(Sale $eSale, array $keys): array {
+
+		if($keys === []) {
+			return [];
+		}
+
+		$cItemMarket = Item::model()
+			->select([
+				'product',
+				'nameKey' => new \Sql('IF(product IS NULL, '.self::getNameKeySql('name').', NULL)')
+			])
+			->whereSale($eSale)
+			->whereIngredientOf(NULL)
+			->getCollection();
+
+		$existing = [];
+
+		foreach($cItemMarket as $eItemMarket) {
+			$existing[$eItemMarket['product']->empty() ? 'name-'.$eItemMarket['nameKey'] : 'product-'.$eItemMarket['product']['id']] = TRUE;
+		}
+
+		return array_keys(array_filter($keys, fn(string $key): bool => isset($existing[$key])));
+
+	}
+
+	/** Rend FALSE quand un article est déjà sur le marché, après l'avoir signalé. */
+	private static function checkMarketDuplicate(Sale $eSale, \Collection $cItem, array $keys): bool {
+
+		$positions = self::getPositionsOnMarket($eSale, $keys);
+
+		foreach($positions as $position) {
+
+			$eItem = $cItem[$position];
+
+			if($eItem['product']->empty()) {
+				Item::fail('createDuplicateNameMarket', ['name' => encode($eItem['name'])]);
+			} else {
+
+				// build() a déjà posé sur l'article le nom que la grille affiche : le relire
+				// sur le produit rendrait « Grosse » là où l'écran dit « Courge - Grosse ».
+				Item::fail('createDuplicateProductMarket', ['name' => encode($eItem['name'])], 'number['.$eItem['product']['id'].']');
+
+			}
+
+		}
+
+		return ($positions === []);
+
+	}
+
+	/** Le même article deux fois dans un envoi. */
+	private static function checkMarketRepeated(Sale $eSale, \Collection $cItem): void {
+
+		$keys = self::getMarketKeys($eSale, $cItem);
+		$seen = [];
+
+		foreach($cItem as $position => $eItem) {
+
+			if(isset($seen[$keys[$position]])) {
+				Sale::fail('productsList.repeated', [\ApiException::getExcerpt('productsList['.$position.']')]);
+			}
+
+			$seen[$keys[$position]] = TRUE;
+
+		}
+
+	}
 
 	/**
 	 * Le libellé d'un article copié dans la démonstration peut citer le numéro qu'une facture porte dans

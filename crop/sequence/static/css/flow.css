@@ -33,6 +33,20 @@ div.flow-timeline {
 
 }
 
+/* La gouttière des mois ne nomme rien sur un itinéraire : elle rend sa place aux dates, « 24 - 30 août » tient sur une
+   ligne et les fiches gardent leur largeur. Les deux classes passent devant les colonnes de series.css, chargée après. */
+@media not all and (min-width: 992px) {
+
+	.flow-timeline-sequence {
+		--flow-columns: 0.5rem 5rem 2.2rem 1fr;
+	}
+
+	.flow-timeline-vertical.flow-timeline-sequence .flow-timeline {
+		grid-template-columns: var(--flow-columns);
+	}
+
+}
+
 div.flow-timeline-header > .util-table-header{
 	padding: 0.5rem 0 0.25rem;
 }
@@ -331,23 +345,6 @@ div.flow-timeline-task div.flow-timeline-done {
 	grid-area: done;
 }
 
-div.flow-timeline-done-repeat {
-	grid-area: number;
-	font-size: 0.9rem;
-	height: 100%;
-	display: flex;
-	align-items: center;
-	border-radius: var(--radius);
-}
-
-@media (min-width: 576px) {
-
-	div.flow-timeline-done-repeat {
-		justify-content: flex-end;
-	}
-
-}
-
 a.flow-timeline-status-todo {
 	display: flex;
 	width: 2rem;
@@ -380,10 +377,48 @@ a.flow-timeline-status-todo:hover {
 	box-shadow: inset 0px 0px 0 100px rgba(0, 0, 0, .1);
 }
 
-div.flow-write-week {
-	display: grid;
-	grid-template-columns: 3fr 2fr;
-	grid-column-gap: 1rem;
+/* Sous 768 px, la semaine et ses dates prennent la ligne, et l'année la suivante, sous son libellé. */
+@media (min-width: 768px) {
+
+	div.flow-write-week {
+		display: grid;
+		grid-template-columns: 3fr 2fr;
+		grid-column-gap: 1rem;
+	}
+
+}
+
+/* Le tiroir de « Par rapport à… » (FlowUi::getRelativeDrawer()) se lit comme une phrase : l'implantation suit l'écart sur
+   sa ligne tant qu'elle y tient */
+.flow-relative {
+	align-items: center;
+}
+
+.flow-relative > .flow-relative-gap {
+	flex: 0 1 max-content;
+	flex-wrap: nowrap;
+}
+
+.flow-relative > .flow-relative-from {
+	width: auto;
+	min-width: 0;
+	max-width: 100%;
+}
+
+/* La semaine où l'écart mène garde sa ligne quand il est effacé : ce qui suit ne bouge pas pendant la saisie */
+.flow-relative-week {
+	min-height: 1lh;
+}
+
+/* Un itinéraire la montre dans son champ, et n'a ici qu'un refus à dire */
+.flow-relative-week:empty {
+	display: none;
+}
+
+/* Sous une liste d'implantations, elle prend la ligne entière sans élargir le tiroir */
+.flow-relative-from + .flow-relative-week {
+	width: 0;
+	min-width: 100%;
 }
 
 label.flow-timeline-select {

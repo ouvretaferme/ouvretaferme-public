@@ -4,22 +4,20 @@ namespace series;
 /**
  * Continuer par l'API une culture pérenne dont une planche n'existe plus la saison suivante : l'écran le refuse par
  * `Series::duplicatePlaceConsistency`, l'API aussi, en 400. `SeriesLib::updatePerennialContinued()` défait alors sa
- * transaction par `rollBack()`, qui remet la pile du serveur à 0 quel que soit l'étage (`Module::rollBack()`) : la
- * transaction du test et son décor sont défaits avec elle. Le cas lit donc le refus, puis seulement qu'aucune
- * suite n'a survécu. D'où `CLOSED_BY_TEST`, et la classe à part, sur le précédent de
- * `base/structure/test/InviteCollectionRollBack.t.php`.
+ * transaction par `rollBack()` : la culture et ses planches restent (`openTestTransaction()`,
+ * `framework/core/Module.php`), et aucune suite ne survit.
  *
  * Lancement : dev/test package=series file=SeriesPerennialApiRollBack
  */
 class SeriesPerennialApiRollBackTest extends SeriesFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new SeriesModel();
 	}
 
 	public function testContinueRefusesPlaceOutOfSeason(): void {
+
+		$this->openSeason($this->getSeason() + 1);
 
 		$eSeries = SeriesLib::getById($this->createSeriesPerennial('Pérenne sur une planche close')['id']);
 
@@ -43,6 +41,7 @@ class SeriesPerennialApiRollBackTest extends SeriesFixtureTest {
 		PlaceLib::addBeds($eSeries, [$eBed['id']], 10);
 
 		$this->assertEquals(1, Place::model()->whereSeries($eSeries)->count(), 'témoin : la série occupe la planche');
+		$this->assertEquals(Series::GROWING, $eSeries['perennialStatus'], 'témoin : la culture est à continuer');
 
 		$response = $this->callApi('PATCH', 'series/{id}/continue', get: ['id' => $eSeries['id']]);
 
@@ -50,6 +49,7 @@ class SeriesPerennialApiRollBackTest extends SeriesFixtureTest {
 		$this->assertEquals(['Series::duplicatePlaceConsistency'], array_column($response['body'] ?? [], 'code'));
 
 		$this->assertEquals(0, Series::model()->whereStructure($this->eStructure)->whereSeason($eSeries['season'] + 1)->whereName($eSeries['name'])->count(), 'aucune suite ne survit au refus');
+		$this->assertEquals(Series::GROWING, Series::model()->whereId($eSeries['id'])->getValue('perennialStatus'), 'la culture reste à continuer');
 
 	}
 

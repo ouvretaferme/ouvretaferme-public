@@ -32,6 +32,13 @@ new \asset\AssetPage(function($data) {
 		throw new ViewAction($data);
 
 	})
+	->post('doResetAssets', function($data) {
+
+		\asset\CsvLib::reset($data->eStructure);
+
+		throw new RedirectAction(\structure\StructureUi::urlConnected('/asset/csv', $data->eStructure));
+
+	})
 	->post('doImportAssets', function($data) {
 
 		$fw = new FailWatch();
@@ -47,13 +54,17 @@ new \asset\AssetPage(function($data) {
 	})
 	->get('importAssets', function($data) {
 
-		if(get_exists('reset')) {
-			\asset\CsvLib::reset($data->eStructure);
-		}
-
 		$data->data = \asset\CsvLib::getAssets($data->eStructure, $data->eStructure['eFinancialYear']);
 
-		throw new ViewAction($data, $data->data ? ':importFile' : NULL);
+		if($data->data === NULL) {
+
+			$data->eAccountingHelp = \company\AccountingHelpLib::getPendingByStructure($data->eStructure);
+
+			throw new ViewAction($data, ':index');
+
+		}
+
+		throw new ViewAction($data, ':importFile');
 
 	})
 	->post('doCreateAssets', function($data) {
@@ -62,9 +73,10 @@ new \asset\AssetPage(function($data) {
 
 		if(
 			$data->data === NULL or
-			$data->data['errorsCount'] > 0
+			$data->data['errorsCount'] > 0 or
+			$data->data['eImportDuplicate']->notEmpty()
 		) {
-			throw new RedirectAction(\structure\StructureUi::urlConnected('/asset/csv:importAssets', $data->eStructure).'&id='.$data->eStructure['id']);
+			throw new RedirectAction(\structure\StructureUi::urlConnected('/asset/csv:importAssets', $data->eStructure).'&id='.$data->eStructure['id'].'&refused');
 		}
 
 		$fw = new FailWatch();

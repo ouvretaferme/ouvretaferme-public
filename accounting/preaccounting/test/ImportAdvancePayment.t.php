@@ -10,8 +10,8 @@ namespace preaccounting;
  * aucune écriture. Trouvé en recette du lot 4 sur une structure, facture du 15/09 réglée le 29/08.
  *
  * Le décor est l'inverse de `ImportAccrual` : le document est du jour, le mouvement bancaire du
- * premier jour de l'exercice. Les cas sont passés quand l'exercice commence dans le mois du jour, les
- * deux dates tombant alors dans le même mois.
+ * premier jour de l'exercice. Le jour est posé par `FecFixtureTest`, le 20/12/2026, pour que ces deux dates tombent
+ * dans deux mois de l'exercice 2026 : en janvier elles se confondraient, et aucun cas ne se jouerait.
  *
  * Lancement : dev/test package=preaccounting file=ImportAdvancePayment
  */
@@ -32,7 +32,7 @@ class ImportAdvancePaymentTest extends FecFixtureTest {
 			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
 			$vat = $hasVat ? 20.00 : 0.0;
 
-			$this->setRegime($accountingMode);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			[$eInvoice, $ePayment] = $this->createInvoiceWithAdvancePayment($hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT, 120.00);
 
@@ -60,6 +60,7 @@ class ImportAdvancePaymentTest extends FecFixtureTest {
 
 				$this->assertEquals(2, count($this->getLetterings([$invoiceHash, $paymentHash])), $label.' : les deux lignes de tiers sont lettrées');
 				$this->assertEquals(1, count(array_unique($this->getLetterings([$invoiceHash, $paymentHash]))), $label.' : d\'une seule lettre');
+				$this->assertSaleVatRule((string)$invoiceHash, $hasVat, $label);
 
 			} else {
 
@@ -79,11 +80,53 @@ class ImportAdvancePaymentTest extends FecFixtureTest {
 
 			} else {
 
-				$this->assertDiffer(NULL, \payment\PaymentLib::getById($ePayment['id'])['accountingHash'], $label.' : le règlement entre avec son propre mois, comme avant');
+				$paymentHash = \payment\PaymentLib::getById($ePayment['id'])['accountingHash'];
+
+				$this->assertDiffer(NULL, $paymentHash, $label.' : le règlement entre avec son propre mois, comme avant');
+				$this->assertSaleVatRule((string)$paymentHash, $hasVat, $label);
 
 			}
 
 		});
+
+	}
+
+	/**
+	 * Sous l'option pour les débits, le règlement reçu avant le mois de sa facture en est l'acompte : il entre avec son propre
+	 * mois, au 4191, et porte la taxe exigible à l'encaissement (`FecPaymentLib::isAdvancePayment()`). Une structure en
+	 * franchise qui a gardé cette option n'a pas de taxe à payer sur ses ventes (CGI, art. 293 B, I) : son règlement attend sa
+	 * facture et solde le client.
+	 */
+	public function testDebitOptionMakesAnAdvanceOnlyWithVat(): void {
+
+		if($this->requireAdvanceMonth() === FALSE) {
+			return;
+		}
+
+		foreach([TRUE, FALSE] as $hasVat) {
+
+			$label = 'option pour les débits, '.($hasVat ? 'TVA' : 'sans TVA');
+
+			$this->applyRegime($this->getFinancialYear(), \financialYear\FinancialYear::ACCOUNTING, $hasVat);
+			$this->setVatChargeability(\structure\Configuration::DEBIT);
+
+			[, $ePayment] = $this->createInvoiceWithAdvancePayment($hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT, 120.00);
+
+			$this->import('invoice', $this->getPaymentMonth());
+
+			$paymentHash = \payment\PaymentLib::getById($ePayment['id'])['accountingHash'];
+
+			$this->assertEquals($hasVat, $paymentHash !== NULL, $label.' : sur son propre mois, seul un acompte entre avant la facture');
+
+			$this->import('invoice', $this->getDocumentMonth());
+
+			$payment = $this->aggregateOperations((string)\payment\PaymentLib::getById($ePayment['id'])['accountingHash']);
+
+			$this->assertEquals($hasVat ? -120.00 : 0.0, $this->sumFromClass($payment, \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS), $label.' : l\'acompte au 4191');
+			$this->assertEquals($hasVat ? -20.00 : 0.0, $this->sumFromClass($payment, \account\AccountSetting::VAT_SELL_CLASS_ACCOUNT), $label.' : la taxe de l\'acompte');
+			$this->assertEquals($hasVat ? 0.0 : -120.00, $this->sumFromClass($payment, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS), $label.' : le client soldé par le règlement');
+
+		}
 
 	}
 
@@ -301,14 +344,14 @@ class ImportAdvancePaymentTest extends FecFixtureTest {
 
 	}
 
-	/** Faux quand l'exercice commence dans le mois du jour : il n'y a alors aucun mois d'avance à éprouver. */
+	/** Le mois du règlement d'avance précède celui du document : un exercice qui commence dans le mois du jour est un décor qui manque, pas un cas sans objet. */
 	private function requireAdvanceMonth(): bool {
 
 		if($this->requireFinancialYear() === FALSE) {
 			return FALSE;
 		}
 
-		return $this->getPaymentMonth() < $this->getDocumentMonth();
+		return $this->assertDecorPresent($this->getPaymentMonth() < $this->getDocumentMonth(), 'un exercice commencé avant le mois du jour, où le règlement d\'avance précède son document');
 
 	}
 

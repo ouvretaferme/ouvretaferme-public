@@ -39,10 +39,10 @@ class CashflowAllocateBankAccountTest extends BankFixtureTest {
 			return;
 		}
 
-		[$eCashflow, $fw, $cOperation] = $this->allocate(\account\AccountSetting::BANK_ACCOUNT_CLASS);
+		[$eCashflow, $fw, $written] = $this->allocate(\account\AccountSetting::BANK_ACCOUNT_CLASS);
 
 		$this->assertTrue($fw->has('Operation::attach.bankAccount'), 'une ligne sur le compte de la banque de l\'opération est refusée');
-		$this->assertTrue($cOperation->empty(), 'aucune écriture n\'est rendue');
+		$this->assertEquals(0, $written, 'rien n\'est écrit');
 		$this->assertEquals(Cashflow::WAITING, CashflowLib::getById($eCashflow['id'])['status'], 'l\'opération bancaire reste à attribuer');
 
 	}
@@ -58,7 +58,7 @@ class CashflowAllocateBankAccountTest extends BankFixtureTest {
 		[, $fw] = $this->allocate(\account\AccountSetting::BANK_ACCOUNT_CLASS);
 
 		$this->assertTrue($fw->has('Operation::attach.bankAccountShared'), 'le compte partagé avec une autre banque est refusé en nommant le virement interne');
-		$this->assertFalse($fw->has('Operation::attach.bankAccount'), 'un seul refus');
+		$this->assertFalse($fw->has('Operation::attach.bankAccount'), 'sans le refus d\'un compte propre à cette banque');
 
 	}
 
@@ -79,12 +79,12 @@ class CashflowAllocateBankAccountTest extends BankFixtureTest {
 			\account\AccountSetting::BANK_ACCOUNT_CLASS => self::ACCOUNT_LABEL_OTHER_BANK,
 		] as $class => $accountLabel) {
 
-			[$eCashflow, $fw, $cOperation] = $this->allocate((string)$class, $accountLabel);
+			[$eCashflow, $fw, $written] = $this->allocate((string)$class, $accountLabel);
 
 			$label = 'une ligne au '.($accountLabel ?? $class);
 
 			$this->assertTrue($fw->ok(), $label.' est acceptée');
-			$this->assertEquals(2, $cOperation->count(), $label.' et sa contrepartie de banque');
+			$this->assertEquals(2, $written, $label.' s\'écrit avec sa contrepartie de banque');
 			$this->assertEquals(Cashflow::ALLOCATED, CashflowLib::getById($eCashflow['id'])['status'], $label.' attribue l\'opération bancaire');
 
 		}
@@ -125,10 +125,10 @@ class CashflowAllocateBankAccountTest extends BankFixtureTest {
 
 		$this->once('bankAccount', fn() => $eBankAccount);
 
-		[, $fw, $cOperation] = $this->allocate(\account\AccountSetting::BANK_ACCOUNT_CLASS);
+		[, $fw, $written] = $this->allocate(\account\AccountSetting::BANK_ACCOUNT_CLASS);
 
 		$this->assertTrue($fw->ok(), 'en comptabilité, une ligne en 512 sur une banque en subdivision est acceptée');
-		$this->assertEquals(2, $cOperation->count(), 'en comptabilité, la ligne en 512 et sa contrepartie de banque');
+		$this->assertEquals(2, $written, 'en comptabilité, la ligne en 512 s\'écrit avec sa contrepartie de banque');
 
 		// Sans build() : l'écran de l'exercice refuserait de changer la tenue d'un exercice qui porte des écritures
 		\financialYear\FinancialYear::model()->update($this->getFinancialYear(), [
@@ -137,18 +137,19 @@ class CashflowAllocateBankAccountTest extends BankFixtureTest {
 		]);
 		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
 
-		[$eCashflow, $fw, $cOperation] = $this->allocate(\account\AccountSetting::BANK_ACCOUNT_CLASS);
+		[$eCashflow, $fw, $written] = $this->allocate(\account\AccountSetting::BANK_ACCOUNT_CLASS);
 
 		$this->assertTrue($fw->has('Operation::attach.bankAccount'), 'au livre, une ligne en 512 sur une banque en subdivision est refusée');
-		$this->assertTrue($cOperation->empty(), 'au livre, aucune écriture n\'est rendue');
+		$this->assertEquals(0, $written, 'au livre, rien n\'est écrit');
 		$this->assertEquals(Cashflow::WAITING, CashflowLib::getById($eCashflow['id'])['status'], 'au livre, l\'opération bancaire reste à attribuer');
 
 	}
 
 	/**
-	 * Une opération bancaire neuve, saisie d'une seule ligne par le chemin de `doAllocate`.
+	 * Une opération bancaire neuve, saisie d'une seule ligne par `CashflowLib::allocate()`, que la page
+	 * `bank/cashflow:doAllocate` appelle.
 	 *
-	 * @return array{Cashflow, \FailWatch, \Collection}
+	 * @return array{Cashflow, \FailWatch, int} Le dernier est le nombre d'écritures que la saisie laisse
 	 */
 	private function allocate(string $class, ?string $accountLabel = NULL): array {
 
@@ -160,9 +161,7 @@ class CashflowAllocateBankAccountTest extends BankFixtureTest {
 			'paymentMethod' => $eMethod['id'],
 		];
 
-		$fw = new \FailWatch();
-
-		$cOperation = \journal\OperationLib::prepareOperations(\structure\Structure::getConnected(), [
+		$input = [
 			'financialYear' => $this->getFinancialYear()['id'],
 			'cashflow' => $eCashflow['id'],
 			'paymentMethod' => $eMethod['id'],
@@ -177,11 +176,20 @@ class CashflowAllocateBankAccountTest extends BankFixtureTest {
 			'amount' => [0 => abs(self::AMOUNT)],
 			'vatRate' => [0 => '0'],
 			'vatValue' => [0 => '0'],
-		], 'create', $eCashflow, manualFrom: \journal\CashReceiptsBookLib::FROM_BANK);
+		];
+
+		$operations = \journal\Operation::model()->count();
+		$fw = new \FailWatch();
+
+		// Un refus de la saisie sort par une FailAction, que la page affiche dans son bandeau
+		try {
+			CashflowLib::allocate(\structure\Structure::getConnected(), $eCashflow, \financialYear\FinancialYearLib::getById($this->getFinancialYear()['id']), $input, FALSE, $input);
+		} catch(\FailAction) {
+		}
 
 		$_POST = [];
 
-		return [$eCashflow, $fw, $cOperation];
+		return [$eCashflow, $fw, \journal\Operation::model()->count() - $operations];
 
 	}
 

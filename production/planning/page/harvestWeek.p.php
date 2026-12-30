@@ -1303,14 +1303,7 @@ new Page(function($data) {
 
 		$fw->validate();
 
-		\planning\HarvestWeekLib::writeEntries($data->eStructure, $ePlant, $unit, $data->days, $date, $row['cCultivation'], $shares, $row['total'], $input, $ePlantCrate, $more);
-
-		$fw->validate();
-
-		\planning\HarvestPlantLib::writeTime($data->eStructure, $ePlant, $unit, $date, [$cultivation], $cTimesheet);
-		\planning\HarvestPlantLib::writeMethods($data->eStructure, $ePlant, $unit, $date, [$cultivation], $methods);
-
-		$fw->validate();
+		\planning\HarvestPlantLib::writeWithTime($data->eStructure, $ePlant, $unit, $date, [$cultivation], $cTimesheet, $methods, fn() => \planning\HarvestWeekLib::writeEntries($data->eStructure, $ePlant, $unit, $data->days, $date, $row['cCultivation'], $shares, $row['total'], $input, $ePlantCrate, $more));
 
 		planningHarvestPlantAfter($data, $ePlant, $rowsBefore);
 

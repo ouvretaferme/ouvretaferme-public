@@ -113,6 +113,16 @@ abstract class CommunityFixtureTest extends \Test {
 
 	}
 
+	/** Le groupe partageant en groupe de formation, dans la transaction du test : sa liste de fermes garde les cartes. */
+	protected function placeEducation(): void {
+
+		// Sans `build()`, qui refuserait de changer le type d'un groupe déjà créé.
+		Structure::model()->update(new Structure(['id' => $this->communitySharing]), ['communityType' => Structure::EDUCATION]);
+
+		$this->forgetMemoized();
+
+	}
+
 	/** Pour un `setUp()` qui pose de la production : l'échec se nomme une fois, dans le corps du test */
 	protected function hasDecor(): bool {
 		return ($this->decorFailure === NULL);

@@ -463,7 +463,7 @@ class BalanceSheetModelTest extends \account\AccountingTest {
 	private function insertOperations(\financialYear\FinancialYear $eFinancialYear, array $lines): void {
 
 		$eJournalCode = \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_OD_BILAN);
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 
 		foreach($lines as [$accountLabel, $type, $amount]) {
 

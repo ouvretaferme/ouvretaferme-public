@@ -26,55 +26,51 @@ class TabUi {
 
 		}
 
-		$h .= '<div class="util-overflow-md stick-md">';
+		$h .= '<table class="util-table-stack util-list-cards util-list-cards-subject-md-up">';
 
-			$h .= '<table class="tr-even">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Compte").'</th>';
+					$h .= '<th>'.s("Structures").'</th>';
+					$h .= '<th></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
 
-				$h .= '<thead>';
+			$h .= '<tbody>';
+
+				foreach($cUser as $eUser) {
+
 					$h .= '<tr>';
-						$h .= '<th>'.s("Compte").'</th>';
-						$h .= '<th>'.s("Structures").'</th>';
-						$h .= '<th></th>';
+
+						$h .= '<td class="util-list-subject">';
+							$h .= $eUser->getName();
+							$h .= '<div class="util-annotation text-break">'.encode($eUser['email']).'</div>';
+						$h .= '</td>';
+
+						$h .= '<td class="util-table-stack-block">';
+							$h .= $this->getMembers($eUser['cMember']);
+						$h .= '</td>';
+
+						$h .= '<td class="util-table-stack-block">';
+							$h .= '<div class="flex-buttons">';
+								if($eUser->is($eUserTab)) {
+									$h .= s("Dans cet onglet");
+								} else {
+									$h .= '<a data-ajax="/user/admin/agent:doLogin" post-user="'.$eUser['id'].'" class="btn btn-sm btn-outline-primary">'.s("Utiliser dans cet onglet").'</a>';
+								}
+								foreach($hosts as $host) {
+									$h .= '<a data-ajax="/user/admin/agent:doLogin" post-user="'.$eUser['id'].'" post-host="'.encode($host).'" class="btn btn-sm btn-outline-primary">'.s("Utiliser sur {value}", encode($host)).'</a>';
+								}
+							$h .= '</div>';
+						$h .= '</td>';
+
 					$h .= '</tr>';
-				$h .= '</thead>';
 
-				$h .= '<tbody>';
+				}
 
-					foreach($cUser as $eUser) {
+			$h .= '</tbody>';
 
-						$h .= '<tr>';
-
-							$h .= '<td>';
-								$h .= $eUser->getName().'<br/>';
-								$h .= '<small class="color-muted">'.encode($eUser['email']).'</small>';
-							$h .= '</td>';
-
-							$h .= '<td>';
-								$h .= $this->getMembers($eUser['cMember']);
-							$h .= '</td>';
-
-							$h .= '<td>';
-								$h .= '<div class="flex-buttons">';
-									if($eUser->is($eUserTab)) {
-										$h .= s("Dans cet onglet");
-									} else {
-										$h .= '<a data-ajax="/user/admin/agent:doLogin" post-user="'.$eUser['id'].'" class="btn btn-outline-primary">'.s("Utiliser dans cet onglet").'</a>';
-									}
-									foreach($hosts as $host) {
-										$h .= '<a data-ajax="/user/admin/agent:doLogin" post-user="'.$eUser['id'].'" post-host="'.encode($host).'" class="btn btn-outline-primary">'.s("Utiliser sur {value}", encode($host)).'</a>';
-									}
-								$h .= '</div>';
-							$h .= '</td>';
-
-						$h .= '</tr>';
-
-					}
-
-				$h .= '</tbody>';
-
-			$h .= '</table>';
-
-		$h .= '</div>';
+		$h .= '</table>';
 
 		return $h;
 

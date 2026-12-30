@@ -541,7 +541,7 @@ class AncillaryResultUi {
 	}
 
 	private static function getNotCounted(): string {
-		return s("compté par les immobilisations affectées");
+		return s("déjà compté dans la part des dotations des immobilisations affectées");
 	}
 
 	private static function getPercent(float $partPercent): string {
@@ -603,9 +603,9 @@ class AncillaryResultUi {
 		}
 
 		$notes[] = match($result['kind']) {
-			AncillaryResultLib::INDIVIDUAL => s("Le rattachement de l'activité annexe au bénéfice agricole se choisit chaque année à la déclaration, et vaut pour toutes ses catégories ensemble."),
+			AncillaryResultLib::INDIVIDUAL => s("Vous choisissez chaque année à la déclaration le rattachement de l'activité annexe au bénéfice agricole, et il vaut pour toutes ses catégories ensemble."),
 			AncillaryResultLib::COMPANY_MICRO => s("Ce résultat est une aide à la déclaration. La société déclare son activité annexe au réel, sur une 2031 pour les recettes commerciales ou une 2035 pour les non commerciales, et ne peut relever ni du micro-BIC ni du micro-BNC."),
-			AncillaryResultLib::COMPANY_REAL => s("Le rattachement de l'activité annexe au bénéfice agricole se décide au niveau de la société, pour toutes ses catégories ensemble."),
+			AncillaryResultLib::COMPANY_REAL => s("La société décide du rattachement de l'activité annexe au bénéfice agricole, pour toutes ses catégories ensemble."),
 		};
 
 		return $notes;

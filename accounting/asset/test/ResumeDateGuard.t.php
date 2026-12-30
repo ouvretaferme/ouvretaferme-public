@@ -176,8 +176,8 @@ class ResumeDateGuardTest extends AssetFixtureTest {
 		$input = $this->getInput(['acquisitionDate' => '2025-03-01', 'startDate' => '2025-03-01']);
 
 		// L'élément de la page de création porte l'immobilisation en cours lue par son identifiant
-		// (`getCreateElement()`, asset/page/index.p.php) : l'étape ne lit que sa présence
-		$eAsset = new Asset(['eAssetInProgress' => new Asset(['id' => 1])]);
+		// (`getCreateElement()`, asset/page/index.p.php) : la validation lit sa présence et sa réponse sur la TVA
+		$eAsset = new Asset(['eAssetInProgress' => new Asset(['id' => 1, 'acquisitionVat' => TRUE])]);
 
 		$fw = new \FailWatch();
 		$eAsset->build(AssetLib::getPropertiesCreate(), $input);
@@ -222,7 +222,7 @@ class ResumeDateGuardTest extends AssetFixtureTest {
 			'createdBy' => $this->getUser(),
 		]);
 		unset($eAsset['economicDurationScale'], $eAsset['fiscalDurationScale']);
-		AssetLib::create($eAsset);
+		self::beforeClosing($this->findFinancialYearByYear('2025'), fn() => AssetLib::create($eAsset));
 
 		$eAsset = AssetLib::getById($eAsset['id']);
 

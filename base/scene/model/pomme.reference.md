@@ -45,3 +45,12 @@ Les proportions tiennent ensemble : tronc de 0,65 m, charpentières de 1,2 m ouv
 ## Jugement à l'aveugle (lot 53, t5 au banc, avec ses fruits)
 
 3/3. Pommier pour les trois juges, tous hésitants : le fruit est une boule rouge sans forme de pomme, et le houppier se confond avec celui du prunier.
+
+## Version 5.6, 2026-12-22
+- Port, changé : un dôme de quelques masses pleines, large en bas, sur un tronc court et cinq charpentières basses qui s'écartent sous le feuillage et se voient à hauteur d'homme.
+- Trait des écailles, essayé et retiré : la couronne est une seule peau à grandes facettes, vive sur le dessus des masses, sombre dessous.
+- Place des masses : elles passent par les trois couronnes où `fruit.js` pose les pommes, qui en sortent à demi. Le module ne dessine aucun fruit.
+- Écart à la fiche, gardé : le contrat (3 m de large, 3,5 m de haut) contredit « plus large que haut ». Le feuillage seul est plus large que haut, l'arbre entier ne l'est pas.
+- Couleurs : `#5e9a3a`, `#3f6f2c` et `#84705c` restent, `#7db649` (le dessus des masses) est en plus.
+- Triangles 299 avant, 300 après, maximum 448.
+- Source : cette fiche, aucune photo mesurée.

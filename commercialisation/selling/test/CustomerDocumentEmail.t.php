@@ -309,6 +309,56 @@ class CustomerDocumentEmailTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/**
+	 * La pièce jointe porte le nom du document envoyé, préfixe du devis et version comprise, et non le
+	 * numéro de bon de livraison de la vente.
+	 */
+	public function testOrderFormIsAttachedUnderItsName(): void {
+
+		$eCustomer = $this->getCustomerWithEmails(['orderFormEmail' => self::FIRST]);
+		$eSale = SaleLib::getById($this->createSale($eCustomer)['id']);
+
+		$name = $eSale->getOrderForm($this->eStructure).'-2';
+
+		// Sans build() ni PdfLib::generateBusiness(), dont le rendu demande Chrome : la seconde version d'un
+		// devis, jamais envoyée, dont le contenu est un PDF minimal
+		$ePdf = new Pdf([
+			'type' => Pdf::ORDER_FORM,
+			'sale' => $eSale,
+			'name' => $name,
+			'crc32' => $eSale['crc32'],
+			'structure' => $eSale['structure'],
+			'content' => PdfLib::generateDocument(\invoicing\FacturxReadTest::getPdf()),
+			'version' => 2,
+			'emailedAt' => NULL,
+			'createdAt' => Pdf::model()->now(),
+		]);
+
+		Pdf::model()->insert($ePdf);
+
+		$this->deleteContentAfter($ePdf['content']);
+
+		$fw = new \FailWatch();
+		$this->send(fn() => PdfLib::sendEmailBySale($this->eStructure, $eSale, Pdf::ORDER_FORM));
+
+		$this->assertTrue($fw->ok(), json_encode($fw->get()));
+
+		$eEmail = \mail\Email::model()
+			->select(['attachments'])
+			->whereCustomer($eCustomer)
+			->get();
+
+		$this->assertTrue($eEmail->notEmpty(), 'le devis est parti');
+
+		$attachments = \mail\Attachment::model()
+			->select(['name'])
+			->whereId('IN', $eEmail['attachments'] ?? [])
+			->getColumn('name');
+
+		$this->assertEquals([$name.'.pdf'], $attachments);
+
+	}
+
 	public function testInvoiceGoesToEachAddressWithTheCallerCopy(): void {
 
 		$eCustomer = $this->getCustomerWithEmails(['invoiceEmail' => self::FIRST.', '.self::SECOND]);

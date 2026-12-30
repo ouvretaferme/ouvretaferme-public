@@ -5,7 +5,8 @@
  * les formations que ses promotions lui ouvrent, une section par promotion, celles qu'il suit et
  * n'a pas finies, celles que ses réseaux lui montrent et où il ne s'est pas inscrit, une section
  * par réseau (`ShareLib::getNetworkCoursesByUser()`), et celles qu'il a suivies en entier. Une formation se commence depuis sa fiche, en
- * s'y inscrivant.
+ * s'y inscrivant. Celle où il garde une place confirmée à une date passée reste à suivre tant qu'elle a des
+ * leçons à lire, même sans les avoir commencées (`CourseLib::getPastConfirmedByUser()`).
  */
 new Page(function($data) {
 
@@ -43,8 +44,13 @@ new Page(function($data) {
 		$data->cDateEnrollment = \learning\DateEnrollmentLib::getUpcomingByUser($eUser, withCanceled: TRUE);
 		\learning\DateEnrollmentLib::fillLosesLessonsByCourses($data->cDateEnrollment);
 		\learning\VisioLib::fillZoomMeetingByEnrollments($data->cDateEnrollment);
+		\learning\DateEnrollmentLib::fillPay($data->cDateEnrollment->find(fn(\learning\DateEnrollment $eDateEnrollment) => $eDateEnrollment->isOwing(), clone: FALSE));
 
-		$data->cDateEnrollmentSurvey = \learning\DateEnrollmentLib::getSurveyOpenByUser($eUser);
+		$data->cDateEnrollmentPast = \learning\DateEnrollmentLib::getPastByUser($eUser);
+
+		// Le questionnaire d'une date passée se lit sur sa carte : le rappel ne reste qu'aux autres.
+		$past = $data->cDateEnrollmentPast->getIds();
+		$data->cDateEnrollmentSurvey = \learning\DateEnrollmentLib::getSurveyOpenByUser($eUser)->find(fn(\learning\DateEnrollment $eDateEnrollment) => in_array($eDateEnrollment['id'], $past, TRUE) === FALSE);
 
 		$cCourseEnrolled = \learning\EnrollmentLib::getByUser($eUser)->getColumnCollection('course', 'course');
 
@@ -59,7 +65,10 @@ new Page(function($data) {
 		// plus sous son réseau ; une formation ouverte à une promotion se range sous la promotion,
 		// qu'on s'y soit inscrit ou non.
 		$cCourseProposed = $cCourseNetwork->find(fn(\learning\Course $eCourse) => $eCourse['proposed'], clone: FALSE);
-		$cCourse = $cCourseEnrolled->find(fn(\learning\Course $eCourse) => $cCourseSection->offsetExists($eCourse['id']) === FALSE, clone: FALSE);
+		$cCourse = new \Collection()
+			->mergeCollection($cCourseEnrolled, reindex: FALSE)
+			->mergeCollection(\learning\CourseLib::getPastConfirmedByUser($eUser)->find(fn(\learning\Course $eCourse) => $cCourseEnrolled->offsetExists($eCourse['id']) === FALSE), reindex: FALSE)
+			->find(fn(\learning\Course $eCourse) => $cCourseSection->offsetExists($eCourse['id']) === FALSE, clone: FALSE);
 
 		// Les trois ensembles ne partagent aucune formation : chacune n'a qu'un élément à l'écran, qui
 		// reçoit ses compteurs.
@@ -84,8 +93,9 @@ new Page(function($data) {
 
 			$eCourse['remaining'] = $eCourse['lessons'] - $eCourse['done'];
 
-			// Les totaux ne comptent que les leçons estimées : la soustraction rend zéro quand aucune
-			// des leçons restantes ne l'est, que l'annotation de la carte lirait « il reste 0 min ».
+			// La durée d'une formation ne se dit que si toutes ses leçons écrites sont estimées : sans
+			// elle, la soustraction rend zéro ou moins, que l'annotation de la carte lirait « il reste
+			// 0 min ».
 			$remainingMinutes = ($eCourse['minutes'] ?? 0) - $eCourse['doneMinutes'];
 			$eCourse['remainingMinutes'] = ($remainingMinutes > 0) ? $remainingMinutes : NULL;
 

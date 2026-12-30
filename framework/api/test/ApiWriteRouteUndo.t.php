@@ -32,15 +32,9 @@ class ApiWriteRouteUndoTest extends \dev\ApiTest {
 
 	public function testRefusalAfterTheWriteIsUndone(): void {
 
-		$this->getTransactionModel()->rollBack();
+		$this->getTransactionModel()->closeTestTransaction();
 
-		$ePlant = new \plant\Plant([
-			'name' => 'Espèce de writeRoute '.uniqid(),
-			'structure' => $this->eStructure,
-			'cycle' => \plant\Plant::ANNUAL,
-		]);
-
-		\plant\PlantLib::create($ePlant);
+		$ePlant = $this->createPlant();
 
 		try {
 
@@ -81,15 +75,9 @@ class ApiWriteRouteUndoTest extends \dev\ApiTest {
 
 	public function testTransactionLeftOpenIsUndone(): void {
 
-		$this->getTransactionModel()->rollBack();
+		$this->getTransactionModel()->closeTestTransaction();
 
-		$ePlant = new \plant\Plant([
-			'name' => 'Espèce de writeRoute '.uniqid(),
-			'structure' => $this->eStructure,
-			'cycle' => \plant\Plant::ANNUAL,
-		]);
-
-		\plant\PlantLib::create($ePlant);
+		$ePlant = $this->createPlant();
 
 		try {
 
@@ -125,6 +113,117 @@ class ApiWriteRouteUndoTest extends \dev\ApiTest {
 				->delete();
 
 		}
+
+	}
+
+	/**
+	 * L'élément se charge avant que la transaction de la route s'ouvre : en REPEATABLE-READ, la première lecture simple
+	 * d'une transaction fige ce que liront les suivantes, et le verrou que la route pose doit en être la première.
+	 */
+	public function testElementLoadsBeforeTheTransaction(): void {
+
+		$this->getTransactionModel()->closeTestTransaction();
+
+		$ePlant = $this->createPlant();
+
+		try {
+
+			\ApiRoute::getDeclaredRoutes(self::VERSION);
+			new WriteRouteLoadProbe_0_1betaApi();
+
+			WriteRouteLoadProbe_0_1betaApi::$states = [];
+
+			\ApiRoute::writeRoute(self::VERSION, 'PATCH', 'writeRouteLoadProbe/{id}', $ePlant['id'], '{}', $this->getAccessToken(), ScopeLib::getNamesWithRead(ApiSetting::PERSONAL_SCOPE_NAMES));
+
+			$this->assertEquals(['load' => FALSE, 'route' => TRUE], WriteRouteLoadProbe_0_1betaApi::$states, 'l\'élément se lit hors de la transaction, la route dedans');
+
+		} finally {
+
+			\plant\PlantLib::delete($ePlant);
+
+			Log::model()
+				->whereReference($this->eStructure['id'])
+				->whereRoute('writeRouteLoadProbe/{id}')
+				->delete();
+
+		}
+
+	}
+
+	/**
+	 * Une modification qui verrouille d'autres lignes avant la sienne les cherche par une lecture simple. Ce qu'une autre
+	 * personne valide entre cette lecture et les verrous se lit ensuite dans la route, qui écrirait sinon d'après des
+	 * lignes périmées. Les deux gestes qui verrouillent sont joués.
+	 */
+	public function testRouteReadsWhatWasWrittenBeforeItsLocks(): void {
+
+		$this->getTransactionModel()->closeTestTransaction();
+
+		$ePlant = $this->createPlant();
+		$ePlantLinked = $this->createPlant();
+
+		$mPlant = \plant\Plant::model();
+
+		try {
+
+			\ApiRoute::getDeclaredRoutes(self::VERSION);
+			new WriteRouteLockProbe_0_1betaApi();
+
+			foreach([
+				'PUT' => ['properties' => ['name'], 'name' => 'Espèce modifiée '.uniqid()],
+				'DELETE' => []
+			] as $method => $body) {
+
+				$name = $method.' par une autre personne '.uniqid();
+
+				WriteRouteLockProbe_0_1betaApi::$ePlantLinked = $ePlantLinked;
+				WriteRouteLockProbe_0_1betaApi::$names = [];
+
+				// L'autre personne écrit par sa propre connexion, juste après la lecture simple
+				WriteRouteLockProbe_0_1betaApi::$onRead = function() use($mPlant, $ePlantLinked, $name) {
+					new \Database('plant')->exec('UPDATE `'.$mPlant->getDatabase().'`.`'.$mPlant->getTable().'` SET name = '.$mPlant->format($name).' WHERE id = '.(int)$ePlantLinked['id']);
+				};
+
+				\ApiRoute::writeRoute(self::VERSION, $method, 'writeRouteLockProbe/{id}', $ePlant['id'], ($body === []) ? '' : json_encode($body), $this->getAccessToken(), ScopeLib::getNamesWithRead(ApiSetting::PERSONAL_SCOPE_NAMES));
+
+				$this->assertEquals([$ePlantLinked['name'], $name], WriteRouteLockProbe_0_1betaApi::$names, $method.' : le nom lu avant les verrous, puis celui que l\'autre personne a écrit');
+
+				$ePlantLinked['name'] = $name;
+
+			}
+
+			$this->assertFalse($mPlant->whereId($ePlant['id'])->exists(), 'témoin : la route a écrit');
+
+		} finally {
+
+			foreach([$ePlant, $ePlantLinked] as $eCreated) {
+
+				if(\plant\Plant::model()->whereId($eCreated['id'])->exists()) {
+					\plant\PlantLib::delete($eCreated);
+				}
+
+			}
+
+			Log::model()
+				->whereReference($this->eStructure['id'])
+				->whereRoute('writeRouteLockProbe/{id}')
+				->delete();
+
+		}
+
+	}
+
+	private function createPlant(): \plant\Plant {
+
+		$ePlant = new \plant\Plant([
+			'name' => 'Espèce de writeRoute '.uniqid(),
+			'structure' => $this->eStructure,
+			'cycle' => \plant\Plant::ANNUAL,
+		]);
+
+		\plant\PlantLib::create($ePlant);
+
+		return $ePlant;
 
 	}
 
@@ -205,6 +304,99 @@ class WriteRouteOpenProbe_0_1betaApi extends \Api {
 
 		});
 
+	}
+
+}
+
+/**
+ * Une route qui note si une transaction est ouverte quand l'élément se charge, puis quand elle se joue, posée par le
+ * seul cas qui l'appelle.
+ */
+class WriteRouteLoadProbe_0_1betaApi extends \ModuleApi {
+
+	public static array $states = [];
+
+	public string $scopeName = 'production';
+	public string $scopeUsage = 'library';
+
+	public function __construct() {
+
+		$this->requestPatch('writeRouteLoadProbe/{id}', [], function(\ApiData $data) {
+			self::$states['route'] = \plant\Plant::model()->inTransaction();
+		});
+
+	}
+
+	#[\Override]
+	public function getById(\ApiData $data): \Element {
+
+		self::$states['load'] = \plant\Plant::model()->inTransaction();
+
+		return parent::getById($data);
+
+	}
+
+	public function getNewModel(\ApiData $data): \plant\PlantModel {
+
+		return new \plant\PlantModel()
+			->whereStructure($data->eStructure);
+
+	}
+
+	public function getNewElement(\ApiData $data): \plant\Plant {
+
+		return new \plant\Plant([
+			'structure' => $data->eStructure
+		]);
+
+	}
+
+}
+
+/**
+ * Une modification et une suppression qui verrouillent une autre espèce avant la leur, et notent son nom à chaque
+ * lecture simple : avant les verrous, puis une fois l'élément relu. Posées par le seul cas qui les appelle.
+ */
+class WriteRouteLockProbe_0_1betaApi extends \plant\Plant_0_1betaApi {
+
+	public static \plant\Plant $ePlantLinked;
+	public static \Closure $onRead;
+
+	public static array $names = [];
+
+	public function __construct() {
+
+		$this->update('writeRouteLockProbe/{id}');
+		$this->delete('writeRouteLockProbe/{id}');
+
+	}
+
+	#[\Override]
+	protected function getLockBefore(\Element $e): array {
+
+		$this->readLinked();
+
+		(self::$onRead)();
+
+		return [self::$ePlantLinked];
+
+	}
+
+	#[\Override]
+	public function getById(\ApiData $data): \Element {
+
+		$e = parent::getById($data);
+
+		if($data->lockForUpdate) {
+			$this->readLinked();
+		}
+
+		return $e;
+
+	}
+
+	private function readLinked(): void {
+		self::$names[] = \plant\Plant::model()->select('name')->whereId(self::$ePlantLinked['id'])->get()['name'];
 	}
 
 }

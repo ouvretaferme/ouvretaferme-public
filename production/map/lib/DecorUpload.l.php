@@ -129,7 +129,11 @@ class DecorUploadLib extends DecorUploadCrud {
 		$e['object'] = new DecorObject();
 		$e['sharedAt'] = $e['shared'] ? \Clock::datetime() : NULL;
 
+		$hash = NULL;
+
 		DecorUpload::model()->beginTransaction();
+
+		try {
 
 			DecorBuildingLib::create($e['building']);
 
@@ -145,13 +149,25 @@ class DecorUploadLib extends DecorUploadCrud {
 			// La ligne de la file s'écrit avec l'envoi : l'équipe ne le trouve que par elle (`\reference\MapDecorUploadLib`)
 			$e['eMapDecorUpload'] = \reference\MapDecorUploadLib::createByUpload($e);
 
-			$hash = NULL;
 			new \media\MapDecorUploadLib()->send($e, $hash, $e['bakedBuffer'], 'bin');
 
 			$e['building']['upload'] = $e;
 			DecorBuildingLib::update($e['building'], ['upload']);
 
-		DecorUpload::model()->commit();
+			DecorUpload::model()->commit();
+
+		} catch(\Throwable $exception) {
+
+			DecorUpload::model()->rollBack();
+
+			// L'annulation retire la ligne `media`, pas le fichier que send() a déjà écrit sur le disque
+			if($hash !== NULL) {
+				new \media\MapDecorUploadLib()->deleteUnsaved($hash);
+			}
+
+			throw $exception;
+
+		}
 
 	}
 
@@ -170,7 +186,11 @@ class DecorUploadLib extends DecorUploadCrud {
 		$e['building'] = new DecorBuilding();
 		$e['sharedAt'] = $e['shared'] ? \Clock::datetime() : NULL;
 
+		$hash = NULL;
+
 		DecorUpload::model()->beginTransaction();
+
+		try {
 
 			DecorObjectLib::create($e['object']);
 
@@ -186,13 +206,25 @@ class DecorUploadLib extends DecorUploadCrud {
 			// La ligne de la file s'écrit avec l'envoi : l'équipe ne le trouve que par elle (`\reference\MapDecorUploadLib`)
 			$e['eMapDecorUpload'] = \reference\MapDecorUploadLib::createByUpload($e);
 
-			$hash = NULL;
 			new \media\MapDecorUploadLib()->send($e, $hash, $e['bakedBuffer'], 'bin');
 
 			$e['object']['upload'] = $e;
 			DecorObjectLib::update($e['object'], ['upload']);
 
-		DecorUpload::model()->commit();
+			DecorUpload::model()->commit();
+
+		} catch(\Throwable $exception) {
+
+			DecorUpload::model()->rollBack();
+
+			// L'annulation retire la ligne `media`, pas le fichier que send() a déjà écrit sur le disque
+			if($hash !== NULL) {
+				new \media\MapDecorUploadLib()->deleteUnsaved($hash);
+			}
+
+			throw $exception;
+
+		}
 
 	}
 

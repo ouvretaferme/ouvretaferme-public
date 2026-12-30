@@ -8,17 +8,26 @@ namespace learning;
  */
 class DateEnrollmentUi {
 
-	public function __construct() {
+	/**
+	 * `$isMail` compose un e-mail sans rien ajouter à la réponse en cours : sur une page publique, les feuilles
+	 * de l'écran diraient qu'un e-mail vient de partir, donc que l'adresse saisie est connue.
+	 */
+	public function __construct(bool $isMail = FALSE) {
+
+		if($isMail) {
+			return;
+		}
+
 		\Asset::css('learning', 'learning.css');
 		\Asset::js('learning', 'learning.js');
+
 	}
 
 	/**
-	 * La page d'une date, où se suivent ses inscrits, qui garde l'origine de l'éditeur d'où l'on vient
-	 * (`CourseUi::ORIGINS`) pour que son retour la lui rende.
+	 * La page d'une date, où se suivent ses inscrits.
 	 */
-	public static function urlList(Date $eDate, string $origin = ''): string {
-		return '/formation/date/'.$eDate['id'].($origin === '' ? '' : '?origin='.$origin);
+	public static function urlList(Date $eDate): string {
+		return '/formation/date/'.$eDate['id'];
 	}
 
 	public static function urlExport(Date $eDate): string {
@@ -33,24 +42,27 @@ class DateEnrollmentUi {
 		return '/formation/date/'.$eDate['id'].'/emargement';
 	}
 
+	public static function urlSigningJournal(Date $eDate): string {
+		return '/formation/date/'.$eDate['id'].'/journal';
+	}
+
 	/**
-	 * Ce que la pile d'une date porte à droite sur la fiche : la marque de la ligne ouverte de la
-	 * personne, qui s'ouvre sur le seul geste qu'elle a, ou le bouton qui l'inscrit. Rien sur une
+	 * Le geste d'une date sur la fiche et dans le tableau du membre : la marque de la ligne ouverte de
+	 * la personne, qui s'ouvre sur le seul geste qu'elle a, ou le bouton qui l'inscrit. Rien sur une
 	 * date annulée, ni pour qui ne peut pas s'y inscrire. Une formation qui inscrit sur le site de
 	 * l'organisme y mène, sauf la ligne déjà ouverte, qui reste gérée ici (lot annuaire). Inscriptions
-	 * closes ou en pause, aucun geste ne s'offre, pas même le site de l'organisme : la fiche le dit
-	 * dans ses chiffres, et la ligne déjà ouverte reste montrée.
+	 * closes ou en pause, aucun geste ne s'offre, pas même le site de l'organisme : le rang de la date
+	 * le dit (`DateUi::getRows()`), et la ligne déjà ouverte reste montrée.
 	 *
 	 * Un visiteur sans compte n'a pas le panneau, qui demande d'être connecté : le même bouton le
 	 * mène à la page publique de la date (L10c), où l'inscription se fait sans compte sous la même
 	 * garde d'état. Une place que la personne paie y mène aussi le compte connecté, seul parcours qui
 	 * mène au paiement ; une autre date garde le panneau, même si la page publique sert aussi un
 	 * compte, sous son identité et au nom d'une de ses structures. `eCommunity`, le réseau de
-	 * l'adresse, est posé par la page. Son
-	 * libellé est celui de la page publique, « S'inscrire à cette date » : la barre du visiteur
-	 * propose déjà « S'inscrire » pour créer un compte.
+	 * l'adresse, est posé par la page. `$class` pèse le bouton qui inscrit, celui de la liste d'attente
+	 * restant en contour.
 	 */
-	public function getFicheAction(Date $eDate): string {
+	public function getFicheAction(Date $eDate, string $class = 'btn-primary'): string {
 
 		$eDateEnrollment = $eDate['eDateEnrollment'];
 
@@ -66,7 +78,7 @@ class DateEnrollmentUi {
 		}
 
 		if($eDate['course']->isExternal()) {
-			return CourseUi::getExternalLink($eDate->getExternalUrl());
+			return CourseUi::getExternalLink($eDate->getExternalUrl(), 'btn btn-sm '.$class);
 		}
 
 		if($eDateEnrollment->assertCreate()) {
@@ -88,14 +100,12 @@ class DateEnrollmentUi {
 				$url = '/learning/dateEnrollment:create?date='.$eDate['id'];
 			}
 
-			$label = s("S'inscrire");
 		} else if(
 			$eDateEnrollment['user']->empty() and
 			$eDateEnrollment->acceptCreate()
 		) {
 			// Le formulaire, comme depuis la liste publique : la fiche vient de dire la formation.
 			$url = DatePublicUi::urlQuery(DatePublicUi::urlDate($eDate['eCommunity'], $eDate), ['step' => 2], FALSE);
-			$label = s("S'inscrire à cette date");
 		} else {
 			return '';
 		}
@@ -104,12 +114,31 @@ class DateEnrollmentUi {
 			return '';
 		}
 
-		if($eDate->isWaitingForNew()) {
-			return '<a href="'.$url.'" class="btn btn-outline-primary">'.\Asset::icon('hourglass-split').' '.s("Liste d'attente").'</a>';
-		}
+		return self::getEnrollButton($eDate, $url, $class);
 
-		return '<a href="'.$url.'" class="btn btn-outline-primary">'.\Asset::icon('person-plus').' '.$label.'</a>';
+	}
 
+	/**
+	 * Ce qui ferme une formation de `Course::hasChecks()` à la personne connectée
+	 * (`DateEnrollmentLib::getUserRefusal()`), avec les mots du refus de l'envoi.
+	 */
+	public static function getUserRefusal(string $refusal): string {
+
+		return match($refusal) {
+			'enrolled' => s("Vous êtes déjà inscrit à une date de cette formation."),
+			'followed' => s("Vous avez déjà suivi cette formation.")
+		};
+
+	}
+
+	/**
+	 * Le bouton qui inscrit à une date, le même sur chaque liste de dates, ou celui de sa liste
+	 * d'attente quand la prochaine demande y part (`Date::isWaitingForNew()`).
+	 */
+	public static function getEnrollButton(Date $eDate, string $url, string $class): string {
+		return $eDate->isWaitingForNew()
+			? '<a href="'.$url.'" class="btn btn-sm btn-outline-primary">'.s("Liste d'attente").'</a>'
+			: '<a href="'.$url.'" class="btn btn-sm '.$class.'">'.s("S'inscrire").'</a>';
 	}
 
 	/**
@@ -123,8 +152,8 @@ class DateEnrollmentUi {
 		foreach($cDateEnrollment as $eDateEnrollment) {
 
 			$h .= '<div class="util-block-todo mt-1">';
-				$h .= '<div class="util-block-info-text">'.s("Votre avis sur la formation {course} {day} est attendu.", ['course' => '<b>'.encode($eDateEnrollment['date']['course']['name']).'</b>', 'day' => self::getDayOf($eDateEnrollment)]).'</div>';
-				$h .= '<div class="util-block-info-actions"><a href="'.DatePublicUi::urlSurvey($eDateEnrollment['eCommunity'], $eDateEnrollment['token']).'" class="btn">'.s("Donner mon avis").'</a></div>';
+				$h .= '<div class="util-block-info-text">'.s("Vous n'avez pas encore répondu au questionnaire de satisfaction de la formation {course} {day}.", ['course' => '<b>'.encode($eDateEnrollment['date']['course']['name']).'</b>', 'day' => self::getDayOf($eDateEnrollment)]).'</div>';
+				$h .= '<div class="util-block-info-actions"><a href="'.DatePublicUi::urlSurvey($eDateEnrollment['eCommunity'], $eDateEnrollment['token']).'" class="btn">'.s("Répondre au questionnaire").'</a></div>';
 			$h .= '</div>';
 
 		}
@@ -192,11 +221,25 @@ class DateEnrollmentUi {
 
 				$eDate = $eDateEnrollment['date'];
 
-				$h .= '<div class="util-deck mb-1">';
-					$more = $eDateEnrollment['structure']->notEmpty() ? '<p class="util-annotation">'.s("Au nom de {value}", encode($eDateEnrollment['structure']['name'])).'</p>' : '';
+				$url = self::urlMine($eDateEnrollment);
+				$title = ($url === NULL) ? encode($eDate['course']['name']) : '<a href="'.$url.'">'.encode($eDate['course']['name']).'</a>';
+
+				$more = $eDateEnrollment['structure']->notEmpty() ? '<p class="util-annotation">'.s("Au nom de {value}", encode($eDateEnrollment['structure']['name'])).'</p>' : '';
+
+				$day = $eDateEnrollment->getDayNear();
+
+				if($day !== NULL) {
+					$h .= self::getDaySheet($eDateEnrollment, $eDateEnrollment['eCommunity'], $eDate['course']['community'], $day, $title, $more.'<div>'.$this->getMineListStatus($eDateEnrollment).'</div>');
+					continue;
+				}
+
+				$h .= '<div class="util-deck util-deck-aside-below-xs-down mb-1">';
 
 					if($eDateEnrollment->isOpen()) {
 						$more .= self::getWaitingEnded($eDateEnrollment, $eDateEnrollment['eCommunity']);
+						$more .= self::getRequested($eDateEnrollment, $eDate['course']['community']);
+						$more .= self::getUnmatched($eDateEnrollment, $eDate['course']['community']);
+						$more .= self::getSigning($eDateEnrollment, $eDateEnrollment['eCommunity'], self::getPayLink($eDateEnrollment, $eDateEnrollment['eCommunity']));
 						$line = DateUi::getLine($eDate, $eDateEnrollment);
 						$aside = $this->getMineListStatus($eDateEnrollment);
 					} else {
@@ -206,11 +249,9 @@ class DateEnrollmentUi {
 						$aside = '<span class="badge badge-canceled badge-dot">'.s("Annulée").'</span>';
 					}
 
-					$url = self::urlMine($eDateEnrollment);
-
 					$h .= \main\DesignUi::getDeckHeadVisual(
 						\util\DateUi::calendar($eDate['startAt']),
-						($url === NULL) ? encode($eDate['course']['name']) : '<a href="'.$url.'">'.encode($eDate['course']['name']).'</a>',
+						$title,
 						DateUi::getDays($eDate).' · '.$line,
 						aside: $aside,
 						more: $more
@@ -219,6 +260,298 @@ class DateEnrollmentUi {
 
 			}
 
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Les formations d'aujourd'hui et de demain, en tête de l'accueil de la personne inscrite, avec ou sans ferme
+	 * (décidé le 2026-12-26). L'état de la place et son annulation restent dans Mes formations.
+	 */
+	public function getNear(\Collection $cDateEnrollment): string {
+
+		$h = '';
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+
+			$eCourse = $eDateEnrollment['date']['course'];
+
+			$title = '<a href="'.self::urlMine($eDateEnrollment).'">'.encode($eCourse['name']).'</a>';
+			$after = '<a href="/mes-formations" class="btn btn-outline-primary">'.s("Mes formations").'</a>';
+
+			$h .= self::getDaySheet($eDateEnrollment, $eDateEnrollment['eCommunity'], $eCourse['community'], $eDateEnrollment->getDayNear(), $title, $after);
+
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * La feuille de la veille et du jour d'une séance (`DateEnrollment::getDayNear()`), la même sur l'accueil, sur
+	 * la page de l'inscription et dans Mes formations : les heures et le lieu de ce jour, le geste qu'il demande,
+	 * signer ou rejoindre la visio, et ce que la personne réglera à l'organisme. `$title` la nomme ; sans lui, ses
+	 * heures en font le titre, suivies de `$badge`. `$after` porte ce que l'écran y ajoute, et `$payLink` ce que fait
+	 * le bouton d'une place à payer (`getPay()`), par défaut le lien de la page qui l'encaisse.
+	 */
+	public static function getDaySheet(DateEnrollment $eDateEnrollment, \structure\Community $eCommunity, \structure\Structure $eStructureCommunity, string $day, ?string $title, string $after, string $badge = '', ?string $payLink = NULL): string {
+
+		$eDate = $eDateEnrollment['date'];
+
+		$parts = DateUi::getDayParts($eDate, $eDateEnrollment, $day);
+		$hours = DateUi::getHoursList(DateUi::getDistinctSequences($eDate, $day));
+
+		$h = '<h2 class="util-tile-title">'.($title ?? $hours.$badge).'</h2>';
+
+		// Un jour qui se tient en un seul endroit dit ses heures une fois ; ailleurs, chaque lieu garde les siennes.
+		if(count($parts) === 1) {
+
+			if($title !== NULL) {
+				$h .= '<div class="util-tile-calendar-time">'.$hours.'</div>';
+			}
+
+			if($parts[0]['where'] !== NULL) {
+				$h .= '<div>'.$parts[0]['where'].'</div>';
+			}
+
+		} else {
+			foreach($parts as ['when' => $when, 'where' => $where]) {
+				$h .= '<div>'.implode(' · ', array_filter([$when, $where])).'</div>';
+			}
+		}
+
+		$buttons = DateSignatureUi::getSignButtons($eDateEnrollment, $eCommunity, $day);
+
+		if(
+			$eDateEnrollment->isLinkMailed() and
+			$eDate->getTraineeLink() !== NULL and
+			$eDate->hasRemoteAhead($day)
+		) {
+			$buttons .= '<a href="'.encode($eDate->getTraineeLink()).'" class="btn '.(($buttons === '' and $day === \Clock::date()) ? 'btn-primary' : 'btn-outline-primary').'" target="_blank">'.s("Rejoindre la visio").' '.\Asset::icon('box-arrow-up-right').'</a>';
+		}
+
+		$buttons .= self::getPay($eDateEnrollment, $payLink ?? self::getPayLink($eDateEnrollment, $eCommunity), isPrimary: str_contains($buttons, 'btn-primary') === FALSE);
+
+		$h .= self::getUnmatched($eDateEnrollment, $eStructureCommunity);
+
+		if($buttons !== '') {
+			$h .= '<div class="flex-buttons mt-1">'.$buttons.'</div>';
+		}
+
+		$signed = DateSignatureUi::getDaySigned($eDateEnrollment, $day);
+
+		if($signed !== '') {
+			$h .= '<div class="mt-1">'.$signed.'</div>';
+		}
+
+		// La feuille ne montre qu'un jour : les autres se disent sous lui, sans redire ce qu'elle a déjà dit
+		if($eDate->countDays() > 1) {
+			$h .= '<div class="util-annotation mt-1">'.implode('<br/>', [DateUi::getDays($eDate), ...DateUi::getLinesOther($eDate, $day)]).'</div>';
+		}
+
+		$offline = self::getPaymentOfflineText($eDateEnrollment, encode(\structure\Community::getLearningOrganization($eStructureCommunity)));
+
+		if($offline !== NULL) {
+			$h .= '<div class="util-annotation mt-1">'.$offline.'</div>';
+		}
+
+		return \main\DesignUi::getTileCalendar(DateUi::getDayBanner($day), $day, $h.(($after === '') ? '' : '<div class="mt-1">'.$after.'</div>'), class: 'mb-1');
+
+	}
+
+	/**
+	 * Une demande dit qui y répond et par quel moyen, puis ce que la personne réglera à l'organisme une fois
+	 * acceptée. La date finie, le réseau ne peut plus l'accepter (`DateEnrollment::acceptConfirm()`).
+	 */
+	public static function getRequested(DateEnrollment $eDateEnrollment, \structure\Structure $eStructureCommunity): string {
+
+		if($eDateEnrollment['status'] !== DateEnrollment::REQUESTED) {
+			return '';
+		}
+
+		if($eDateEnrollment['date']->isPast()) {
+			return '<div class="util-annotation mt-1">'.s("La date est passée, votre demande n'a pas été confirmée.").'</div>';
+		}
+
+		$h = '<div class="util-annotation mt-1">'.s("{value} vous répondra par e-mail.", encode(\structure\Community::getLearningOrganization($eStructureCommunity))).'</div>';
+
+		$price = $eDateEnrollment->getPriceOffline();
+
+		if($price !== NULL) {
+			$h .= '<div class="util-annotation">'.s("Vous lui réglerez directement {value}.", \util\TextUi::money($price)).'</div>';
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Le règlement reçu qui ne paie pas la place. Plusieurs ventes ne disent pas si leur somme la paie : la
+	 * phrase ne juge pas le montant.
+	 */
+	public static function getUnmatched(DateEnrollment $eDateEnrollment, \structure\Structure $eStructureCommunity): string {
+
+		if($eDateEnrollment->isPaymentUnmatched() === FALSE) {
+			return '';
+		}
+
+		return '<div class="util-annotation mt-1">'.($eDateEnrollment->isPaidBySeveralSales()
+			? s("Plusieurs règlements ont été reçus pour cette place, {value} va les reprendre avec vous.", encode($eStructureCommunity['name']))
+			: s("Le règlement reçu ne correspond pas au prix de la place, {value} va le reprendre avec vous.", encode($eStructureCommunity['name']))
+		).'</div>';
+
+	}
+
+	/**
+	 * Le bouton d'une place qui doit encore son prix, sauf remboursée ou à vérifier
+	 * (`DateEnrollmentLib::fillPay()`). `$link` est ce qu'il fait : payer depuis la page de l'inscription, y mener
+	 * depuis l'accueil et Mes formations, un envoi ajax ne passant pas d'un domaine à l'autre.
+	 */
+	public static function getPay(DateEnrollment $eDateEnrollment, string $link, bool $isPrimary = TRUE): string {
+
+		if(
+			$eDateEnrollment['token'] === NULL or
+			$eDateEnrollment->acceptPay() === FALSE or
+			$eDateEnrollment->isRefunded() or
+			$eDateEnrollment->isPaymentUnmatched()
+		) {
+			return '';
+		}
+
+		return '<a '.$link.' class="btn '.($isPrimary ? 'btn-primary' : 'btn-outline-primary').'">'.s("Payer {value}", \util\TextUi::money($eDateEnrollment['paymentAmount'])).'</a>';
+
+	}
+
+	/**
+	 * Une ligne sans jeton n'a pas de page où payer.
+	 */
+	protected static function getPayLink(DateEnrollment $eDateEnrollment, \structure\Community $eCommunity): string {
+		return ($eDateEnrollment['token'] === NULL) ? '' : 'href="'.DatePublicUi::urlEnrollment($eCommunity, $eDateEnrollment['token']).'"';
+	}
+
+	/**
+	 * Les demi-journées à signer d'une date dont aucune séance n'est proche, en rattrapage, puis le paiement que
+	 * la page met à leur suite, avec `$payLink` (`getPay()`).
+	 */
+	public static function getSigning(DateEnrollment $eDateEnrollment, \structure\Community $eCommunity, ?string $payLink = NULL): string {
+
+		$buttons = DateSignatureUi::getSignButtons($eDateEnrollment, $eCommunity, NULL);
+
+		if($payLink !== NULL) {
+			$buttons .= self::getPay($eDateEnrollment, $payLink, isPrimary: ($buttons === ''));
+		}
+
+		return ($buttons === '') ? '' : '<div class="flex-buttons mt-1">'.$buttons.'</div>';
+
+	}
+
+	/**
+	 * En tête de Mes formations, les dates passées qui attendent encore un geste à échéance : une demi-journée à
+	 * signer d'abord, que personne d'autre ne peut signer, puis le questionnaire.
+	 */
+	public function getMinePastTodo(\Collection $cDateEnrollment): string {
+
+		$signing = '';
+		$survey = '';
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+			if($eDateEnrollment->isSigningReminded()) {
+				$signing .= $this->getMinePastDeck($eDateEnrollment);
+			} else if($eDateEnrollment->acceptAnswerSurvey()) {
+				$survey .= $this->getMinePastDeck($eDateEnrollment);
+			}
+		}
+
+		return ($signing.$survey === '') ? '' : '<div class="mt-1">'.$signing.$survey.'</div>';
+
+	}
+
+	/**
+	 * La section « Dates passées », en bas de Mes formations : toutes, dans l'ordre de
+	 * `DateEnrollmentLib::getPastByUser()`, sauf celles que `getMinePastTodo()` met en tête.
+	 */
+	public function getMinePast(\Collection $cDateEnrollment): string {
+
+		$h = '';
+		$count = 0;
+
+		foreach($cDateEnrollment as $eDateEnrollment) {
+			if(
+				$eDateEnrollment->isSigningReminded() === FALSE and
+				$eDateEnrollment->acceptAnswerSurvey() === FALSE
+			) {
+				$h .= $this->getMinePastDeck($eDateEnrollment);
+				$count++;
+			}
+		}
+
+		return ($count === 0) ? '' : \main\DesignUi::getTitle('h2', s("Dates passées").' '.\main\DesignUi::getCounter($count), class: 'mt-2').$h;
+
+	}
+
+	protected function getMinePastDeck(DateEnrollment $eDateEnrollment): string {
+
+		$eDate = $eDateEnrollment['date'];
+		$eCourse = $eDate['course'];
+
+		$url = self::urlMine($eDateEnrollment);
+
+		return self::getPast(
+			$eDateEnrollment,
+			$eDateEnrollment['eCommunity'],
+			($url === NULL) ? encode($eCourse['name']) : '<a href="'.$url.'">'.encode($eCourse['name']).'</a>',
+			DateUi::getDays($eDate).' · '.DateUi::getLine($eDate),
+			self::urlPresence($eDateEnrollment),
+			ReviewUi::getStartButton($eCourse, 'btn btn-light'),
+			aside: $eDateEnrollment->isAbsent() ? self::getAbsent() : ''
+		);
+
+	}
+
+	public static function getAbsent(): string {
+		return '<span class="badge badge-neutral badge-dot">'.s("Absence notée").'</span>';
+	}
+
+	/**
+	 * La carte d'une date passée, la même sur la page de l'inscription et dans Mes formations : ce que la
+	 * personne peut encore y faire, signer une demi-journée manquée, répondre au questionnaire jusqu'à sa
+	 * fermeture, puis reprendre son attestation, le replay qu'elle a reçu et son avis. `$urlAttestation` et
+	 * `$review` viennent de l'écran, qui passe par le compte ou par le jeton.
+	 */
+	public static function getPast(DateEnrollment $eDateEnrollment, \structure\Community $eCommunity, string $title, string $line, string $urlAttestation, string $review, string $aside = '', string $more = ''): string {
+
+		$eDate = $eDateEnrollment['date'];
+		$days = $eDate->getDays();
+
+		$buttons = DateSignatureUi::getSignButtons($eDateEnrollment, $eCommunity, (count($days) === 1) ? $days[0] : NULL);
+
+		if($eDateEnrollment->acceptAnswerSurvey()) {
+			$more .= '<div class="util-annotation">'.s("Questionnaire de satisfaction ouvert jusqu'au {value}", \util\DateUi::textual($eDate->getSurveyClosedAt(), \util\DateUi::DATE)).'</div>';
+			$buttons .= '<a href="'.DatePublicUi::urlSurvey($eCommunity, $eDateEnrollment['token']).'" class="btn '.($buttons === '' ? 'btn-primary' : 'btn-outline-primary').'">'.s("Répondre au questionnaire").'</a>';
+		}
+
+		if($eDateEnrollment->acceptPresenceAttestation()) {
+			$buttons .= '<a href="'.$urlAttestation.'" class="btn btn-light" data-ajax-download data-waiter>'.\Asset::icon('download').' '.s("Attestation de présence").'</a>';
+		}
+
+		if($eDateEnrollment->hasReplay()) {
+			$buttons .= '<a href="'.encode($eDate['replayUrl']).'" class="btn btn-light" target="_blank">'.\Asset::icon('play-circle').' '.s("Voir le replay").'</a>';
+		}
+
+		$buttons .= $review;
+
+		if($buttons !== '') {
+			$more .= '<div class="flex-buttons mt-1">'.$buttons.'</div>';
+		}
+
+		if($more !== '') {
+			$more = '<div class="util-deck-more">'.$more.'</div>';
+		}
+
+		$h = '<div class="util-deck util-deck-top'.(($more === '') ? '' : ' util-deck-more-sm-down').' mb-1">';
+			$h .= \main\DesignUi::getDeckHeadVisual(\util\DateUi::calendar($eDate['startAt']), $title, $line, aside: $aside, more: $more);
 		$h .= '</div>';
 
 		return $h;
@@ -249,15 +582,14 @@ class DateEnrollmentUi {
 
 	/**
 	 * « Demande envoyée » côté personne dit l'état que le réseau lit « À confirmer » : le même
-	 * état vu de chaque côté. Sous l'état, le niveau de départ tant qu'il se donne
-	 * (`DateEnrollment::acceptLevel()`).
+	 * état vu de chaque côté.
 	 */
 	protected function getMine(DateEnrollment $eDateEnrollment): string {
 
 		[$label, $class, $action, $confirm] = self::getMineTexts($eDateEnrollment['status'], $eDateEnrollment['losesLessons']);
 
 		if($eDateEnrollment->acceptCancelMine() === FALSE) {
-			return '<span class="btn btn-badge badge '.$class.'">'.$label.'</span>'.self::getWaitingEnded($eDateEnrollment, $eDateEnrollment['eCommunity']).self::getLevelLink($eDateEnrollment);
+			return '<span class="btn btn-badge badge '.$class.'">'.$label.'</span>';
 		}
 
 		$h = '<a class="btn btn-badge badge '.$class.' dropdown-toggle" data-dropdown="bottom-end">'.$label.'</a>';
@@ -265,16 +597,25 @@ class DateEnrollmentUi {
 			$h .= '<div class="dropdown-title">'.DateUi::getDays($eDateEnrollment['date']).'</div>';
 			$h .= '<a data-ajax="/learning/dateEnrollment:doCancel" post-id="'.$eDateEnrollment['id'].'" class="dropdown-item" data-confirm="'.$confirm.'" data-waiter>'.$action.'</a>';
 		$h .= '</div>';
-		$h .= self::getWaitingEnded($eDateEnrollment, $eDateEnrollment['eCommunity']);
-		$h .= self::getLevelLink($eDateEnrollment);
 
 		return $h;
 
 	}
 
 	/**
-	 * Le panneau du niveau de départ, que le membre l'ait donné ou non : une porte de plus à côté de
-	 * l'état, que le téléphone range en colonnes égales (`util-deck-doors`), d'où un libellé court.
+	 * Ce qui suit la ligne ouverte de la personne, sous sa date : l'attente qui n'a plus de suite, puis
+	 * le niveau de départ tant qu'il se donne (`DateEnrollment::acceptLevel()`).
+	 */
+	public static function getFicheNotes(DateEnrollment $eDateEnrollment): string {
+
+		$level = self::getLevelLink($eDateEnrollment);
+
+		return self::getWaitingEnded($eDateEnrollment, $eDateEnrollment['eCommunity']).(($level === '') ? '' : '<div class="mt-1">'.$level.'</div>');
+
+	}
+
+	/**
+	 * Le panneau du niveau de départ, que le membre l'ait donné ou non.
 	 */
 	protected static function getLevelLink(DateEnrollment $eDateEnrollment): string {
 
@@ -289,7 +630,7 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Sous le badge d'une attente dont la date a clos ses inscriptions sur la fiche, et sous la ligne
+	 * Sous la date d'une attente qui a clos ses inscriptions, sur la fiche et sous la ligne
 	 * de la date dans Mes formations et sur la page publique de la ligne
 	 * (`DatePublicUi::getEnrollmentDeck()`), où le badge est à droite ou dans le titre. Une place qui
 	 * se libère ne va plus d'office à la liste d'attente (décidé le 2026-11-18), et l'équipe peut
@@ -428,7 +769,7 @@ class DateEnrollmentUi {
 
 			$values[] = [
 				'value' => 'conditions',
-				'label' => s("J'accepte les conditions de {value}", encode($eDateEnrollment['eStructureCommunity']['name']))
+				'label' => s("J'accepte les conditions de l'organisme {value}", encode(\structure\Community::getLearningOrganization($eDateEnrollment['eStructureCommunity'])))
 			];
 
 			$wrapper .= ' conditions';
@@ -475,7 +816,7 @@ class DateEnrollmentUi {
 	 */
 	public static function getPaymentOfflineNotice(DateEnrollment $eDateEnrollment): string {
 
-		$community = encode($eDateEnrollment['eStructureCommunity']['name']);
+		$community = encode(\structure\Community::getLearningOrganization($eDateEnrollment['eStructureCommunity']));
 
 		$h = '';
 
@@ -528,34 +869,27 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * « Au nom de », le même champ sur le panneau du membre et sur la page publique d'un compte
-	 * connecté (`DatePublicUi::getIdentityFields()`), sur `cStructure`, `cStructureRefused` et
-	 * `isPersonal` que pose `DateEnrollmentLib::fillStructures()`. Les règles sont celles de
-	 * `create()`.
+	 * « Au nom de », sur `cStructure`, `cStructureRefused` et `isPersonal` que pose
+	 * `DateEnrollmentLib::fillStructures()`. Il ne se demande qu'à un compte qui a plusieurs
+	 * structures : la seule structure du compte part en champ caché, et son nom se lit dans le résumé
+	 * du compte (`getKnown()`). Les règles sont celles de `create()`.
 	 *
 	 * Une formation de `Course::hasChecks()` sans structure admise n'arrive pas ici : ses deux
-	 * chemins rendent le refus à la place des champs, `create()` et `DatePublicUi::getSteps()`
-	 * avant `getIdentityFields()`, puisqu'il n'y a rien à envoyer. Sous critères, `cStructure`
-	 * porte donc au moins une structure.
+	 * chemins rendent le refus à la place des champs, `create()` et `DatePublicUi::getSteps()`,
+	 * puisqu'il n'y a rien à envoyer.
 	 */
-	public static function getStructureField(\util\FormUi $form, DateEnrollment $eDateEnrollment): string {
-
-		$eCourse = $eDateEnrollment['date']['course'];
-		$withChecks = $eCourse->hasChecks();
+	protected static function getStructureField(\util\FormUi $form, DateEnrollment $eDateEnrollment): string {
 
 		$h = '';
 
 		if($eDateEnrollment['cStructure']->count() > 1) {
 			$h .= $form->dynamicGroup($eDateEnrollment, 'structure');
-		} else if($withChecks) {
-			$eStructure = $eDateEnrollment['cStructure']->first();
-			$h .= $form->group(self::p('structure')->label, '<b>'.encode($eStructure['name']).'</b>'.$form->hidden('structure', $eStructure));
 		} else {
 			$h .= $form->hidden('structure', $eDateEnrollment['cStructure']->empty() ? '' : $eDateEnrollment['cStructure']->first());
 		}
 
 		if($eDateEnrollment['cStructureRefused']->notEmpty()) {
-			$h .= \util\FormUi::info(CourseUi::getChecksRefusalPartial($eCourse));
+			$h .= \util\FormUi::info(CourseUi::getChecksRefusalPartial($eDateEnrollment['date']['course']));
 		}
 
 		return $h;
@@ -564,18 +898,18 @@ class DateEnrollmentUi {
 
 	/**
 	 * Le panneau d'inscription du membre, ouvert directement sur le formulaire : la fiche d'où il
-	 * vient a déjà dit la formation (décidé le 2026-11-11). Les champs personnels, « Au nom de », le
-	 * statut, les questions du réseau, puis les engagements juste avant l'envoi, que `doCreate` juge
-	 * avec le reste. L'état que prendra l'inscription (`$status`, le même calcul que l'écriture,
-	 * `DateEnrollmentLib::getStatusForNew()`) choisit le titre, la note et le bouton d'envoi.
+	 * vient a déjà dit la formation (décidé le 2026-11-11). Le rappel de la date et de ses prix, les
+	 * champs du formulaire public (`getFormFields()`), puis les engagements juste avant l'envoi, que
+	 * `doCreate` juge avec le reste. L'état que prendra l'inscription (`$status`, le même calcul que
+	 * l'écriture, `DateEnrollmentLib::getStatusForNew()`) choisit le titre, la note et le bouton d'envoi.
 	 *
 	 * « Au nom de » ne se demande qu'à un compte qui a plusieurs structures, la règle du bouton qui
 	 * commence une formation en ligne (`EnrollmentUi::getStart()`) : la seule structure du compte, ou
 	 * aucune, part en champ caché et passe par le même `build()`.
 	 *
 	 * Une formation de `Course::hasChecks()` ne s'ouvre pas à titre personnel : `cStructure` n'y
-	 * porte que les structures qui remplissent ses critères, la seule s'écrit sous « Au nom de », et
-	 * une phrase dit les critères de la formation dès qu'une structure est refusée
+	 * porte que les structures qui remplissent ses critères, et une phrase dit les critères de la
+	 * formation dès qu'une structure est refusée
 	 * (`cStructureRefused`). Sans structure admise, il n'y a rien à envoyer. `$origin`, posé par la page
 	 * entière seule, voyage par l'envoi.
 	 */
@@ -588,7 +922,8 @@ class DateEnrollmentUi {
 			'columnBreak' => 'sm'
 		]);
 
-		$h = self::getViveaForcedNotice($eDate);
+		$h = '<div class="mb-1">'.self::getDateRecall($eDate).'</div>';
+		$h .= self::getViveaForcedNotice($eDate, withPrice: FALSE);
 
 		$h .= $form->hidden('date', $eDate);
 
@@ -605,20 +940,7 @@ class DateEnrollmentUi {
 
 			[$note, $submit] = self::getSendTexts($eDateEnrollment, $status);
 
-			$h .= self::getPersonalFields($form, $eDateEnrollment);
-
-			$h .= self::getStructureField($form, $eDateEnrollment);
-			$h .= self::getSubscriptionPriceField($form, $eDateEnrollment, online: TRUE, afterVivea: FALSE);
-
-			$h .= self::getViveaFields($form, $eDateEnrollment);
-			$h .= self::getSubscriptionPriceField($form, $eDateEnrollment, online: TRUE, afterVivea: TRUE);
-
-			$h .= self::getTraineeField($form, $eDateEnrollment);
-			$h .= self::getPersonalDetailFields($form, $eDateEnrollment);
-
-			$h .= new EnrollmentAnswerUi()->getFields($form, $eDateEnrollment['cEnrollmentQuestion']);
-			$h .= new ObjectiveAnswerUi()->getBeforeGroup($form, $eDateEnrollment['cObjective'], $eDateEnrollment['cObjectiveAnswer']);
-
+			$h .= self::getFormFields($form, $eDateEnrollment);
 			$h .= $this->getCommitmentFields($form, $eDateEnrollment, withVivea: TRUE);
 
 			if($note !== NULL) {
@@ -646,12 +968,210 @@ class DateEnrollmentUi {
 	}
 
 	/**
+	 * La date et ses prix, à côté du formulaire de la page publique et en tête du panneau du membre :
+	 * la fiche qui les donnait n'est plus sous les yeux de la personne qui répond. Les prix sont ceux
+	 * de l'encart de la fiche.
+	 */
+	public static function getDateRecall(Date $eDate): string {
+
+		$seats = DatePublicUi::getSummarySeats($eDate);
+		$vatExcluded = DatePublicUi::getVatExcluded($eDate);
+
+		$figures = '';
+
+		foreach(DatePublicUi::getSummaryPrices($eDate) as $label => $value) {
+			[$amount, $reserve] = is_array($value) ? $value : [$value, ''];
+			$figures .= \main\DesignUi::getDeckFigure($label, $amount, ($reserve === '') ? [] : [$reserve]);
+		}
+
+		$more = ($seats === NULL) ? '' : '<p class="mb-0"><b>'.$seats.'</b></p>';
+		$more .= ($figures === '') ? '' : '<div class="util-deck-figures">'.$figures.'</div>';
+		$more .= ($vatExcluded === NULL) ? '' : '<div class="util-annotation">'.$vatExcluded.'</div>';
+
+		return '<div class="util-deck util-deck-top">'.\main\DesignUi::getDeckHeadVisual(\util\DateUi::calendar($eDate['startAt']), DateUi::getDays($eDate), DateUi::getLine($eDate), more: $more).'</div>';
+
+	}
+
+	/**
+	 * Les champs du formulaire d'inscription jusqu'aux engagements, les mêmes dans le panneau du
+	 * membre et sur la page publique, où un visiteur donne d'abord son identité
+	 * (`DatePublicUi::getIdentityFields()`). Un champ que le compte remplit se range dans son résumé
+	 * (`getKnown()`), les autres gardent leur place : le téléphone, la structure en texte libre ou, pour
+	 * un compte, « Au nom de », le statut VIVEA, le statut professionnel, les champs que ces deux
+	 * réponses commandent et les questions du réseau. Le niveau de départ se demande une fois inscrit.
+	 */
+	public static function getFormFields(\util\FormUi $form, DateEnrollment $eDateEnrollment): string {
+
+		$online = $eDateEnrollment['user']->notEmpty();
+		$propertiesKnown = $eDateEnrollment->getPersonalKnown();
+
+		$h = '';
+
+		if($online) {
+			$h .= self::getKnown($form, $eDateEnrollment, $propertiesKnown);
+		}
+
+		if(in_array('phone', $propertiesKnown, TRUE) === FALSE) {
+			$h .= self::getPersonalFields($form, $eDateEnrollment, notice: FALSE);
+		}
+
+		if($online) {
+			$h .= self::getStructureField($form, $eDateEnrollment);
+		} else {
+			$h .= $form->dynamicGroup($eDateEnrollment, 'structureName');
+		}
+
+		$h .= self::getSubscriptionPriceField($form, $eDateEnrollment, $online, afterVivea: FALSE);
+		$h .= self::getViveaFields($form, $eDateEnrollment);
+		$h .= self::getSubscriptionPriceField($form, $eDateEnrollment, $online, afterVivea: TRUE);
+
+		if(in_array('trainee', $propertiesKnown, TRUE) === FALSE) {
+			$h .= self::getTraineeField($form, $eDateEnrollment);
+		}
+
+		$h .= self::getPersonalDetailFields($form, $eDateEnrollment, $propertiesKnown);
+
+		$h .= new EnrollmentAnswerUi()->getFields($form, $eDateEnrollment['cEnrollmentQuestion']);
+
+		return $h;
+
+	}
+
+	/**
+	 * Le compte sous lequel l'inscription part, en une pile : le nom, l'e-mail, sa seule structure et
+	 * les champs qu'il remplit déjà (`DateEnrollment::getPersonalKnown()`). « Modifier » l'ouvre sur ces
+	 * champs, qui remplacent alors leur résumé. Repliés, ils partent avec l'envoi, et un refus sur
+	 * l'un d'eux ouvre la pile (`data-form-fold`, form.js).
+	 *
+	 * La date de naissance et le sexe ne se demandent qu'à une personne finançable, et leur résumé suit
+	 * sa réponse (`LearningDate.changePersonal()`), comme « Modifier » quand la pile n'a qu'eux.
+	 *
+	 * La phrase sur les coordonnées conservées est avec les champs qu'elle concerne : dans la pile, ou
+	 * sous elle dès que le compte n'en remplit pas un que l'inscription peut demander.
+	 */
+	protected static function getKnown(\util\FormUi $form, DateEnrollment $eDateEnrollment, array $propertiesKnown): string {
+
+		$eDateEnrollment->expects(['user', 'cStructure', 'eUserPersonal']);
+
+		$eStructure = ($eDateEnrollment['cStructure']->count() === 1) ? $eDateEnrollment['cStructure']->first() : new \structure\Structure();
+		$notice = self::getAccountNotice($eDateEnrollment['eUserPersonal']);
+		$noticeKnown = self::isAccountComplete($eDateEnrollment, $propertiesKnown);
+
+		$contact = encode($eDateEnrollment['user']['email']);
+
+		if(in_array('phone', $propertiesKnown, TRUE)) {
+			$contact .= '<span class="learning-known-closed"> · <span class="util-unit">'.encode($eDateEnrollment['phone']).'</span></span>';
+		}
+
+		$activity = $eStructure->empty() ? '' : '<b>'.encode($eStructure['name']).'</b>';
+
+		if(in_array('trainee', $propertiesKnown, TRUE)) {
+			$activity .= '<span class="learning-known-closed">'.($eStructure->empty() ? '' : ' · ').self::p('trainee')->values[$eDateEnrollment['trainee']].'</span>';
+		}
+
+		$personal = self::getKnownPersonal($eDateEnrollment);
+
+		$doors = '';
+		$fields = '';
+
+		if($propertiesKnown !== []) {
+
+			$isPersonalOnly = (array_intersect($propertiesKnown, ['phone', 'trainee']) === []);
+
+			$doors = '<div class="util-deck-doors util-deck-doors-start-xs-down learning-known-closed'.($isPersonalOnly ? ' hide' : '').'"'.($isPersonalOnly ? ' data-known-personal' : '').'>';
+				$doors .= '<button type="button" class="btn btn-sm btn-outline-primary" '.attr('onclick', 'this.closest(".util-fold").classList.add("util-fold-open")').'>'.s("Modifier").'</button>';
+			$doors .= '</div>';
+
+			if(in_array('phone', $propertiesKnown, TRUE)) {
+				$fields .= self::getPersonalFields($form, $eDateEnrollment, notice: FALSE);
+			}
+
+			if(in_array('trainee', $propertiesKnown, TRUE)) {
+				$fields .= self::getTraineeField($form, $eDateEnrollment);
+			}
+
+			$fields .= self::getBirthFields($form, $eDateEnrollment, array_intersect(['birthDate', 'sex'], $propertiesKnown));
+
+			if($noticeKnown) {
+				$fields .= \util\FormUi::info($notice);
+			}
+
+		}
+
+		$head = \main\DesignUi::getDeckHeadVisual(
+			$eStructure->empty() ? '' : \structure\StructureUi::getLogo($eStructure, '3rem', 'util-icon-round'),
+			$eDateEnrollment['user']->getName(),
+			[$contact, $activity],
+			more: ($personal === '') ? '' : '<p class="learning-known-closed hide" data-known-personal>'.$personal.'</p>',
+			after: $doors
+		);
+
+		$h = ($fields === '')
+			? '<div class="util-deck mb-1">'.$head.'</div>'
+			: \main\DesignUi::getFold($head, '<div class="util-deck-content">'.$fields.'</div>', class: 'util-deck mb-1 learning-known', attributes: ['data-form-fold' => ''], contentClass: 'learning-known-fields');
+
+		if($noticeKnown === FALSE) {
+			$h .= \util\FormUi::info($notice, 'mb-1');
+		}
+
+		return $h;
+
+	}
+
+	/** Le sexe et la date de naissance du compte, l'un sans l'autre quand il ne remplit qu'eux. */
+	private static function getKnownPersonal(DateEnrollment $eDateEnrollment): string {
+
+		$sex = $eDateEnrollment['sex'];
+		$personal = ($sex === NULL) ? [] : [self::p('sex')->values[$sex]];
+
+		if($eDateEnrollment['birthDate'] !== NULL) {
+
+			$birthDate = \util\DateUi::textual($eDateEnrollment['birthDate']);
+
+			$personal[] = match($sex) {
+				DateEnrollment::FEMALE => s("née le {value}", $birthDate),
+				DateEnrollment::MALE => s("né le {value}", $birthDate),
+				NULL => s("Naissance le {value}", $birthDate)
+			};
+
+		}
+
+		return implode(' · ', $personal);
+
+	}
+
+	/**
+	 * Le compte remplit toutes les coordonnées que l'inscription peut demander, quelles que soient les
+	 * réponses (`DateEnrollment::getPersonalAsked()`).
+	 */
+	private static function isAccountComplete(DateEnrollment $eDateEnrollment, array $propertiesKnown): bool {
+
+		$properties = ['phone'];
+
+		if(self::hasViveaStatus($eDateEnrollment)) {
+			array_push($properties, 'birthDate', 'sex');
+		}
+
+		if(array_diff($properties, $propertiesKnown) !== []) {
+			return FALSE;
+		}
+
+		return (
+			$eDateEnrollment['eUserPersonal']->hasDeliveryAddress() or (
+				self::hasViveaStatus($eDateEnrollment) === FALSE and
+				$eDateEnrollment->isPriced() === FALSE
+			)
+		);
+
+	}
+
+	/**
 	 * Le téléphone, en tête des champs personnels d'une inscription à une formation de réseau, sur
 	 * une date, dans le panneau du membre comme sur la page publique, et sur une formation en ligne
 	 * (`EnrollmentUi::create()`). Les autres suivent les réponses qui disent ce qui se demande
 	 * (`getPersonalDetailFields()`). Avec un compte, ils arrivent préremplis par le compte, qui reçoit
-	 * ce que la personne écrit (`DateEnrollmentLib::updateUser()`), et une phrase le dit, que la page
-	 * publique tient déjà à la suite du nom du compte (`$notice` à FALSE).
+	 * ce que la personne écrit (`DateEnrollmentLib::updateUser()`), et une phrase le dit, que le
+	 * formulaire d'une date range avec le résumé du compte (`$notice` à FALSE, `getKnown()`).
 	 *
 	 * Le champ porte ce que l'écran ne lit dans aucune réponse, pour `LearningDate.changePersonal()`,
 	 * qui montre, cache et marque d'un astérisque les champs comme `getPersonalAsked()` les demande :
@@ -692,13 +1212,14 @@ class DateEnrollmentUi {
 	 * La date de naissance, le sexe et l'adresse, après le statut VIVEA et le statut professionnel
 	 * qui disent s'ils se demandent. L'adresse que le formulaire a prise au siège de la structure
 	 * cochée le dit sous le champ (`DateEnrollmentLib::prepareStructureAddress()`), et suit « Au nom
-	 * de » tant que la personne ne l'a pas modifiée (`LearningDate.changeStructureAddress()`).
+	 * de » tant que la personne ne l'a pas modifiée (`LearningDate.changeStructureAddress()`). Un champ
+	 * de `$propertiesKnown` est déjà dans le résumé du compte (`getKnown()`).
 	 */
-	public static function getPersonalDetailFields(\util\FormUi $form, DateEnrollment|Enrollment $e): string {
+	public static function getPersonalDetailFields(\util\FormUi $form, DateEnrollment|Enrollment $e, array $propertiesKnown = []): string {
 
 		$e->expects(['eStructureAddress', 'structureAddressFollows']);
 
-		$h = $form->dynamicGroups($e, ['birthDate*', 'sex*']);
+		$h = self::getBirthFields($form, $e, array_diff(['birthDate', 'sex'], $propertiesKnown));
 
 		$label = s("Adresse postale").\util\FormUi::asterisk();
 
@@ -707,7 +1228,7 @@ class DateEnrollmentUi {
 			$eStructure = $e['eStructureAddress'];
 
 			$label .= '<div class="form-info'.($eStructure->empty() ? ' hide' : '').'" data-structure-address="'.encode(json_encode(self::getStructureAddress($eStructure))).'">';
-				$label .= s("C'est l'adresse de {value}. Modifiez-la si besoin.", '<span data-structure-address-name>'.($eStructure->empty() ? '' : encode($eStructure['name'])).'</span>');
+				$label .= s("C'est l'adresse de la ferme {value}. Modifiez-la si besoin.", '<span data-structure-address-name>'.($eStructure->empty() ? '' : encode($eStructure['name'])).'</span>');
 			$label .= '</div>';
 
 		}
@@ -716,6 +1237,11 @@ class DateEnrollmentUi {
 
 		return $h;
 
+	}
+
+	/** La date de naissance et le sexe, chacun là où `$properties` le demande. */
+	private static function getBirthFields(\util\FormUi $form, DateEnrollment|Enrollment $e, array $properties): string {
+		return $form->dynamicGroups($e, array_map(fn(string $property): string => $property.'*', array_values($properties)));
 	}
 
 	/**
@@ -792,10 +1318,10 @@ class DateEnrollmentUi {
 	public static function getAccountNotice(\user\User $eUser): string {
 
 		if($eUser->isSuperAccount()) {
-			return s("Votre compte garde les coordonnées que vous saisissez ici pour vos prochaines inscriptions, sauf le téléphone.");
+			return s("Vos coordonnées sont conservées pour vos prochaines inscriptions, sauf votre numéro de téléphone.");
 		}
 
-		return s("Votre compte garde les coordonnées que vous saisissez ici pour vos prochaines inscriptions.");
+		return s("Vos coordonnées sont conservées pour vos prochaines inscriptions.");
 
 	}
 
@@ -821,7 +1347,7 @@ class DateEnrollmentUi {
 			$eDate = $eDateEnrollment['date'];
 
 			if($eDate->isViveaFull()) {
-				return $form->hidden('vivea', DateEnrollment::PUBLIC).'<div class="util-block-info mb-1">'.s("Les places financées par VIVEA sont prises, la personne s'inscrit en non finançable.").'</div>';
+				return $form->hidden('vivea', DateEnrollment::PUBLIC).'<div class="util-block-info mb-1">'.s("Les places financées par VIVEA sont prises, vous inscrivez la personne en non finançable.").'</div>';
 			}
 
 			$h = $form->dynamicGroup($eDateEnrollment, 'vivea*', function(\PropertyDescriber $d) use($eDate) {
@@ -829,16 +1355,19 @@ class DateEnrollmentUi {
 				$d->attributes = ['oninput' => 'LearningDate.changeViveaByCommunity(this)', 'onrender' => 'LearningDate.changeViveaByCommunity(this)'];
 
 				if($eDate['seatsVivea'] !== NULL) {
-					$d->after = \util\FormUi::info(p("En non finançable, l'inscription ne compte plus dans la place finançable.", "En non finançable, l'inscription ne compte plus dans les {value} places finançables.", $eDate['seatsVivea']));
+					$d->after = \util\FormUi::info(p("En non finançable, l'inscription ne prend pas la place finançable.", "En non finançable, l'inscription ne prend aucune des {value} places finançables.", $eDate['seatsVivea']));
 				}
 
 			});
 
 			$h .= $form->dynamicGroup($eDateEnrollment, 'viveaAlready*', function(\PropertyDescriber $d) {
+				$d->label = s("Formation financée par VIVEA déjà suivie");
 				$d->attributes = ['oninput' => 'LearningDate.changeViveaByCommunity(this)'];
 			});
 
-			$h .= $form->dynamicGroup($eDateEnrollment, 'viveaChanged*');
+			$h .= $form->dynamicGroup($eDateEnrollment, 'viveaChanged*', function(\PropertyDescriber $d) {
+				$d->label = s("Nom ou statut changé depuis la dernière formation VIVEA");
+			});
 
 			return $h;
 
@@ -851,11 +1380,63 @@ class DateEnrollmentUi {
 		}
 
 		// « Je ne sais pas » ne se propose qu'à la personne qui s'inscrit : l'équipe pose un statut.
-		$h = $form->dynamicGroup($eDateEnrollment, 'vivea*', function(\PropertyDescriber $d) {
+		$h = $form->dynamicGroup($eDateEnrollment, 'vivea*', function(\PropertyDescriber $d) use($eDateEnrollment) {
+
 			$d->values[DateEnrollment::VIVEA_UNSURE] = s("Je ne sais pas");
+
+			$values = [];
+
+			foreach($d->values as $vivea => $label) {
+				$values[$vivea] = $label.self::getViveaPrice($eDateEnrollment['date'], $vivea);
+			}
+
+			$d->values = $values;
+
 		});
 
 		$h .= $form->dynamicGroups($eDateEnrollment, ['viveaAlready*', 'viveaChanged*']);
+
+		return $h;
+
+	}
+
+	/**
+	 * Le prix que la personne paie avec cette réponse, à la suite de son libellé. « Je ne sais pas »
+	 * compte comme finançable (`DateEnrollment::VIVEA_UNSURE`) et dit le prix qui reste à payer si VIVEA
+	 * refuse. Rien sur une date que personne ne paie, dont le rappel dit la gratuité, ni sur une date
+	 * qui a un prix abonné : il dépend aussi de la structure, et le prix se lit sous les réponses
+	 * (`getSubscriptionPriceField()`).
+	 */
+	private static function getViveaPrice(Date $eDate, string $vivea): string {
+
+		if(
+			$eDate->isFree() or
+			$eDate->hasPriceSubscribed()
+		) {
+			return '';
+		}
+
+		$price = $eDate->getPrice();
+
+		if($vivea === DateEnrollment::PUBLIC) {
+
+			$amount = ($price === NULL) ? '' : CourseUi::getAmount($price);
+			$reserve = '';
+
+		} else if($eDate->getPriceFunded() === NULL) {
+			return '';
+		} else {
+
+			[$amount, $reserve] = CourseUi::getFundedAmount($eDate);
+
+			if($vivea === DateEnrollment::VIVEA_UNSURE) {
+				$reserve = ($price === NULL) ? '' : s("{value} si vous n'êtes pas finançable", CourseUi::getAmount($price));
+			}
+
+		}
+
+		$h = ($amount === '') ? '' : '<b class="learning-price">'.$amount.'</b>';
+		$h .= ($reserve === '') ? '' : '<div class="util-annotation">'.$reserve.'</div>';
 
 		return $h;
 
@@ -897,7 +1478,7 @@ class DateEnrollmentUi {
 		} else {
 			$payment = ' '.(CourseUi::isPaidOnline($eDate['course'], $eDate)
 				? s("Réglé en ligne à l'inscription.")
-				: s("Réglé directement à {value}.", encode($eDateEnrollment['eStructureCommunity']['name'])));
+				: s("Réglé directement à {value}.", encode(\structure\Community::getLearningOrganization($eDateEnrollment['eStructureCommunity']))));
 		}
 
 		// [valeur, raison, structure abonnée]
@@ -1089,9 +1670,13 @@ class DateEnrollmentUi {
 
 		$day = $eDate->getEnrollmentLastDay();
 
-		return s("Si une place se libère jusqu'au {day}, dernier jour des inscriptions, elle revient à la première personne de la liste, et un e-mail vous préviendra.", [
+		$values = [
 			'day' => mb_strtolower(DateUi::getDayName($day)).' '.\util\DateUi::textual($day, \util\DateUi::DATE)
-		]);
+		];
+
+		return $eDate->hasViveaFunding()
+			? s("Si une place se libère d'ici le {day}, dernier jour des inscriptions, elle peut revenir à une personne de la liste, qui reçoit un e-mail.", $values)
+			: s("Si une place se libère d'ici le {day}, dernier jour des inscriptions, elle revient à la première personne de la liste, qui reçoit un e-mail.", $values);
 
 	}
 
@@ -1130,11 +1715,11 @@ class DateEnrollmentUi {
 
 		return match($status) {
 			DateEnrollment::REQUESTED => [
-				s("{value} confirme chaque inscription. Un e-mail vous le dira.", $community),
-				s("Envoyer la demande")
+				s("Vos données d'inscription sont transmises à {value}, qui vous dira par e-mail si votre inscription est confirmée.", $community),
+				s("Envoyer ma demande")
 			],
 			DateEnrollment::WAITING => [
-				self::getWaitingReason($eDateEnrollment['date']).' '.s("Si une place se libère, {value} peut vous la donner, et un e-mail vous le dira.", $community),
+				self::getWaitingReason($eDateEnrollment['date']).' '.s("Si une place se libère, {value} peut vous la donner, avec un e-mail pour vous prévenir.", $community),
 				s("Rejoindre la liste d'attente")
 			],
 			DateEnrollment::CONFIRMED => [
@@ -1180,90 +1765,105 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * La tête de la liste, dans la bande de l'écran : la formation en titre et le retour à son
-	 * éditeur en surtitre, avec l'origine qui l'y avait amené (`CourseUi::ORIGINS`). Ce que la date
-	 * regardée est ouvre le contenu (`getListRecord()`).
+	 * La tête de la page d'une date : le jour en titre, puis la formation, qu'ouvre qui l'écrit, les
+	 * horaires avec leur lieu, et la personne qui anime. Une date de plusieurs jours prend une ligne par
+	 * jour. La roue de la date est au bout de la tête.
 	 */
-	public function getListTitle(Date $eDate, string $origin = ''): string {
+	public function getListTitle(Date $eDate, string $publicUrl): string {
 
 		$eDate->expects(['canWrite']);
 
-		// L'encadrement de la date n'ouvre pas l'éditeur : il revient aux prochaines dates du réseau,
-		// d'où il est venu.
-		if($eDate['canWrite'] === FALSE) {
+		$eCourse = $eDate['course'];
+		$name = encode($eCourse['name']);
 
-			return \main\DesignUi::getPageHeader(
-				encode($eDate['course']['name']),
-				back: DateUpcomingUi::url($eDate['course']['community']),
-				backLabel: s("Dates")
-			);
+		$facts = DateUi::getLines($eDate);
+		$separator = (count($facts) > 1) ? '<br/>' : ' · ';
 
+		if($eDate['supervisor']->notEmpty()) {
+			$facts[] = s("Formateur {value}", '<b>'.encode($eDate['supervisor']['name']).'</b>');
+		} else if($eDate->assertUpdate()) {
+			$facts[] = '<a href="/learning/date:updateSupervisor?id='.$eDate['id'].'">'.s("Choisir le formateur").'</a>';
 		}
 
+		$context = '<div class="learning-date-course">'.($eDate['canWrite'] ? '<a href="'.CourseUi::urlEdition($eCourse).'">'.$name.'</a>' : $name).'</div>';
+		$context .= '<div>'.implode($separator, $facts).'</div>';
+
 		return \main\DesignUi::getPageHeader(
-			encode($eDate['course']['name']),
-			back: CourseUi::urlEdition($eDate['course']).($origin === '' ? '' : '?origin='.$origin),
-			backLabel: s("Formation")
+			DateUi::getDays($eDate),
+			context: $context,
+			state: $this->getListState($eDate),
+			back: DateUpcomingUi::url($eCourse['community']),
+			backLabel: s("Dates"),
+			settings: new DateUi()->getEnrolledGear($eDate, $publicUrl)
 		);
 
 	}
 
 	/**
-	 * La fiche qui ouvre la liste : le jour, les horaires et le lieu de la date regardée, puis ses
-	 * places. Quand la formation a plusieurs dates, le jour est dans le filtre au-dessus
-	 * (`getDateFilter()`), et la fiche ne le redit pas ; sans filtre, elle l'ouvre, avec la roue de
-	 * la date (`$gear`) au bout de son rang. L'état des inscriptions suit le jour, ou ouvre la fiche
-	 * quand le jour est dans le filtre (`getDateState()`).
-	 *
-	 * Le lieu n'a son rang que si toutes les séances le partagent, en présentiel au même endroit ou
-	 * toutes en visio : sinon chaque ligne d'horaires garde le sien, comme `DateUi::getLines()`.
-	 *
-	 * Suivent les rangées du suivi (`getFollowItems()`), et à côté de la fiche les gestes de la liste
-	 * en disques (`getRecordActions()`).
+	 * L'état de la date à côté de son jour : pendant ses séances, qu'elle se tient, sinon celui de ses
+	 * inscriptions (`getDateState()`).
 	 */
-	public function getListRecord(Date $eDate, \Collection $cDate, \Collection $cDateEnrollment, string $gear = ''): string {
-
-		$modes = $eDate->getModes();
-		$where = DateUi::getWhere($eDate);
-
-		$items = '';
-
-		if(self::hasDateChoice($cDate) === FALSE) {
-			$items .= \main\DesignUi::getRecordItem(s("Date"), DateUi::getDays($eDate), $gear);
-		}
-
-		$items .= \main\DesignUi::getRecordItem(s("État"), self::getDateState($eDate));
+	protected function getListState(Date $eDate): string {
 
 		if(
-			count($modes) === 1 and
-			$where !== NULL
+			$eDate->isUpcoming() === FALSE or
+			$eDate->isStarted() === FALSE
 		) {
-
-			$items .= \main\DesignUi::getRecordItem(s("Horaires"), $this->getListHours($eDate));
-			$items .= \main\DesignUi::getRecordItem(match($modes[0]) {
-				DateSequence::ONSITE => s("Lieu"),
-				DateSequence::REMOTE => s("Format"),
-			}, $where);
-
-		} else {
-			$items .= \main\DesignUi::getRecordItem(s("Horaires"), DateUi::getLine($eDate));
+			return self::getDateState($eDate);
 		}
 
-		$items .= $this->getListPlaces($eDate);
-		$items .= $this->getFollowItems($eDate, $cDateEnrollment);
+		return '<span class="badge badge-success badge-dot">'.(($eDate->countDays() === 1) ? s("Aujourd'hui") : s("En cours")).'</span>';
 
-		$record = \main\DesignUi::getRecord('<ul class="util-record-list" id="learning-date-record-list">'.$items.'</ul>');
-		$actions = $this->getRecordActions($eDate, $cDateEnrollment);
+	}
 
-		// Sans geste, la fiche prend toute la largeur : util-record-side réserve sinon la colonne des
-		// gestes, qui resterait vide.
-		if($actions === '') {
-			return '<div class="mb-2">'.$record.'</div>';
+	/**
+	 * Les autres dates de la formation, en filtre de l'écran (`MastheadTemplate::$mainFilter`) : la date
+	 * regardée est déjà le titre, le jeton dit combien il y en a d'autres. Chacune porte son jour et son
+	 * lieu, et une date annulée ou passée se lit en retrait. Rien pour une formation d'une seule date.
+	 */
+	public function getDateChip(Date $eDate, \Collection $cDate): string {
+
+		if($cDate->count() < 2) {
+			return '';
 		}
 
-		$h = '<div class="util-record-side mb-2">';
-			$h .= $record;
-			$h .= '<div class="util-record-actions util-discs">'.$actions.'</div>';
+		$options = [];
+
+		foreach($cDate as $eDateItem) {
+
+			$where = DateUi::getWhere($eDateItem);
+
+			$label = '<div>';
+				$label .= '<div>'.DateUi::getDays($eDateItem).'</div>';
+				if($where !== NULL) {
+					$label .= '<div class="dropdown-info">'.$where.'</div>';
+				}
+			$label .= '</div>';
+
+			$options[] = [self::urlList($eDateItem), $label, $eDateItem->is($eDate), NULL, ['class' => 'util-scope-line-item'.($eDateItem->isUpcoming() ? '' : ' util-scope-line-item-closed')]];
+
+		}
+
+		return \main\DesignUi::getChipDropdown(p("{value} autre date", "{value} autres dates", $cDate->count() - 1), $options);
+
+	}
+
+	/**
+	 * Le suivi de la date : une rangée par envoi ou par compte, avec son état et son geste. Le pointage le
+	 * redessine entier (vue `attendance`) : la première personne pointée fait paraître les envois qui
+	 * l'attendent. Le bloc garde donc son identifiant même vide, pour que la réponse ait où se poser.
+	 */
+	public function getFollow(Date $eDate, \Collection $cDateEnrollment): string {
+
+		$items = $this->getFollowItems($eDate, $cDateEnrollment);
+
+		$h = '<div id="learning-date-follow">';
+
+			if($items !== '') {
+				$h .= \main\DesignUi::getTitle('h3', s("Suivi de la date"), class: 'mt-2');
+				$h .= '<div class="mb-2">'.\main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>').'</div>';
+			}
+
 		$h .= '</div>';
 
 		return $h;
@@ -1271,39 +1871,140 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Le suivi d'une date, en rangées de sa fiche : la durée et la présence d'une date finie, le quiz
-	 * ouvert, le questionnaire envoyé, puis l'état des attestations et des documents de fin de
-	 * formation, qui ne paraissent qu'avec une personne pointée. Ces deux dernières ferment la liste :
-	 * le pointage les retire et les remet à sa fin (vue `attendance`).
+	 * Les rangées du suivi, dans l'ordre où la date les demande : ce qui se prépare avant elle, la durée
+	 * d'une date finie, puis ce qui s'ouvre et s'envoie à partir de son premier jour.
 	 */
 	protected function getFollowItems(Date $eDate, \Collection $cDateEnrollment): string {
 
+		$next = $this->getNextSend($eDate);
+
 		$h = '';
 
+		if($eDate->isUpcoming()) {
+			$h .= new DateSignatureUi()->getRecordItem($eDate);
+			$h .= $this->getVisioItem($eDate, $next === 'link');
+		}
+
+		$h .= $this->getAskedItems($eDate, $cDateEnrollment);
+
 		if($this->hasAttendance($eDate)) {
-			$h .= $this->getDurationItem($eDate);
-			$h .= $this->getPresenceItem($eDate);
+			$h .= \main\DesignUi::getRecordItem(s("Durée"), $this->getDuration($eDate));
 		}
 
 		if($eDate->isQuizOpened()) {
 			$h .= $this->getQuizItem($eDate);
+		} else if($eDate->acceptOpenQuiz() and $eDate['canWrite']) {
+			$h .= $this->getSendItem(s("Quiz"), self::getSentBadge(s("Non ouvert"), FALSE), s("Ouvrir"), '/learning/date:openQuiz?id='.$eDate['id'], FALSE);
 		}
 
-		if($this->hasSurveyColumn($eDate)) {
+		if($this->isAttestationShown($eDate)) {
+			$h .= $this->getAttestationItem($eDate, $next === 'attestation');
+		}
+
+		if($this->isClosingShown($eDate)) {
+			$h .= $this->getClosingItem($eDate, $next === 'closing');
+		}
+
+		if($eDate->assertSendSurvey()) {
+			$h .= $this->getSendItem(s("Questionnaire"), self::getSentBadge(s("Non envoyé"), FALSE), $eDate->isSurveyToAttended() ? s("Envoyer aux présents") : s("Envoyer à tous les confirmés"), '/learning/date:sendSurvey?id='.$eDate['id'], $next === 'survey');
+		} else if($this->hasSurveyAnswers($eDate)) {
 			$h .= $this->getSurveyItem($eDate, $cDateEnrollment);
 		}
-
-		$h .= implode('', $this->getSendItems($eDate));
 
 		return $h;
 
 	}
 
 	/**
-	 * La durée de formation d'une date finie, qui s'édite sur place (`getDuration()`).
+	 * L'envoi qui porte le bouton plein, un seul à la fois : le premier qui reste à faire. Après la date,
+	 * aucun ne passe devant le pointage, que les attestations et les documents attendent. Le questionnaire se
+	 * propose dès le premier jour, mais il ne part qu'une fois : tant que la date se tient, il n'est jamais le
+	 * geste à faire (décidé le 2026-12-25), il échapperait à qui reste à pointer.
 	 */
-	protected function getDurationItem(Date $eDate): string {
-		return \main\DesignUi::getRecordItem(s("Durée"), $this->getDuration($eDate));
+	protected function getNextSend(Date $eDate): ?string {
+
+		if(
+			$eDate->acceptSendLink() or
+			($eDate['canWrite'] and $eDate->isLinkMissing())
+		) {
+			return 'link';
+		}
+
+		$eDate->expects(['attended']);
+
+		if($eDate['attended'] === 0) {
+			return NULL;
+		}
+
+		if($this->isAttestationShown($eDate) and $eDate['attestationRecipients'] > 0) {
+			return 'attestation';
+		}
+
+		if($this->isClosingShown($eDate) and $this->isClosingDone($eDate) === FALSE) {
+			return 'closing';
+		}
+
+		return ($eDate->isPast() and $eDate->assertSendSurvey()) ? 'survey' : NULL;
+
+	}
+
+	/**
+	 * Une rangée du suivi avec le geste qui lui reste, plein quand c'est le prochain (`getNextSend()`), en
+	 * contour sinon, et sans geste quand `$button` est vide.
+	 */
+	protected function getSendItem(string $label, string $value, string $button, string $url, bool $isNext): string {
+
+		$action = ($button === '') ? '' : '<a href="'.$url.'" class="btn btn-sm '.($isNext ? 'btn-primary' : 'btn-outline-primary').'">'.$button.'</a>';
+
+		return \main\DesignUi::getRecordItem($label, $value, $action);
+
+	}
+
+	/**
+	 * Le lien de la visio d'une date qui se tient encore : absent, à envoyer ou envoyé. Une date sur place
+	 * n'a pas de rangée, ni celle dont le lien n'attend personne sans être parti.
+	 */
+	protected function getVisioItem(Date $eDate, bool $isNext): string {
+
+		if($eDate->isLinkMissing()) {
+			return $this->getSendItem(s("Lien de la visio"), s("Aucun lien"), $eDate['canWrite'] ? s("Ajouter le lien") : '', DateUi::urlUpdate($eDate), $isNext);
+		}
+
+		if($eDate->acceptSendLink()) {
+			return $this->getSendItem(s("Lien de la visio"), self::getSentBadge(s("Non envoyé"), FALSE), s("Envoyer"), '/learning/date:sendLink?id='.$eDate['id'], $isNext);
+		}
+
+		return $eDate->isLinkServed() ? \main\DesignUi::getRecordItem(s("Lien de la visio"), self::getSentBadge(s("Envoyé"), TRUE)) : '';
+
+	}
+
+	/**
+	 * Ce que la formation demande à chaque personne avant la date, compté sur les places prises : le niveau
+	 * de départ sur ses objectifs, et le diagnostic de positionnement quand elle le recommande.
+	 */
+	protected function getAskedItems(Date $eDate, \Collection $cDateEnrollment): string {
+
+		$eDate->expects(['cObjective']);
+
+		$cDateEnrollmentTaken = $cDateEnrollment->find(fn(DateEnrollment $e) => $e->isTaken());
+		$total = $cDateEnrollmentTaken->count();
+
+		if($total === 0) {
+			return '';
+		}
+
+		$h = '';
+
+		if($eDate['cObjective']->notEmpty()) {
+			$h .= \main\DesignUi::getRecordItem(s("Niveau de départ"), s("{value} sur {total}", ['value' => $cDateEnrollmentTaken->find(fn(DateEnrollment $e) => $e['cObjectiveAnswerBefore']->notEmpty())->count(), 'total' => $total]));
+		}
+
+		if($eDate['course']['diagnostic'] !== NULL) {
+			$h .= \main\DesignUi::getRecordItem(s("Diagnostic"), s("{value} sur {total}", ['value' => $cDateEnrollmentTaken->find(fn(DateEnrollment $e) => $e['diagnostic']->notEmpty())->count(), 'total' => $total]));
+		}
+
+		return $h;
+
 	}
 
 	/**
@@ -1312,27 +2013,6 @@ class DateEnrollmentUi {
 	 */
 	public function getDuration(Date $eDate): string {
 		return $eDate->quick('minutes', CourseUi::getDuration($eDate->getMinutes()), validate: ['canWrite', 'acceptAttendance']);
-	}
-
-	protected function getPresenceItem(Date $eDate): string {
-		return \main\DesignUi::getRecordItem(s("Présence"), $this->getPresenceValue($eDate));
-	}
-
-	/**
-	 * Les personnes pointées sur les confirmées, que le pointage redessine (`learning-date-presence`).
-	 * Avant tout pointage, « 0 sur 7 » se lirait comme sept absences. `attended` est posé par la page
-	 * (`DateEnrollmentLib::fillAttendedByDate()`).
-	 */
-	public function getPresenceValue(Date $eDate): string {
-
-		$eDate->expects(['attended', 'confirmed']);
-
-		$value = ($eDate['attended'] === 0)
-			? '<span class="util-empty">'.s("Aucune personne pointée").'</span>'
-			: s("{value} sur {total}", ['value' => $eDate['attended'], 'total' => $eDate['confirmed']]);
-
-		return '<span id="learning-date-presence">'.$value.'</span>';
-
 	}
 
 	/**
@@ -1344,7 +2024,7 @@ class DateEnrollmentUi {
 
 		$value = ($eDate['quizPassed'] === 0)
 			? '<span class="util-empty">'.s("Aucune réussite").'</span>'
-			: s("{value} sur {total}", ['value' => $eDate['quizPassed'], 'total' => $eDate['confirmed']]);
+			: p("{value} réussite sur {total}", "{value} réussites sur {total}", $eDate['quizPassed'], ['total' => $eDate['confirmed']]);
 
 		$value .= ' <span class="util-annotation">'.s("Ouvert le {value}", \util\DateUi::textual($eDate['quizOpenedAt'], \util\DateUi::DAY_MONTH)).'</span>';
 
@@ -1363,7 +2043,7 @@ class DateEnrollmentUi {
 
 		$value = ($answered === 0)
 			? '<span class="util-empty">'.s("Aucune réponse").'</span>'
-			: s("{value} sur {total}", ['value' => $answered, 'total' => $cDateEnrollmentMailed->count()]);
+			: p("{value} réponse sur {total}", "{value} réponses sur {total}", $answered, ['total' => $cDateEnrollmentMailed->count()]);
 
 		$period = $this->getSurveyPeriod($eDate['surveyMailedAt'], $eDate->getSurveyClosedAt());
 
@@ -1390,50 +2070,64 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * L'état des attestations de présence et celui des documents de fin de formation, chacun sous sa
-	 * condition et dès qu'une personne est pointée : ce que le pointage redessine à la fin de la fiche.
-	 * Une ligne par élément, parce que la réponse du pointage les insère une à une et que
-	 * `insertAdjacentHtml()` n'accepte qu'un seul nœud racine.
-	 *
-	 * @return string[]
+	 * Les attestations de présence se suivent dès qu'une personne est pointée, chez qui écrit la formation.
 	 */
-	public function getSendItems(Date $eDate): array {
+	protected function isAttestationShown(Date $eDate): bool {
 
-		if($this->hasAttendance($eDate) === FALSE) {
-			return [];
-		}
+		$eDate->expects(['canWrite', 'attended']);
 
-		$eDate->expects(['attended']);
-
-		if($eDate['attended'] === 0) {
-			return [];
-		}
-
-		$items = [];
-
-		if($this->hasAttestation($eDate)) {
-			$items[] = $this->getAttestationItem($eDate);
-		}
-
-		if($this->hasClosing($eDate)) {
-			$items[] = $this->getClosingItem($eDate);
-		}
-
-		return $items;
+		return (
+			$eDate['canWrite'] and
+			$this->hasAttestation($eDate) and
+			$eDate['attended'] > 0
+		);
 
 	}
 
 	/**
-	 * Les attestations de présence : pastille neutre seule avant tout envoi, la raison d'un envoi
-	 * impossible étant sous son disque ; le compte et le reste à envoyer après un premier envoi ; la
-	 * pastille de succès quand tout est parti.
+	 * Les documents de fin de formation se suivent dès qu'une personne est pointée.
 	 */
-	protected function getAttestationItem(Date $eDate): string {
+	protected function isClosingShown(Date $eDate): bool {
+
+		$eDate->expects(['attended']);
+
+		return (
+			$this->hasClosing($eDate) and
+			$eDate['attended'] > 0
+		);
+
+	}
+
+	/**
+	 * Chaque place que l'envoi peut atteindre a reçu ses documents.
+	 */
+	protected function isClosingDone(Date $eDate): bool {
+
+		$eDate->expects(['closingMailed', 'closingRecipients', 'closingRecipientsMailed']);
+
+		return (
+			$eDate['closingMailed'] > 0 and
+			$eDate['closingRecipientsMailed'] >= $eDate['closingRecipients']
+		);
+
+	}
+
+	/**
+	 * Les attestations de présence : non envoyées avant tout envoi, le compte et le reste à envoyer
+	 * après un premier, la pastille de succès quand tout est parti. Elles citent les objectifs de la
+	 * formation : sans eux, aucune ne se délivre (`Date::acceptAttestations()`), et la rangée mène à
+	 * l'éditeur, où ils s'écrivent.
+	 */
+	protected function getAttestationItem(Date $eDate, bool $isNext): string {
 
 		$eDate->expects(['attestationRecipients', 'attestationMailed', 'attestationMailedAt']);
 
+		if($eDate->acceptAttestations() === FALSE) {
+			return $this->getSendItem(s("Attestations"), s("La formation n'a pas d'objectifs"), s("Ajouter les objectifs"), CourseUi::urlEdition($eDate['course']), $isNext);
+		}
+
 		if($eDate['attestationMailed'] === 0) {
-			$value = self::getSentBadge(s("Pas encore envoyées"), FALSE);
+			$value = self::getSentBadge(s("Non envoyées"), FALSE);
 		} else {
 
 			$day = \util\DateUi::textual($eDate['attestationMailedAt'], \util\DateUi::DAY_MONTH);
@@ -1447,7 +2141,7 @@ class DateEnrollmentUi {
 
 		}
 
-		return $this->getFollowItem('learning-date-attestation-row', s("Attestations"), $value);
+		return $this->getSendItem(s("Attestations"), $value, ($eDate['attestationRecipients'] > 0) ? s("Envoyer") : '', '/learning/date:sendAttestations?id='.$eDate['id'], $isNext);
 
 	}
 
@@ -1457,37 +2151,54 @@ class DateEnrollmentUi {
 	 * dénominateur garderait la rangée en attente pour toujours. Elle se dit à part, comme une place
 	 * dont la page manque au PDF déposé (`closingPagesMissing`), dans la teinte d'avertissement de sa
 	 * pastille. Le numérateur compte les places servies parmi elles (`closingRecipientsMailed`) : une
-	 * place servie puis dépointée ne compte plus.
+	 * place servie puis dépointée ne compte plus. Une place que le PDF de VIVEA retient
+	 * (`closingPending`) n'est pas à envoyer : elle se compte à part, après un premier envoi. Le geste
+	 * reste une fois tout parti, pour déposer un second PDF.
 	 */
-	protected function getClosingItem(Date $eDate): string {
+	protected function getClosingItem(Date $eDate, bool $isNext): string {
 
-		$eDate->expects(['closingMailed', 'closingMailedAt', 'closingRecipients', 'closingRecipientsMailed', 'closingWithoutEmail', 'closingPagesMissing']);
+		$eDate->expects(['closingMailed', 'closingMailedAt', 'closingRecipients', 'closingRecipientsMailed', 'closingPending', 'closingWithoutEmail', 'closingPagesMissing']);
+
+		$details = [];
 
 		if($eDate['closingMailed'] === 0) {
-			$value = self::getSentBadge(s("Pas encore envoyés"), FALSE);
+			$value = self::getSentBadge(s("Non envoyés"), FALSE);
 		} else {
 
 			$day = \util\DateUi::textual($eDate['closingMailedAt'], \util\DateUi::DAY_MONTH);
 
 			if($eDate['closingRecipientsMailed'] < $eDate['closingRecipients']) {
+
+				$toSend = $eDate['closingRecipients'] - $eDate['closingRecipientsMailed'] - $eDate['closingPending'];
+
 				$value = s("{value} sur {total}", ['value' => $eDate['closingRecipientsMailed'], 'total' => $eDate['closingRecipients']]);
-				$value .= ' <span class="util-annotation">'.p("Envoyés le {date}, {value} à envoyer", "Envoyés le {date}, {value} à envoyer", $eDate['closingRecipients'] - $eDate['closingRecipientsMailed'], ['date' => $day]).'</span>';
+				$details[] = ($toSend > 0) ? p("Envoyés le {date}, {value} à envoyer", "Envoyés le {date}, {value} à envoyer", $toSend, ['date' => $day]) : s("Envoyés le {value}", $day);
+
+				if($eDate['closingPending'] > 0) {
+					$details[] = p("{value} attend son certificat VIVEA", "{value} attendent leur certificat VIVEA", $eDate['closingPending']);
+				}
+
 			} else {
-				$value = self::getSentBadge(s("Envoyés"), TRUE).' <span class="util-annotation">'.s("Le {value}", $day).'</span>';
+				$value = self::getSentBadge(s("Envoyés"), TRUE);
+				$details[] = s("Le {value}", $day);
 			}
 
 		}
 
 		if($eDate['closingWithoutEmail'] > 0) {
-			$value .= ' <span class="util-annotation">'.p("{value} sans adresse e-mail", "{value} sans adresse e-mail", $eDate['closingWithoutEmail']).'</span>';
+			$details[] = p("{value} sans adresse e-mail", "{value} sans adresse e-mail", $eDate['closingWithoutEmail']);
 		}
 
 		// La teinte de la pastille « Page manquante » de la colonne : un geste attend, redéposer le PDF complet.
 		if($eDate['closingPagesMissing'] > 0) {
-			$value .= ' <span class="util-annotation color-warning-on-light">'.p("{value} page manquante", "{value} pages manquantes", $eDate['closingPagesMissing']).'</span>';
+			$details[] = '<span class="color-warning-on-light">'.p("{value} page manquante", "{value} pages manquantes", $eDate['closingPagesMissing']).'</span>';
 		}
 
-		return $this->getFollowItem('learning-date-closing-row', s("Fin de formation"), $value);
+		if($details !== []) {
+			$value .= ' <span class="util-annotation">'.implode(', ', $details).'</span>';
+		}
+
+		return $this->getSendItem(s("Documents de fin de formation"), $value, $this->isClosingDone($eDate) ? s("Déposer un PDF") : s("Envoyer"), DateCertificateUi::urlPanel($eDate), $isNext);
 
 	}
 
@@ -1501,7 +2212,7 @@ class DateEnrollmentUi {
 
 	/**
 	 * L'état des inscriptions de la date (`Date::getEnrollmentState()`), en pastille. La pause se dit
-	 * « fermées » en rouge, comme dans l'éditeur (`DateUi`), décidé le 2026-11-05 : une pause oubliée
+	 * en rouge, comme dans l'éditeur (`DateUi`), décidé le 2026-11-05 : une pause oubliée
 	 * fait perdre des inscrits. Une formation en brouillon ou inscrite chez l'organisme est à venir.
 	 */
 	public static function getDateState(Date $eDate): string {
@@ -1511,7 +2222,7 @@ class DateEnrollmentUi {
 			'waiting' => ['badge-success', s("Liste d'attente ouverte")],
 			'completeWaiting' => ['badge-success', s("Complet, liste d'attente ouverte")],
 			'complete' => ['badge-success', s("Complet")],
-			'paused' => ['badge-danger', s("Inscriptions fermées")],
+			'paused' => ['badge-danger', s("Inscriptions en pause")],
 			'ended' => ['badge-neutral', s("Inscriptions closes")],
 			'draft', 'external' => ['badge-neutral', s("À venir")],
 			'past' => ['badge-neutral', s("Passée")],
@@ -1532,7 +2243,7 @@ class DateEnrollmentUi {
 		[$class, $text] = match($eDateEnrollment->getState()) {
 			'unmatched' => ['badge-warning', s("Paiement à vérifier")],
 			'due' => ['badge-info', s("À payer")],
-			DateEnrollment::REQUESTED => ['badge-info', s("À confirmer")],
+			DateEnrollment::REQUESTED => ['badge-warning', s("À confirmer")],
 			DateEnrollment::CONFIRMED => ['badge-success', s("Confirmée")],
 			DateEnrollment::WAITING => ['badge-neutral', s("En liste d'attente")],
 			DateEnrollment::CANCELED => ['badge-canceled', s("Annulée")],
@@ -1543,143 +2254,117 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Une rangée du suivi dont une réponse redessine la valeur, par l'identifiant qu'elle porte.
+	 * Les inscrits d'une date qui se tient, ou son appel quand il est ouvert, puis sa liste d'attente. Sans
+	 * place prise, le geste qui remplit la liste : `$publicUrl`, l'adresse d'inscription de la date, vide
+	 * quand elle ne répond pas (formation non publiée, date annulée ou passée). Une date annulée n'a plus que
+	 * des lignes annulées (`getCanceledList()`).
 	 */
-	protected function getFollowItem(string $id, string $label, string $value): string {
-		return \main\DesignUi::getRecordItem($label, '<span id="'.$id.'">'.$value.'</span>');
-	}
-
-	/**
-	 * Les heures des séances, une ligne par jour, sans leur lieu, que la fiche porte sur son propre
-	 * rang ; le jour les précède quand la date en couvre plusieurs, comme dans `DateUi::getLines()`.
-	 */
-	private function getListHours(Date $eDate): string {
-
-		$groups = DateUi::getSequenceGroups($eDate);
-
-		$withDay = (
-			count($groups) > 1 and
-			$eDate->countDays() > 1
-		);
-
-		$lines = [];
-
-		foreach($groups as $sequences) {
-			$lines[] = ($withDay ? DateUi::getShortDay($sequences[0]->getDay()).' · ' : '').DateUi::getHoursList($sequences);
-		}
-
-		return implode('<br/>', $lines);
-
-	}
-
-	/**
-	 * Les places de la date, en rangs de sa fiche, sous « Places » : la section des inscrits porte
-	 * déjà le titre « Places prises ». Les places prises comptent les demandes à
-	 * confirmer (règle 1 de `DateEnrollmentLib`) : le dernier rang le dit, pour que « 3 sur 3 » ne
-	 * se lise pas comme trois personnes confirmées. Une date annulée n'a plus de places à compter,
-	 * l'état de la fiche dit l'annulation.
-	 */
-	private function getListPlaces(Date $eDate): string {
+	public function getList(Date $eDate, \Collection $cDateEnrollment, string $publicUrl): string {
 
 		if($eDate['status'] === Date::CANCELED) {
 			return '';
 		}
 
-		// Sans plafond ni place prise, chaque rang ne compterait que des zéros.
-		if(
-			$eDate['seats'] === NULL and
-			$eDate['seatsVivea'] === NULL and
-			$eDate['taken'] === 0
-		) {
-			return '';
-		}
+		$h = $this->isAttendOpen($eDate) ? $this->getAttendHead($eDate, $cDateEnrollment) : $this->getListHead($eDate, $cDateEnrollment);
 
-		$h = \main\DesignUi::getRecordItem(s("Places"), ($eDate['seats'] === NULL) ? $eDate['taken'] : s("{value} sur {seats}", ['value' => $eDate['taken'], 'seats' => $eDate['seats']]));
-
-		if(
-			$eDate->hasViveaFunding() and
-			$eDate->isUpcoming()
-		) {
-			$h .= \main\DesignUi::getRecordItem(s("Finançables"), ($eDate['seatsVivea'] === NULL) ? $eDate['takenVivea'] : s("{value} sur {seats}", ['value' => $eDate['takenVivea'], 'seats' => $eDate['seatsVivea']]));
-			$h .= \main\DesignUi::getRecordItem(s("Non finançables"), $eDate['takenPublic']);
-		}
-
-		if($eDate['requested'] > 0) {
-			$h .= \main\DesignUi::getRecordItem(s("À confirmer"), $eDate['requested']);
-		}
-
-		return $h;
-
-	}
-
-	/**
-	 * La liste d'une date : les places prises et leur tableau, puis la liste d'attente et les
-	 * annulées, chacune dans son tableau sous son propre titre, absent quand il n'a pas de ligne. Sur
-	 * une date annulée, toutes les lignes sont annulées, sous le seul titre « Annulées », et l'état de
-	 * la fiche dit l'annulation de la date.
-	 * Sans place prise, le geste qui remplit la liste : `$publicUrl`, l'adresse d'inscription de la date,
-	 * vide quand elle ne répond pas (formation non publiée, date annulée ou passée).
-	 *
-	 * Une date finie se pointe (lot L8e) : les colonnes Présence et Heures dans le tableau des places,
-	 * la durée et le compte des présentes dans la fiche (`getListRecord()`), et pour une date sur place
-	 * la feuille signée à la fin, que la date ait des inscrits ou non.
-	 */
-	public function getList(Date $eDate, \Collection $cDateEnrollment, \Collection $cDateSheet, string $publicUrl): string {
-
-		$h = $this->getListHead($eDate, $cDateEnrollment);
-
-		$cDateEnrollmentCanceled = $cDateEnrollment->find(fn(DateEnrollment $e) => $e['status'] === DateEnrollment::CANCELED);
-		$cDateEnrollmentWaiting = $cDateEnrollment->find(fn(DateEnrollment $e) => $e['status'] === DateEnrollment::WAITING);
-
-		// Sous le titre des places, rien d'autre ne dirait qu'aucune place n'est prise : l'attente et
-		// les annulées vont dans leur propre section, sauf sur une date annulée, que leur tableau suit.
-		if(
-			$cDateEnrollment->find(fn(DateEnrollment $e) => in_array($e['status'], [DateEnrollment::REQUESTED, DateEnrollment::CONFIRMED], TRUE))->empty() and
-			(
-				$eDate['status'] === Date::PLANNED or
-				$cDateEnrollment->empty()
-			)
-		) {
+		if($cDateEnrollment->find(fn(DateEnrollment $e) => $e->isTaken())->empty()) {
 
 			$buttons = '';
+
 			if($publicUrl !== '') {
 				// L'adresse cachée vit dans le libellé, que doCopy() lit par son id : le bloc vide ne reçoit que des boutons
 				$id = 'learning-date-address-'.$eDate['id'];
 				$buttons = \util\TextUi::copy('#'.$id, s("Adresse copiée"), s("Copier l'adresse d'inscription").'<span class="hide" id="'.$id.'">'.encode($publicUrl).'</span>', 'btn btn-primary');
 			}
-			$empty = $cDateEnrollmentWaiting->empty() ?
-				s("Aucun inscrit") :
-				p("Aucun inscrit, {value} personne en attente", "Aucun inscrit, {value} personnes en attente", $cDateEnrollmentWaiting->count());
 
-			$h .= \main\DesignUi::getBlockEmpty($empty, buttons: $buttons);
+			$h .= \main\DesignUi::getBlockEmpty(($eDate['seats'] === NULL) ? s("Aucun inscrit") : p("Aucun inscrit sur {value} place", "Aucun inscrit sur {value} places", $eDate['seats']), buttons: $buttons);
 
 		}
 
 		$h .= $this->getPlaces($eDate, $cDateEnrollment);
-
-		$h .= $this->getSection($eDate, s("Liste d'attente"), $cDateEnrollmentWaiting);
-
-		$h .= $this->getSection($eDate, s("Annulées"), $cDateEnrollmentCanceled);
-
-		$h .= $this->getSheets($eDate, $cDateSheet);
+		$h .= $this->getWaitingList($eDate, $cDateEnrollment);
 
 		return $h;
 
 	}
 
 	/**
-	 * Le tableau des places, celles qui restent à payer, les demandes à confirmer puis les
-	 * confirmées, seul à porter la présence d'une date finie : c'est lui que redessine une durée
-	 * changée. Un bloc vide garde l'identifiant, pour qu'une réponse ait toujours où se poser.
+	 * La liste d'attente. Que plus aucune place finançable ne soit libre se dit une fois sous le titre,
+	 * quand une personne finançable attend : sur son rang, le geste est éteint.
+	 */
+	protected function getWaitingList(Date $eDate, \Collection $cDateEnrollment): string {
+
+		$cDateEnrollmentWaiting = $cDateEnrollment->find(fn(DateEnrollment $e) => $e['status'] === DateEnrollment::WAITING);
+
+		if($cDateEnrollmentWaiting->empty()) {
+			return '';
+		}
+
+		$h = \main\DesignUi::getTitle('h3', s("Liste d'attente").' '.\main\DesignUi::getCounter($cDateEnrollmentWaiting->count()), class: 'mt-2');
+
+		if(
+			$eDate->isUpcoming() and
+			$eDate->isViveaFull() and
+			$cDateEnrollmentWaiting->find(fn(DateEnrollment $e) => $e['vivea'] === DateEnrollment::FARMER)->notEmpty()
+		) {
+			$h .= '<p>'.s("Aucune place finançable libre, {taken} sur {seats}", ['taken' => $eDate['takenVivea'], 'seats' => $eDate['seatsVivea']]).'</p>';
+		}
+
+		$h .= $this->getTable($eDate, ['' => $cDateEnrollmentWaiting]);
+
+		return $h;
+
+	}
+
+	/**
+	 * Les inscriptions annulées, repliées sous leur nombre. Une date annulée n'a plus qu'elles : le pli y est
+	 * ouvert, et son titre porte les gestes de la liste (`getListActions()`).
+	 */
+	public function getCanceledList(Date $eDate, \Collection $cDateEnrollment): string {
+
+		$cDateEnrollmentCanceled = $cDateEnrollment->find(fn(DateEnrollment $e) => $e['status'] === DateEnrollment::CANCELED);
+
+		if($cDateEnrollmentCanceled->empty()) {
+			return '';
+		}
+
+		$isOnly = ($eDate['status'] === Date::CANCELED);
+		$label = \main\DesignUi::getFoldHead(s("Annulées").' '.\main\DesignUi::getCounter($cDateEnrollmentCanceled->count()));
+
+		return \main\DesignUi::getFold(
+			\main\DesignUi::getTitle('h3', $label, $isOnly ? $this->getListActions($eDate, $cDateEnrollment) : ''),
+			$this->getTable($eDate, ['' => $cDateEnrollmentCanceled]),
+			$isOnly,
+			'mt-2'
+		);
+
+	}
+
+	/**
+	 * Les places prises. L'appel ouvert, les personnes confirmées se suivent dans un seul tableau, qui porte
+	 * leur présence, et les demandes à confirmer viennent après : personne ne les pointe. C'est lui que
+	 * redessine une durée changée. Un bloc vide garde l'identifiant, pour qu'une réponse ait toujours où se
+	 * poser.
 	 */
 	public function getPlaces(Date $eDate, \Collection $cDateEnrollment): string {
 
-		$cDateEnrollmentTaken = $cDateEnrollment->find(fn(DateEnrollment $e) => in_array($e['status'], [DateEnrollment::REQUESTED, DateEnrollment::CONFIRMED], TRUE));
+		$cDateEnrollmentTaken = $cDateEnrollment->find(fn(DateEnrollment $e) => $e->isTaken());
 
 		$h = '<div id="learning-date-places">';
 
-			if($cDateEnrollmentTaken->notEmpty()) {
-				$h .= $this->getTable($eDate, self::getGroups($cDateEnrollmentTaken), $this->hasAttendance($eDate));
+			if($this->isAttendOpen($eDate)) {
+
+				$h .= $this->getTable($eDate, ['' => $cDateEnrollmentTaken->find(fn(DateEnrollment $e) => $e['status'] === DateEnrollment::CONFIRMED)], TRUE);
+
+				$cDateEnrollmentRequested = $cDateEnrollmentTaken->find(fn(DateEnrollment $e) => $e['status'] === DateEnrollment::REQUESTED);
+
+				if($cDateEnrollmentRequested->notEmpty()) {
+					$h .= \main\DesignUi::getTitle('h3', s("À confirmer").' '.\main\DesignUi::getCounter($cDateEnrollmentRequested->count()), class: 'mt-2');
+					$h .= $this->getTable($eDate, ['' => $cDateEnrollmentRequested]);
+				}
+
+			} else if($cDateEnrollmentTaken->notEmpty()) {
+				$h .= $this->getTable($eDate, self::getGroups($cDateEnrollmentTaken));
 			}
 
 		$h .= '</div>';
@@ -1690,27 +2375,40 @@ class DateEnrollmentUi {
 
 	/**
 	 * Les places prises sous leur titre de groupe, rangées par leur état (`DateEnrollment::getState()`),
-	 * celui que dit leur fiche : d'abord celles dont le règlement reçu ne correspond pas au prix, qui
-	 * se reprennent sur la vente, puis celles qui doivent encore leur prix, enfin les demandes à
-	 * confirmer et les confirmées. Une place remboursée n'est plus à payer.
+	 * celui que dit leur fiche, dans l'ordre de ce qui attend l'équipe : les demandes à confirmer, les
+	 * règlements qui ne correspondent pas au prix, qui se reprennent sur la vente, les places qui doivent
+	 * encore leur prix, puis les confirmées. Une place remboursée n'est plus à payer.
 	 *
 	 * @return array<string, \Collection>
 	 */
 	protected static function getGroups(\Collection $cDateEnrollment): array {
 
 		return [
+			s("À confirmer") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e->getState() === DateEnrollment::REQUESTED),
 			s("Paiement à vérifier") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e->getState() === 'unmatched'),
 			s("À payer") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e->getState() === 'due'),
-			s("À confirmer") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e->getState() === DateEnrollment::REQUESTED),
-			s("Confirmées") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e->getState() === DateEnrollment::CONFIRMED),
+			s("Confirmés") => $cDateEnrollment->find(fn(DateEnrollment $e) => $e->getState() === DateEnrollment::CONFIRMED),
 		];
 
 	}
 
 	/**
-	 * La présence se pointe sur une date finie qui a eu au moins une personne confirmée : sans elle,
-	 * il n'y a personne à pointer, ni d'heures à compter. `confirmed` est posé par la page
-	 * (`DateEnrollmentLib::fillCounts()`).
+	 * L'appel de la date est ouvert et a quelqu'un à pointer : sans personne confirmée, la liste reste celle
+	 * des inscrits. `confirmed` est posé par la page (`DateEnrollmentLib::fillCounts()`).
+	 */
+	public function isAttendOpen(Date $eDate): bool {
+
+		$eDate->expects(['confirmed']);
+
+		return (
+			$eDate->acceptAttend() and
+			$eDate['confirmed'] > 0
+		);
+
+	}
+
+	/**
+	 * La date est finie et a eu au moins une personne confirmée : ses présences se comptent, avec leurs heures.
 	 */
 	public function hasAttendance(Date $eDate): bool {
 
@@ -1739,30 +2437,6 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * « Envoyer les attestations », absent tant qu'aucune place n'attend la sienne : le pointage le
-	 * redessine seul (`learning-date-attestation-send`), et une personne pointée le fait paraître. À sa
-	 * place vide reste l'identifiant, pour que la réponse ait où se poser. Une formation sans objectifs
-	 * ne délivre pas d'attestation (`Date::acceptAttestations()`) : le disque reste à sa place, éteint,
-	 * et dit ce qui manque.
-	 */
-	public function getAttestationDisc(Date $eDate): string {
-
-		$eDate->expects(['attestationRecipients']);
-
-		if($eDate['attestationRecipients'] === 0) {
-			// Un span vide plutôt que le disque caché : getDiscLink() refuse une classe sur le disque.
-			return '<span class="hide" id="learning-date-attestation-send"></span>';
-		}
-
-		if($eDate->acceptAttestations() === FALSE) {
-			return \main\DesignUi::getDiscLink(s("Envoyer les attestations").'<span class="util-annotation">'.s("Les objectifs de la formation manquent").'</span>', 'award', ['id' => 'learning-date-attestation-send'], disabled: TRUE);
-		}
-
-		return \main\DesignUi::getDiscLink(s("Envoyer les attestations"), 'award', ['href' => '/learning/date:sendAttestations?id='.$eDate['id'], 'id' => 'learning-date-attestation-send']);
-
-	}
-
-	/**
 	 * Le mail de clôture d'une date que VIVEA finance (lot G194), sous le même droit que l'envoi des
 	 * attestations.
 	 */
@@ -1779,36 +2453,20 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * « Envoyer les documents de fin de formation », absent tant qu'aucune personne n'est pointée, et
-	 * redessiné par le pointage (`learning-date-closing-send`), comme celui des attestations. Il reste
-	 * après un envoi, pour un second PDF.
-	 */
-	public function getClosingDisc(Date $eDate): string {
-
-		$eDate->expects(['attended']);
-
-		if($eDate['attended'] === 0) {
-			// Un span vide plutôt que le disque caché : getDiscLink() refuse une classe sur le disque.
-			return '<span class="hide" id="learning-date-closing-send"></span>';
-		}
-
-		return \main\DesignUi::getDiscLink(s("Envoyer les documents de fin de formation"), 'envelope', ['href' => DateCertificateUi::urlPanel($eDate), 'id' => 'learning-date-closing-send']);
-
-	}
-
-	/**
 	 * La feuille signée d'une date finie dont une séance au moins était en présentiel, que la visio
 	 * n'a pas.
 	 */
-	protected function getSheets(Date $eDate, \Collection $cDateSheet): string {
+	public function getSheets(Date $eDate, \Collection $cDateSheet): string {
 
 		$eDate->expects(['canWrite']);
 
-		// La feuille signée se dépose avec le pointage arrêté, qui reste à qui écrit la formation.
+		// La feuille signée se dépose avec le pointage arrêté, qui reste à qui écrit la formation. Une date
+		// en émargement électronique n'en reçoit pas, et ne montre que celles déjà déposées.
 		if(
 			$eDate['canWrite'] === FALSE or
 			$eDate->acceptAttendance() === FALSE or
-			$eDate->hasMode(DateSequence::ONSITE) === FALSE
+			$eDate->hasMode(DateSequence::ONSITE) === FALSE or
+			($eDate->isSigningElectronic() and $cDateSheet->empty())
 		) {
 			return '';
 		}
@@ -1818,67 +2476,43 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Un tableau à part sous son titre et son compteur, pour la liste d'attente puis les annulées :
-	 * ni l'une ni les autres ne tiennent de place, et le titre dit leur état à la place des groupes du
-	 * tableau des places. Rien quand la section est vide.
-	 */
-	protected function getSection(Date $eDate, string $title, \Collection $cDateEnrollment): string {
-
-		if($cDateEnrollment->empty()) {
-			return '';
-		}
-
-		$h = \main\DesignUi::getTitle('h3', $title.' '.\main\DesignUi::getCounter($cDateEnrollment->count()), class: 'mt-2');
-
-		$h .= $this->getTable($eDate, ['' => $cDateEnrollment]);
-
-		return $h;
-
-	}
-
-	/**
-	 * Un tableau d'inscrits, aux colonnes de la date (`getColumns()`) quel que soit l'état de ses
-	 * lignes, pour qu'une ligne se lise pareil d'un tableau à l'autre. `$groups` range les lignes
-	 * sous leur titre de groupe, qui dit l'état sans colonne ni couleur ; un groupe vide est sauté,
-	 * un titre vide n'est pas écrit.
-	 *
-	 * Les tableaux d'une même page (places, attente, annulées) sont empilés sous des en-têtes
-	 * identiques : ils prennent tous les colonnes de la date, pointage compris, pour que leurs pistes
-	 * tombent les unes sous les autres. Seul celui qui pointe (`$attendance`) nomme la présence et les
-	 * heures ; ailleurs les cellules restent vides, puisque seule une place confirmée se pointe.
+	 * Un tableau d'inscrits, avec la présence que porte l'appel ou sans (`$attendance`, `getColumns()`).
+	 * `$groups` range les lignes sous leur titre de groupe, qui dit l'état sans colonne ni couleur ; un
+	 * groupe vide est sauté, un titre vide n'est pas écrit. La personne, de quoi la joindre et ce qui
+	 * répond à sa ligne se lisent sans en-tête : il ne paraît que pour nommer une présence, un niveau ou un
+	 * résultat.
 	 */
 	protected function getTable(Date $eDate, array $groups, bool $attendance = FALSE): string {
 
-		$attendanceDate = $this->hasAttendance($eDate);
-		$columns = $this->getColumns($eDate, $attendanceDate);
+		$columns = $this->getColumns($eDate, $attendance);
 
-		// Une classe par colonne facultative, qui ouvre sa piste dans la grille (learning.css).
-		$class = 'util-table util-table-even learning-table-enrolled learning-table-enrolled-date util-table-stack util-table-stack-line util-list-cards';
+		// Une classe par piste facultative, qui l'ouvre dans la grille (learning.css), posée par la date et non
+		// par le tableau : les places, l'attente et les annulées tombent ainsi les unes sous les autres.
+		$class = 'util-table util-table-even learning-table-enrolled util-table-stack util-table-stack-compact util-list-cards';
 
-		foreach($columns as $column) {
+		foreach($this->getColumns($eDate, $this->isAttendOpen($eDate)) as $column) {
 			$class .= match($column) {
-				'vivea' => ' learning-table-enrolled-vivea',
-				'quiz' => ' learning-table-enrolled-quiz',
-				'survey' => ' learning-table-enrolled-survey',
-				'closing' => ' learning-table-enrolled-closing',
+				'contact' => ' learning-table-enrolled-contact',
+				'financing' => ' learning-table-enrolled-financing',
 				'before' => ' learning-table-enrolled-before',
 				'diagnostic' => ' learning-table-enrolled-diagnostic',
+				'quiz' => ' learning-table-enrolled-quiz',
 				'presence' => ' learning-table-enrolled-attendance',
 				'answer' => ' learning-table-enrolled-answer',
 				'actions', 'attestation' => ' learning-table-enrolled-gear',
-				'birthDate' => ' learning-table-enrolled-birth',
-				'postcode' => ' learning-table-enrolled-postcode',
-				'lastName', 'firstName', 'requestedAt', 'hours' => ''
+				'person', 'hours' => ''
 			};
 		}
 
 		$h = '<div class="'.$class.'">';
 
-			$h .= '<div class="util-table-head">';
-				foreach($columns as $column) {
-					$h .= ($attendance or in_array($column, ['presence', 'hours'], TRUE) === FALSE) ? $this->getHead($column, $groups) : '<div></div>';
-				}
-			$h .= '</div>';
+			if(array_intersect($columns, ['before', 'diagnostic', 'quiz', 'presence']) !== []) {
+				$h .= '<div class="util-table-head">';
+					foreach($columns as $column) {
+						$h .= $this->getHead($column);
+					}
+				$h .= '</div>';
+			}
 
 			foreach($groups as $title => $cDateEnrollmentGroup) {
 
@@ -1891,7 +2525,7 @@ class DateEnrollmentUi {
 				}
 
 				foreach($cDateEnrollmentGroup as $eDateEnrollment) {
-					$h .= $this->getRow($eDate, $eDateEnrollment, $attendanceDate);
+					$h .= $this->getRow($eDate, $eDateEnrollment, $columns);
 				}
 
 			}
@@ -1903,78 +2537,65 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Les colonnes des tableaux d'inscrits de la page d'une date, dans l'ordre : ce que le réseau
-	 * recopie dans l'extranet VIVEA, puis le suivi, le quiz, le pointage d'une date finie, la réponse
-	 * à l'état d'une ligne et la roue.
+	 * Les colonnes des inscrits d'une date. Qui écrit la formation lit la personne, de quoi la joindre, son
+	 * financement quand il y a quelque chose à en dire (`withFinancing`), puis ce qui répond à sa ligne et
+	 * sa roue. L'encadrement de la date n'a ni les coordonnées ni les gestes : il lit où en est chacun, son
+	 * niveau de départ, son diagnostic et son quiz. L'appel ajoute la présence et les heures, à la place de ce
+	 * qui répond à une ligne : une personne confirmée n'attend rien d'autre.
 	 *
 	 * @return string[]
 	 */
-	protected function getColumns(Date $eDate, bool $attendance = FALSE): array {
+	public function getColumns(Date $eDate, bool $attendance = FALSE): array {
 
-		$eDate->expects(['withBirthDate', 'withPostcode']);
+		$eDate->expects(['canWrite', 'withFinancing', 'cObjective']);
 
-		$columns = array_merge(
-			['lastName', 'firstName'],
-			$eDate['withBirthDate'] ? ['birthDate'] : [],
-			$eDate['withPostcode'] ? ['postcode'] : []
-		);
+		$columns = ['person'];
 
-		if($this->hasViveaColumn($eDate)) {
-			$columns[] = 'vivea';
-		}
+		if($eDate['canWrite']) {
 
-		$columns[] = 'requestedAt';
+			$columns[] = 'contact';
 
-		if($this->hasClosingColumn($eDate, $attendance)) {
-			$columns[] = 'closing';
-		}
+			if($eDate['withFinancing']) {
+				$columns[] = 'financing';
+			}
 
-		// Nommé dès l'ouverture des inscriptions : le niveau de départ se donne avant la date.
-		$eDate->expects(['cObjective']);
+		} else {
 
-		if($eDate['cObjective']->notEmpty()) {
-			$columns[] = 'before';
-		}
+			if($eDate['cObjective']->notEmpty()) {
+				$columns[] = 'before';
+			}
 
-		// Une date d'une formation que le diagnostic de positionnement recommande : son résultat, qui part
-		// avec l'inscription faite connecté.
-		if($eDate['course']['diagnostic'] !== NULL) {
-			$columns[] = 'diagnostic';
-		}
+			if($eDate['course']['diagnostic'] !== NULL) {
+				$columns[] = 'diagnostic';
+			}
 
-		if($eDate->isQuizOpened()) {
-			$columns[] = 'quiz';
-		}
+			if($eDate->isQuizOpened()) {
+				$columns[] = 'quiz';
+			}
 
-		if(
-			$this->hasSurveyColumn($eDate) and
-			$eDate->acceptReadSurveyAnswered()
-		) {
-			$columns[] = 'survey';
 		}
 
 		if($attendance) {
 			array_push($columns, 'presence', 'hours');
 		}
 
-		// L'encadrement de la date lit et pointe : répondre à une demande, la roue d'une ligne et
-		// l'attestation écrivent l'inscription, à qui écrit la formation.
-		$eDate->expects(['canWrite']);
-
 		if($eDate['canWrite'] === FALSE) {
 			return $columns;
 		}
 
-		// Aucune ligne d'une date passée n'a de geste (`DateEnrollment::acceptCancel()`) : la colonne
-		// de la roue sort de ses tableaux, sauf pour l'attestation d'une place pointée.
+		// Aucune ligne d'une date passée n'a de geste (`DateEnrollment::acceptCancel()`) : la roue sort de ses
+		// tableaux, sauf pour l'attestation et les documents d'une place pointée.
 		if($eDate->isPast() === FALSE) {
-			array_push($columns, 'answer', 'actions');
+
+			if($attendance === FALSE) {
+				$columns[] = 'answer';
+			}
+
+			$columns[] = 'actions';
+
 		} else if(
 			$attendance and
-			(
-				$this->hasAttestation($eDate) or
-				$this->hasClosingColumn($eDate, $attendance)
-			)
+			($this->hasAttestation($eDate) or $this->hasClosingMailed($eDate))
 		) {
 			$columns[] = 'attestation';
 		}
@@ -1984,16 +2605,13 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Le mail de clôture d'une date que VIVEA finance (lot G194) se lit dans la liste dès un premier envoi :
-	 * la colonne du certificat, et la roue d'une place servie qui le télécharge ou le renvoie.
-	 * `closingMailed` est posé par la page (`DateCertificateLib::fillMailed()`).
+	 * Le mail de clôture d'une date que VIVEA finance (lot G194) est parti au moins une fois : la roue d'une
+	 * place servie le télécharge ou le renvoie. `closingMailed` est posé par la page
+	 * (`DateCertificateLib::fillMailed()`).
 	 */
-	protected function hasClosingColumn(Date $eDate, bool $attendance): bool {
+	protected function hasClosingMailed(Date $eDate): bool {
 
-		if(
-			$attendance === FALSE or
-			$this->hasClosing($eDate) === FALSE
-		) {
+		if($this->hasClosing($eDate) === FALSE) {
 			return FALSE;
 		}
 
@@ -2004,62 +2622,37 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * L'en-tête d'une colonne de `getColumns()`. Entre 768 et 991 px, le jour de la demande sort du
-	 * tableau, qui ne tiendrait plus ses colonnes ; le téléphone le garde, où la carte le met en
-	 * phrase (learning.css). Le niveau de départ compte sous son titre les lignes du tableau
-	 * (`$groups`) qui l'ont donné.
+	 * L'en-tête d'une colonne de `getColumns()`.
 	 */
-	protected function getHead(string $column, array $groups): string {
+	protected function getHead(string $column): string {
 
 		return match($column) {
-			'lastName' => '<div>'.s("Nom").'</div>',
-			'firstName' => '<div>'.s("Prénom").'</div>',
-			'birthDate' => '<div>'.s("Naissance").'</div>',
-			'postcode' => '<div>'.s("Code postal").'</div>',
-			'vivea' => '<div>'.s("VIVEA").'</div>',
-			'requestedAt' => '<div class="learning-table-enrolled-date-track">'.s("Reçue le").'</div>',
-			'closing' => '<div>'.s("Certificat").'</div>',
-			'before' => '<div class="text-center">'.s("Niveau de départ").'<div class="util-annotation">'.$this->getBeforeCount($groups).'</div></div>',
-			'diagnostic' => '<div class="text-center">'.s("Diagnostic").'<div class="util-annotation">'.$this->getDiagnosticCount($groups).'</div></div>',
+			'person' => '<div>'.s("Nom").'</div>',
+			'contact' => '<div>'.s("Contact").'</div>',
+			'financing' => '<div>'.s("Financement").'</div>',
+			'before' => '<div class="text-center">'.s("Niveau de départ").'</div>',
+			'diagnostic' => '<div class="text-center">'.s("Diagnostic").'</div>',
 			'quiz' => '<div>'.s("Quiz").'</div>',
-			'survey' => '<div class="text-center">'.s("Questionnaire").'</div>',
 			'presence' => '<div class="text-center">'.s("Présence").'</div>',
 			'hours' => '<div class="text-end">'.s("Heures").'</div>',
-			'answer' => '<div class="learning-enrolled-answer"></div>',
-			'actions', 'attestation' => '<div></div>',
+			'answer', 'actions', 'attestation' => '<div></div>',
 		};
 
 	}
 
 	/**
-	 * La cellule d'une colonne de `getColumns()`. Sous 768 px, la ligne se lit en bloc
-	 * (util-table-stack-line), où chaque valeur rejoint la phrase derrière le nom de sa colonne.
+	 * La cellule d'une colonne de `getColumns()`. Sous 768 px, la personne ouvre la carte, et le reste
+	 * suit dessous (util-table-stack-compact).
 	 */
 	protected function getCell(Date $eDate, DateEnrollment $eDateEnrollment, string $column): string {
 
-		$value = fn(string $label, string $content): string => '<div class="util-table-stack-line-value" data-label="'.$label.'">'.$content.'</div>';
-		$none = fn(?string $content): string => ($content === NULL) ? \util\TextUi::none() : $content;
-
 		return match($column) {
-			'lastName' => $this->getRowName($eDate, $eDateEnrollment),
-			'firstName' => $value(s("Prénom"), $none(($eDateEnrollment->getFirstName() === NULL) ? NULL : encode($eDateEnrollment->getFirstName()))),
-			'birthDate' => ($eDateEnrollment->getBirthDate() === NULL) ?
-				$this->getPersonalCellEmpty($eDateEnrollment) :
-				$value(s("Naissance"), \util\DateUi::numeric($eDateEnrollment->getBirthDate(), \util\DateUi::DATE)),
-			'postcode' => ($eDateEnrollment['deliveryPostcode'] === NULL) ?
-				$this->getPersonalCellEmpty($eDateEnrollment) :
-				$value(s("Code postal"), encode($eDateEnrollment['deliveryPostcode'])),
-			// Sur la page, ce que doit une place se lit sous le nom (`getRowName()`), avec le jour de la demande :
-			// la cellule ne garde que le paiement, et une ligne sortie des places ne doit plus rien.
-			// Une ligne à compléter prend sa rangée au téléphone, comme une pastille de certificat.
-			'vivea' => '<div class="'.($this->isPersonalTodo($eDateEnrollment) ? 'util-table-stack-line-block' : 'util-table-stack-line-value').'" data-label="'.s("VIVEA").'">'.$this->getEntryVivea($eDateEnrollment).$this->getAnnotation($eDateEnrollment->isPaid() ? self::getPayment($eDateEnrollment) : '').'</div>',
-			'requestedAt' => '<div class="util-table-stack-line-value learning-table-enrolled-date-track" data-label="'.s("Reçue le").'">'.\util\DateUi::numeric($eDateEnrollment['requestedAt'], \util\DateUi::DAY_MONTH).'</div>',
-			// Une pastille prend sa rangée au téléphone, derrière le nom de sa colonne, plutôt que de finir la phrase.
-			'closing' => $this->getClosing($eDate, $eDateEnrollment),
+			'person' => $this->getPerson($eDate, $eDateEnrollment),
+			'contact' => $this->getReach($eDateEnrollment),
+			'financing' => $this->getFinancing($eDateEnrollment),
+			'before' => $this->getBeforeAnswered($eDateEnrollment),
+			'diagnostic' => $this->getDiagnosticCell($eDate, $eDateEnrollment),
 			'quiz' => $this->getQuiz($eDateEnrollment),
-			'before' => '<div class="text-center util-table-stack-line-block">'.$this->getBeforeAnswered($eDateEnrollment).'</div>',
-			'diagnostic' => '<div class="text-center util-table-stack-line-block">'.($eDateEnrollment['diagnostic']->empty() ? '<span class="util-table-stack-table-only">'.\util\TextUi::none().'</span>' : DiagnosticUi::getBadge($eDateEnrollment['diagnostic'], $eDate)).'</div>',
-			'survey' => '<div class="text-center util-table-stack-line-block">'.$this->getSurveyAnswered($eDateEnrollment).'</div>',
 			'presence' => $this->getAttended($eDateEnrollment),
 			'hours' => $this->getAttendedHours($eDateEnrollment),
 			'answer' => $this->getAnswer($eDate, $eDateEnrollment),
@@ -2069,30 +2662,17 @@ class DateEnrollmentUi {
 
 	}
 
-	/**
-	 * Ce que le mail de clôture a porté à la place, ou ce qui l'en sépare, en pastille
-	 * (`DateEnrollment::getClosingStatus()`, la règle de la fiche et du panneau). Une page manquante
-	 * demande un geste, redéposer le PDF complet de VIVEA : elle prend la teinte d'avertissement. Une
-	 * place sans adresse ne recevra rien, et la fiche de la place n'a pas de geste pour en ajouter une.
-	 * Le certificat se télécharge par la roue de la place (`getClosingActions()`). Une place que le mail
-	 * ne concerne pas, non confirmée ou absente, laisse sa cellule vide.
-	 */
-	protected function getClosing(Date $eDate, DateEnrollment $eDateEnrollment): string {
+	/** La pastille d'un état de `DateEnrollment::getClosingStatus()`, la même dans la liste et dans la fiche. */
+	protected static function getClosingBadge(string $status): string {
 
-		$status = $eDateEnrollment->getClosingStatus($eDate);
-
-		if($status === NULL) {
-			return '<div></div>';
-		}
-
-		return '<div class="util-table-stack-line-block" data-label="'.s("Certificat").'">'.match($status) {
+		return match($status) {
 			'sent' => self::getSentBadge(s("Envoyé"), TRUE),
 			'pageMissing' => '<span class="badge badge-warning badge-dot">'.s("Page manquante").'</span>',
-			'awaited' => self::getSentBadge(s("Pas envoyé"), FALSE),
+			'awaited' => self::getSentBadge(s("Non envoyé"), FALSE),
 			'replay' => self::getSentBadge(s("Replay seul"), TRUE),
 			'withoutCertificate' => self::getSentBadge(s("Sans certificat"), FALSE),
-			'withoutEmail' => self::getSentBadge(s("Sans adresse"), FALSE)
-		}.'</div>';
+			'withoutEmail' => self::getSentBadge(s("Sans adresse e-mail"), FALSE)
+		};
 
 	}
 
@@ -2101,21 +2681,23 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Le nom de la personne sur la page de la date, et dessous, une ligne chacun : sa structure et
-	 * son abonnement, son statut, ce qu'elle doit, et sur une annulée qui l'a annulée et quand. La
-	 * somme due se pose ici plutôt que sous le jour de la demande, que la page retire entre 768 et
-	 * 991 px.
+	 * La personne : son nom, qui ouvre sa fiche chez qui écrit la formation, et dessous, une ligne chacun,
+	 * sa structure et son abonnement, son statut, ce que son règlement appelle, et sur une annulée qui l'a
+	 * annulée et quand. Une date annulée le dit dans sa tête : ses lignes ne le redisent pas.
 	 */
-	protected function getRowName(Date $eDate, DateEnrollment $eDateEnrollment): string {
+	protected function getPerson(Date $eDate, DateEnrollment $eDateEnrollment): string {
 
-		$name = encode($eDateEnrollment->getLastName());
+		$name = $eDateEnrollment->getName();
 
 		$h = '<div>';
+
 			$h .= '<b>'.($eDate['canWrite'] ? '<a href="'.self::urlGet($eDateEnrollment).'">'.$name.'</a>' : $name).'</b>';
 			$h .= $this->getAnnotation(self::getStructure($eDateEnrollment).self::getSubscribedBadge($eDateEnrollment));
+
 			if($eDateEnrollment['trainee'] !== NULL) {
 				$h .= $this->getAnnotation(self::p('trainee')->values[$eDateEnrollment['trainee']]);
 			}
+
 			if(
 				$eDateEnrollment->isRefunded() or
 				$eDateEnrollment->isRefundedInPart()
@@ -2126,12 +2708,67 @@ class DateEnrollmentUi {
 			} else if($eDateEnrollment->isOwing()) {
 				$h .= $this->getAnnotation(self::getDue($eDateEnrollment));
 			}
-			if($eDateEnrollment['status'] === DateEnrollment::CANCELED) {
+
+			if(
+				$eDateEnrollment['status'] === DateEnrollment::CANCELED and
+				$eDateEnrollment['canceledBy'] !== DateEnrollment::DATE
+			) {
 				$h .= $this->getAnnotation($this->getCanceled($eDate, $eDateEnrollment));
 			}
+
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * De quoi joindre la personne : son téléphone, qui s'appelle, et son adresse e-mail. Au téléphone,
+	 * l'adresse ne reste que sans numéro, la fiche la porte.
+	 */
+	protected function getReach(DateEnrollment $eDateEnrollment): string {
+
+		$phone = $eDateEnrollment->getPhone();
+		$email = $eDateEnrollment->getEmail();
+
+		if($phone === NULL and $email === NULL) {
+			return '<div class="util-table-stack-table-only">'.\util\TextUi::none().'</div>';
+		}
+
+		$h = '<div class="learning-date-contact">';
+
+			if($phone !== NULL) {
+				// Un numéro se compose sans ses espaces ni ses points, tel qu'un téléphone l'appelle
+				$h .= '<a href="tel:'.encode(preg_replace('/[^0-9+]/', '', $phone)).'" class="learning-date-phone">'.\Asset::icon('telephone').' '.encode($phone).'</a>';
+			}
+
+			if($email !== NULL) {
+				$h .= '<a href="mailto:'.encode($email).'" class="util-annotation util-text-ellipsis'.($phone === NULL ? '' : ' hide-sm-down').'">'.encode($email).'</a>';
+			}
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le financement d'une ligne quand il y a quelque chose à en dire : ce qui sort du cas courant
+	 * (`DateEnrollment::isViveaUnusual()`), et le jour du paiement.
+	 */
+	protected function getFinancing(DateEnrollment $eDateEnrollment): string {
+
+		$h = '';
+
+		if($eDateEnrollment->isViveaUnusual()) {
+			$h .= $this->getEntryVivea($eDateEnrollment);
+		}
+
+		if($eDateEnrollment->isPaid()) {
+			$h .= $this->getAnnotation(self::getPayment($eDateEnrollment));
+		}
+
+		return ($h === '') ? '<div></div>' : '<div class="util-table-stack-block">'.$h.'</div>';
 
 	}
 
@@ -2149,29 +2786,29 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Le statut à recopier, en pastille (décidé le 2026-12-10) : finançable en vert, non finançable en
-	 * gris. Dessous, une seule ligne : ce qui retient, en pastille rouge pour un blocage et orange pour
-	 * le plafond, ou à défaut ce qui aide à vérifier, le reste vivant sur le suivi de la personne. Les
-	 * raisons ne suivent qu'une personne finançable : sur l'autre, elles redoublent le statut.
+	 * Ce qui sort du cas courant dans le financement d'une place (`DateEnrollment::isViveaUnusual()`) : non
+	 * finançable en gris, à vérifier en orange, puis une seule ligne, ce qui retient, en pastille rouge
+	 * pour un blocage et orange pour le plafond, ou à défaut ce qui aide à vérifier, le reste vivant sur le
+	 * suivi de la personne. Les raisons ne suivent qu'une personne finançable : sur l'autre, elles
+	 * redoublent le statut.
 	 */
 	protected function getEntryVivea(DateEnrollment $eDateEnrollment): string {
 
-		if($eDateEnrollment['vivea'] === NULL) {
-			return \util\TextUi::none();
-		}
+		$h = '';
 
-		$h = '<span class="badge '.match($eDateEnrollment['vivea']) {
-			DateEnrollment::FARMER => 'badge-success',
-			DateEnrollment::PUBLIC => 'badge-neutral',
-		}.' badge-dot">'.self::getViveaWord($eDateEnrollment).'</span>';
+		if($eDateEnrollment['vivea'] === DateEnrollment::PUBLIC) {
+			$h .= '<span class="badge badge-neutral badge-dot">'.self::getViveaWord($eDateEnrollment).'</span>';
+		} else if($eDateEnrollment['viveaUnsure']) {
+			$h .= '<span class="badge badge-warning badge-dot">'.self::getViveaWord($eDateEnrollment).'</span>';
+		}
 
 		if($eDateEnrollment['viveaBlock'] !== NULL) {
 
-			$h .= '<div>'.self::getViveaBlockBadge().' <span class="util-annotation hide-xs-down">'.self::p('viveaBlock')->values[$eDateEnrollment['viveaBlock']].'</span></div>';
+			$h .= '<div>'.self::getViveaBlockBadge().' <span class="util-annotation">'.self::p('viveaBlock')->values[$eDateEnrollment['viveaBlock']].'</span></div>';
 
 		} else if($eDateEnrollment['viveaCapped']) {
 
-			// Libellé court : la colonne VIVEA de la liste n'a pas la largeur de celui du suivi (`getViveaBadges()`)
+			// Libellé court : la colonne de la liste n'a pas la largeur de celui du suivi (`getViveaBadges()`)
 			$h .= '<div><span class="badge badge-warning badge-dot">'.s("Plafond atteint").'</span></div>';
 
 		} else if($this->isPersonalTodo($eDateEnrollment)) {
@@ -2193,11 +2830,10 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * La rangée du questionnaire dans la fiche et la colonne des réponses : après l'envoi, à qui lit le questionnaire de
-	 * la date (`canReadSurvey`, posé par la page comme `canWrite`). La colonne attend en plus la
-	 * clôture (`Date::acceptReadSurveyAnswered()`).
+	 * La rangée des réponses au questionnaire dans le suivi : après l'envoi, à qui lit le questionnaire de
+	 * la date (`canReadSurvey`, posé par la page comme `canWrite`).
 	 */
-	protected function hasSurveyColumn(Date $eDate): bool {
+	protected function hasSurveyAnswers(Date $eDate): bool {
 
 		$eDate->expects(['canReadSurvey']);
 
@@ -2209,148 +2845,127 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * La règle qui répartit le jour entre le titre et le filtre de l'écran : une formation d'une
-	 * seule date n'a rien à choisir, son jour passe dans la ligne du titre.
+	 * Ce que le titre des inscrits porte au bout de sa rangée : pointer tout le monde pendant l'appel, ajouter
+	 * une personne, puis, dès une ligne, la feuille d'émargement et l'export derrière les trois points, aucun
+	 * n'étant la suite de ce qui se fait dans la liste.
 	 */
-	protected static function hasDateChoice(\Collection $cDate): bool {
-		return ($cDate->count() > 1);
-	}
+	protected function getListActions(Date $eDate, \Collection $cDateEnrollment): string {
 
-	/**
-	 * La date regardée, en filtre de l'écran (`MastheadTemplate::$mainFilter`), comme la saison de
-	 * Maraîchage : le jour sur le jeton, et dessous les autres dates de la formation. Les dates
-	 * annulées ou passées sont les portées closes, sous un filet. Le jeton ne dit que les jours, le
-	 * lieu étant sous le titre ; les entrées du menu gardent le leur, qui les distingue. Une
-	 * formation d'une seule date n'a rien à choisir : le jour passe alors dans la ligne du titre.
-	 * La roue de la date regardée (`$gear`, `DateUi::getEnrolledGear()`) se pose au bout de la rangée.
-	 */
-	public function getDateFilter(Date $eDate, \Collection $cDate, string $gear = '', string $origin = ''): string {
-
-		if(self::hasDateChoice($cDate) === FALSE) {
-			return '';
-		}
-
-		$cDateOpen = $cDate->find(fn(Date $e) => $e['status'] === Date::PLANNED and $e->isPast() === FALSE);
-		$cDateClosed = $cDate->find(fn(Date $e) => ($e['status'] === Date::PLANNED and $e->isPast() === FALSE) === FALSE);
-
-		$options = [];
-
-		foreach($cDateOpen as $eDateItem) {
-			$options[] = $this->getDateOption($eDateItem, $eDate, closed: FALSE, origin: $origin);
-		}
-
-		if($cDateOpen->notEmpty() and $cDateClosed->notEmpty()) {
-			$options[] = NULL;
-		}
-
-		foreach($cDateClosed as $eDateItem) {
-			$options[] = $this->getDateOption($eDateItem, $eDate, closed: TRUE, origin: $origin);
-		}
-
-		$h = '<div>'.\main\DesignUi::getChipDropdown(DateUi::getDays($eDate), $options, TRUE).'</div>';
-
-		if($gear !== '') {
-			$h .= '<div class="learning-date-gear">'.$gear.'</div>';
-		}
-
-		return \main\DesignUi::getFilter(s("Date"), $h, inline: TRUE);
-
-	}
-
-	/**
-	 * Une date du jeton, en valeur de `\main\DesignUi::getChipDropdown()` : son jour, et son lieu dessous.
-	 */
-	protected function getDateOption(Date $eDateItem, Date $eDate, bool $closed, string $origin): array {
-
-		$label = '<div>';
-			$label .= '<div>'.DateUi::getDays($eDateItem).'</div>';
-			$where = $this->getDateWhere($eDateItem);
-			if($where !== NULL) {
-				$label .= '<div class="dropdown-info">'.$where.'</div>';
-			}
-		$label .= '</div>';
-
-		return [self::urlList($eDateItem, $origin), $label, $eDateItem->is($eDate), NULL, ['class' => 'util-scope-line-item'.($closed ? ' util-scope-line-item-closed' : '')]];
-
-	}
-
-	/**
-	 * Le lieu d'une date, sous son jour dans le menu : son adresse, « En visio » ou « Présentiel et
-	 * visio ». Rien quand ses séances en présentiel ont plusieurs lieux, pour que l'entrée n'ait pas
-	 * de seconde ligne vide.
-	 */
-	protected function getDateWhere(Date $eDate): ?string {
-
-		return DateUi::getWhere($eDate);
-
-	}
-
-	/**
-	 * Les gestes de la liste, en disques à côté de la fiche qui l'ouvre : ajouter une personne, puis,
-	 * dès une ligne, la feuille d'émargement, le lien de la visio, le quiz, le questionnaire, les
-	 * attestations, les documents de fin de formation et l'export.
-	 */
-	protected function getRecordActions(Date $eDate, \Collection $cDateEnrollment): string {
-
-		$h = '';
+		$h = $this->getAttendAll($eDate);
 
 		if(new DateEnrollment(['date' => $eDate])->assertCreateByCommunity()) {
-			$h .= \main\DesignUi::getDiscLink(s("Ajouter un inscrit"), 'plus-circle', ['href' => self::urlCreateByCommunity($eDate)]);
+			$h .= '<a href="'.self::urlCreateByCommunity($eDate).'" class="btn btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Ajouter un inscrit").'</a>';
 		}
 
-		if($cDateEnrollment->empty()) {
-			return $h;
+		if($cDateEnrollment->notEmpty()) {
+
+			$items = '';
+
+			if($eDate->acceptSheet()) {
+
+				$items .= '<a href="'.self::urlSheet($eDate).'" class="dropdown-item" data-ajax-download data-waiter>'.($eDate->isSigningElectronic() ? s("Feuille signée") : s("Feuille d'émargement")).'</a>';
+
+				if($eDate->isSigningElectronic() and $eDate['canWrite']) {
+					$items .= '<a href="'.self::urlSigningJournal($eDate).'" class="dropdown-item" data-ajax-download data-waiter>'.s("Journal de l'émargement").'</a>';
+				}
+
+			}
+
+			if($eDate['canWrite']) {
+				$items .= '<a href="'.self::urlExport($eDate).'" class="dropdown-item" data-ajax-download data-waiter>'.s("Exporter en CSV").'</a>';
+			}
+
+			if($items !== '') {
+				$h .= \main\DesignUi::getMoreActions($items);
+			}
+
 		}
 
-		if($eDate->acceptSheet()) {
-			$h .= \main\DesignUi::getDiscLink(s("Feuille d'émargement"), 'file-pdf', ['href' => self::urlSheet($eDate), 'data-ajax-download' => '', 'data-waiter' => '']);
-		}
-
-		if($eDate->acceptSendLink()) {
-			$h .= \main\DesignUi::getDiscLink(s("Envoyer le lien de la visio"), 'camera-video', ['href' => '/learning/date:sendLink?id='.$eDate['id']]);
-		}
-
-		if($eDate->acceptOpenQuiz() and $eDate['canWrite']) {
-			$h .= \main\DesignUi::getDiscLink(s("Ouvrir le quiz"), 'unlock', ['href' => '/learning/date:openQuiz?id='.$eDate['id']]);
-		}
-
-		if($eDate->assertSendSurvey()) {
-			$h .= \main\DesignUi::getDiscLink(s("Envoyer le questionnaire"), 'ui-checks', ['href' => '/learning/date:sendSurvey?id='.$eDate['id']]);
-		}
-
-		if($this->hasAttestation($eDate) and $eDate['canWrite']) {
-			$h .= $this->getAttestationDisc($eDate);
-		}
-
-		if($this->hasClosing($eDate)) {
-			$h .= $this->getClosingDisc($eDate);
-		}
-
-		if($eDate['canWrite']) {
-			$h .= \main\DesignUi::getDiscLink(s("Exporter en CSV"), 'filetype-csv', ['href' => self::urlExport($eDate), 'data-ajax-download' => '', 'data-waiter' => '']);
-		}
-
-		return $h;
+		return ($h === '') ? '' : '<div>'.$h.'</div>';
 
 	}
 
 	/**
-	 * Le titre du tableau des places, dont les gestes sont à côté de la fiche (`getRecordActions()`).
-	 * Une date à venir sans inscrit n'en a pas : l'appel à remplir la liste le suit. Une date annulée
-	 * n'a plus de places : ses lignes ont le titre « Annulées », qui se tait sans ligne.
+	 * « Tous présents », tant qu'une personne confirmée n'est pas pointée : plein quand c'est le prochain geste
+	 * de la page, en contour une fois l'appel commencé ou derrière le lien de la visio, que des personnes
+	 * attendent pour entrer (`getNextSend()`).
 	 */
-	protected function getListHead(Date $eDate, \Collection $cDateEnrollment): string {
+	protected function getAttendAll(Date $eDate): string {
 
 		if(
-			$eDate['status'] === Date::CANCELED or
-			$cDateEnrollment->empty()
+			$eDate->acceptAttendAll() === FALSE or
+			$eDate['attended'] === $eDate['confirmed']
 		) {
 			return '';
 		}
 
-		$h = \main\DesignUi::getTitle('h3', s("Places prises"));
+		$isNext = (
+			$eDate['attended'] === 0 and
+			$this->getNextSend($eDate) === NULL
+		);
 
-		return $h;
+		return '<a data-ajax="/learning/dateEnrollment:doAttendAll" post-id="'.$eDate['id'].'" class="btn '.($isNext ? 'btn-primary' : 'btn-outline-primary').'" data-waiter>'.s("Tous présents").'</a> ';
+
+	}
+
+	/**
+	 * Le titre de l'appel, que chaque pointage redessine : les personnes présentes sur les confirmées. Avant
+	 * tout pointage, « 0 sur 7 » se lirait comme sept absences. `attended` est posé par la page
+	 * (`DateEnrollmentLib::fillAttendedByDate()`).
+	 */
+	public function getAttendHead(Date $eDate, \Collection $cDateEnrollment): string {
+
+		$eDate->expects(['attended', 'confirmed']);
+
+		$title = s("Appel");
+
+		if($eDate['attended'] > 0) {
+			$title .= ' <span class="util-annotation">'.p("{value} présent sur {total}", "{value} présents sur {total}", $eDate['attended'], ['total' => $eDate['confirmed']]).'</span>';
+		}
+
+		return '<div id="learning-date-attend">'.\main\DesignUi::getTitle('h3', $title, $this->getListActions($eDate, $cDateEnrollment)).'</div>';
+
+	}
+
+	/**
+	 * Le titre des inscrits : leur nombre sur les places, puis, tant que la date est à venir, la barre des
+	 * places et ce que VIVEA en finance. Sans inscrit, le bloc vide dit seul les places. Les gestes de la
+	 * liste sont au bout de sa rangée.
+	 */
+	protected function getListHead(Date $eDate, \Collection $cDateEnrollment): string {
+
+		$title = s("Inscrits");
+
+		if($eDate['taken'] > 0) {
+			$title .= ($eDate['seats'] === NULL)
+				? ' '.\main\DesignUi::getCounter($eDate['taken'])
+				: ' <span class="util-annotation">'.s("{value} sur {seats}", ['value' => $eDate['taken'], 'seats' => $eDate['seats']]).'</span>';
+		}
+
+		$places = '';
+
+		if($eDate['taken'] > 0 and $eDate->isUpcoming()) {
+
+			if($eDate['seats'] !== NULL) {
+				$places .= '<div class="learning-dates-gauge">'.DateUpcomingUi::getFill($eDate).'</div>';
+			}
+
+			if($eDate->hasViveaFunding()) {
+				$places .= '<span class="util-annotation">'.(($eDate['seatsVivea'] === NULL)
+					? p("{value} finançable", "{value} finançables", $eDate['takenVivea'])
+					: p("{value} finançable sur {seats}", "{value} finançables sur {seats}", $eDate['takenVivea'], ['seats' => $eDate['seatsVivea']])).'</span>';
+			}
+
+		}
+
+		$h = '<div>';
+			$h .= '<h3 class="mb-0">'.$title.'</h3>';
+			if($places !== '') {
+				$h .= '<div class="flex-align-center">'.$places.'</div>';
+			}
+		$h .= '</div>';
+
+		return \main\DesignUi::getTitle(NULL, $h, $this->getListActions($eDate, $cDateEnrollment));
 
 	}
 
@@ -2408,7 +3023,7 @@ class DateEnrollmentUi {
 	 */
 	public function get(DateEnrollment $eDateEnrollment): \Panel {
 
-		$eDateEnrollment->expects(['cEnrollmentAnswer', 'losesLessons', 'date' => ['eCommunity']]);
+		$eDateEnrollment->expects(['cEnrollmentAnswer', 'cObjectiveAnswerBefore', 'losesLessons', 'date' => ['cObjective', 'eCommunity']]);
 
 		$empty = '<span class="util-empty">'.s("Non renseigné").'</span>';
 		$value = fn(?string $text): string => ($text === NULL) ? $empty : $text;
@@ -2461,11 +3076,11 @@ class DateEnrollmentUi {
 		}
 
 		if($eDateEnrollment['viveaAlready'] !== NULL) {
-			$record .= \main\DesignUi::getRecordItem(self::p('viveaAlready')->label, $eDateEnrollment['viveaAlready'] ? s("Oui") : s("Non"));
+			$record .= \main\DesignUi::getRecordItem(s("Formation financée par VIVEA déjà suivie"), $eDateEnrollment['viveaAlready'] ? s("Oui") : s("Non"));
 		}
 
 		if($eDateEnrollment['viveaChanged'] !== NULL) {
-			$record .= \main\DesignUi::getRecordItem(self::p('viveaChanged')->label, $eDateEnrollment['viveaChanged'] ? s("Oui") : s("Non"));
+			$record .= \main\DesignUi::getRecordItem(s("Nom ou statut changé depuis la dernière formation VIVEA"), $eDateEnrollment['viveaChanged'] ? s("Oui") : s("Non"));
 		}
 
 		if($eDateEnrollment['viveaBlock'] !== NULL) {
@@ -2483,12 +3098,14 @@ class DateEnrollmentUi {
 		}
 
 		if($eDateEnrollment['subscribedAt'] !== NULL) {
-			$record .= \main\DesignUi::getRecordItem(s("Abonnement"), s("Reconnu à l'inscription, le {value}", \util\DateUi::textual($eDateEnrollment['subscribedAt'], \util\DateUi::DAY_MONTH)));
+			$record .= \main\DesignUi::getRecordItem(s("Abonnement"), s("Actif à l'inscription, le {value}", \util\DateUi::textual($eDateEnrollment['subscribedAt'], \util\DateUi::DAY_MONTH)));
 		}
 
 		$record .= $this->getLinkItem($eDateEnrollment);
 		$record .= $this->getPaymentItems($eDateEnrollment, $empty);
 		$record .= $this->getAttestationItems($eDateEnrollment);
+		$record .= $this->getTrainingItems($eDateEnrollment, $empty);
+		$record .= $this->getCertificateItem($eDateEnrollment);
 
 		[$todo, $button] = $this->getPersonalTodo($eDateEnrollment);
 
@@ -2517,13 +3134,19 @@ class DateEnrollmentUi {
 
 		}
 
-		if($eDateEnrollment['diagnostic']->notEmpty()) {
-			$h .= DiagnosticUi::getEnrollmentSection($eDateEnrollment['diagnostic']);
+		if($eDateEnrollment['cObjectiveAnswerBefore']->notEmpty()) {
+			$h .= \main\DesignUi::getTitle('h3', s("Niveau de départ"), class: 'mt-2');
+			$h .= CourseUi::getFicheRecord(ObjectiveAnswerUi::getBeforeItems($eDateEnrollment['date']['cObjective'], $eDateEnrollment['cObjectiveAnswerBefore'], $empty));
 		}
+
+		$h .= DiagnosticUi::getEnrollmentSection($eDateEnrollment, $eDateEnrollment['cDiagnostic']);
+
+		// La fiche se nomme comme telle : ouverte depuis un diagnostic, le nom seul ne dit pas ce qu'on regarde.
+		$title = $eDateEnrollment->isNameless() ? s("Fiche d'inscription") : s("Fiche d'inscription · {value}", $eDateEnrollment->getName());
 
 		return new \Panel(
 			id: 'panel-learning-date-enrollment',
-			title: $eDateEnrollment->getName(),
+			title: $title,
 			subTitle: self::getStructure($eDateEnrollment),
 			body: $h
 		);
@@ -2789,7 +3412,7 @@ class DateEnrollmentUi {
 			$action = '<a href="'.self::urlPresence($eDateEnrollment).'" class="btn btn-sm btn-outline-primary" data-ajax-download data-waiter>'.\Asset::icon('download').' '.s("Télécharger").'</a>';
 
 		} else {
-			$value = s("Les objectifs de la formation manquent");
+			$value = s("Ajoutez les objectifs de la formation");
 			$action = '';
 		}
 
@@ -2798,17 +3421,100 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Une ligne d'inscrit, que le pointage redessine seule (`learning-date-enrollment-<id>`). Avec
-	 * `$attendance`, la case et les heures d'une confirmée ; une demande restée à confirmer garde
-	 * les deux cellules vides. Sous 768 px, la ligne se lit en bloc (util-table-stack-line) : le nom,
-	 * puis le reste des colonnes en une phrase, et le rang entier ouvre la fiche de la personne.
+	 * Ce que la personne a fait autour de la date, dans la fiche : le niveau de départ qu'elle n'a pas donné, son résultat au
+	 * quiz et sa réponse au questionnaire de satisfaction. Le niveau donné a sa section. La réponse suit la règle de la colonne
+	 * (`Date::acceptReadSurveyAnswered()`) : lue avant la clôture, elle désignerait l'auteur de la dernière réponse arrivée.
+	 */
+	protected function getTrainingItems(DateEnrollment $eDateEnrollment, string $empty): string {
+
+		$eDate = $eDateEnrollment['date'];
+
+		$items = '';
+
+		if(
+			$eDate['cObjective']->notEmpty() and
+			$eDateEnrollment['cObjectiveAnswerBefore']->empty() and
+			$eDateEnrollment['status'] !== DateEnrollment::CANCELED
+		) {
+			$items .= \main\DesignUi::getRecordItem(s("Niveau de départ"), $empty);
+		}
+
+		if(
+			$eDate->isQuizOpened() and
+			self::hasQuiz($eDateEnrollment)
+		) {
+			$items .= \main\DesignUi::getRecordItem(s("Quiz"), new ProgressUi()->getQuizResult($eDateEnrollment['quizTrack']));
+		}
+
+		if(
+			$eDate->acceptReadSurveyAnswered() and
+			$eDateEnrollment['surveyMailedAt'] !== NULL
+		) {
+			$items .= \main\DesignUi::getRecordItem(s("Questionnaire de satisfaction"), $eDateEnrollment['surveyAnswered'] ? s("A répondu") : s("N'a pas répondu"));
+		}
+
+		return $items;
+
+	}
+
+	/**
+	 * Le certificat VIVEA d'une place, dans la fiche, sous la pastille de la liste (`getClosingBadge()`) : le jour de l'envoi, le
+	 * certificat à télécharger et le renvoi, mêmes conditions que la roue (`getClosingActions()`).
+	 */
+	protected function getCertificateItem(DateEnrollment $eDateEnrollment): string {
+
+		$eDate = $eDateEnrollment['date'];
+
+		if($eDate->acceptClosing() === FALSE) {
+			return '';
+		}
+
+		$status = $eDateEnrollment->getClosingStatus($eDate);
+
+		if($status === NULL) {
+			return '';
+		}
+
+		// Une place servie du replay seul attend encore son certificat quand un second PDF la nomme : ce jour-là n'est pas celui
+		// de l'envoi que sa pastille dit à faire.
+		$mailedAt = match($status) {
+			'sent' => $eDateEnrollment['eDateCertificate']['mailedAt'],
+			'replay' => $eDateEnrollment['closingMailedAt'],
+			'pageMissing', 'awaited', 'withoutCertificate', 'withoutEmail' => NULL
+		};
+
+		$value = self::getClosingBadge($status);
+
+		if($mailedAt !== NULL) {
+			$value .= ' <span class="util-annotation">'.s("le {value}", \util\DateUi::textual($mailedAt, \util\DateUi::DAY_MONTH)).'</span>';
+		}
+
+		$buttons = '';
+
+		if($eDateEnrollment['eDateCertificate']->notEmpty()) {
+			$buttons .= '<a href="'.DateCertificateUi::url($eDateEnrollment['eDateCertificate']).'" class="btn btn-sm btn-outline-primary" data-ajax-download data-waiter>'.\Asset::icon('download').' '.s("Télécharger").'</a>';
+		}
+
+		if($eDateEnrollment->acceptResendClosing()) {
+			$buttons .= $this->getResendClosing($eDateEnrollment, 'btn btn-sm btn-outline-primary', $this->getResendClosingLabel($eDateEnrollment));
+		}
+
+		return \main\DesignUi::getRecordItem(s("Certificat VIVEA"), $value, ($buttons === '') ? '' : '<div class="flex-buttons">'.$buttons.'</div>', 'util-record-item-action-below');
+
+	}
+
+	/**
+	 * Une ligne d'inscrit, que le pointage redessine seule (`learning-date-enrollment-<id>`), aux colonnes
+	 * de son tableau (`getColumns()`). Une demande restée à confirmer garde vides sa présence et ses
+	 * heures. Sous 768 px, la ligne se lit en carte (util-table-stack-compact), et le rang entier ouvre la
+	 * fiche de la personne.
 	 * Ce qui répond à l'état de la ligne, la confirmer, lui donner une place ou la pointer, se fait
 	 * sur le rang à toutes les largeurs (util-table-stack-answer) ; le reste des gestes est dans la roue
 	 * du bureau, et au téléphone dans la fiche.
 	 */
-	public function getRow(Date $eDate, DateEnrollment $eDateEnrollment, bool $attendance = FALSE): string {
+	public function getRow(Date $eDate, DateEnrollment $eDateEnrollment, array $columns): string {
 
-		$cells = array_map(fn(string $column) => $this->getCell($eDate, $eDateEnrollment, $column), $this->getColumns($eDate, $attendance));
+		$cells = array_map(fn(string $column) => $this->getCell($eDate, $eDateEnrollment, $column), $columns);
 
 		// La fiche de la personne est à qui écrit la formation : pour l'encadrement, le rang ne s'ouvre pas.
 		if($eDate['canWrite'] === FALSE) {
@@ -2827,49 +3533,37 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Ce qu'attend une demande ou une place en attente : la confirmer, ou lui donner une place, fermée
-	 * avec sa raison quand il ne reste pas de place finançable, avec ses alertes sur une date pleine
-	 * ou en pause. Une cellule vide sur les autres lignes, pour que la colonne reste la même d'une
-	 * ligne à l'autre.
+	 * Ce qu'attend une demande ou une place en attente : la confirmer, ou lui donner une place, geste
+	 * éteint pour une personne finançable quand plus aucune place finançable n'est libre
+	 * (`getWaitingList()` le dit). Une cellule vide sur les autres lignes, pour que la colonne reste la
+	 * même d'une ligne à l'autre.
 	 */
 	protected function getAnswer(Date $eDate, DateEnrollment $eDateEnrollment): string {
 
-		if($eDateEnrollment->acceptCancel() === FALSE) {
-			return '<div class="learning-enrolled-answer"></div>';
-		}
+		$empty = '<div class="learning-enrolled-answer"></div>';
 
-		$h = '';
+		if($eDateEnrollment->acceptCancel() === FALSE) {
+			return $empty;
+		}
 
 		if($eDateEnrollment->acceptConfirm()) {
-			$h .= '<a data-ajax="/learning/dateEnrollment:doConfirm" post-id="'.$eDateEnrollment['id'].'" class="btn btn-outline-primary btn-sm" data-waiter>'.s("Confirmer l'inscription").'</a>';
-		}
+			$h = '<a data-ajax="/learning/dateEnrollment:doConfirm" post-id="'.$eDateEnrollment['id'].'" class="btn btn-primary btn-sm" data-waiter>'.s("Confirmer").'</a>';
+		} else if($eDateEnrollment->acceptGiveSeat()) {
 
-		if($eDateEnrollment->acceptGiveSeat()) {
-
-			if(
+			$isClosed = (
 				$eDateEnrollment['vivea'] === DateEnrollment::FARMER and
 				$eDate->isViveaFull()
-			) {
-				$h .= '<span class="btn btn-sm btn-outline-primary disabled">'.s("Donner une place").'</span>';
-				$h .= '<span class="util-annotation">'.s("Aucune place finançable libre, {taken} sur {seats}", ['taken' => $eDate['takenVivea'], 'seats' => $eDate['seatsVivea']]).'</span>';
-			} else {
+			);
 
-				$h .= '<a data-ajax="/learning/dateEnrollment:doGiveSeat" post-id="'.$eDateEnrollment['id'].'" class="btn btn-outline-primary btn-sm" data-waiter>'.s("Donner une place").'</a>';
+			$h = $isClosed
+				? '<span class="btn btn-sm btn-outline-primary disabled">'.s("Donner une place").'</span>'
+				: '<a data-ajax="/learning/dateEnrollment:doGiveSeat" post-id="'.$eDateEnrollment['id'].'" class="btn btn-outline-primary btn-sm" data-waiter>'.s("Donner une place").'</a>';
 
-				// La date pleine ou en pause reçoit la personne, à la charge de l'équipe (`DateEnrollmentLib::giveSeat()`).
-				if($eDate->getEnrollAlerts() !== []) {
-					$h .= '<div class="util-block-warning">'.self::getEnrollAlerts($eDate).'</div>';
-				}
-
-			}
-
+		} else {
+			return $empty;
 		}
 
-		if($h === '') {
-			return '<div class="learning-enrolled-answer"></div>';
-		}
-
-		return '<div class="util-table-stack-line-block util-table-stack-answer util-table-stack-answer-end learning-enrolled-answer">'.$h.'</div>';
+		return '<div class="learning-enrolled-answer util-table-stack-answer util-table-stack-answer-end">'.$h.'</div>';
 
 	}
 
@@ -2889,21 +3583,22 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Sous le nom d'une place à vérifier, à la place de ce qu'elle doit : ce qu'elle a reçu sur son
-	 * prix, puis ce qui reste, en gras comme sur la fiche, ou le trop-perçu, en orange. Payée par
-	 * plusieurs ventes, elle n'en dit que le nombre, ses ventes se vérifiant chacune sur sa fiche.
+	 * Sous le nom d'une place à vérifier, à la place de ce qu'elle doit : ce qu'elle a reçu sur ce
+	 * qu'elle attend toutes taxes comprises (`DateEnrollment::getPaymentRemaining()`), puis ce qui
+	 * reste, en gras comme sur la fiche, ou le trop-perçu, en orange. Payée par plusieurs ventes, elle
+	 * n'en dit que le nombre, ses ventes se vérifiant chacune sur sa fiche.
 	 */
 	protected function getPaymentUnmatched(DateEnrollment $eDateEnrollment): string {
 
 		if($eDateEnrollment->isPaidBySeveralSales()) {
-			return '<div class="util-annotation"><b>'.s("{value} ventes ont reçu un paiement", $eDateEnrollment['cSalePaid']->count()).'</b></div>';
+			return '<div class="util-annotation"><b>'.s("Payée par {value} ventes", $eDateEnrollment['cSalePaid']->count()).'</b></div>';
 		}
 
 		$remaining = $eDateEnrollment->getPaymentRemaining();
 
 		$h = $this->getAnnotation(s("{received} reçus sur {price}", [
 			'received' => \util\TextUi::money($eDateEnrollment['paymentReceived']),
-			'price' => \util\TextUi::money($eDateEnrollment['price'])
+			'price' => \util\TextUi::money($eDateEnrollment['paymentExpected'])
 		]));
 
 		$h .= ($remaining < 0.0)
@@ -3004,37 +3699,6 @@ class DateEnrollmentUi {
 
 	}
 
-	/**
-	 * Naissance ou code postal absents. VIVEA les attend d'une personne qu'il finance : le tiret dit la
-	 * valeur manquante, et la pastille « À compléter » le dit déjà sur le téléphone. Sans objet pour les
-	 * autres, la cellule reste vide.
-	 */
-	protected function getPersonalCellEmpty(DateEnrollment $eDateEnrollment): string {
-
-		if($eDateEnrollment->isViveaFarmer()) {
-			return '<div class="util-table-stack-line-value hide-sm-down">'.\util\TextUi::none().'</div>';
-		} else {
-			return '<div class="hide-sm-down"></div>';
-		}
-
-	}
-
-	/**
-	 * Le suivi VIVEA se tient avant la date : passée ou annulée, il n'y a plus rien à y faire, et la
-	 * colonne ne porterait que des tirets. Elle reste après la date tant qu'une inscription financée
-	 * ouverte attend une information que VIVEA demande (`personalMissing`).
-	 */
-	protected function hasViveaColumn(Date $eDate): bool {
-
-		$eDate->expects(['personalMissing']);
-
-		return (
-			$eDate->hasViveaFunding() and
-			($eDate->isUpcoming() or $eDate['personalMissing'])
-		);
-
-	}
-
 	public static function getViveaBlock(DateEnrollment $eDateEnrollment): string {
 		return self::getViveaBlockBadge().' '.self::p('viveaBlock')->values[$eDateEnrollment['viveaBlock']];
 	}
@@ -3097,7 +3761,7 @@ class DateEnrollmentUi {
 					$d->attributes = ['oninput' => 'LearningDate.changeViveaTracking(this); LearningDate.changeViveaPrice(this)', 'onrender' => 'LearningDate.changeViveaTracking(this)'];
 
 					if($eDateEnrollment['date']['seatsVivea'] !== NULL) {
-						$d->after = \util\FormUi::info(p("En non finançable, l'inscription ne compte plus dans la place finançable.", "En non finançable, l'inscription ne compte plus dans les {value} places finançables.", $eDateEnrollment['date']['seatsVivea']));
+						$d->after = \util\FormUi::info(p("Une inscription non finançable ne prend pas la place finançable.", "Une inscription non finançable ne prend aucune des {value} places finançables.", $eDateEnrollment['date']['seatsVivea']));
 					}
 
 				});
@@ -3161,10 +3825,10 @@ class DateEnrollmentUi {
 	/**
 	 * L'interrupteur qui pointe la personne, et ses heures, celles de la date tant qu'elles ne sont pas
 	 * corrigées, qui s'éditent sur place ; le tiret pour une confirmée qui n'est pas venue.
-	 * L'interrupteur poste l'intention, pointer ou dépointer. Pointer répond à ce qu'attend une date
-	 * finie : l'interrupteur et les heures passent au-dessus du lien qui couvre le rang
-	 * (util-table-stack-answer), chacun sur sa rangée au téléphone, derrière le nom de sa colonne. Une
-	 * ligne qui ne se pointe pas garde ses deux cellules, vides, et une absence n'a pas d'heures.
+	 * L'interrupteur poste l'intention, pointer ou dépointer. Pointer répond à ce qu'attend
+	 * l'appel : l'interrupteur et les heures passent au-dessus du lien qui couvre le rang
+	 * (util-table-stack-answer), au téléphone derrière le nom de leur colonne. Une ligne qui ne se pointe
+	 * pas garde ses deux cellules, vides, et une absence n'a pas d'heures.
 	 */
 	protected function getAttended(DateEnrollment $eDateEnrollment): string {
 
@@ -3172,7 +3836,7 @@ class DateEnrollmentUi {
 			return '<div></div>';
 		}
 
-		$h = '<div class="util-table-stack-line-block util-table-stack-answer util-table-stack-answer-center learning-enrolled-presence" data-label="'.s("Présence").'">';
+		$h = '<div class="util-table-stack-answer util-table-stack-answer-center" data-label="'.s("Présence").'">';
 			$h .= \util\TextUi::switch([
 				'data-ajax' => $eDateEnrollment->isAttended() ? '/learning/dateEnrollment:doUnattend' : '/learning/dateEnrollment:doAttend',
 				'post-id' => $eDateEnrollment['id']
@@ -3189,7 +3853,7 @@ class DateEnrollmentUi {
 			return '<div></div>';
 		}
 
-		$h = '<div class="util-table-stack-line-block util-table-stack-answer util-table-stack-answer-end learning-enrolled-hours" data-label="'.s("Heures").'">';
+		$h = '<div class="util-table-stack-answer util-table-stack-answer-end" data-label="'.s("Heures").'">';
 			$h .= $eDateEnrollment->quick('attendedMinutes', CourseUi::getDuration($eDateEnrollment->getAttendedMinutes()), validate: ['canAttend', 'acceptAttendedMinutes']);
 		$h .= '</div>';
 
@@ -3200,7 +3864,8 @@ class DateEnrollmentUi {
 	/**
 	 * La case Quiz : vide pour une ligne qui ne peut pas passer le quiz, sinon la cellule du suivi de la
 	 * leçon quiz (`ProgressUi::getTrackCell()`), qui pose le tiret de `none()` pour une confirmée qui ne l'a
-	 * pas encore passé ni fait constater.
+	 * pas encore passé ni fait constater. Au téléphone, le tiret ne s'écrit pas et un résultat prend sa
+	 * rangée : l'interrupteur de la présence tombe au même endroit d'une carte à l'autre.
 	 */
 	protected function getQuiz(DateEnrollment $eDateEnrollment): string {
 
@@ -3208,56 +3873,29 @@ class DateEnrollmentUi {
 			return '<div></div>';
 		}
 
-		return '<div class="util-table-stack-line-block" data-label="'.s("Quiz").'">'.new ProgressUi()->getTrackCell($eDateEnrollment['quizTrack']).'</div>';
+		$track = $eDateEnrollment['quizTrack'];
+		$isEmpty = ($track['state'] === ProgressLib::TRACK_NONE and $track['checked'] === FALSE);
+
+		return '<div class="'.($isEmpty ? 'util-table-stack-table-only' : 'util-table-stack-block').'" data-label="'.s("Quiz").'">'.new ProgressUi()->getTrackCell($track).'</div>';
 
 	}
 
 	/**
-	 * Un repère vert pour la personne qui a répondu au questionnaire, son nom au survol au bureau et
-	 * écrit dans la carte du téléphone ; rien sinon. Les réponses elles-mêmes ne se rattachent à
-	 * personne.
+	 * Le résultat du diagnostic de la ligne, qui ouvre sa fiche en panneau pour l'équipe des formations du réseau.
 	 */
-	protected function getSurveyAnswered(DateEnrollment $eDateEnrollment): string {
+	protected function getDiagnosticCell(Date $eDate, DateEnrollment $eDateEnrollment): string {
 
-		if($eDateEnrollment['surveyAnswered'] === FALSE) {
-			return '';
+		if($eDateEnrollment['diagnostic']->empty()) {
+			return '<div class="text-center util-table-stack-table-only">'.\util\TextUi::none().'</div>';
 		}
 
-		return '<span class="util-tooltip color-success" data-tooltip="'.s("A répondu").'">'.\Asset::icon('check-lg').'<span class="util-table-stack-card-only"> '.s("A répondu au questionnaire").'</span></span>';
+		$badge = DiagnosticUi::getBadge($eDateEnrollment['diagnostic'], $eDate);
 
-	}
-
-	/**
-	 * « 3 sur 5 » : les lignes du tableau dont l'inscription porte un diagnostic, sur toutes ses lignes.
-	 */
-	protected function getDiagnosticCount(array $groups): string {
-
-		$total = 0;
-		$answered = 0;
-
-		foreach($groups as $cDateEnrollmentGroup) {
-			$total += $cDateEnrollmentGroup->count();
-			$answered += $cDateEnrollmentGroup->find(fn(DateEnrollment $e) => $e['diagnostic']->notEmpty())->count();
+		if($eDate['diagnosticReadable']) {
+			$badge = '<a href="'.DiagnosticUi::urlGet($eDateEnrollment['diagnostic']).'">'.$badge.'</a>';
 		}
 
-		return s("{value} sur {total}", ['value' => $answered, 'total' => $total]);
-
-	}
-
-	/**
-	 * « 3 sur 5 » : les lignes du tableau qui ont donné leur niveau de départ, sur toutes ses lignes.
-	 */
-	protected function getBeforeCount(array $groups): string {
-
-		$total = 0;
-		$answered = 0;
-
-		foreach($groups as $cDateEnrollmentGroup) {
-			$total += $cDateEnrollmentGroup->count();
-			$answered += $cDateEnrollmentGroup->find(fn(DateEnrollment $e) => $e['cObjectiveAnswerBefore']->notEmpty())->count();
-		}
-
-		return s("{value} sur {total}", ['value' => $answered, 'total' => $total]);
+		return '<div class="text-center">'.$badge.'</div>';
 
 	}
 
@@ -3271,10 +3909,10 @@ class DateEnrollmentUi {
 		$eDateEnrollment->expects(['cObjectiveAnswerBefore']);
 
 		if($eDateEnrollment['cObjectiveAnswerBefore']->empty()) {
-			return '<span class="util-table-stack-table-only">'.\util\TextUi::none().'</span>';
+			return '<div class="text-center util-table-stack-table-only">'.\util\TextUi::none().'</div>';
 		}
 
-		return '<span class="color-success">'.\Asset::icon('check-lg').'<span class="util-table-stack-card-only"> '.s("Niveau de départ indiqué").'</span></span>';
+		return '<div class="text-center color-success">'.\Asset::icon('check-lg').'<span class="util-table-stack-card-only"> '.s("Niveau de départ indiqué").'</span></div>';
 
 	}
 
@@ -3334,6 +3972,11 @@ class DateEnrollmentUi {
 
 		if($eDateEnrollment['structureName'] !== NULL) {
 			return encode($eDateEnrollment['structureName']);
+		}
+
+		// La ferme saisie part avec l'identité : rien ne dit plus si la personne s'était inscrite à titre personnel.
+		if($eDateEnrollment->isNameless()) {
+			return '';
 		}
 
 		return s("À titre personnel");
@@ -3411,20 +4054,38 @@ class DateEnrollmentUi {
 				$h .= '<div class="dropdown-divider"></div>';
 			}
 
-			$h .= '<a data-ajax="/learning/dateEnrollment:doResendClosing" post-id="'.$eDateEnrollment['id'].'" class="dropdown-item" data-confirm="'.s("Renvoyer l'e-mail à {value} ?", encode($eDateEnrollment->getName())).'" data-waiter>';
-				if($eDateEnrollment['date']['replayUrl'] === NULL) {
-					$h .= s("Renvoyer le certificat");
-				} else if($eDateCertificate->empty()) {
-					$h .= '<div class="util-item-label">'.s("Renvoyer le replay").'</div>';
-					$h .= '<div class="util-item-more">'.s("Envoyé le {value}", \util\DateUi::textual($eDateEnrollment['closingMailedAt'], \util\DateUi::DAY_MONTH)).'</div>';
-				} else {
-					$h .= s("Renvoyer le certificat et le replay");
-				}
-			$h .= '</a>';
+			$label = $this->getResendClosingLabel($eDateEnrollment);
+
+			if($eDateCertificate->empty()) {
+				$label = '<div class="util-item-label">'.$label.'</div>';
+				$label .= '<div class="util-item-more">'.s("Envoyé le {value}", \util\DateUi::textual($eDateEnrollment['closingMailedAt'], \util\DateUi::DAY_MONTH)).'</div>';
+			}
+
+			$h .= $this->getResendClosing($eDateEnrollment, 'dropdown-item', $label);
 
 		}
 
 		return $h;
+
+	}
+
+	/** Le renvoi du mail de clôture, dans la roue de la place et dans sa fiche. */
+	protected function getResendClosing(DateEnrollment $eDateEnrollment, string $class, string $label): string {
+		return '<a data-ajax="/learning/dateEnrollment:doResendClosing" post-id="'.$eDateEnrollment['id'].'" class="'.$class.'" data-confirm="'.s("Renvoyer les documents de fin de formation à {value} ?", $eDateEnrollment->getName()).'" data-waiter>'.$label.'</a>';
+	}
+
+	/** Ce que le renvoi porte : le certificat que la place a reçu, le replay de la date, ou les deux. */
+	protected function getResendClosingLabel(DateEnrollment $eDateEnrollment): string {
+
+		if($eDateEnrollment['date']['replayUrl'] === NULL) {
+			return s("Renvoyer le certificat");
+		}
+
+		if($eDateEnrollment['eDateCertificate']->empty()) {
+			return s("Renvoyer le replay");
+		}
+
+		return s("Renvoyer le certificat et le replay");
 
 	}
 
@@ -3555,10 +4216,10 @@ class DateEnrollmentUi {
 		if($eDate['moveRefusal'] !== NULL) {
 			return match($eDate['moveRefusal']) {
 				'closed' => s("N'est plus ouverte aux inscriptions"),
-				'move.enrolled' => s("Déjà inscrit à cette date"),
+				'move.enrolled' => s("Cette personne y est déjà inscrite"),
 				'move.structure' => s("Une autre personne de sa structure y est inscrite"),
 				'move.emailEnrolled' => s("Son adresse e-mail figure sur l'inscription annulée d'un autre compte"),
-				'move.replacedPaid' => s("Son inscription annulée de cette date a reçu un règlement"),
+				'move.replacedPaid' => s("Son inscription annulée de cette date est réglée"),
 				'move.replacedRefunded' => s("Son inscription annulée de cette date a été remboursée")
 			};
 		}
@@ -3629,7 +4290,7 @@ class DateEnrollmentUi {
 		}
 
 		$name = $eDateEnrollment->getName();
-		$dayFrom = mb_strtolower(DateUi::getDays($eDateEnrollment['eDateFrom']));
+		$dayFrom = self::getDateOf($eDateEnrollment['eDateFrom']);
 
 		$lines = [
 			['icon' => 'calendar-check', 'text' => s("<b>{name}</b> passe {date}, inscription confirmée.", ['name' => $name, 'date' => self::getDayOn($eDateEnrollment)])]
@@ -3649,7 +4310,7 @@ class DateEnrollmentUi {
 
 		$lines[] = ($mail === [])
 			? ['icon' => 'envelope-slash', 'text' => s("<b>Aucun e-mail</b> ne partira, cette personne n'a plus de compte.")]
-			: ['icon' => 'envelope', 'text' => s("Un e-mail lui donne sa nouvelle date.")];
+			: ['icon' => 'envelope', 'text' => s("Cette personne recevra un e-mail avec sa nouvelle date.")];
 
 		$action = '<div class="flex-buttons">'.$form->submit(s("Déplacer")).(MailTemplateUi::hasPreview($mail) ? '' : $test).'</div>';
 
@@ -3716,10 +4377,10 @@ class DateEnrollmentUi {
 
 		if($eDateEnrollment['advancesWaiting']) {
 			$lines[] = ['icon' => 'person-check', 'text' => $eDate->hasViveaFunding()
-				? s("<b>Une personne en liste d'attente</b> recevra la place, et un e-mail le lui dira.")
-				: s("<b>La première personne en liste d'attente</b> recevra la place, et un e-mail le lui dira.")];
+				? s("<b>Une personne en liste d'attente</b> recevra la place, avec un e-mail pour la prévenir.")
+				: s("<b>La première personne en liste d'attente</b> recevra la place, avec un e-mail pour la prévenir.")];
 		} else if($eDateEnrollment['seatStaysFree']) {
-			$lines[] = ['icon' => 'people', 'text' => s("Les inscriptions sont closes, personne de la liste d'attente ne prend sa place.")];
+			$lines[] = ['icon' => 'people', 'text' => s("Les inscriptions sont closes, personne de la liste d'attente ne prendra sa place.")];
 		}
 
 		[$customize, $test] = DateUi::getSendButtons($eDate, DateEnrollment::CUSTOMIZE_CANCELED_BY_COMMUNITY, $mail);
@@ -3794,8 +4455,8 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Le niveau de départ du membre, depuis la fiche : la grille du formulaire d'inscription,
-	 * préremplie de celui qu'il a déjà donné.
+	 * Le niveau de départ du membre, dès qu'il est inscrit ou depuis la fiche, prérempli de celui qu'il
+	 * a déjà donné. L'identifiant est celui du panneau d'inscription, dont il prend alors la place.
 	 */
 	public function updateLevel(DateEnrollment $eDateEnrollment): \Panel {
 
@@ -3804,7 +4465,7 @@ class DateEnrollmentUi {
 		$h = $form->openAjax('/learning/dateEnrollment:doLevel');
 
 			$h .= $form->hidden('id', $eDateEnrollment);
-			$h .= new ObjectiveAnswerUi()->getBeforeFields($form, $eDateEnrollment['cObjective'], $eDateEnrollment['cObjectiveAnswer']);
+			$h .= new ObjectiveAnswerUi()->getBeforeFields($form, $eDateEnrollment);
 
 			if($eDateEnrollment['cObjectiveAnswer']->notEmpty()) {
 				$h .= '<p class="util-annotation">'.s("Indiqué le {value}", \util\DateUi::textual($eDateEnrollment['cObjectiveAnswer']->first()['createdAt'], \util\DateUi::DATE)).'</p>';
@@ -3815,7 +4476,7 @@ class DateEnrollmentUi {
 		$h .= $form->close();
 
 		return new \Panel(
-			id: 'panel-learning-date-enrollment-level',
+			id: 'panel-learning-date-enrollment',
 			title: s("Votre niveau de départ"),
 			subTitle: encode($eDateEnrollment['date']['course']['name']).' · '.DateUi::getDays($eDateEnrollment['date']),
 			body: $h
@@ -3893,7 +4554,7 @@ class DateEnrollmentUi {
 			});
 
 			if($eDateEnrollment['memberPick']) {
-				$h .= $this->getMemberTabs($form, $eDate, $identity.$structure);
+				$h .= $this->getMemberTabs($form, $eDate, $identity.$structure, $eDateEnrollment['memberFree']);
 				$h .= self::getPersonalFields($form, $eDateEnrollment, notice: FALSE);
 			} else {
 				$h .= $identity;
@@ -3952,30 +4613,31 @@ class DateEnrollmentUi {
 	 * (`StaffUi::create()`) : un membre du réseau, cherché par son nom, ou une autre personne, saisie
 	 * à la main. L'onglet du membre ne poste que son identifiant, dont le serveur tire l'identité
 	 * (`DateEnrollmentLib::getMemberInput()`) ; l'onglet fermé ne poste rien (`tabs-exclusive`).
+	 * Sans membre qui puisse encore se choisir (`$memberFree`), l'autre personne s'ouvre.
 	 */
-	protected function getMemberTabs(\util\FormUi $form, Date $eDate, string $identity): string {
+	protected function getMemberTabs(\util\FormUi $form, Date $eDate, string $identity, bool $memberFree): string {
 
 		[
 			'query' => $query,
 			'results' => $results,
 		] = $form->autocomplete('member', '/learning/dateEnrollment:queryMember', ['date' => $eDate['id']], NULL, [], FALSE, FALSE, [
 			'id' => 'learning-date-enrollment-member',
-			'placeholder' => s("Tapez le nom d'un membre"),
+			'placeholder' => s("Prénom, nom…"),
 		]);
 
 		$h = '<div class="tabs tabs-h tabs-exclusive">';
 			$h .= '<div class="tabs-item tabs-form">';
-				$h .= \main\DesignUi::getTabItem('member', s("Un membre du réseau"), TRUE);
-				$h .= \main\DesignUi::getTabItem('other', s("Une autre personne"));
+				$h .= \main\DesignUi::getTabItem('member', s("Un membre du réseau"), $memberFree);
+				$h .= \main\DesignUi::getTabItem('other', s("Une autre personne"), $memberFree === FALSE);
 			$h .= '</div>';
-			$h .= '<div class="tab-panel selected" data-tab="member">';
-				$h .= '<fieldset>';
+			$h .= '<div class="tab-panel'.($memberFree ? ' selected' : '').'" data-tab="member">';
+				$h .= '<fieldset'.($memberFree ? '' : ' disabled').'>';
 					$h .= $form->hidden('source', 'member');
 					$h .= $form->group(s("Membre").\util\FormUi::asterisk(), $form->inputGroup($form->addon(\Asset::icon('person')).$query).$results, ['data-wrapper' => 'member']);
 				$h .= '</fieldset>';
 			$h .= '</div>';
-			$h .= '<div class="tab-panel" data-tab="other">';
-				$h .= '<fieldset disabled>';
+			$h .= '<div class="tab-panel'.($memberFree ? '' : ' selected').'" data-tab="other">';
+				$h .= '<fieldset'.($memberFree ? ' disabled' : '').'>';
 					$h .= $form->hidden('source', 'other');
 					$h .= $identity;
 				$h .= '</fieldset>';
@@ -3997,7 +4659,7 @@ class DateEnrollmentUi {
 		$item .= '<div class="util-annotation">'.($eDateEnrollment['structureName'] === NULL ? s("À titre personnel") : encode($eDateEnrollment['structureName'])).'</div>';
 
 		if($eDateEnrollment['enrolled']) {
-			$item .= '<div class="util-annotation">'.s("Déjà inscrit").'</div>';
+			$item .= '<div class="util-annotation">'.s("Déjà sur cette date").'</div>';
 		}
 
 		$item .= '</div>';
@@ -4017,7 +4679,7 @@ class DateEnrollmentUi {
 	 * compte y porte sa saisie, et sa ferme en texte libre. Les réponses aux questions ferment la
 	 * ligne, une colonne par question.
 	 * Dès l'ouverture du quiz, son résultat, ou les valeurs propres à l'export (`hasQuiz()`).
-	 * Quand la liste pointe les présences (`hasAttendance()`), la présence et les heures d'une
+	 * Quand la date est finie (`hasAttendance()`), la présence et les heures d'une
 	 * confirmée, en heures et virgule comme le champ qui les corrige ; vides ailleurs (lot L8e-3).
 	 */
 	public function getExport(Date $eDate, \Collection $cDateEnrollment): array {
@@ -4031,9 +4693,9 @@ class DateEnrollmentUi {
 			s("Prénom"),
 			s("E-mail"),
 			...self::getExportPersonalHeader(),
-			s("Structure"),
+			s("Ferme"),
 			s("Agriculture biologique"),
-			s("Statut"),
+			s("Statut professionnel"),
 		];
 
 		if($eDate['withVivea']) {
@@ -4069,7 +4731,7 @@ class DateEnrollmentUi {
 		foreach($cDateEnrollment as $eDateEnrollment) {
 
 			$line = [
-				$eDateEnrollment->getLastName(),
+				$eDateEnrollment->isNameless() ? decode($eDateEnrollment->getName()) : $eDateEnrollment->getLastName(),
 				$eDateEnrollment->getFirstName() ?? '',
 				$eDateEnrollment->getEmail() ?? '',
 				...self::getExportPersonal($eDateEnrollment),
@@ -4097,9 +4759,9 @@ class DateEnrollmentUi {
 				if($eDateEnrollment['status'] !== DateEnrollment::CONFIRMED) {
 					array_push($line, '', '');
 				} else if($eDateEnrollment->isAttended()) {
-					array_push($line, s("Présente"), DateUi::getHoursPlaceholder($eDateEnrollment->getAttendedMinutes()));
+					array_push($line, s("Oui"), DateUi::getHoursPlaceholder($eDateEnrollment->getAttendedMinutes()));
 				} else {
-					array_push($line, s("Absente"), '');
+					array_push($line, s("Non"), '');
 				}
 
 			}
@@ -4188,8 +4850,8 @@ class DateEnrollmentUi {
 
 	/**
 	 * Le panneau des réglages du réseau, ouvert par le menu de la roue à droite du titre de l'onglet
-	 * « Formations » : le régime des inscriptions à une date, le sort d'une place qui s'y libère et
-	 * l'adresse de contact dans les e-mails aux inscrits,
+	 * « Formations » : le régime des inscriptions à une date, le sort d'une place qui s'y libère,
+	 * l'adresse de contact dans les e-mails aux inscrits et l'e-mail au réseau quand une place est réglée,
 	 * le régime des inscriptions à une formation en ligne, les conditions que chaque personne accepte
 	 * en s'inscrivant, puis, pour un réseau redevable de la TVA, le taux de ses places payées en ligne. La page publique se diffuse depuis sa propre page (`getIntegration()`).
 	 */
@@ -4203,7 +4865,7 @@ class DateEnrollmentUi {
 
 			$values = [
 				0 => \util\FormUi::radioOption(s("Acquise tout de suite"), s("La personne est inscrite dès l'envoi du formulaire, dans la limite des places.")),
-				1 => \util\FormUi::radioOption(s("Demande à confirmer"), s("Le réseau doit confirmer une inscription gratuite ou financée depuis la liste des inscrits. Une place payée est confirmée dès le paiement reçu.")),
+				1 => \util\FormUi::radioOption(s("Demande à confirmer"), s("Vous confirmez chaque inscription gratuite ou financée. Une place payée est confirmée dès le paiement reçu.")),
 			];
 
 			$h .= $form->group(
@@ -4213,8 +4875,8 @@ class DateEnrollmentUi {
 			);
 
 			$values = [
-				0 => \util\FormUi::radioOption(s("Avec ou sans compte"), s("La personne remplit le formulaire d'inscription, qu'elle ait un compte ou non.")),
-				1 => \util\FormUi::radioOption(s("Avec un compte"), s("La personne se connecte ou crée son compte avant de remplir le formulaire, et son compte garde l'inscription.")),
+				0 => \util\FormUi::radioOption(s("Avec ou sans compte")),
+				1 => \util\FormUi::radioOption(s("Avec un compte"), s("La personne se connecte ou crée son compte avant de remplir le formulaire, et retrouve son inscription dans son compte.")),
 			];
 
 			$h .= $form->group(
@@ -4226,6 +4888,8 @@ class DateEnrollmentUi {
 			$h .= $form->dynamicGroup($eCommunity, 'learningAdvanceWaiting');
 
 			$h .= $form->dynamicGroup($eCommunity, 'learningMailContact');
+
+			$h .= $form->dynamicGroup($eCommunity, 'learningMailPaid');
 
 			$h .= $form->dynamicGroup($eCommunity, 'learningOnlineConfirm');
 
@@ -4285,7 +4949,7 @@ class DateEnrollmentUi {
 		$h = \main\DesignUi::getTitle('h3', s("Page publique"));
 		$h .= self::getCopyBox('learning-public-url', DatePublicUi::urlList($eCommunity), s("Adresse copiée"), code: FALSE);
 
-		$h .= \main\DesignUi::getTitle('h3', s("Code à coller sur votre site"), class: 'mt-2');
+		$h .= \main\DesignUi::getTitle('h3', s("Code à coller"), class: 'mt-2');
 		$h .= self::getCopyBox('learning-public-code', DatePublicUi::getEmbedScript($eStructure), s("Code copié"), code: TRUE);
 
 		$h .= \main\DesignUi::getTitle('h3', s("Aperçu"), class: 'mt-2');
@@ -4293,7 +4957,7 @@ class DateEnrollmentUi {
 		if($withPublic) {
 			$h .= '<div>'.DatePublicUi::getEmbedScript($eStructure).'</div>';
 		} else {
-			$h .= \main\DesignUi::getBlockEmpty(s("Aucune formation publiée n'a de date à venir"));
+			$h .= \main\DesignUi::getBlockEmpty(s("Aucune formation à montrer. Publiez une formation en ligne, ou une formation avec une date à venir."));
 		}
 
 		return $h;
@@ -4326,8 +4990,10 @@ class DateEnrollmentUi {
 	 *
 	 * Le prix se dit dans les e-mails qui accompagnent une place, demandée, confirmée ou libérée
 	 * (`$withPrice`) : le montant du statut que la personne a choisi (`DateEnrollment::getPriceChosen()`),
-	 * sinon les montants saisis avec leur libellé, quand rien ne dit lequel vaut pour elle. Jamais les financeurs, qui s'y liraient comme un
-	 * financement accordé. Sur une place réglée (`$withPricePaid`), le même fait dit ce qui a été payé,
+	 * sinon les montants saisis avec leur libellé, quand rien ne dit lequel vaut pour elle. Le public
+	 * financé à 0 € y garde sa réserve (`CourseUi::getChosenAmount()`), une fois la place confirmée
+	 * aussi : le réseau confirme la place, pas l'éligibilité. Les financeurs ne s'y nomment pas, ils se
+	 * liraient comme un financement accordé. Sur une place réglée (`$withPricePaid`), le même fait dit ce qui a été payé,
 	 * le prix de la ligne, que la vente a réglé à ce montant (`DateEnrollmentSaleLib::synchronize()`) et
 	 * qui ne change plus ensuite : le montant du statut se relit sur la date, qui a pu changer depuis.
 	 *
@@ -4409,7 +5075,8 @@ class DateEnrollmentUi {
 			$priceChosen = $eDateEnrollment->getPriceChosen();
 
 			if($priceChosen !== NULL) {
-				$price = CourseUi::getChosenAmount($eDate, $priceChosen);
+				[$amount, $reserve] = CourseUi::getChosenAmount($eDateEnrollment, $priceChosen);
+				$price = ($reserve === '') ? $amount : s("{value}, sous réserve d'éligibilité", $amount);
 			} else {
 				$price = CourseUi::getPriceAmounts($eDate);
 			}
@@ -4466,12 +5133,17 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * Le bouton de l'accusé et du rappel d'une ligne publique qui n'a pas donné son niveau de départ
-	 * (`levelMissing`, posé par `DateEnrollmentLib::getMails()`) : il mène à la même page de
-	 * l'inscription, où la grille l'attend.
+	 * Le bouton de l'accusé et du rappel d'une ligne qui n'a pas donné son niveau de départ
+	 * (`levelMissing`, posé par `DateEnrollmentLib::getMails()`) : la page de l'inscription, qui porte
+	 * la grille, ou le rang de la date sur la fiche, dont un bouton l'ouvre.
+	 *
+	 * @return array{0: string, 1: string}
 	 */
-	protected static function getLevelButton(): string {
-		return s("Indiquer mon niveau de départ");
+	protected static function getLevelButton(DateEnrollment $eDateEnrollment): array {
+		return [
+			s("Indiquer mon niveau de départ"),
+			$eDateEnrollment->isPublic() ? self::getButton($eDateEnrollment)[1] : \Lime::getUrl().DateUi::urlFiche($eDateEnrollment['date']),
+		];
 	}
 
 	/**
@@ -4550,34 +5222,34 @@ class DateEnrollmentUi {
 			DateEnrollment::REQUESTED => [
 				s("Demande d'inscription reçue pour la date {value}", self::getDayOf($eDateEnrollment)),
 				s("Demande reçue"),
-				s("Votre demande d'inscription à la formation « {course} » a bien été reçue. Un e-mail vous dira quand elle sera confirmée.", $values)
+				s("{community} a reçu votre demande d'inscription à la formation « {course} ». Vous recevrez un e-mail quand votre place sera confirmée.", $values)
 			],
 			DateEnrollment::CONFIRMED => [
 				s("Votre place est réservée {value}", self::getDayOn($eDateEnrollment)),
 				s("Place réservée"),
-				s("Votre inscription à la formation « {course} » de {community} est confirmée.", $values).self::getPaymentOffline($eDateEnrollment, $values['community'])
+				s("Votre inscription à la formation « {course} » de {community} est confirmée.", $values).self::getPaymentOffline($eDateEnrollment, encode(\structure\Community::getLearningOrganization($eCourse['community'])))
 			],
 			DateEnrollment::WAITING => [
 				s("Vous êtes sur la liste d'attente {value}", self::getDayOf($eDateEnrollment)),
 				s("Liste d'attente"),
 				self::getWaitingMailReason($eDateEnrollment, $values).' '.(self::hasWaitingAdvance($eDateEnrollment['eCommunity'], $eDateEnrollment['date'])
 					? self::getWaitingAdvance($eDateEnrollment['date'])
-					: s("Si une place se libère, {community} peut vous la donner, et un e-mail vous le dira.", $values))
+					: s("Si une place se libère, {community} peut vous la donner, et vous recevrez un e-mail.", $values))
 			],
 		};
 
 		// Un membre ne reçoit cet e-mail que pour une demande ou une attente.
 		[$buttonLabel, $buttonUrl, $note] = $eDateEnrollment->isPublic()
 			? [
-				$eDateEnrollment['levelMissing'] ? self::getLevelButton() : match($eDateEnrollment['status']) {
+				match($eDateEnrollment['status']) {
 					DateEnrollment::REQUESTED => s("Voir ma demande"),
 					DateEnrollment::CONFIRMED, DateEnrollment::WAITING => s("Voir mon inscription"),
 				},
 				DatePublicUi::urlEnrollment($eDateEnrollment['eCommunity'], $eDateEnrollment['token']),
 				match($eDateEnrollment['status']) {
-					DateEnrollment::REQUESTED => ($withWaitingList ? s("Un empêchement ? Annulez votre demande depuis cette page, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre demande depuis cette page.")),
-					DateEnrollment::CONFIRMED => ($withWaitingList ? s("Un empêchement ? Annulez votre inscription depuis cette page, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription depuis cette page.")),
-					DateEnrollment::WAITING => s("Vous ne souhaitez plus attendre ? Quittez la liste d'attente depuis cette page."),
+					DateEnrollment::REQUESTED => ($withWaitingList ? s("Un empêchement ? Annulez votre demande en ligne, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre demande en ligne.")),
+					DateEnrollment::CONFIRMED => ($withWaitingList ? s("Un empêchement ? Annulez votre inscription en ligne, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription en ligne.")),
+					DateEnrollment::WAITING => s("Vous ne souhaitez plus attendre ? Quittez la liste d'attente en ligne."),
 				}
 			]
 			: [
@@ -4589,10 +5261,14 @@ class DateEnrollmentUi {
 				}
 			];
 
+		if($eDateEnrollment['levelMissing']) {
+			[$buttonLabel, $buttonUrl] = self::getLevelButton($eDateEnrollment);
+		}
+
 		[$asideTitle, $asideText] = ($eDateEnrollment['accountExists'] === FALSE and $eCourse['lessons'] > 0)
 			? [
-				s("Les leçons se suivent avec un compte"),
-				s("Créez votre compte avec l'adresse {value}. Il reprendra cette inscription, et les leçons de la formation s'ouvriront dès que votre place sera confirmée.", encode($eDateEnrollment->getEmail())).' '.\main\MailSoftwareUi::linkTag(\Lime::getUrl().'/inscription').s("Créer mon compte").'</a>'
+				s("Suivez les leçons avec un compte"),
+				s("Créez votre compte avec l'adresse {value} pour retrouver cette inscription et suivre les leçons de la formation une fois votre place confirmée.", encode($eDateEnrollment->getEmail())).' '.\main\MailSoftwareUi::linkTag(\Lime::getUrl().'/inscription').s("Créer mon compte").'</a>'
 			]
 			: [NULL, NULL];
 
@@ -4632,17 +5308,17 @@ class DateEnrollmentUi {
 		[$buttonLabel, $buttonUrl, $buttonNote] = self::getCancelButton(
 			$eDateEnrollment,
 			($withWaitingList ? s("Un empêchement ? Annulez votre inscription depuis la fiche de la formation, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription depuis la fiche de la formation.")),
-			($withWaitingList ? s("Un empêchement ? Annulez votre inscription depuis cette page, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription depuis cette page."))
+			($withWaitingList ? s("Un empêchement ? Annulez votre inscription en ligne, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription en ligne."))
 		);
 
 		if($eDateEnrollment['levelMissing']) {
-			$buttonLabel = self::getLevelButton();
+			[$buttonLabel, $buttonUrl] = self::getLevelButton($eDateEnrollment);
 		}
 
 		[$asideTitle, $asideText] = ($eDateEnrollment['accountExists'] === FALSE and $eCourse['lessons'] > 0)
 			? [
-				s("Les leçons se suivent avec un compte"),
-				s("Créez votre compte avec l'adresse {value}. Il reprendra votre inscription, et les leçons de la formation s'ouvriront avec lui.", encode($eDateEnrollment->getEmail())).' '.\main\MailSoftwareUi::linkTag(\Lime::getUrl().'/inscription').s("Créer mon compte").'</a>'
+				s("Suivez les leçons avec un compte"),
+				s("Créez votre compte avec l'adresse {value} pour retrouver votre inscription et suivre les leçons de la formation.", encode($eDateEnrollment->getEmail())).' '.\main\MailSoftwareUi::linkTag(\Lime::getUrl().'/inscription').s("Créer mon compte").'</a>'
 			]
 			: [NULL, NULL];
 
@@ -4727,11 +5403,11 @@ class DateEnrollmentUi {
 			$title,
 			$content,
 			heroTitle: s("Le quiz est ouvert"),
-			heroText: $heroText.' '.s("Le quiz se passe avec un compte Ouvretaferme."),
+			heroText: $heroText.' '.s("Pour passer le quiz, il vous faut un compte Ouvretaferme."),
 			facts: $facts,
 			buttonLabel: s("Créer mon compte"),
 			buttonUrl: \Lime::getUrl().'/inscription',
-			buttonNote: s("Avec l'adresse {value}, le compte reprend votre inscription et vous mène au quiz.", $email),
+			buttonNote: s("Créez votre compte avec l'adresse {value} pour retrouver votre inscription et passer le quiz.", $email),
 			contentAfter: self::getContactParagraph($eStructureCommunity, $eSupervisorContact),
 			footer: FALSE
 		);
@@ -4762,7 +5438,7 @@ class DateEnrollmentUi {
 		return \main\MailSoftwareUi::format(
 			s("Votre avis sur la formation {value}", $eCourse['name']),
 			heroTitle: s("Votre avis sur la formation"),
-			heroText: s("{hello}, vous avez suivi la formation « {course} » {day} avec {community}. Vous pouvez la noter sur cinq étoiles et écrire un avis. Il paraît sur sa fiche sous « {author} », avec sa date.", [
+			heroText: s("{hello}, vous avez suivi la formation « {course} » {day} avec {community}. Vous pouvez la noter sur cinq étoiles et écrire un avis. Il sera publié sur la fiche de la formation, signé « {author} », avec sa date de publication.", [
 				'hello' => ($firstName === NULL) ? s("Bonjour") : s("Bonjour {value}", encode($firstName)),
 				'course' => encode($eCourse['name']),
 				'day' => self::getDayOn($eDateEnrollment),
@@ -4777,7 +5453,7 @@ class DateEnrollmentUi {
 	}
 
 	/**
-	 * À chaque personne confirmée, quand le réseau envoie le questionnaire de satisfaction de la date
+	 * À chaque destinataire, quand le réseau envoie le questionnaire de satisfaction de la date
 	 * (`DateLib::sendSurvey()`). Le bouton mène au questionnaire par le jeton de la ligne, que la
 	 * personne ait un compte ou non : les réponses ne se rattachent à aucun compte. L'e-mail ne porte
 	 * pas de contact : il demande un avis, il n'ouvre pas d'échange.
@@ -4849,7 +5525,7 @@ class DateEnrollmentUi {
 			facts: $facts,
 			buttonLabel: s("Télécharger mon attestation"),
 			buttonUrl: $buttonUrl,
-			buttonNote: s("L'attestation se télécharge depuis cette page autant de fois que nécessaire."),
+			buttonNote: s("Vous pouvez télécharger votre attestation autant de fois que nécessaire."),
 			footer: self::hasFooter($eDateEnrollment)
 		);
 
@@ -4889,15 +5565,15 @@ class DateEnrollmentUi {
 		if($replayUrl === NULL) {
 			$titleCode = s("Votre certificat de réalisation de la formation {value}", $eCourse['name']);
 			$heroTitle = s("Votre certificat de réalisation");
-			$heroText = s("{hello}, merci d'avoir participé à la formation « {course} » {day}. Cet e-mail porte votre certificat de réalisation VIVEA en pièce jointe.", $values);
+			$heroText = s("{hello}, merci d'avoir participé à la formation « {course} » {day}. Votre certificat de réalisation VIVEA est en pièce jointe.", $values);
 		} else if($withCertificate) {
 			$titleCode = s("Votre certificat et le replay de la formation {value}", $eCourse['name']);
 			$heroTitle = s("Votre certificat et le replay");
-			$heroText = s("{hello}, merci d'avoir participé à la formation « {course} » {day}. Cet e-mail porte votre certificat de réalisation VIVEA en pièce jointe, et le bouton ci-dessous ouvre le replay de la séance.", $values);
+			$heroText = s("{hello}, merci d'avoir participé à la formation « {course} » {day}. Votre certificat de réalisation VIVEA est en pièce jointe, et vous pouvez revoir la séance en replay.", $values);
 		} else {
 			$titleCode = s("Le replay de la formation {value}", $eCourse['name']);
 			$heroTitle = s("Le replay de la formation");
-			$heroText = s("{hello}, merci d'avoir participé à la formation « {course} » {day}. Le bouton ci-dessous ouvre le replay de la séance.", $values);
+			$heroText = s("{hello}, merci d'avoir participé à la formation « {course} » {day}. Vous pouvez revoir la séance en replay.", $values);
 		}
 
 		[$title, $content] = self::applyTemplate(DateEnrollment::CUSTOMIZE_CLOSING, $eDateEnrollment, $withCertificate ? $subject : NULL, $template, $titleCode, '');
@@ -4947,9 +5623,8 @@ class DateEnrollmentUi {
 	/**
 	 * Le nom et l'adresse de qui répond à la personne : l'encadrant contact de la formation, ou à
 	 * défaut le réseau à son adresse légale. La même règle que la ligne Contact de l'éditeur
-	 * (`StaffUi::getContact()`), que la phrase de contact des e-mails (`getContact()`) et le refus d'une
-	 * inscription annulée qui a reçu un règlement (`AlertUi`, `DateEnrollment::email.canceledPaid`)
-	 * écrivent chacun à sa façon.
+	 * (`StaffUi::getContact()`), que la phrase de contact des e-mails (`getContact()`) et celle d'une
+	 * inscription annulée qui a reçu un règlement (`getCanceledPaid()`) écrivent chacune à sa façon.
 	 *
 	 * @return array{0: string, 1: string}
 	 */
@@ -4958,6 +5633,28 @@ class DateEnrollmentUi {
 		return $eSupervisorContact->empty()
 			? [$eStructureCommunity['name'], $eStructureCommunity['legalEmail']]
 			: [$eSupervisorContact['name'], $eSupervisorContact['email']];
+
+	}
+
+	/**
+	 * Une inscription annulée qui a reçu un règlement, et à qui écrire pour la reprendre. La même phrase
+	 * à l'écran (`AlertUi`, `DateEnrollment::email.canceledPaid`) et par e-mail (`getCanceledPaidMail()`),
+	 * dont le lien n'a pas la même balise.
+	 */
+	public static function getCanceledPaid(\structure\Structure $eStructureCommunity, Supervisor $eSupervisorContact, string $link): string {
+
+		[$name, $email] = self::getContactValues($eStructureCommunity, $eSupervisorContact);
+
+		$values = [
+			'community' => encode($eStructureCommunity['name']),
+			'name' => encode($name),
+			'email' => encode($email),
+			'link' => $link
+		];
+
+		return $eSupervisorContact->empty()
+			? s("Votre inscription annulée à cette date a déjà reçu un règlement, et seul le réseau {community} peut la reprendre. Écrivez-lui à l'adresse <link>{email}</link>.", $values)
+			: s("Votre inscription annulée à cette date a déjà reçu un règlement, et seul le réseau {community} peut la reprendre. Écrivez à {name} à l'adresse <link>{email}</link>.", $values);
 
 	}
 
@@ -4981,12 +5678,22 @@ class DateEnrollmentUi {
 	 * `getDayOn()`.
 	 */
 	protected static function getDayOf(DateEnrollment $eDateEnrollment): string {
+		return self::getDateOf($eDateEnrollment['date']);
+	}
 
-		if($eDateEnrollment['date']->countDays() === 1) {
-			return s("du {value}", self::getDay($eDateEnrollment));
+	/**
+	 * La forme de `getDayOf()` pour une autre date que celle de la ligne, comme la date quittée
+	 * d'un déplacement (`eDateFrom`).
+	 */
+	protected static function getDateOf(Date $eDate): string {
+
+		$day = mb_strtolower(DateUi::getDays($eDate));
+
+		if($eDate->countDays() === 1) {
+			return s("du {value}", $day);
 		}
 
-		return self::getDay($eDateEnrollment);
+		return $day;
 
 	}
 
@@ -5006,9 +5713,10 @@ class DateEnrollmentUi {
 
 	/**
 	 * À la confirmation par le réseau, et à l'inscription immédiate : la personne annule depuis la
-	 * fiche, qui rend sa place à qui attend.
+	 * fiche, qui rend sa place à qui attend. À l'inscription immédiate d'un membre, dont c'est l'accusé,
+	 * le bouton demande le niveau de départ qui manque (`$levelMissing`).
 	 */
-	public function getConfirmedMail(DateEnrollment $eDateEnrollment, ?string $template = NULL): array {
+	public function getConfirmedMail(DateEnrollment $eDateEnrollment, ?string $template = NULL, bool $levelMissing = FALSE): array {
 
 		$eCourse = $eDateEnrollment['date']['course'];
 		$withWaitingList = $eDateEnrollment['date']->hasWaitingList();
@@ -5016,13 +5724,17 @@ class DateEnrollmentUi {
 		[$buttonLabel, $buttonUrl, $buttonNote] = self::getCancelButton(
 			$eDateEnrollment,
 			($withWaitingList ? s("Un empêchement ? Annulez votre inscription depuis la fiche de la formation, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription depuis la fiche de la formation.")),
-			($withWaitingList ? s("Un empêchement ? Annulez votre inscription depuis cette page, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription depuis cette page."))
+			($withWaitingList ? s("Un empêchement ? Annulez votre inscription en ligne, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription en ligne."))
 		);
+
+		if($levelMissing) {
+			[$buttonLabel, $buttonUrl] = self::getLevelButton($eDateEnrollment);
+		}
 
 		return \main\MailSoftwareUi::format(
 			s("Votre inscription {value} est confirmée", self::getDayOf($eDateEnrollment)),
 			heroTitle: s("Inscription confirmée"),
-			heroText: s("{community} confirme votre inscription à la formation « {course} ».", ['community' => encode($eCourse['community']['name']), 'course' => encode($eCourse['name'])]).self::getPaymentOffline($eDateEnrollment, encode($eCourse['community']['name'])),
+			heroText: s("{community} confirme votre inscription à la formation « {course} ».", ['community' => encode($eCourse['community']['name']), 'course' => encode($eCourse['name'])]).self::getPaymentOffline($eDateEnrollment, encode(\structure\Community::getLearningOrganization($eCourse['community']))),
 			facts: $this->getFacts($eDateEnrollment, withStructure: TRUE, withLink: TRUE, withPrice: TRUE, withCourseOnline: TRUE),
 			buttonLabel: $buttonLabel,
 			buttonUrl: $buttonUrl,
@@ -5050,14 +5762,14 @@ class DateEnrollmentUi {
 		[$buttonLabel, $buttonUrl, $buttonNote] = self::getCancelButton(
 			$eDateEnrollment,
 			($withWaitingList ? s("Un empêchement ? Annulez votre inscription depuis la fiche de la formation, la place pourra revenir à une autre personne en attente.") : s("Un empêchement ? Annulez votre inscription depuis la fiche de la formation.")),
-			($withWaitingList ? s("Un empêchement ? Annulez votre inscription depuis cette page, la place pourra revenir à une autre personne en attente.") : s("Un empêchement ? Annulez votre inscription depuis cette page."))
+			($withWaitingList ? s("Un empêchement ? Annulez votre inscription en ligne, la place pourra revenir à une autre personne en attente.") : s("Un empêchement ? Annulez votre inscription en ligne."))
 		);
 
 		$heroText = $eDateEnrollment['eCommunity']['learningAdvanceWaiting']
 			? s("Vous étiez en liste d'attente pour la formation « {course} ». Une place s'est libérée et vous revient. Votre inscription est confirmée.", ['course' => encode($eCourse['name'])])
 			: s("Vous étiez en liste d'attente pour la formation « {course} ». {community} vous donne une place qui s'est libérée. Votre inscription est confirmée.", ['community' => encode($eCourse['community']['name']), 'course' => encode($eCourse['name'])]);
 
-		$heroText .= self::getPaymentOffline($eDateEnrollment, encode($eCourse['community']['name']));
+		$heroText .= self::getPaymentOffline($eDateEnrollment, encode(\structure\Community::getLearningOrganization($eCourse['community'])));
 
 		if(
 			$eDateEnrollment->isDue() and
@@ -5092,8 +5804,62 @@ class DateEnrollmentUi {
 		return [
 			$heroText.' '.s("Il vous reste à régler votre place, {value}.", \util\TextUi::money($eDateEnrollment['price'])),
 			s("Voir et régler ma place"),
-			s("La place se règle par carte, sur cette page."),
+			s("Vous réglez par carte."),
 		];
+
+	}
+
+	/**
+	 * L'adresse d'une inscription partie payer, retapée sur la page publique : le lien de paiement
+	 * (`paymentUrl`) tant qu'il vaut, sinon le délai avant de recommencer, celui de la purge
+	 * (`LearningSetting::PAYING_KEEP_DAYS`). Le montant ne s'y écrit pas : le prix de la ligne est hors taxes
+	 * quand un vendeur facture la place. Une autre personne a pu taper l'adresse, l'encart le prévoit.
+	 */
+	public function getPayingMail(DateEnrollment $eDateEnrollment, \structure\Structure $eStructureCommunity, Supervisor $eSupervisorContact): array {
+
+		$values = [
+			'community' => encode($eStructureCommunity['name']),
+			'course' => encode($eDateEnrollment['date']['course']['name'])
+		];
+
+		$resume = ($eDateEnrollment['paymentUrl'] !== NULL);
+
+		return \main\MailSoftwareUi::format(
+			s("Votre inscription {value} n'est pas terminée", self::getDayOf($eDateEnrollment)),
+			heroTitle: s("Votre inscription n'est pas terminée"),
+			heroText: $resume
+				? s("Vous avez commencé à vous inscrire à la formation « {course} » de {community}. Il vous reste à régler votre place.", $values)
+				: s("Vous avez commencé à vous inscrire à la formation « {course} » de {community}, et le paiement n'est pas arrivé. Vous pourrez recommencer votre inscription dans deux jours.", $values),
+			facts: $this->getFacts($eDateEnrollment, withStructure: FALSE, withLink: FALSE),
+			buttonLabel: $resume ? s("Régler ma place") : NULL,
+			buttonUrl: $eDateEnrollment['paymentUrl'],
+			buttonNote: $resume ? s("Ce lien est valable jusqu'au {value}.", \util\DateUi::numeric($eDateEnrollment->getPayingUntil(), \util\DateUi::DATE_HOUR_MINUTE)) : NULL,
+			contentAfter: self::getContactParagraph($eStructureCommunity, $eSupervisorContact),
+			asideTitle: s("Ce n'est pas vous ?"),
+			asideText: s("Ignorez ce message."),
+			footer: self::hasFooter($eDateEnrollment)
+		);
+
+	}
+
+	/**
+	 * L'adresse d'une inscription annulée qui a reçu un règlement, retapée sur la page publique. À qui
+	 * écrire se dit même quand le réseau ne veut pas de contact dans ses e-mails (`getContact()`) : lui
+	 * seul peut la reprendre. L'objet ne dit pas l'annulation, qui passerait pour une nouvelle.
+	 */
+	public function getCanceledPaidMail(DateEnrollment $eDateEnrollment, \structure\Structure $eStructureCommunity, Supervisor $eSupervisorContact): array {
+
+		[, $email] = self::getContactValues($eStructureCommunity, $eSupervisorContact);
+
+		return \main\MailSoftwareUi::format(
+			s("Reprendre votre inscription {value}", self::getDayOf($eDateEnrollment)),
+			heroTitle: s("Reprendre votre inscription"),
+			heroText: self::getCanceledPaid($eStructureCommunity, $eSupervisorContact, \main\MailSoftwareUi::linkTag('mailto:'.$email)),
+			facts: [s("Formation") => encode($eDateEnrollment['date']['course']['name'])] + $this->getFacts($eDateEnrollment, withStructure: FALSE, withLink: FALSE),
+			asideTitle: s("Ce n'est pas vous ?"),
+			asideText: s("Ignorez ce message."),
+			footer: self::hasFooter($eDateEnrollment)
+		);
 
 	}
 
@@ -5173,7 +5939,7 @@ class DateEnrollmentUi {
 		return \main\MailSoftwareUi::format(
 			$title,
 			$content,
-			heroTitle: s("Votre place est prise"),
+			heroTitle: s("Votre place est réservée"),
 			heroText: $heroText,
 			facts: $this->getFacts($eDateEnrollment, withStructure: FALSE, withLink: TRUE, withPrice: TRUE, withCourseOnline: TRUE),
 			buttonLabel: s("Voir mon inscription"),
@@ -5198,11 +5964,11 @@ class DateEnrollmentUi {
 		[$buttonLabel, $buttonUrl, $buttonNote] = self::getCancelButton(
 			$eDateEnrollment,
 			($withWaitingList ? s("Un empêchement ? Annulez votre inscription depuis la fiche de la formation, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription depuis la fiche de la formation.")),
-			($withWaitingList ? s("Un empêchement ? Annulez votre inscription depuis cette page, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription depuis cette page."))
+			($withWaitingList ? s("Un empêchement ? Annulez votre inscription en ligne, la place pourra revenir à une personne en attente.") : s("Un empêchement ? Annulez votre inscription en ligne."))
 		);
 
 		$heroText = s("{community} a déplacé votre inscription à la formation « {course} », qui a lieu désormais {date}. Votre place est confirmée.", ['community' => encode($eCourse['community']['name']), 'course' => encode($eCourse['name']), 'date' => self::getDayOn($eDateEnrollment)]);
-		$heroText .= self::getPaymentOffline($eDateEnrollment, encode($eCourse['community']['name']));
+		$heroText .= self::getPaymentOffline($eDateEnrollment, encode(\structure\Community::getLearningOrganization($eCourse['community'])));
 
 		if($eDateEnrollment->isDue()) {
 			[$heroText, $buttonLabel, $buttonNote] = self::getDueTexts($eDateEnrollment, $heroText);
@@ -5244,7 +6010,7 @@ class DateEnrollmentUi {
 		[$buttonLabel, $buttonUrl, $buttonNote] = self::getCancelButton(
 			$eDateEnrollment,
 			($withWaitingList ? s("Un empêchement ? Annulez votre demande depuis la fiche de la formation, la place pourra revenir à une autre personne en attente.") : s("Un empêchement ? Annulez votre demande depuis la fiche de la formation.")),
-			($withWaitingList ? s("Un empêchement ? Annulez votre demande depuis cette page, la place pourra revenir à une autre personne en attente.") : s("Un empêchement ? Annulez votre demande depuis cette page."))
+			($withWaitingList ? s("Un empêchement ? Annulez votre demande en ligne, la place pourra revenir à une autre personne en attente.") : s("Un empêchement ? Annulez votre demande en ligne."))
 		);
 
 		$heroText = s("Vous étiez en liste d'attente pour la formation « {course} ». Une place s'est libérée et vous revient.", ['course' => encode($eCourse['name'])]);
@@ -5257,9 +6023,9 @@ class DateEnrollmentUi {
 		) {
 			$heroText .= ' '.s("Réglez-la, {value}, et votre inscription est confirmée.", \util\TextUi::money($eDateEnrollment['price']));
 			$buttonLabel = s("Voir et régler ma place");
-			$buttonNote = s("Vous la réglez par carte, sur cette page.");
+			$buttonNote = s("Vous réglez par carte.");
 		} else {
-			$heroText .= ' '.s("Votre demande d'inscription doit maintenant être confirmée, et un e-mail vous préviendra.");
+			$heroText .= ' '.s("Vous recevrez un e-mail quand votre demande d'inscription sera confirmée.");
 		}
 
 		return \main\MailSoftwareUi::format(
@@ -5350,7 +6116,7 @@ class DateEnrollmentUi {
 
 		return match($type) {
 			DateEnrollment::CUSTOMIZE_LINKED => s("Texte sous le bouton"),
-			DateEnrollment::CUSTOMIZE_QUIZ_OPENED,
+			DateEnrollment::CUSTOMIZE_QUIZ_OPENED => s("Texte d'accompagnement, avant les informations du quiz"),
 			DateEnrollment::CUSTOMIZE_ATTESTATION,
 			DateEnrollment::CUSTOMIZE_DATE_CANCELED,
 			DateEnrollment::CUSTOMIZE_COURSE_DELETED,
@@ -5372,7 +6138,7 @@ class DateEnrollmentUi {
 				'dudate' => s("Date, précédée de « du »"),
 				'debut' => s("Heure de début"),
 				'fin' => s("Heure de fin"),
-				'connexion' => s("{value} minutes avant le début", Date::CONNECTION_MINUTES),
+				'connexion' => s("Heure de connexion, {value} minutes avant le début", Date::CONNECTION_MINUTES),
 				'visio' => s("Lien de la visio, sur la date"),
 				'dossier' => s("Dossier partagé, sur la date"),
 				'preparation' => s("À préparer, sur la formation")
@@ -5506,7 +6272,7 @@ Avant la formation
 Le formulaire d'autoévaluation.
 
 Vos documents
-@dossier porte le programme, les CGV et le règlement intérieur.
+@dossier contient le programme, les CGV et le règlement intérieur.
 
 Si vous ne pouvez plus venir, prévenez-nous dès que possible.")
 			],
@@ -5617,7 +6383,7 @@ Si vous ne pouvez plus venir, prévenez-nous dès que possible.")
 			heroTitle: s("Attestation MSA demandée"),
 			heroText: s("VIVEA demande votre attestation MSA pour financer votre place à la formation « {course} ».", ['course' => encode($eCourse['name'])]),
 			facts: $this->getFacts($eDateEnrollment, withStructure: FALSE, withLink: FALSE),
-			contentAfter: s("Cette attestation se demande auprès de votre MSA. Envoyez-la à {name} à l'adresse <link>{email}</link>.", ['name' => encode($name), 'email' => encode($email), 'link' => \main\MailSoftwareUi::linkTag('mailto:'.$email)]).' '.s("Le lien de la visio partira quand VIVEA aura validé votre inscription."),
+			contentAfter: s("Demandez cette attestation à votre MSA, puis envoyez-la à {name} à l'adresse <link>{email}</link>.", ['name' => encode($name), 'email' => encode($email), 'link' => \main\MailSoftwareUi::linkTag('mailto:'.$email)]).' '.s("Le lien de la visio partira quand VIVEA aura validé votre inscription."),
 			footer: self::hasFooter($eDateEnrollment)
 		);
 
@@ -5633,7 +6399,7 @@ Si vous ne pouvez plus venir, prévenez-nous dès que possible.")
 		$eCourse = $eDate['course'];
 
 		return \main\MailSoftwareUi::format(
-			s("Paiement à vérifier pour « {value} »", encode($eCourse['name'])),
+			s("Paiement à vérifier pour « {value} »", $eCourse['name']),
 			heroTitle: s("Paiement à vérifier"),
 			heroText: s("Un paiement est arrivé pour l'inscription de {name} à la formation « {course} », et l'inscription n'a pas changé. Vérifiez la vente et l'inscription dans la liste des inscrits.", [
 				'name' => $eDateEnrollment->getName(),
@@ -5789,7 +6555,7 @@ Si vous ne pouvez plus venir, prévenez-nous dès que possible.")
 					DateEnrollment::MALE => s("Homme"),
 				];
 				$d->attributes = [
-					'columns' => 2,
+					'columns' => 'pair',
 				];
 				$d->required = TRUE;
 				break;
@@ -5814,7 +6580,7 @@ Si vous ne pouvez plus venir, prévenez-nous dès que possible.")
 				$d->label = s("Statut VIVEA");
 				$d->field = 'radio';
 				$d->values = [
-					DateEnrollment::FARMER => s("Agriculteur·trice finançable VIVEA"),
+					DateEnrollment::FARMER => s("Finançable VIVEA"),
 					DateEnrollment::PUBLIC => s("Non finançable VIVEA"),
 				];
 				$d->required = TRUE;

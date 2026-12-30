@@ -19,7 +19,7 @@ new AdaptativeView('/ferme/{id}/releves-de-prix', function($data, StructureTempl
 	$ui = new \quotation\SuggestionUi();
 
 	if($data->covered === FALSE) {
-		echo '<div class="util-block-info">'.s("Les relevés de prix ne sont pas encore ouverts à votre pays. Ils ne couvrent aujourd'hui que la France et la Belgique, les prix ne pouvant se comparer d'une devise à l'autre.").'</div>';
+		echo '<div class="util-block-info">'.s("Les relevés de prix ne couvrent que la France et la Belgique.").'</div>';
 		return;
 	}
 
@@ -70,13 +70,13 @@ new AdaptativeView('/ferme/{id}/releves-de-prix', function($data, StructureTempl
 		echo '<div class="util-block-success">'.p("Le prix que vous aviez renseigné avant votre inscription a été enregistré.", "Les {value} prix que vous aviez renseignés avant votre inscription ont été enregistrés.", $data->contributed).'</div>';
 	}
 
-	// Le conteneur sert à la confirmation des prix : elle réécrit l'état en même
-	// temps qu'elle remplace le formulaire.
+	// Les deux conteneurs servent à la confirmation des prix : elle réécrit l'état et les
+	// cartes des groupes en même temps qu'elle remplace le formulaire.
 	echo '<div id="quotation-status">'.$ui->getStatus($data->eStructure, $data->status, $data->first, $data->automatic).'</div>';
 
-	echo $ui->getContribution($data->eStructure, $data->cAffiliation ?? new \Collection(), $data->confirmable);
+	echo '<div id="quotation-contributions">'.$ui->getContribution($data->eStructure, $data->cAffiliation ?? new \Collection(), $data->confirmable).'</div>';
 
-	echo $ui->getForm($data->eStructure, $data->cQuotation, $data->eConfiguration, $data->automatic);
+	echo $ui->getForm($data->eStructure, $data->cQuotation, $data->cQuotationKnown, $data->eConfiguration, $data->automatic);
 
 });
 
@@ -114,7 +114,11 @@ new AdaptativeView('doUpdatePrices', function($data, AjaxTemplate $t) {
 	$ui = new \quotation\SuggestionUi();
 
 	$t->qs('#quotation-status')->innerHtml($ui->getStatus($data->e, $data->status));
+	// Le bouton « Confirmer mes prix » mène au formulaire, que cette réponse retire.
+	$t->qs('#quotation-contributions')->innerHtml($ui->getContribution($data->e, $data->cAffiliation, confirmable: FALSE));
 	$t->qs('#quotation-entry')->outerHtml($ui->getConfirmed($data->e));
+	// Le formulaire retiré, la page se referme sous la barre d'où l'envoi est parti, et le message resterait plus haut
+	$t->qs('#quotation-confirmed')->scrollTo('center');
 
 });
 
@@ -125,6 +129,8 @@ new AdaptativeView('doUpdatePrices', function($data, AjaxTemplate $t) {
 new AdaptativeView('doUpdateTracking', function($data, AjaxTemplate $t) {
 
 	$t->qs('#quotation-entry-row-'.$data->eQuotation['id'])->outerHtml(new \quotation\SuggestionUi()->getRowRefreshed($data->e, $data->eQuotation));
+	// L'interrupteur se touche aussi dans la feuille de la cotation, qui reste ouverte
+	$t->qs('#quotation-sheet')->outerHtml(new \quotation\SuggestionUi()->getSheet($data->e, $data->eQuotation));
 	$t->js()->closePanel('#panel-quotation-tracking');
 
 });
@@ -133,6 +139,7 @@ new AdaptativeView('doUpdatePause', function($data, AjaxTemplate $t) {
 
 	$t->qs('#quotation-entry-row-'.$data->eQuotation['id'])->outerHtml(new \quotation\SuggestionUi()->getRowRefreshed($data->e, $data->eQuotation));
 	$t->qs('#quotation-status')->innerHtml(new \quotation\SuggestionUi()->getStatus($data->e, $data->status, automatic: $data->automatic));
+	$t->js()->closePanel('#panel-quotation-products');
 
 });
 

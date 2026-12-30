@@ -97,8 +97,7 @@ class DashboardBlockSentinelTest extends \Test {
 		// la base commune.
 		'selling-deliveries' => "les commandes à préparer et à livrer",
 		// Incrément 2.2. Le nombre de factures émises qu'il reste à encaisser, leur reste dû, combien ont
-		// dépassé leur échéance et depuis quand. Écrit sa requête plutôt que d'appeler
-		// `InvoiceLib::countReminder()`, qui ne compte que les factures à relancer.
+		// dépassé leur échéance et depuis quand.
 		'selling-unpaid' => "ce qu'il reste à encaisser sur les factures émises",
 		// Incrément 2.4. Les ventes commencées et jamais finies dont la livraison est passée depuis moins
 		// de trente jours, la borne du plan (§5.4) : un brouillon de trois ans est un déchet, et
@@ -246,8 +245,8 @@ class DashboardBlockSentinelTest extends \Test {
 	 */
 	const string PATTERN_PAIR = '/(?:\\\\|use\s+)([a-z][a-zA-Z0-9_]*)\\\\Dashboard(?:Lib|Ui)\b/';
 
-	/** Un univers du menu : `$sections['x'] = [\\Asset::icon('y'), s("Z")];` dans `getSections()`. */
-	const string PATTERN_MENU = '/\\$sections\\[\'([a-z]+)\'\\] = \\[\\\\Asset::icon\\(\'([a-z0-9-]+)\'\\), s\\("([^"]+)"\\)\\]/';
+	/** Un univers du menu : `$universes['x'] = [\\Asset::icon('y'), s("Z")];` dans `\structure\MenuUi::getUniverses()`. */
+	const string PATTERN_MENU = '/\\$universes\\[\'([a-z]+)\'\\] = \\[\\\\Asset::icon\\(\'([a-z0-9-]+)\'\\), s\\("([^"]+)"\\)\\]/';
 
 	/** Une branche de `getSectionName()` : `'x' => s("Z")`. */
 	const string PATTERN_BOARD_NAME = '/\'([a-z]+)\' => s\\("([^"]+)"\\)/';
@@ -963,7 +962,7 @@ class DashboardBlockSentinelTest extends \Test {
 		$menu = self::getMenuSections();
 		$board = self::getBoardSections();
 
-		$this->assertTrue($menu !== [], '`\StructureTemplate::getSections()` est introuvable, ou son motif ne trouve plus aucun univers : la sentinelle lit le corps de cette méthode, et un renommage se reporte ici');
+		$this->assertTrue($menu !== [], '`\structure\MenuUi::getUniverses()` est introuvable, ou son motif ne trouve plus aucun univers : la sentinelle lit le corps de cette méthode, et un renommage se reporte ici');
 		$this->assertTrue($board !== [], '`\dashboard\DashboardUi::getSectionIcon()` ou `getSectionName()` est introuvable, ou son motif ne trouve plus aucun univers : la sentinelle lit le corps de ces méthodes, et un renommage se reporte ici');
 
 		$found = [];
@@ -1010,7 +1009,7 @@ class DashboardBlockSentinelTest extends \Test {
 	 * Le panneau du téléphone rend-il un groupe par univers du menu, et aucun autre ?
 	 *
 	 * Depuis que le groupe se rend sous la condition de son entrée du menu, les deux côtés tirent du
-	 * même `getSections()`, et c'est ce qu'il faut tenir : le jour où un univers s'ajoute au menu sans
+	 * même `MenuUi::getUniverses()`, et c'est ce qu'il faut tenir : le jour où un univers s'ajoute au menu sans
 	 * que `getTabSections()` le consulte, son groupe ne se rendrait **jamais** dans le panneau, et rien
 	 * ne le dirait, l'écran de cet univers s'ouvrant sur une sous-navigation vide. Dans l'autre sens,
 	 * une clé que le menu ne rend plus laisse un groupe que rien ne peut atteindre.
@@ -1023,11 +1022,11 @@ class DashboardBlockSentinelTest extends \Test {
 	 * **Le menu fait foi** : un écart se corrige dans `getTabSections()`, en ajoutant ou en retirant la
 	 * condition du groupe et le groupe qu'elle garde. Un groupe rendu pour un univers que le menu ne
 	 * porte pas n'a que deux issues, le retirer ou ouvrir l'univers au menu, et la seconde écrit dans
-	 * `getSections()` : c'est ce que dit le message de `$unguarded`.
+	 * `MenuUi::getUniverses()` : c'est ce que dit le message de `$unguarded`.
 	 */
 	public function testPanelGroupsMatchTheMenuSections(): void {
 
-		// Le jeton du Bureau n'est pas dans `getSections()`, qui nomme les univers des écrans : il est
+		// Le jeton du Bureau n'est pas dans `MenuUi::getUniverses()`, qui nomme les univers des écrans : il est
 		// posé à part, par `getHome()`, et allume son groupe comme les autres.
 		preg_match_all('/data-section="([a-z]+)"/', self::readMethod(\StructureTemplate::class, 'getHome'), $matches);
 
@@ -1035,7 +1034,7 @@ class DashboardBlockSentinelTest extends \Test {
 		$guarded = self::getPanelGuardedGroups();
 		$rendered = self::getPanelRenderedGroups();
 
-		$this->assertTrue($menu !== [], '`\StructureTemplate::getSections()` est introuvable, ou son motif ne trouve plus aucun univers : la sentinelle lit le corps de cette méthode, et un renommage se reporte ici');
+		$this->assertTrue($menu !== [], '`\structure\MenuUi::getUniverses()` est introuvable, ou son motif ne trouve plus aucun univers : la sentinelle lit le corps de cette méthode, et un renommage se reporte ici');
 		$this->assertTrue($guarded !== [], '`\structure\MenuUi::getTabSections()` est introuvable, ou son motif `$isOnBar` ne trouve plus aucune condition : la sentinelle lit le corps de cette méthode, et un renommage se reporte ici');
 		$this->assertTrue($rendered !== [], '`\structure\MenuUi::getTabSections()` est introuvable, ou son motif `$getGroup` ne trouve plus aucun groupe : la sentinelle lit le corps de cette méthode, et un renommage se reporte ici');
 
@@ -1095,10 +1094,10 @@ class DashboardBlockSentinelTest extends \Test {
 
 	}
 
-	/** Les univers du menu, lus dans `getSections()`, la source unique dont `getStructureSections()` tire son rendu : section => [icône, libellé]. */
+	/** Les univers du menu, lus dans `MenuUi::getUniverses()`, la source unique dont `getStructureSections()` tire son rendu : section => [icône, libellé]. */
 	private static function getMenuSections(): array {
 
-		preg_match_all(self::PATTERN_MENU, self::readMethod(\StructureTemplate::class, 'getSections'), $matches, PREG_SET_ORDER);
+		preg_match_all(self::PATTERN_MENU, self::readMethod(\structure\MenuUi::class, 'getUniverses'), $matches, PREG_SET_ORDER);
 
 		$sections = [];
 

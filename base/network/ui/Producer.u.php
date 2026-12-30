@@ -26,28 +26,38 @@ class ProducerUi {
 	}
 
 	/**
-	 * Le nom d'une ferme, échappé, suivi du logo quand elle est rattachée au réseau (`ProducerLib::fillLinked()`) : elle
-	 * est alors sur Ouvretaferme.
+	 * Le geste d'un écran vide parce qu'aucune de ses `$structures` fermes ne partage sa production : la liste des fermes
+	 * du réseau, d'où chacune s'invite (`getGear()`). Vide quand le lecteur ne peut pas les inviter
+	 * (`Producer::canInviteProduction()`) ou que le réseau ne demande pas ces données.
 	 */
-	public static function getNameEncoded(Producer $eProducer): string {
+	public static function getProductionInviteButton(\structure\Structure $eStructure, int $structures, string $class = 'btn btn-primary'): string {
 
-		$eProducer->expects(['name', 'linked']);
+		if(
+			$structures === 0 or
+			$eStructure->isNetwork() === FALSE or
+			$eStructure->canManage() === FALSE or
+			$eStructure->askedCommunityAudiences('shareProduction') === []
+		) {
+			return '';
+		}
 
-		return $eProducer['linked'] ? \main\DesignUi::getOtfName(encode($eProducer['name'])) : encode($eProducer['name']);
+		return '<a href="'.self::urlList($eStructure).'" class="'.$class.'">'.s("Inviter des fermes à partager leur production").'</a>';
 
 	}
 
 	/**
-	 * Le nom d'une ferme en lien vers sa fiche, son code postal en annotation, et la marque d'une ancienne ferme.
+	 * Le nom d'une ferme en lien vers sa fiche, son lieu en annotation, et la marque d'une ancienne ferme.
 	 */
 	public static function getLink(Producer $eProducer, \structure\Structure $eStructure): string {
 
 		$eProducer['community'] = $eStructure;
 
-		$h = '<a href="'.self::url($eProducer).'" class="community-stack-farm-link">'.self::getNameEncoded($eProducer).'</a>';
+		$place = $eProducer['place'] ?? $eProducer['postcode'];
 
-		if($eProducer['postcode'] !== NULL) {
-			$h .= ' <span class="util-annotation">'.encode($eProducer['postcode']).'</span>';
+		$h = '<a href="'.self::url($eProducer).'" class="community-stack-farm-link">'.encode($eProducer['name']).'</a>';
+
+		if($place !== NULL) {
+			$h .= ' <span class="util-annotation">'.encode($place).'</span>';
 		}
 
 		if($eProducer['status'] === Producer::INACTIVE) {
@@ -82,9 +92,8 @@ class ProducerUi {
 	}
 
 	/**
-	 * Les fermes du réseau, une table par nom, sur les colonnes de l'annuaire. Le logo suit le nom d'une ferme rattachée,
-	 * qui se rattache elle-même. Le titre et le filtre se posent dès qu'une ferme est ancienne, liste vide comprise :
-	 * c'est le chemin vers les anciennes.
+	 * Les fermes du réseau, par nom, chacune ouvrant sa fiche. Le titre et le filtre se posent dès qu'une ferme est ancienne,
+	 * liste vide comprise : c'est le chemin vers les anciennes.
 	 */
 	public function getList(\structure\Structure $eStructure, \Collection $cProducer, array $counts, string $status): string {
 
@@ -110,59 +119,141 @@ class ProducerUi {
 
 		}
 
-		$h .= '<table class="tr-even util-table-stack util-list-cards community-stack-table">';
+		// Le plan de culture et la case qui compare vont ensemble : sans demande du réseau, ou parmi les anciennes, aucune
+		// ferme n'a rien à lui accorder.
+		$hasProduction = (
+			$status === Producer::ACTIVE and
+			$eStructure->canCompare() and
+			$eStructure->askedCommunityAudiences('shareProduction') !== []
+		);
 
-			$h .= '<thead>';
-				$h .= '<tr>';
-					$h .= '<th>'.s("Ferme").'</th>';
-					$h .= '<th>'.s("Personnes").'</th>';
-					$h .= '<th class="hide-sm-down">'.s("Ajoutée").'</th>';
-					$h .= '<th class="hide-sm-down"></th>';
-				$h .= '</tr>';
-			$h .= '</thead>';
+		$h .= '<div class="util-table util-table-even util-table-middle util-table-stack util-table-stack-compact util-list-cards community-table-farms'.($hasProduction ? ' community-table-farms-production" data-batch="#batch-farm' : '').'">';
 
-			$h .= '<tbody>';
-
-				foreach($cProducer as $eProducer) {
-
-					$url = self::url($eProducer);
-
-					$h .= '<tr>';
-
-						$h .= '<td class="util-list-subject">';
-							$h .= '<a href="'.$url.'" class="util-button">'.self::getNameEncoded($eProducer).'</a>';
-							if($eProducer['postcode'] !== NULL) {
-								$h .= '<div class="util-annotation">'.encode($eProducer['postcode']).'</div>';
-							}
-						$h .= '</td>';
-
-						$h .= '<td class="community-stack-full'.($eProducer['cPerson']->empty() ? ' hide-sm-down' : '').'">';
-							foreach($eProducer['cPerson'] as $ePerson) {
-								$h .= '<div>'.$this->getPersonLink($ePerson, $eStructure, $eProducer).'</div>';
-							}
-						$h .= '</td>';
-
-						$h .= '<td class="td-min-content hide-sm-down">';
-							$h .= '<span class="util-annotation">'.\util\DateUi::numeric($eProducer['createdAt'], \util\DateUi::DATE).'</span>';
-						$h .= '</td>';
-
-						// Le chevron n'a pas de jumeau au bureau : le nom y ouvre la fiche sans couvrir le rang, qui garde ses liens
-						// et sa roue, et le CSS ne peut pas faire du lien du nom celui qui couvre le rang au téléphone.
-						$h .= '<td class="td-min-content hide-md-up util-table-stack-action">';
-							$h .= '<a href="'.$url.'" class="util-link-cover">'.\Asset::icon('chevron-right').'</a>';
-						$h .= '</td>';
-
-						$h .= '<td class="td-min-content text-end hide-sm-down">';
-							$h .= $this->getGear($eProducer);
-						$h .= '</td>';
-
-					$h .= '</tr>';
-
+			$h .= '<div class="util-table-head">';
+				if($hasProduction) {
+					$h .= '<div></div>';
 				}
+				$h .= '<div>'.s("Ferme").'</div>';
+				$h .= '<div>'.s("Lieu").'</div>';
+				$h .= '<div>'.s("Personnes").'</div>';
+				if($hasProduction) {
+					$h .= '<div>'.s("Plan de culture").'</div>';
+				}
+				$h .= '<div></div>';
+			$h .= '</div>';
 
-			$h .= '</tbody>';
+			foreach($cProducer as $eProducer) {
+				$h .= $this->getRow($eProducer, $eStructure, $hasProduction);
+			}
 
-		$h .= '</table>';
+		$h .= '</div>';
+
+		if($hasProduction) {
+			$h .= \structure\StructureCommunityUi::getFarmsBatch($eStructure);
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Au téléphone, le rang entier ouvre la fiche, qui porte les gestes : ni case ni roue. La comparaison est une page de
+	 * bureau.
+	 */
+	protected function getRow(Producer $eProducer, \structure\Structure $eStructure, bool $hasProduction): string {
+
+		$url = self::url($eProducer);
+		$place = $eProducer['place'] ?? $eProducer['postcode'];
+
+		$persons = [];
+
+		foreach($eProducer['cPerson'] as $ePerson) {
+			$persons[] = $this->getPersonLink($ePerson, $eStructure, $eProducer);
+		}
+
+		$h = '<div class="util-table-row util-table-row-open">';
+
+			if($hasProduction) {
+
+				$h .= '<div class="hide-sm-down">';
+					if($eProducer['linked']) {
+						$h .= \structure\StructureCommunityUi::getFarmCheckbox($eProducer['structureProducer'], $eProducer['sharesProduction'] ? ['accept-cultures'] : []);
+					}
+				$h .= '</div>';
+
+			}
+
+			$h .= '<div class="util-list-subject">';
+				$h .= '<a href="'.$url.'" class="util-table-row-name">'.encode($eProducer['name']).'</a> '.self::getMark($eProducer);
+			$h .= '</div>';
+
+			$h .= '<div'.($place === NULL ? ' class="hide-sm-down"' : '').'>'.($place === NULL ? \util\TextUi::none() : encode($place)).'</div>';
+
+			$h .= ($persons === [])
+				? '<div class="hide-sm-down">'.\util\TextUi::none().'</div>'
+				: '<div class="community-table-farms-persons">'.implode(', ', $persons).'</div>';
+
+			if($hasProduction) {
+				$h .= '<div class="util-table-stack-action'.($eProducer['sharesProduction'] ? '' : ' hide-sm-down').'">';
+					$h .= '<div>'.$this->getSharing($eProducer).'</div>';
+				$h .= '</div>';
+			}
+
+			$h .= '<div class="util-table-stack-action hide-md-up"><a href="'.$url.'">'.\Asset::icon('chevron-right').'</a></div>';
+
+			$h .= '<div class="text-end hide-sm-down">'.$this->getGear($eProducer).'</div>';
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Seule l'exception se dit : une ferme que le réseau suit sans qu'elle soit sur Ouvretaferme, et une ferme que plus
+	 * personne ne partage avec lui, dont il ne lit plus rien. Une ancienne ferme porte déjà sa marque.
+	 */
+	protected static function getMark(Producer $eProducer): string {
+
+		if($eProducer['structureProducer']->empty()) {
+			return '<span class="badge badge-neutral">'.s("Sans compte").'</span>';
+		}
+
+		if(
+			$eProducer['linked'] === FALSE and
+			$eProducer['status'] === Producer::ACTIVE
+		) {
+			return '<span class="badge badge-neutral">'.s("Plus partagée").'</span>';
+		}
+
+		return '';
+
+	}
+
+	/**
+	 * Le plan de culture de la ferme, à ouvrir pour qui peut le lire. Une ferme qui n'est pas rattachée n'a rien à accorder,
+	 * d'où le tiret et non « Non partagé ». Une ferme qui ne le partage pas porte la date de la dernière invitation du
+	 * réseau.
+	 */
+	protected function getSharing(Producer $eProducer): string {
+
+		if($eProducer['linked'] === FALSE) {
+			return \util\TextUi::none();
+		}
+
+		$eStructureProducer = $eProducer['structureProducer'];
+
+		if($eProducer['sharesProduction']) {
+			return $eStructureProducer->canObserveProduction()
+				? '<a href="'.\structure\StructureUi::urlCultivationSeries($eStructureProducer, season: $eStructureProducer['seasonSeries']).'" class="btn btn-sm btn-production-light">'.\Asset::icon('calendar3').'<span class="hide-sm-down"> '.s("Ouvrir").'</span></a>'
+				: s("Partagé");
+		}
+
+		$h = '<span class="color-muted">'.s("Non partagé").'</span>';
+
+		if($eProducer['productionInvitedAt'] !== NULL) {
+			$h .= '<div class="util-annotation">'.s("Invitée le {date}", ['date' => \util\DateUi::numeric($eProducer['productionInvitedAt'], \util\DateUi::DATE)]).'</div>';
+		}
 
 		return $h;
 
@@ -175,12 +266,12 @@ class ProducerUi {
 	protected function getPersonLink(Person $ePerson, \structure\Structure $eStructure, Producer $eProducer): string {
 
 		if($ePerson['member']->notEmpty()) {
-			return '<a href="/structure/member:show?id='.$ePerson['member']['id'].'" class="community-stack-farm-link">'.PersonUi::getNameWithLogo($ePerson).'</a>';
+			return '<a href="/structure/member:show?id='.$ePerson['member']['id'].'" class="community-stack-farm-link">'.PersonUi::getNameEncoded($ePerson).'</a>';
 		}
 
 		$ePerson['community'] = $eStructure;
 
-		$h = '<a href="'.PersonUi::url($ePerson).'" class="community-stack-farm-link">'.PersonUi::getNameWithLogo($ePerson).'</a>';
+		$h = '<a href="'.PersonUi::url($ePerson).'" class="community-stack-farm-link">'.PersonUi::getNameEncoded($ePerson).'</a>';
 
 		if(
 			$eProducer['status'] === Producer::ACTIVE and
@@ -194,52 +285,124 @@ class ProducerUi {
 	}
 
 	/**
-	 * Corriger et retirer une ferme que le réseau tient, pour toute l'équipe ; une ferme rattachée et une ancienne ferme
-	 * n'ont aucun geste.
+	 * Corriger et retirer une ferme que le réseau tient, pour toute l'équipe ; une ancienne ferme n'a aucun geste. Qui
+	 * administre le réseau retire aussi une ferme rattachée, et l'invite à partager son plan de culture quand elle ne le
+	 * partage pas. Entre deux invitations, `$renderDisabled` montre le geste fermé avec sa raison ; sans lui, il ne se
+	 * montre pas.
 	 */
-	protected function getGestures(Producer $eProducer, \Closure $render): array {
+	protected function getGestures(Producer $eProducer, \Closure $render, ?\Closure $renderDisabled = NULL): array {
 
 		$gestures = [];
+
+		if(
+			$eProducer->canInviteProduction() and
+			$eProducer->isProductionInvitable()
+		) {
+
+			$label = s("Inviter à partager son plan de culture");
+
+			if($eProducer->acceptInviteProduction()) {
+				$gestures['invite'] = $render($label, 'data-ajax="/network/producer:doInviteProduction" post-id="'.$eProducer['id'].'" data-confirm="'.encode(s("Inviter {name} à partager son plan de culture avec le réseau ? Un e-mail lui sera envoyé.", ['name' => $eProducer['name']])).'"');
+			} else if($renderDisabled !== NULL) {
+				$gestures['invite'] = $renderDisabled($label, s("Invitée le {date}, de nouveau possible le {next}", [
+					'date' => \util\DateUi::numeric($eProducer['productionInvitedAt'], \util\DateUi::DATE),
+					'next' => \util\DateUi::numeric(\structure\Affiliation::getProductionInvitableAt($eProducer['productionInvitedAt']), \util\DateUi::DATE)
+				]));
+			}
+
+		}
 
 		if($eProducer->acceptUpdate()) {
 			$gestures['update'] = $render(s("Modifier"), 'href="/network/producer:update?id='.$eProducer['id'].'"');
 		}
 
 		if($eProducer->acceptUpdateStatus()) {
-			$gestures['retire'] = $render(s("Retirer du réseau"), 'data-ajax="/network/producer:doUpdateStatus" post-id="'.$eProducer['id'].'" post-status="'.Producer::INACTIVE.'" data-confirm="'.encode(s("{name} passera parmi les anciennes fermes. Sa fiche est gardée, rien n'est supprimé.", ['name' => $eProducer['name']])).'"');
+			$gestures['retire'] = $render(s("Retirer du réseau"), 'data-ajax="/network/producer:doUpdateStatus" post-id="'.$eProducer['id'].'" post-status="'.Producer::INACTIVE.'" data-confirm="'.encode(s("Retirer {name} du réseau ? Sa fiche passera parmi les anciennes fermes.", ['name' => $eProducer['name']])).'"', danger: TRUE);
+		} else if(
+			$eProducer->canExclude() and
+			$eProducer->acceptExclude()
+		) {
+			$gestures['retire'] = $render(s("Retirer du réseau"), 'data-ajax="/structure/community:doExcludeStructure" post-id="'.$eProducer['community']['id'].'" post-structure-producer="'.$eProducer['structureProducer']['id'].'" data-confirm="'.encode($this->getExcludeConfirm($eProducer)).'"', danger: TRUE);
 		}
 
 		return $gestures;
 
 	}
 
+	protected function getExcludeConfirm(Producer $eProducer): string {
+
+		$confirm = s("Retirer {name} du réseau ?", ['name' => $eProducer['name']]);
+
+		if($eProducer['sharesProduction']) {
+			$confirm .= ' '.s("L'équipe n'aura plus accès à son plan de culture.");
+		}
+
+		return $confirm.' '.s("Sa fiche passera parmi les anciennes fermes, et la ferme recevra une notification.");
+
+	}
+
 	protected function getGear(Producer $eProducer): string {
 
-		$gestures = $this->getGestures($eProducer, fn(string $label, string $attributes) => '<a '.$attributes.' class="dropdown-item">'.$label.'</a>');
+		$gestures = $this->getGestures(
+			$eProducer,
+			fn(string $label, string $attributes, bool $danger = FALSE) => '<a '.$attributes.' class="dropdown-item">'.$label.'</a>',
+			fn(string $label, string $reason) => '<a class="dropdown-item disabled"><div class="util-item-label">'.$label.'</div><div class="util-item-more">'.$reason.'</div></a>'
+		);
 
 		if($gestures === []) {
 			return '';
 		}
 
-		return \main\DesignUi::getGear(implode('', $gestures), encode($eProducer['name']));
+		// La zone de danger de `selling\CustomerUi::getUpdate()`, sous les gestes qui corrigent la fiche.
+		$danger = $gestures['retire'] ?? '';
+		unset($gestures['retire']);
+
+		$items = implode('', $gestures);
+
+		if($danger !== '') {
+			$items .= ($items === '') ? '' : '<div class="dropdown-divider"></div>';
+			$items .= '<div class="dropdown-subtitle">'.\Asset::icon('exclamation-circle').'  '.s("Zone de danger").'  '.\Asset::icon('exclamation-circle').'</div>';
+			$items .= $danger;
+		}
+
+		return \main\DesignUi::getGear($items, encode($eProducer['name']));
 
 	}
 
+	/**
+	 * Le plan de culture s'ouvre de la tête pour qui peut le lire. Le retrait, geste rare, va derrière les trois points.
+	 */
 	public function getTitle(Producer $eProducer, int $level = 1): string {
 
+		$isStaff = $eProducer->canRead();
+
 		$state = match($eProducer['status']) {
-			Producer::ACTIVE => '',
+			Producer::ACTIVE => self::getMark($eProducer),
 			Producer::INACTIVE => '<span class="badge badge-neutral">'.s("parmi les anciennes").'</span>'
 		};
 
-		$gestures = $this->getGestures($eProducer, fn(string $label, string $attributes) => '<a '.$attributes.' class="btn btn-outline-secondary">'.$label.'</a>');
+		$gestures = $isStaff
+			? $this->getGestures($eProducer, fn(string $label, string $attributes, bool $danger = FALSE) => '<a '.$attributes.' class="'.($danger ? 'dropdown-item' : 'btn btn-outline-secondary').'">'.$label.'</a>')
+			: [];
+
+		$retire = $gestures['retire'] ?? '';
+		unset($gestures['retire']);
+
+		if(
+			$eProducer['linked'] and
+			$eProducer['structureProducer']->canObserveProduction()
+		) {
+			$eStructureProducer = $eProducer['structureProducer'];
+			$gestures = ['production' => '<a href="'.\structure\StructureUi::urlCultivationSeries($eStructureProducer, season: $eStructureProducer['seasonSeries']).'" class="btn btn-production-light">'.\Asset::icon('calendar3').' '.s("Plan de culture").'</a>'] + $gestures;
+		}
 
 		return \main\DesignUi::getPageHeader(
-			self::getNameEncoded($eProducer),
+			encode($eProducer['name']),
 			state: $state,
-			back: self::urlList($eProducer['community'], $eProducer['status']),
+			back: $isStaff ? self::urlList($eProducer['community'], $eProducer['status']) : \structure\StructureUi::urlCommunityFarms($eProducer['community']),
 			tools: implode(' ', $gestures),
-			backLabel: s("Fermes"),
+			settings: ($retire === '') ? '' : \main\DesignUi::getMoreActions($retire),
+			backLabel: $isStaff ? s("Fermes") : s("Carte"),
 			level: $level
 		);
 
@@ -250,28 +413,65 @@ class ProducerUi {
 		$h = '';
 
 		if($eProducer['status'] === Producer::INACTIVE) {
-			$h .= \main\DesignUi::getCallout('info', s("{name} n'apparait plus parmi les fermes du réseau. Sa fiche est gardée, et revient si vous ajoutez de nouveau cette ferme.", ['name' => encode($eProducer['name'])]));
+			$h .= \main\DesignUi::getCallout('info', $eProducer['structureProducer']->empty() ?
+				s("{name} n'apparait plus parmi les fermes du réseau. Sa fiche est gardée, et revient si vous ajoutez de nouveau cette ferme.", ['name' => encode($eProducer['name'])]) :
+				s("{name} n'apparait plus parmi les fermes du réseau. Sa fiche est gardée, et revient si la ferme est de nouveau partagée avec le réseau.", ['name' => encode($eProducer['name'])]));
 		}
 
-		$items = \main\DesignUi::getRecordItem(s("Code postal"), $eProducer['postcode'] === NULL ? \util\TextUi::none() : encode($eProducer['postcode']));
-		$items .= \main\DesignUi::getRecordItem(s("Pays"), $eProducer['country']->empty() ? \util\TextUi::none() : encode($eProducer['country']['name']));
+		if($eProducer['linked'] === FALSE) {
+			return $h.\main\DesignUi::getRecord('<ul class="util-record-list">'.$this->getItems($eProducer).'</ul>', class: 'mb-2');
+		}
 
-		$persons = '<div>';
-			foreach($eProducer['cPerson'] as $ePerson) {
-				$persons .= '<div>'.$this->getPersonLink($ePerson, $eProducer['community'], $eProducer).'</div>';
-			}
-		$persons .= '</div>';
+		$content = $this->getSystem($eProducer);
+		$record = \main\DesignUi::getRecord('<ul class="util-record-list">'.$this->getItems($eProducer).'</ul>');
 
-		$items .= \main\DesignUi::getRecordItem(
-			($eProducer['cPerson']->count() > 1) ? s("Personnes") : s("Personne"),
-			$eProducer['cPerson']->empty() ? \util\TextUi::none() : $persons
+		$h .= \main\DesignUi::getLayoutAside(
+			'<div style="order: var(--util-layout-aside-rank-content)">'.$content.'</div>',
+			'<div style="order: var(--util-layout-aside-rank-record)">'.$record.'</div>',
+			'md'
 		);
 
+		return $h;
+
+	}
+
+	/**
+	 * Les informations de la fiche. L'équipe du réseau seule lit les personnes, le code postal et l'auteur de la fiche.
+	 */
+	protected function getItems(Producer $eProducer): string {
+
+		$isStaff = $eProducer->canRead();
+		$items = '';
+
+		if($isStaff) {
+
+			$persons = '<div>';
+				foreach($eProducer['cPerson'] as $ePerson) {
+					$persons .= '<div>'.$this->getPersonLink($ePerson, $eProducer['community'], $eProducer).'</div>';
+				}
+			$persons .= '</div>';
+
+			$items .= \main\DesignUi::getRecordItem(
+				($eProducer['cPerson']->count() > 1) ? s("Personnes") : s("Personne"),
+				$eProducer['cPerson']->empty() ? \util\TextUi::none() : $persons
+			);
+
+		}
+
 		$created = \util\DateUi::numeric($eProducer['createdAt'], \util\DateUi::DATE);
+		$postcode = \main\DesignUi::getRecordItem(s("Code postal"), $eProducer['postcode'] === NULL ? \util\TextUi::none() : encode($eProducer['postcode']));
 
 		if($eProducer['linked']) {
 
-			$items .= \main\DesignUi::getRecordItem(s("Rattachée au réseau le"), $created);
+			// La carte de la ferme dit déjà où elle est.
+			if(
+				$isStaff and
+				($eProducer['eSystem']->empty() or $eProducer['eSystem']['place'] === NULL)
+			) {
+				$items .= $postcode;
+			}
+
+			$items .= \main\DesignUi::getRecordItem(s("Dans le réseau"), s("depuis le {value}", $created));
 
 		} else {
 
@@ -279,13 +479,35 @@ class ProducerUi {
 				$created .= '<div class="util-annotation">'.s("par {name}", ['name' => $eProducer['createdBy']->getName()]).'</div>';
 			}
 
+			$items .= $postcode;
+			$items .= \main\DesignUi::getRecordItem(s("Pays"), $eProducer['country']->empty() ? \util\TextUi::none() : encode($eProducer['country']['name']));
 			$items .= \main\DesignUi::getRecordItem(s("Fiche créée le"), $created);
 
 		}
 
-		$h .= \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', class: 'mb-2');
+		return $items;
 
-		return $h;
+	}
+
+	/**
+	 * Le lieu, les chiffres et les ateliers, par le code de la fiche publique de la ferme.
+	 */
+	protected function getSystem(Producer $eProducer): string {
+
+		$ui = new \structure\ProfileUi();
+
+		$h = $ui->getScene($eProducer['eSystem'], $eProducer['cProduction']);
+		$h .= $ui->getProductions($eProducer['cProduction']);
+
+		if($h !== '') {
+			return $h;
+		}
+
+		$empty = ($eProducer->canRead() and $eProducer['cPerson']->count() === 1)
+			? s("{name} n'a pas encore décrit sa ferme.", ['name' => PersonUi::getNameEncoded($eProducer['cPerson']->first())])
+			: s("Cette ferme n'est pas encore décrite.");
+
+		return '<div class="util-empty mb-2">'.$empty.'</div>';
 
 	}
 
@@ -406,8 +628,8 @@ class ProducerUi {
 	}
 
 	/**
-	 * Une ferme du réseau dans l'autocomplétion de « Ferme » : son nom, son code postal et ses personnes, chacun suivi
-	 * du logo quand il est sur Ouvretaferme. Le texte repris dans le champ reste le nom nu.
+	 * Une ferme du réseau dans l'autocomplétion de « Ferme » : son nom, son code postal et ses personnes. Le texte repris
+	 * dans le champ reste le nom nu.
 	 */
 	public static function getAutocomplete(Producer $eProducer): array {
 
@@ -418,11 +640,11 @@ class ProducerUi {
 		}
 
 		if($eProducer['cPerson']->notEmpty()) {
-			$more[] = implode(', ', $eProducer['cPerson']->makeArray(fn(Person $ePerson) => PersonUi::getNameWithLogo($ePerson)));
+			$more[] = implode(', ', $eProducer['cPerson']->makeArray(fn(Person $ePerson) => PersonUi::getNameEncoded($ePerson)));
 		}
 
 		$item = '<div>';
-			$item .= '<div>'.self::getNameEncoded($eProducer).'</div>';
+			$item .= '<div>'.encode($eProducer['name']).' '.self::getMark($eProducer).'</div>';
 			if($more !== []) {
 				$item .= '<div class="util-annotation">'.implode(' · ', $more).'</div>';
 			}

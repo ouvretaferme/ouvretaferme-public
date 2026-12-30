@@ -24,15 +24,15 @@ $viewList = function($data, DynamicTemplate $t) use ($template) {
 
 	if($data->side === \amap\Contract::PRODUCER) {
 
-		$t->title = s("Les contrats de {value}", $data->eProducer['amap']['name']);
+		$t->title = s("Contrats · {value}", $data->eProducer['amap']['name']);
 		$t->mainTitle = \amap\HeaderUi::getAmap($data->eStructure, $data->eProducer, $data->cProducer, $data->canCreateAmap, 'producer-contracts', $data->help);
 
 		echo \amap\HeaderUi::getAmapTabs($data->eStructure, $data->eProducer, 'contract');
-		echo $uiContract->getListTitle($data->eStructure, $data->eProducer, $data->contracts, $data->create);
+		echo $uiContract->getListTitle($data->eStructure, $data->eProducer, $data->create);
 
 	} else {
 
-		$t->title = s("Les contrats de {value}", $data->eProducer['producer']['name']);
+		$t->title = s("Contrats · {value}", $data->eProducer['producer']['name']);
 		$t->mainTitle = $uiContract->getAmapListTitle($data->eStructure, $data->eProducer, $data->cDistributionHeld, $data->create, level: $t->getTitleLevel());
 
 	}
@@ -46,7 +46,7 @@ new AdaptativeView('/ferme/{id}/producteurs/{producer}/contrats', $viewList);
 
 new AdaptativeView('/ferme/{id}/producteurs/contrats', function($data, AmapTemplate $t) {
 
-	$t->title = s("Les contrats de {value}", $data->eStructure['name']);
+	$t->title = s("Contrats · {value}", $data->eStructure['name']);
 
 	$t->nav = 'amap-producer';
 	$t->subNav = 'contract';
@@ -69,7 +69,7 @@ $viewCreate = function($data, DynamicTemplate $t) use ($template) {
 	$uiContract = new \amap\ContractUi();
 
 	if($data->step === 1) {
-		echo $uiContract->getCreateProfile($data->eStructure, $data->eProducer, $data->profile, $data->side);
+		echo $uiContract->getCreateProfile($data->eStructure, $data->eProducer, $data->cContractToDuplicate, $data->profile, $data->side);
 		return;
 	}
 
@@ -175,7 +175,7 @@ $viewWaitings = function($data, DynamicTemplate $t) use ($viewContract) {
 
 	$uiContract = $viewContract($t, $data->eStructure, $data->eProducer, $data->eContract, $data->side, $data->tab, $data->bureau, $data->help);
 
-	echo $uiContract->getWaitings($data->eContract, $data->eContract['cContractWaiting']);
+	echo $uiContract->getWaitings($data->eStructure, $data->eContract, $data->eContract['cContractWaiting']);
 
 };
 
@@ -197,7 +197,7 @@ $viewBalance = function($data, DynamicTemplate $t) use ($viewContract) {
 
 	$viewContract($t, $data->eStructure, $data->eProducer, $data->eContract, $data->side, $data->tab, $data->bureau, $data->help);
 
-	echo new \amap\BalanceUi()->getProducerBalance($data->eContract, $data->balance);
+	echo new \amap\BalanceUi()->getProducerBalance($data->eContract, $data->balance, $data->side);
 
 };
 
@@ -268,7 +268,7 @@ new AdaptativeView('updateRule', function($data, PanelTemplate $t) {
 });
 
 new AdaptativeView('archive', function($data, PanelTemplate $t) {
-	return new \amap\ContractUi()->archive($data->e, $data->open, $data->side, $data->hasDates, $data->notify);
+	return new \amap\ContractUi()->archive($data->e, $data->open, $data->side, $data->serving, $data->hasDates, $data->notify);
 });
 
 new AdaptativeView('duplicate', function($data, PanelTemplate $t) {
@@ -298,8 +298,8 @@ new AdaptativeView('updateProduct', function($data, PanelTemplate $t) {
 });
 
 // La ligne écrite depuis la marche des produits (`$throwTunnelLine`) : le panneau qui l'a écrite se
-// ferme, son rang se pose au-dessus du geste qui ajoute, et la marche reçoit « Continuer » si elle ne
-// l'avait pas encore, sans que les cases et les quantités du formulaire soient redessinées.
+// ferme et son rang se pose au-dessus du geste qui ajoute, sans que les cases et les quantités du
+// formulaire soient redessinées.
 $viewTunnelLine = function($data, AjaxTemplate $t) {
 
 	$t->js()->closePanel('#panel-contract-product-create');
@@ -312,8 +312,6 @@ $viewTunnelLine = function($data, AjaxTemplate $t) {
 	);
 
 	$t->qs('#amap-contract-tunnel-negative')->innerHtml(new \amap\ContractProductUi()->getTotalNegative($data->e));
-
-	$t->qs('#amap-contract-tunnel-footer')->removeClass('hide');
 
 	$t->js()->eval('AmapContract.addedLine(qs("#amap-contract-lines-form"))');
 	$t->js()->success('amap', $data->fqn);

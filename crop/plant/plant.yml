@@ -46,6 +46,8 @@ Plant:
   usageAromatic: bool = FALSE
   usageMushroom: bool = FALSE
   usageField: bool = FALSE
+  # Les ids de reference\Production que les usage* désignent, écrits avec eux. Vide : aucun atelier désigné. NULL : pas traduite.
+  productions: ?json
   status: enum(ACTIVE, INACTIVE) = ACTIVE
   criteria: json = PHP([])
   createdAt: date = SPECIAL(now)
@@ -77,6 +79,9 @@ Variety:
   name: text8(1, 50) @collate(general)
   fqn: ?fqn
   reference: ?reference\PlantVariety
+  # La culture au référentiel du ministère que la structure choisit pour cette variété dans le registre phytosanitaire.
+  # NULL = celle de la variété du référentiel, sinon celle de l'espèce.
+  oepp: ?int32(10000, 99999)
   plant: ?plant\Plant
   # NULL pour les seules variétés 1 et 2 (`PlantSetting::VARIETY_MIX`, `VARIETY_UNKNOWN`), sans espèce,
   # que les tranches citent : chaque base de structure les porte, écrites depuis le code par

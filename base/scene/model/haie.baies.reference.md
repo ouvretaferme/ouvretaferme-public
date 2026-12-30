@@ -29,8 +29,15 @@ La haie d'arbustes à petits fruits, laissés en boule. Demandée le 2026-10-12 
 |---|---|---|
 | Clair | `#4d9a4a` | les faces tournées vers le soleil |
 | Sombre | `#2f7d3d` | les flancs |
-| Accent | `#7a1f3d` | les grappes, pièce nommée `fruit` que la scène montre selon la saison |
+| Accent | `#c42f38` | les grappes, pièce nommée `fruit` que la scène montre selon la saison |
 
 ## Modèle
 
 `haie.baies.js`, 208 triangles dont 102 pour les grappes, 3 couleurs. Tronçon de 3 m selon +Z, pied à y = 0, axe à x = 0, les deux bouts portent la section des bouts de `base/scene/model/haie.js` (1,52 m de large aux épaules, dessus plat à 1,9 m) : un tronçon retourné, ou une haie voisine d'une autre forme, se raccorde sans marche. Généré par Blender depuis `haie.baies.blend` (skill 3d), sans ancre. Les grappes sont la pièce `fruit`, six triangles chacune.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des baies sombres et petites, groupées sur le dessus.
+- Trait retenu : quatorze grappes de deux ou trois petites baies rouges, posées à plat dans le feuillage.
+- Couleurs : `#7a1f3d` devient `#c42f38`.
+- Triangles 208 avant, 208 après.
+- Source : cette fiche, aucune photo mesurée.

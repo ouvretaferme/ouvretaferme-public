@@ -30,6 +30,47 @@ class SentinelRatchetTest extends \Test {
 
 	}
 
+	public function testTransmittedLists(): void {
+
+		$lists = ['root' => '/depot', 'time' => 10000, 'tracked' => ['a.php'], 'untracked' => [], 'ignored' => [], 'written' => ['a.php']];
+		$file = tempnam(sys_get_temp_dir(), 'otf-sentinel-lists-');
+
+		$write = function(array $changes) use($file, $lists): string {
+			file_put_contents($file, json_encode($changes + $lists));
+			return hash_file('sha256', $file).':'.$file;
+		};
+
+		$read = function(string $value, int $now = 10060): string|array|null {
+
+			try {
+				return SentinelLib::readLists($value, '/depot', $now);
+			} catch(\Exception $e) {
+				return $e->getMessage();
+			}
+
+		};
+
+		try {
+
+			$value = $write([]);
+
+			$this->assertEquals(['tracked' => ['a.php'], 'untracked' => [], 'ignored' => [], 'written' => ['a.php']], $read($value), 'listes transmises');
+			$this->assertTrue(str_contains((string)$read($value, 10000 + SentinelLib::LISTS_AGE + 1), 'dressées il y a 60 minutes'), 'des listes trop vieilles lèvent');
+
+			file_put_contents($file, substr(file_get_contents($file), 0, -10));
+			$this->assertTrue(str_contains((string)$read($value), 'ne sont pas celles qui ont été transmises'), 'des listes tronquées lèvent');
+
+			$this->assertEquals(NULL, $read($write(['root' => '/copie'])), 'les listes d\'un autre arbre ne se lisent pas');
+			$this->assertTrue(str_contains((string)$read($write(['tracked' => []])), 'aucun fichier suivi'), 'des listes sans fichier suivi lèvent');
+
+		} finally {
+			unlink($file);
+		}
+
+		$this->assertTrue(str_contains((string)$read($value), 'fichier absent'), 'un fichier absent lève');
+
+	}
+
 	public function testCompareIgnoresAnUntrackedFile(): void {
 
 		// Un fichier présent sur le disque que git ne suit pas n'a aucun geste juste : le déclarer
@@ -194,6 +235,24 @@ class SentinelRatchetTest extends \Test {
 		// PHP ouvre un attribut par `#[`, un seul jeton, et le ferme par un `]` ordinaire
 		$tokens = SentinelLib::getTokens('<?php function f(#[A] $x, $y) {}');
 		$this->assertEquals(10, SentinelLib::getClosing($tokens, 3), 'un attribut ne ferme pas la parenthèse qui le porte');
+
+	}
+
+	public function testNamespaceOfAFile(): void {
+
+		$namespaces = [];
+
+		foreach([
+			'simple' => 'namespace shop; class Shop {}',
+			'composé' => 'namespace main\\sub; class Shop {}',
+			'bloc nommé' => 'namespace shop { class Shop {} }',
+			'bloc global' => 'namespace { class Shop {} } namespace shop { class Point {} }',
+			'aucun' => 'class Shop {}',
+		] as $case => $code) {
+			$namespaces[$case] = SentinelLib::getNamespace(SentinelLib::getTokens('<?php '.$code));
+		}
+
+		$this->assertEquals(['simple' => 'shop', 'composé' => 'main\\sub', 'bloc nommé' => 'shop', 'bloc global' => '', 'aucun' => ''], $namespaces, 'un bloc global n\'a pas de nom');
 
 	}
 

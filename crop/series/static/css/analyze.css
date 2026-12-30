@@ -16,6 +16,8 @@ div.analyze-working-time-value {
 div.analyze-working-time-months {
 	display: grid;
 	grid-template-columns: repeat(12, 1fr);
+	/* Rangées d'égale hauteur : un mois à venir ne porte que son nom, et sans cette règle une rangée de mois à venir est plus basse d'une ligne sous 992 px. */
+	grid-auto-rows: 1fr;
 	grid-gap: 1px 1px;
 	margin-bottom: 1rem;
 }
@@ -90,12 +92,47 @@ div.analyze-working-time-wrapper span.task-time-minutes {
 
 
 
-.analyze-tasks-wrapper {
-	overflow-y: auto;
+/* La productivité, une colonne par intervention suivie, que le téléphone ne montre pas. Les colonnes se resserrent ensemble
+   jusqu'à un plancher où leur valeur tient sur deux lignes, et le tableau ne défile que si le cadre reste plus étroit que ces
+   planchers. */
+.analyze-pace {
+	--analyze-pace-columns: 2rem minmax(6.25rem, 10rem) repeat(2, minmax(4.8rem, 6rem)) repeat(var(--analyze-pace-actions), minmax(5.5rem, 8rem));
+	overflow-x: auto;
 }
 
-.analyze-tasks {
-	min-width: 500px;
+.analyze-pace .series-item-working-time {
+	grid-template-columns: var(--analyze-pace-columns);
+}
+
+/* Le temps par espèce, par intervention, par catégorie et par série : au téléphone, la seconde rangée d'une espèce part de
+   sous son nom, après son image, 2 rem, et ce que l'écart de util-vignette a de plus que celui de la carte. */
+.analyze-times {
+	--util-table-stack-lead: calc(2rem + var(--space-md) - var(--space-sm));
+}
+
+/* Un rang sans seconde rangée tient à la hauteur d'une cible tactile, plus haute que son nom. La coupure de la carte y reste
+   une ligne vide, qui prendrait la moitié de cette hauteur et remonterait le nom. */
+@media not all and (min-width: 768px) {
+
+	.analyze-times-row {
+		align-content: center;
+	}
+
+	/* Dans une cellule, le nom se cale en haut de son image : la carte le ramène à la hauteur du temps et du chevron. */
+	.analyze-times .util-vignette > .analyze-times-name {
+		align-self: center;
+	}
+
+}
+
+/* Au bureau, « Temps passé » se centre sur le temps et sa part. Au téléphone, l'anneau donne la part, et la tête s'aligne sur
+   la seule colonne qui lui reste. */
+@media not all and (min-width: 768px) {
+
+	.analyze-values .analyze-share-head {
+		text-align: right;
+	}
+
 }
 
 .analyze-tasks .tasks-planning-item-series {
@@ -106,10 +143,133 @@ div.analyze-working-time-wrapper span.task-time-minutes {
 	margin-top: 0.25rem;
 }
 
-@media (max-width: 767px) {
+/* Le balisage suit la carte du téléphone, le nom puis une phrase qui porte la série et la note. Au bureau, la série se
+   lit au-dessus du nom et la note dessous. */
+@media (min-width: 768px) {
 
-	.analyze-tasks-users {
+	.analyze-tasks-body {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.analyze-tasks-line {
+		display: contents;
+	}
+
+	.analyze-tasks-line > .tasks-planning-item-series {
+		order: -1;
+	}
+
+}
+
+/* La carte du téléphone garde le nom et le temps sur sa première rangée. La seconde donne la phrase, puis les personnes. */
+@media not all and (min-width: 768px) {
+
+	.analyze-tasks-date {
+		font-weight: bold;
+		line-height: 1.2;
+	}
+
+	table.analyze-tasks > tbody > tr > .analyze-tasks-time {
+		order: 2;
+	}
+
+	table.analyze-tasks > tbody > tr > .analyze-tasks-time > .tasks-planning-item-time {
+		width: auto;
+		padding: 0;
+		font-size: 1rem;
+	}
+
+	/* Le format du temps dit déjà ce qu'il est. */
+	.analyze-tasks .tasks-planning-item-time-icon {
 		display: none;
+	}
+
+	/* La phrase passe à la ligne une fois, puis s'abrège : la page de l'intervention, première entrée du menu, la donne
+	   entière. */
+	.analyze-tasks-line {
+		flex: 1 1 0;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		overflow: hidden;
+		overflow-wrap: break-word;
+		color: var(--muted);
+		font-family: var(--customFont, var(--font-table));
+		font-size: 1rem;
+		font-weight: normal;
+		line-height: 1.5;
+	}
+
+	/* La série, la note, ses lignes et ses cases se suivent dans la phrase, sans ligne à elles. */
+	.analyze-tasks-line :is(.tasks-planning-item-series, .tasks-planning-item-description, .tasks-planning-item-description div) {
+		display: inline;
+		margin: 0;
+		padding: 0;
+		font-size: inherit;
+		line-height: inherit;
+	}
+
+	.analyze-tasks-line br {
+		display: none;
+	}
+
+	/* Une case se coche dans la carte comme au bureau : elle passe au-dessus du lien qui couvre le rang, et sa marge
+	   élargit ce que le doigt atteint sans déplacer l'icône. */
+	.analyze-tasks-line .tasks-planning-item-description [data-action="task-checkbox"] {
+		position: relative;
+		z-index: var(--table-row-answer-layer);
+		margin: 0 calc(-1 * var(--space-xs));
+		padding: var(--space-xs);
+	}
+
+	/* L'icône d'une case ne quitte pas le premier mot de ce qu'elle coche. Une ligne se coupe après une image même devant une
+	   espace insécable : la coupure s'interdit sur leur parent, et le texte retrouve les siennes. */
+	.analyze-tasks-line .flow-timeline-description-list {
+		white-space: nowrap;
+	}
+
+	.analyze-tasks-line .flow-timeline-description-list > :last-child {
+		white-space: normal;
+	}
+
+	.analyze-tasks-line .flow-timeline-description-list > :last-child::before {
+		content: '\00a0';
+	}
+
+	/* La semaine de départ tient dans la hauteur de sa ligne et ne quitte pas le nom de sa série : le signe sans largeur
+	   interdit la coupure entre les deux. */
+	.analyze-tasks-line .plant-start {
+		display: inline;
+		padding-block: 0.125em;
+	}
+
+	.analyze-tasks-line .plant-start::before {
+		content: '\2060';
+	}
+
+	/* Les personnes restent au bout de la première ligne de la phrase. */
+	table.analyze-tasks > tbody > tr > .analyze-tasks-users {
+		flex: none;
+		align-self: flex-start;
+		margin-left: auto;
+		white-space: nowrap;
+	}
+
+	.analyze-tasks .tasks-item-users-list {
+		margin-top: 0;
+	}
+
+	.analyze-tasks .tasks-planning-item-series-word {
+		display: none;
+	}
+
+	.analyze-tasks .tasks-planning-item-series-name {
+		text-decoration: none;
+	}
+
+	.analyze-tasks :is(.tasks-planning-item-series-places, .tasks-planning-item-series-places > div) {
+		font-size: inherit;
 	}
 
 }

@@ -28,34 +28,40 @@ namespace dev;
 class CssSentinelTest extends SentinelTest {
 
 	const BREAKPOINT = [
+		'accounting/cash/static/css/cash.css' => 1,
+		'accounting/training/static/css/training.css' => 1,
 		// Le palier tablette du gabarit (`Structure.isTablet()`), où la météo se range à côté des entrées
 		'base/dashboard/static/css/pilotage.css' => 1,
-		'commercialisation/catalog/static/css/offer.css' => 6,
-		'commercialisation/selling/static/css/item.css' => 2,
-		'commercialisation/selling/static/css/market.css' => 8,
-		'commercialisation/selling/static/css/merchant.css' => 3,
+		'base/structure/static/css/apiKey.css' => 1,
+		'commercialisation/catalog/static/css/offer.css' => 11,
+		'commercialisation/selling/static/css/item.css' => 3,
+		'commercialisation/selling/static/css/market.css' => 12,
+		'commercialisation/selling/static/css/merchant.css' => 4,
 		'commercialisation/shop/static/css/design-bucolique.css' => 2,
+		'commercialisation/shop/static/css/manage.css' => 1,
 		'commercialisation/shop/static/css/menu.css' => 3,
-		'commercialisation/shop/static/css/shop.css' => 1,
+		'commercialisation/shop/static/css/shop.css' => 2,
 		// Le rail à 1100 px du gabarit (`template-structure.css`) : au-dessus, l'entrée des règles quitte la
 		// colonne pour son bouton au pied ; en dessous, la tête collée de la tablette compte ses deux rangées
 		'community/forum/static/css/forum.css' => 2,
 		'framework/editor/static/css/editor.css' => 2,
 		'framework/util/static/css/batch.css' => 1,
 		'main/main/static/css/chart.css' => 1,
-		'main/main/static/css/component.css' => 1,
+		'main/main/static/css/component.css' => 8,
+		'main/main/static/css/lock.css' => 1,
 		// Dont la taille de la racine, qui suit ses propres paliers (`html { font-size }`)
 		'main/main/static/css/reboot.css' => 11,
 		'main/main/static/css/root.css' => 5,
 		'main/main/static/css/template-doc.css' => 1,
 		// Dont le plafond du gabarit à 2400 px, palier de la taille de la racine (`reboot.css`), et le
 		// rail à 1100 px, palier du gabarit que le menu sombre reprend tel quel
-		'main/main/static/css/template-structure.css' => 13,
+		'main/main/static/css/template-structure.css' => 16,
 		'main/main/static/css/template-website.css' => 1,
 		'main/website/static/css/design-classique.css' => 1,
 		'main/website/static/css/design-simple.css' => 1,
 		'production/map/static/css/bed.css' => 1,
 		'production/map/static/css/zone.css' => 3,
+		'production/planning/static/css/planning.css' => 1,
 		'crop/series/static/css/place.css' => 3,
 		'crop/series/static/css/series.css' => 1,
 	];
@@ -72,8 +78,7 @@ class CssSentinelTest extends SentinelTest {
 	 * 2026-11-10). Les seuils écrits en JS et en PHP se tiennent dans MATCH_MEDIA_MAX_WIDTH.
 	 */
 	const MAX_WIDTH = [
-		'accounting/account/static/css/account.css' => 1,
-		'accounting/asset/static/css/asset.css' => 4,
+		'accounting/asset/static/css/asset.css' => 3,
 		'accounting/bank/static/css/cashflow.css' => 1,
 		'accounting/bank/static/css/import.css' => 1,
 		'accounting/bank/static/css/reconciliation.css' => 1,
@@ -85,7 +90,7 @@ class CssSentinelTest extends SentinelTest {
 		'accounting/journal/static/css/pattern.css' => 1,
 		'accounting/loan/static/css/loan.css' => 1,
 		'accounting/overview/static/css/balance.css' => 1,
-		'accounting/preaccounting/static/css/preaccounting.css' => 3,
+		'accounting/preaccounting/static/css/preaccounting.css' => 1,
 		'accounting/preaccounting/static/css/step.css' => 3,
 		'accounting/projection/static/css/projection.css' => 7,
 		'accounting/taxReturn/static/css/taxReturn.css' => 1,
@@ -98,38 +103,28 @@ class CssSentinelTest extends SentinelTest {
 		'base/mail/static/css/contact.css' => 2,
 		'base/mail/static/css/mail.css' => 2,
 		'base/media/static/css/media.css' => 1,
-		'base/product/static/css/stock.css' => 2,
 		'base/structure/static/css/apiKey.css' => 5,
 		'base/structure/static/css/community.css' => 1,
 		'base/structure/static/css/profile.css' => 3,
-		'base/structure/static/css/share.css' => 1,
-		'base/structure/static/css/survey.css' => 1,
-		'base/user/static/css/admin.css' => 2,
 		'commercialisation/amap/static/css/customer.css' => 1,
 		'commercialisation/amap/static/css/distribution.css' => 2,
 		'commercialisation/amap/static/css/duty.css' => 1,
 		'commercialisation/amap/static/css/membershipRequest.css' => 1,
 		'commercialisation/amap/static/css/producer.css' => 1,
-		'commercialisation/amap/static/css/sheet.css' => 1,
-		'commercialisation/amap/static/css/subscription.css' => 3,
+		'commercialisation/amap/static/css/subscription.css' => 2,
 		'commercialisation/catalog/static/css/offer.css' => 24,
-		'commercialisation/local/static/css/admin.css' => 1,
-		'commercialisation/local/static/css/listing.css' => 1,
-		'commercialisation/local/static/css/local.css' => 5,
-		'commercialisation/local/static/css/place.css' => 1,
-		'commercialisation/payment/static/css/wallet.css' => 5,
+		'commercialisation/local/static/css/local.css' => 4,
+		'commercialisation/payment/static/css/wallet.css' => 4,
 		'commercialisation/quotation/static/css/panel.css' => 1,
-		'commercialisation/quotation/static/css/quotation.css' => 16,
+		'commercialisation/quotation/static/css/quotation.css' => 14,
 		'commercialisation/quotation/static/css/synthesis.css' => 2,
 		'commercialisation/selling/static/css/campaign.css' => 1,
 		'commercialisation/selling/static/css/composition.css' => 1,
 		'commercialisation/selling/static/css/customer.css' => 3,
 		'commercialisation/selling/static/css/item.css' => 10,
 		'commercialisation/selling/static/css/merchant.css' => 9,
-		'commercialisation/selling/static/css/order.css' => 3,
 		'commercialisation/selling/static/css/preparation.css' => 1,
 		'commercialisation/shop/static/css/basket.css' => 4,
-		'commercialisation/shop/static/css/date.css' => 1,
 		'commercialisation/shop/static/css/design-ami.css' => 3,
 		'commercialisation/shop/static/css/design-bucolique.css' => 6,
 		'commercialisation/shop/static/css/design-bulles.css' => 3,
@@ -148,11 +143,10 @@ class CssSentinelTest extends SentinelTest {
 		'commercialisation/shop/static/css/design-splash.css' => 3,
 		'commercialisation/shop/static/css/design-vintage.css' => 3,
 		'commercialisation/shop/static/css/manage.css' => 8,
-		'commercialisation/shop/static/css/point.css' => 2,
+		'commercialisation/shop/static/css/point.css' => 1,
 		'framework/editor/static/css/editor.css' => 10,
-		'main/admin/static/css/statistic.css' => 6,
 		'main/analyze/static/css/report.css' => 2,
-		'main/learning/static/css/learning.css' => 16,
+		'main/learning/static/css/learning.css' => 8,
 		'main/main/static/css/chart.css' => 2,
 		'main/main/static/css/customize.css' => 3,
 		'main/main/static/css/legal.css' => 1,
@@ -164,30 +158,23 @@ class CssSentinelTest extends SentinelTest {
 		'main/presentation/static/css/restitution.css' => 1,
 		'main/website/static/css/manage.css' => 4,
 		'main/website/static/css/widget.css' => 5,
-		'production/aid/static/css/admin.css' => 3,
-		'production/aid/static/css/aid.css' => 1,
 		'production/map/static/css/bed.css' => 5,
-		'production/map/static/css/decorUpload.css' => 1,
 		'production/map/static/css/onboarding.css' => 1,
-		'crop/plant/static/css/analyze.css' => 2,
-		'crop/plant/static/css/community.css' => 6,
+		'crop/plant/static/css/community.css' => 4,
 		'crop/plant/static/css/varietyRating.css' => 1,
 		'crop/sequence/static/css/crop.css' => 3,
 		'crop/sequence/static/css/sequence.css' => 5,
 		'crop/sequence/static/css/slice.css' => 1,
-		'crop/series/static/css/analyze.css' => 5,
+		'crop/series/static/css/analyze.css' => 4,
 		'crop/series/static/css/dashboard.css' => 1,
 		'crop/series/static/css/place.css' => 3,
 		'crop/series/static/css/placeGarden.css' => 1,
-		'crop/series/static/css/series.css' => 14,
+		'crop/series/static/css/series.css' => 13,
 		'crop/series/static/css/vegetableDashboard.css' => 1,
 		'production/toolbox/static/css/calculator.css' => 2,
-		'production/toolbox/static/css/catalog.css' => 1,
-		'production/toolbox/static/css/composition.css' => 14,
+		'production/toolbox/static/css/composition.css' => 10,
 		'production/toolbox/static/css/fertilization.css' => 3,
-		'production/toolbox/static/css/maintenance.css' => 2,
-		'production/toolbox/static/css/toolbox.css' => 6,
-		'production/toolbox/static/css/treatment.css' => 2,
+		'production/toolbox/static/css/toolbox.css' => 1,
 		'production/work/static/css/routine.css' => 1,
 	];
 
@@ -242,18 +229,15 @@ class CssSentinelTest extends SentinelTest {
 
 	const MOTION = [
 		'accounting/journal/static/css/operation.css' => 1,
-		'accounting/preaccounting/static/css/preaccounting.css' => 1,
 		'base/media/static/css/upload.css' => 2,
 		'base/structure/static/css/apiKey.css' => 1,
 		'connector/stripe/static/css/stripe.css' => 1,
 		'commercialisation/payment/static/css/wallet.css' => 1,
 		'base/product/static/css/category.css' => 1,
-		'base/product/static/css/stock.css' => 1,
 		'commercialisation/quotation/static/css/panel.css' => 1,
 		'commercialisation/quotation/static/css/quotation.css' => 1,
 		'commercialisation/selling/static/css/market.css' => 4,
 		'commercialisation/selling/static/css/merchant.css' => 1,
-		'commercialisation/selling/static/css/order.css' => 1,
 		'commercialisation/selling/static/css/sale.css' => 1,
 		'commercialisation/shop/static/css/basket.css' => 1,
 		'commercialisation/shop/static/css/manage.css' => 1,
@@ -323,7 +307,6 @@ class CssSentinelTest extends SentinelTest {
 		'base/structure/static/css/apiKey.css' => 1,
 		'commercialisation/payment/static/css/wallet.css' => 1,
 		'base/product/static/css/category.css' => 1,
-		'base/product/static/css/stock.css' => 1,
 		'commercialisation/quotation/static/css/panel.css' => 1,
 		'commercialisation/quotation/static/css/quotation.css' => 1,
 		'commercialisation/selling/static/css/market.css' => 3,
@@ -355,7 +338,6 @@ class CssSentinelTest extends SentinelTest {
 		'base/media/static/css/upload.css' => 2,
 		'commercialisation/payment/static/css/wallet.css' => 1,
 		'base/product/static/css/category.css' => 1,
-		'base/product/static/css/stock.css' => 1,
 		'commercialisation/selling/static/css/market.css' => 2,
 		'commercialisation/selling/static/css/sale.css' => 1,
 		'commercialisation/shop/static/css/menu.css' => 1,
@@ -448,20 +430,19 @@ class CssSentinelTest extends SentinelTest {
 		// L'en-tête des opérations bancaires masqué au téléphone, comme journal.css, en `@media screen` pour que la page imprimée le garde
 		'accounting/bank/static/css/cashflow.css' => 1,
 		// L'en-tête des opérations d'un cahier et celui des suggestions d'import masqués au téléphone, comme journal.css, en `@media screen` pour que la page imprimée les garde
-		'accounting/cash/static/css/cash.css' => 2,
+		'accounting/cash/static/css/cash.css' => 1,
 		'accounting/company/static/css/company.css' => 1,
 		'accounting/financialYear/static/css/financialYear.css' => 1,
 		'accounting/financialYear/static/css/pdf.css' => 7,
 		'accounting/invoicing/static/css/invoicing.css' => 1,
 		'accounting/invoicing/static/css/pdf.css' => 1,
-		// L'en-tête du livre journal et celui du grand livre masqués au téléphone, comme proof.css, en `@media screen` pour que la page imprimée les garde : hide-sm-down les masquerait aussi à l'impression
-		'accounting/journal/static/css/journal.css' => 2,
+		// L'en-tête du livre journal masqué au téléphone, comme proof.css, en `@media screen` pour que la page imprimée le garde : hide-sm-down le masquerait aussi à l'impression
+		'accounting/journal/static/css/journal.css' => 1,
 		'accounting/journal/static/css/pattern.css' => 1,
 		'accounting/overview/static/css/balance.css' => 3,
 		'accounting/overview/static/css/incomeStatement.css' => 3,
 		// L'en-tête d'un import des ventes ou des achats masqué au téléphone, comme journal.css, en `@media screen` pour que la page imprimée le garde
 		'accounting/preaccounting/static/css/invoicing.css' => 1,
-		'accounting/preaccounting/static/css/preaccounting.css' => 7,
 		'accounting/taxReturn/static/css/pdf.css' => 13,
 		'accounting/taxReturn/static/css/taxReturn.css' => 2,
 		'accounting/town/static/css/town.css' => 3,
@@ -472,11 +453,9 @@ class CssSentinelTest extends SentinelTest {
 		'base/scene/static/css/scene.css' => 3,
 		'base/structure/static/css/weather.css' => 2,
 		'commercialisation/amap/static/css/sheet.css' => 1,
-		'commercialisation/amap/static/css/subscription.css' => 3,
 		'commercialisation/payment/static/css/payment.css' => 1,
 		'commercialisation/catalog/static/css/shopVariant.css' => 1,
 		'commercialisation/quotation/static/css/panel.css' => 2,
-		'commercialisation/selling/static/css/analyzeVariant.css' => 2,
 		'commercialisation/selling/static/css/composition.css' => 4,
 		'commercialisation/selling/static/css/market.css' => 2,
 		'commercialisation/selling/static/css/pdf.css' => 1,
@@ -489,43 +468,43 @@ class CssSentinelTest extends SentinelTest {
 		'commercialisation/shop/static/css/shop.css' => 12,
 		'framework/util/static/css/batch.css' => 2,
 		'framework/util/static/css/form.css' => 2,
-		'internal/communication/static/css/note.css' => 1,
-		'main/admin/static/css/statistic.css' => 6,
+		'main/admin/static/css/statistic.css' => 3,
 		'main/analyze/static/css/report.css' => 3,
-		'main/design/static/css/design.css' => 12,
+		'main/design/static/css/design.css' => 6,
 		'main/learning/static/css/learning.css' => 10,
+		// Le gabarit de l'administration : le bandeau va d'un bord à l'autre de l'écran, et une liste touche ces bords au téléphone
+		'main/main/static/css/admin.css' => 4,
 		'main/main/static/css/customize.css' => 1,
 		'main/main/static/css/pdf.css' => 17,
 		'main/main/static/css/template-base.css' => 6,
 		'main/main/static/css/template-community.css' => 1,
 		'main/main/static/css/template-structure.css' => 10,
-		'production/map/static/css/plan.css' => 9,
-		'production/map/static/css/scene.css' => 36,
+		'production/map/static/css/plan.css' => 7,
+		'production/map/static/css/scene.css' => 20,
 		'production/map/static/css/zone.css' => 1,
 		// La quantité des ventes à venir sur l'accueil reprend aussi le `flex: none` du rang, que ce compte ne voit pas, son sujet `:last-child` ne portant aucune classe `util-*`
-		'production/planning/static/css/planning.css' => 44,
-		'crop/plant/static/css/analyze.css' => 3,
+		'production/planning/static/css/planning.css' => 43,
+		'crop/plant/static/css/analyze.css' => 1,
 		// Les cartes d'une conduite restent en trois colonnes entre 992 et 1199 px, où util-cards-3 passe à deux
 		'crop/plant/static/css/community.css' => 1,
 		'crop/sequence/static/css/flow.css' => 1,
 		'crop/series/static/css/gardenChairs.css' => 2,
-		'crop/series/static/css/place.css' => 7,
+		'crop/series/static/css/place.css' => 2,
 		'crop/series/static/css/planning.css' => 4,
-		'crop/series/static/css/series.css' => 10,
+		'crop/series/static/css/series.css' => 9,
 		'production/toolbox/static/css/calculator.css' => 3,
 		'production/toolbox/static/css/composition.css' => 16,
 		'production/toolbox/static/css/fertilization.css' => 1,
-		'production/toolbox/static/css/maintenance.css' => 4,
+		'production/toolbox/static/css/maintenance.css' => 2,
 		'production/toolbox/static/css/pdfTable.css' => 7,
 		'production/toolbox/static/css/toolbox.css' => 1,
-		'production/toolbox/static/css/treatment.css' => 3,
+		'production/toolbox/static/css/treatment.css' => 1,
 		'production/work/static/css/routine.css' => 1,
 	];
 
 	/**
-	 * Les tailles de texte sous le plancher (`findSmallText()`). Relevé sur `origin/main` à
-	 * `b41869f01` le 2026-10-16 : 551 dans 119 feuilles, dont les 38 de component.css que le skill
-	 * `ui` compte déjà comme une dette du socle.
+	 * Les tailles de texte sous le plancher (`findSmallText()`), par feuille. Le total est la somme
+	 * de ce tableau, et la part de component.css est la dette du socle que le skill `ui` compte.
 	 */
 	const SMALL_TEXT = [
 		'accounting/company/static/css/onboarding.css' => 2,
@@ -538,7 +517,7 @@ class CssSentinelTest extends SentinelTest {
 		'accounting/journal/static/css/pattern.css' => 1,
 		'accounting/overview/static/css/sig.css' => 1,
 		'accounting/preaccounting/static/css/invoicing.css' => 2,
-		'accounting/preaccounting/static/css/preaccounting.css' => 6,
+		'accounting/preaccounting/static/css/preaccounting.css' => 1,
 		'accounting/proof/static/css/proof.css' => 1,
 		'accounting/taxReturn/static/css/pdf.css' => 1,
 		'accounting/town/static/css/town.css' => 1,
@@ -546,7 +525,6 @@ class CssSentinelTest extends SentinelTest {
 		'base/mail/static/css/contact.css' => 1,
 		'base/mail/static/css/mail.css' => 1,
 		'base/structure/static/css/apiKey.css' => 3,
-		'base/structure/static/css/profile.css' => 4,
 		'base/structure/static/css/structure.css' => 1,
 		'base/structure/static/css/system.css' => 2,
 		'base/user/static/css/avatar.css' => 1,
@@ -555,7 +533,7 @@ class CssSentinelTest extends SentinelTest {
 		'base/product/static/css/product.css' => 3,
 		'commercialisation/catalog/static/css/shopVariant.css' => 3,
 		'base/product/static/css/stock.css' => 1,
-		'commercialisation/quotation/static/css/quotation.css' => 30,
+		'commercialisation/quotation/static/css/quotation.css' => 29,
 		'commercialisation/quotation/static/css/synthesis.css' => 2,
 		'commercialisation/selling/static/css/campaign.css' => 1,
 		'commercialisation/selling/static/css/customer.css' => 1,
@@ -589,12 +567,12 @@ class CssSentinelTest extends SentinelTest {
 		// La sonde de `.columns:before`, masquée, dont 1px ne dimensionne aucun texte lu
 		'framework/util/static/css/column.css' => 1,
 		'framework/util/static/css/form.css' => 2,
-		'main/admin/static/css/statistic.css' => 21,
+		'main/admin/static/css/statistic.css' => 10,
 		'main/analyze/static/css/report.css' => 2,
 		'main/design/static/css/design.css' => 6,
 		'main/learning/static/css/learning.css' => 2,
 		'main/main/static/css/chart.css' => 1,
-		'main/main/static/css/component.css' => 27,
+		'main/main/static/css/component.css' => 21,
 		'main/main/static/css/customize.css' => 3,
 		'main/main/static/css/pdf.css' => 8,
 		'main/main/static/css/reboot.css' => 1,
@@ -617,9 +595,9 @@ class CssSentinelTest extends SentinelTest {
 		'main/website/static/css/design-sommaire.css' => 10,
 		'production/map/static/css/bed.css' => 1,
 		'production/map/static/css/onboarding.css' => 2,
-		'production/map/static/css/plan.css' => 12,
+		'production/map/static/css/plan.css' => 11,
 		'production/map/static/css/plot.css' => 1,
-		'production/map/static/css/scene.css' => 2,
+		'production/map/static/css/scene.css' => 1,
 		'production/map/static/css/zone.css' => 1,
 		'production/planning/static/css/planning.css' => 3,
 		'crop/plant/static/css/community.css' => 12,
@@ -630,8 +608,9 @@ class CssSentinelTest extends SentinelTest {
 		'crop/sequence/static/css/flow.css' => 3,
 		'crop/series/static/css/cultivation.css' => 3,
 		'crop/series/static/css/gardenChairs.css' => 2,
-		'crop/series/static/css/place.css' => 28,
-		'crop/series/static/css/placeGarden.css' => 11,
+		// Exception : l'année de rotation des cadres de planche à 0,8 rem, décidée le 19/12, une ligne dans chacune des deux feuilles
+		'crop/series/static/css/place.css' => 29,
+		'crop/series/static/css/placeGarden.css' => 12,
 		'crop/series/static/css/series.css' => 37,
 		'crop/series/static/css/task.css' => 3,
 		'production/toolbox/static/css/composition.css' => 5,
@@ -649,7 +628,6 @@ class CssSentinelTest extends SentinelTest {
 		'accounting/asset/static/css/asset.css' => 1,
 		'accounting/bank/static/css/reconciliation.css' => 1,
 		'accounting/bank/static/css/statement.css' => 1,
-		'accounting/cash/static/css/cash.css' => 1,
 		'accounting/company/static/css/company.css' => 1,
 		'accounting/company/static/css/onboarding.css' => 1,
 		'accounting/financialYear/static/css/financialYear.css' => 2,
@@ -670,11 +648,9 @@ class CssSentinelTest extends SentinelTest {
 		'base/media/static/css/upload.css' => 5,
 		'base/notification/static/css/notification.css' => 5,
 		'base/scene/static/css/scene.css' => 1,
-		'base/structure/static/css/profile.css' => 4,
-		'base/structure/static/css/share.css' => 3,
+		'base/structure/static/css/profile.css' => 3,
 		'base/structure/static/css/survey.css' => 1,
 		'base/structure/static/css/weather.css' => 1, // les six heures d'un moment de la météo du menu derrière la colonne de l'icône du vent : un nombre de colonnes, pas une valeur d'échelle
-		'base/user/static/css/admin.css' => 1,
 		'base/user/static/css/avatar.css' => 1,
 		'base/user/static/css/tos.css' => 1,
 		'base/user/static/css/user.css' => 2,
@@ -685,11 +661,10 @@ class CssSentinelTest extends SentinelTest {
 		'commercialisation/amap/static/css/producer.css' => 1,
 		'commercialisation/amap/static/css/subscription.css' => 3,
 		'commercialisation/external/static/css/document.css' => 4,
-		'commercialisation/payment/static/css/wallet.css' => 3,
+		'commercialisation/payment/static/css/wallet.css' => 2,
 		'commercialisation/catalog/static/css/offer.css' => 7,
 		'base/product/static/css/product.css' => 1,
 		'commercialisation/catalog/static/css/shopVariant.css' => 2,
-		'base/product/static/css/stock.css' => 1,
 		'commercialisation/quotation/static/css/quotation.css' => 16,
 		'commercialisation/quotation/static/css/synthesis.css' => 4,
 		'commercialisation/selling/static/css/composition.css' => 1,
@@ -722,29 +697,27 @@ class CssSentinelTest extends SentinelTest {
 		'commercialisation/shop/static/css/menu.css' => 1,
 		'commercialisation/shop/static/css/shop.css' => 3,
 		'framework/api/static/css/authorize.css' => 1,
-		'framework/dev/static/css/admin.css' => 1,
 		'framework/dev/static/css/dev.css' => 2,
-		'framework/dev/static/css/monitoring.css' => 1,
 		'framework/editor/static/css/editor.css' => 15,
 		'framework/util/static/css/batch.css' => 3,
 		'framework/util/static/css/form.css' => 7, // les deux marges égales de l'autocomplete plein écran, qui centrent le champ et portent la croix : une place calée sur la cible tactile, pas une valeur d'échelle
 		'framework/util/static/css/lime.css' => 7,
 		'framework/util/static/css/steps.css' => 2,
-		'main/admin/static/css/statistic.css' => 6,
+		'main/admin/static/css/statistic.css' => 3,
 		'main/analyze/static/css/report.css' => 3,
 		'main/design/static/css/design.css' => 10,
-		'main/learning/static/css/learning.css' => 13,
-		'main/main/static/css/component.css' => 60,
+		'main/learning/static/css/learning.css' => 11,
+		'main/main/static/css/component.css' => 59,
 		'main/main/static/css/customize.css' => 5,
 		'main/main/static/css/home.css' => 2,
 		'main/main/static/css/onboarding.css' => 2,
 		'main/main/static/css/pdf.css' => 4,
 		'main/main/static/css/public.css' => 1,
-		'main/main/static/css/reboot.css' => 3,
+		'main/main/static/css/reboot.css' => 2,
 		'main/main/static/css/root.css' => 5,
 		'main/main/static/css/template-base.css' => 7,
 		'main/main/static/css/template-doc.css' => 5,
-		'main/main/static/css/template-structure.css' => 20,
+		'main/main/static/css/template-structure.css' => 18,
 		'main/presentation/static/css/feature.css' => 3,
 		'main/presentation/static/css/landing.css' => 7,
 		'main/website/static/css/design-arche.css' => 5,
@@ -767,7 +740,6 @@ class CssSentinelTest extends SentinelTest {
 		'production/map/static/css/scene.css' => 2,
 		'production/map/static/css/zone.css' => 10,
 		'production/planning/static/css/planning.css' => 26,
-		'crop/plant/static/css/analyze.css' => 1,
 		'crop/plant/static/css/community.css' => 9,
 		'crop/plant/static/css/criterion.css' => 3,
 		'crop/plant/static/css/varietyRating.css' => 2,
@@ -777,17 +749,17 @@ class CssSentinelTest extends SentinelTest {
 		'crop/sequence/static/css/sequence.css' => 5,
 		'crop/series/static/css/compare.css' => 4,
 		'crop/series/static/css/cultivation.css' => 4,
-		'crop/series/static/css/gardenChairs.css' => 3,
-		'crop/series/static/css/place.css' => 35,
+		'crop/series/static/css/gardenChairs.css' => 2,
+		'crop/series/static/css/place.css' => 34,
 		'crop/series/static/css/placeGarden.css' => 9,
-		'crop/series/static/css/series.css' => 59,
+		'crop/series/static/css/series.css' => 58,
 		'crop/series/static/css/task.css' => 7,
 		'crop/series/static/css/timesheet.css' => 2,
 		'crop/series/static/css/vegetableDashboard.css' => 1,
-		'production/toolbox/static/css/catalog.css' => 1,
 		'production/toolbox/static/css/composition.css' => 15,
 		'production/toolbox/static/css/fertilization.css' => 5,
-		'production/toolbox/static/css/treatment.css' => 6,
+		'production/toolbox/static/css/treatment.css' => 2,
+		'production/trial/static/css/trial.css' => 2, // alignement des critères entre eux, faute d'un token de largeur de colonne de résultats, besoin porté à la synthèse DS de fin de chantier
 	];
 
 	/**
@@ -814,7 +786,6 @@ class CssSentinelTest extends SentinelTest {
 	 * une propriété qu'il laisse à sa valeur initiale.
 	 */
 	const UTIL_SPACING = [
-		'accounting/cash/static/css/cash.css' => 1,
 		'accounting/financialYear/static/css/financialYear.css' => 1,
 		'accounting/journal/static/css/pattern.css' => 2,
 		'accounting/preaccounting/static/css/preaccounting.css' => 1,
@@ -826,21 +797,17 @@ class CssSentinelTest extends SentinelTest {
 		'base/product/static/css/product.css' => 1,
 		'commercialisation/selling/static/css/composition.css' => 1,
 		'commercialisation/selling/static/css/market.css' => 1,
-		'internal/communication/static/css/note.css' => 1,
-		'main/admin/static/css/statistic.css' => 2,
 		'main/design/static/css/design.css' => 2,
 		'main/learning/static/css/learning.css' => 3,
 		'main/main/static/css/template-community.css' => 1,
 		'main/main/static/css/template-structure.css' => 1,
 		'production/map/static/css/plan.css' => 1,
-		'production/map/static/css/scene.css' => 3,
+		'production/map/static/css/scene.css' => 2,
 		'production/planning/static/css/planning.css' => 15,
 		'crop/plant/static/css/community.css' => 1,
 		'production/toolbox/static/css/calculator.css' => 2,
 		'production/toolbox/static/css/composition.css' => 6,
 		'production/toolbox/static/css/fertilization.css' => 1,
-		'production/toolbox/static/css/toolbox.css' => 1,
-		'production/toolbox/static/css/treatment.css' => 2,
 	];
 
 	/**
@@ -1117,9 +1084,12 @@ class CssSentinelTest extends SentinelTest {
 	}
 
 	/**
-	 * Une largeur de `@media` hors des paliers du dépôt : 767, 575, 991, 1199, 449, 399 et 1599 en
+	 * Une largeur de `@media` hors des paliers du dépôt : 767, 575, 991, 1199, 449, 383 et 1599 en
 	 * `max-width`, le pixel suivant en `min-width`, que ce soit pour le côté haut ou pour le côté bas
 	 * écrit `not all and (min-width: …)`.
+	 *
+	 * 384 est la largeur des téléphones courants, et remplace 400 pour tout emploi neuf (2026-12-28) : 400 laisse de côté
+	 * ceux de 384, 390 et 393 px. Les 399 et 400 restants comptent dans BREAKPOINT, où ils ne peuvent que baisser.
 	 *
 	 * ⚠️ 1600 est un palier du socle, pas une largeur inventée : `reboot.css` y bascule
 	 * `.hide-xxl-up` (l. 1281) et le retrait de la première colonne de `util-table`, et 13 `@media`
@@ -1134,8 +1104,8 @@ class CssSentinelTest extends SentinelTest {
 
 		$found = [];
 		$allowed = [
-			'max' => ['767', '575', '991', '1199', '449', '399', '1599'],
-			'min' => ['768', '576', '992', '1200', '450', '400', '1600'],
+			'max' => ['767', '575', '991', '1199', '449', '383', '1599'],
+			'min' => ['768', '576', '992', '1200', '450', '384', '1600'],
 		];
 
 		foreach($lines as $position => $line) {
@@ -1806,6 +1776,8 @@ class CssSentinelTest extends SentinelTest {
 			CSS);
 
 		$this->assertEquals([2, 3], $this->findBreakpoint($lines), 'breakpoint');
+		$this->assertEquals([], $this->findBreakpoint(['@media (min-width: 384px) {}', '@media not all and (min-width: 384px) {}', '@media (max-width: 383px) {}']), 'breakpoint : 384 est un palier');
+		$this->assertEquals([1, 2, 3], $this->findBreakpoint(['@media (min-width: 400px) {}', '@media not all and (min-width: 400px) {}', '@media (max-width: 399px) {}']), 'breakpoint : 400 n\'en est plus un');
 		$this->assertEquals([4], $this->findAria($lines), 'aria');
 
 		$this->assertEquals([1, 2, 3, 4], $this->findSpinButton(<<<'CSS'
@@ -2052,7 +2024,7 @@ class CssSentinelTest extends SentinelTest {
 	}
 
 	public function testBreakpoint(): void {
-		$this->assertRatchet('breakpoint', self::BREAKPOINT, 'largeur de @media hors des paliers du dépôt');
+		$this->assertRatchet('breakpoint', self::BREAKPOINT, 'largeur de @media hors des paliers du dépôt (384, 450, 576, 768, 992, 1200 et 1600 px, 400 étant remplacé par 384)');
 	}
 
 	public function testMaxWidth(): void {

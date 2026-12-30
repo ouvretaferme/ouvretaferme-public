@@ -47,10 +47,8 @@ class FinancialYearImportTunnel extends MainOnboarding {
 
 	/**
 	 * Un envoi refusé marque le formulaire lui-même (`form-error`), et tous ses boutons d'envoi en
-	 * prennent un halo rouge, ceux des autres étapes compris. `Lime.Alert.hideErrors()` ne retire la
-	 * marque que des descendants du formulaire : le halo appartient au bouton refusé, il s'efface
-	 * donc au changement d'étape, quel qu'en soit le chemin (Continuer, Retour, nom d'étape). Même
-	 * geste que `BlockEditor.query()` (`block.js`).
+	 * prennent un halo rouge, ceux des autres étapes compris. Le halo appartient au bouton refusé : il
+	 * s'efface donc au changement d'étape, quel qu'en soit le chemin (Continuer, Retour, nom d'étape).
 	 *
 	 * La première arrivée à l'étape Banque, caisse fait peser de nouveau le lot : le rapprochement,
 	 * répondu « oui » d'avance, n'entre dans la pesée qu'une fois la question vue.
@@ -112,7 +110,9 @@ class FinancialYearImportTunnel extends MainOnboarding {
 		const body = this.form.form();
 		body.delete('fec[]');
 
-		new FinancialYearImportTunnel.Weigh()
+		new Ajax.Query()
+			.trigger(this.root)
+			.latest('fec-import-weigh')
 			.method('post')
 			.url(this.form.dataset.weigh)
 			.body(body)
@@ -154,35 +154,6 @@ class FinancialYearImportTunnel extends MainOnboarding {
 	}
 
 }
-
-/**
- * Chaque choix renvoie la pesée, et deux choix rapprochés peuvent recevoir leurs réponses dans le
- * désordre : seule la réponse de la dernière demande s'affiche, sinon le bloc du haut décrirait un
- * choix déjà remplacé.
- */
-FinancialYearImportTunnel.Weigh = class extends Ajax.Query {
-
-	static last = 0;
-
-	constructor(context) {
-
-		super(context);
-
-		this.sequence = ++FinancialYearImportTunnel.Weigh.last;
-
-	}
-
-	renderOk(json) {
-
-		if(this.sequence !== FinancialYearImportTunnel.Weigh.last) {
-			return Promise.resolve([]);
-		}
-
-		return super.renderOk(json);
-
-	}
-
-};
 
 document.delegateEventListener('click', '#fec-import [data-fec-import-action]', function(e) {
 	this.form.setAttribute('data-ajax-form', this.dataset.fecImportAction);

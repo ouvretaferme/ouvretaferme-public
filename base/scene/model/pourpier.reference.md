@@ -18,3 +18,9 @@ Pied adulte (Portulaca oleracea), en planche de légumes-feuilles. Calé sur l'a
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#6faa3c` et `#93c552` les feuilles · `#b0523c` les tiges · `#f4d23a` les fleurs.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des folioles détachées, clairsemées sur leurs tiges.
+- Trait retenu : six tiges rouges en étoile, un bouquet de spatules au bout et deux paires le long de chacune, trois fleurs jaunes.
+- Triangles 80 avant, 111 après, maximum 120.
+- Source : cette fiche, aucune photo mesurée.

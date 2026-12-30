@@ -41,7 +41,9 @@ class AmapCustomerLink {
 
 		this.updateAll(form);
 
-		new AmapCustomerLink.Weigh()
+		new Ajax.Query()
+			.trigger(target)
+			.latest('amap-customer-link')
 			.method('post')
 			.url(form.dataset.weigh)
 			.body(form.form())
@@ -50,32 +52,3 @@ class AmapCustomerLink {
 	}
 
 }
-
-/**
- * Chaque case renvoie la pesée, et deux cases rapprochées peuvent recevoir leurs réponses dans le
- * désordre : seule la réponse de la dernière demande s'affiche, sinon le bloc du haut compterait une
- * sélection déjà remplacée.
- */
-AmapCustomerLink.Weigh = class extends Ajax.Query {
-
-	static last = 0;
-
-	constructor(context) {
-
-		super(context);
-
-		this.sequence = ++AmapCustomerLink.Weigh.last;
-
-	}
-
-	renderOk(json) {
-
-		if(this.sequence !== AmapCustomerLink.Weigh.last) {
-			return Promise.resolve([]);
-		}
-
-		return super.renderOk(json);
-
-	}
-
-};

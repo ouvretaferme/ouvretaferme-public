@@ -69,6 +69,8 @@ new Page(function($data) {
 		$data->eStructure = \structure\StructureLib::getById(GET('structure'))->validate('canManage', 'acceptPaymentSettings');
 		$data->cMethod = \payment\MethodLib::getByStructure($data->eStructure, NULL, FALSE);
 
+		\payment\MethodLib::fillUsed($data->eStructure, $data->cMethod);
+
 		$data->cCustomer = \selling\CustomerLib::getRestrictedByCollection($data->cMethod);
 		$data->cCustomerGroup = \selling\CustomerGroupLib::getRestrictedByCollection($data->cMethod);
 

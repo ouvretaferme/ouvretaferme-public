@@ -52,6 +52,7 @@ $redirectOldPlanning = function(\stdClass $data, string $view): never {
 
 new Page(function($data) {
 
+		\map\SceneLib::validateTimeline();
 		\structure\StructureLib::load($data, parameterName: 'id');
 
 	})
@@ -217,6 +218,12 @@ new Page(function($data) {
 
 		$data->eStructure->validate('canProduction');
 
+		$timeline = \map\SceneLib::isTimeline();
+
+		if($timeline) {
+			\map\SceneLib::validateSeason($data->eStructure, GET('season', 'int'));
+		}
+
 		$data->season = \structure\MemberLib::getDynamicSeason($data->eStructure, GET('season', 'int'));
 		\map\SeasonLib::setOnline($data->season);
 
@@ -225,7 +232,7 @@ new Page(function($data) {
 		// Le décor se pose depuis le plan de la ferme : ici, il se montre sans se modifier
 		$data->decor = FALSE;
 
-		throw new ViewAction($data, ':scene');
+		throw new ViewAction($data, $timeline ? ':sceneSeason' : ':scene');
 
 	})
 	->get(['/ferme/{id}/previsionnel', '/ferme/{id}/previsionnel/{season}'], function($data) {
@@ -244,19 +251,12 @@ new Page(function($data) {
 		$data->search = \plant\ForecastLib::getSearch(GET('sort'));
 		\plant\ForecastLib::sortPlants($data->ccForecast, $data->search);
 
-		// L'astuce dit quoi saisir, y compris sur un prévisionnel vide. Le lecteur d'un prévisionnel vide qui ne peut ni
-		// ajouter de ligne ni créer de série n'y saisirait rien : il lit l'état de la saison, sans astuce.
-		// Elle suit les onglets, que la vue pose en tête du contenu : celle du gabarit (`$data->tip`) les précéderait.
-		$data->forecastTip = NULL;
+		// Une saison dont toutes les lignes sont retirées n'est pas vide : elle garde de quoi les remettre
+		$data->forecastEmpty = ($data->ccForecast->empty() and $data->ccForecastHidden->empty());
 
-		if(
-			$data->ccForecast->notEmpty() or
-			$data->ccForecastHidden->notEmpty() or
-			new \plant\Forecast(['structure' => $data->eStructure])->canCreate() or
-			new \series\Series(['structure' => $data->eStructure])->canCreate()
-		) {
-			$data->forecastTip = \structure\TipLib::pickOne($data->eUserOnline, 'series-forecast-help');
-		}
+		// L'astuce dit quoi saisir, ce que l'affiche d'une saison vide dit déjà.
+		// Elle suit les onglets, que la vue pose en tête du contenu : celle du gabarit (`$data->tip`) les précéderait.
+		$data->forecastTip = $data->forecastEmpty ? NULL : \structure\TipLib::pickOne($data->eUserOnline, 'series-forecast-help');
 
 		// La tête lit la saison et ses voisines, après `getByStructure()`, qui a pu semer la saison de la page
 		$data->month = \plant\ForecastMonthLib::getBySeason($data->eStructure, $data->season, $cccCultivation);
@@ -340,8 +340,6 @@ new Page(function($data) {
 
 		$data->hasGardenGroups = (\series\GardenChairsLib::getGroups($data->cZone) !== []);
 
-		$data->placeHelper = \structure\MemberLib::hasHelper($data->eStructure, \series\PlaceLib::HELPER_EDITING) ? '' : \series\PlaceLib::HELPER_EDITING;
-
 		throw new ViewAction($data, ':soil');
 
 	})
@@ -351,8 +349,8 @@ new Page(function($data) {
 
 		// ⚠️ Sans cette ligne, la rotation d'une ferme sans adhésion rendait une 500 : l'écriture
 		// se perdait, la vue relisait `viewSoil` et recevait le défaut du schéma — `garden` —
-		// donc elle prenait la branche du plan et lisait `$data->placeHelper`, que seule la route
-		// assolement pose. Mesuré le 2026-09-05 sur `/ferme/2/rotation/2027`.
+		// donc elle prenait la branche du plan, qui lit ce que seule la route assolement pose
+		// (`$data->cPlantSearch`, `index.v.php:188`). 500 mesurée le 2026-09-05 sur `/ferme/2/rotation/2027`.
 		$data->soilView = \structure\Member::ROTATION;
 
 		\structure\MemberLib::setView('viewSoil', $data->eStructure, $data->soilView);
@@ -413,9 +411,11 @@ new Page(function($data) {
 				$data->year = in_array($currentYear, $data->years) ? $currentYear : first($data->years);
 			}
 
-			$data->category = GET('category', 'string', $data->eStructure->getView('viewPlanningCategory'));
+			// Un onglet inconnu, d'une adresse ancienne ou retouchée, ouvre l'onglet retenu, comme une année inconnue
+			$data->category = GET('category', [\structure\Member::TIME, \structure\Member::TEAM, \structure\Member::PACE, \structure\Member::PERIOD], $data->eStructure->getView('viewPlanningCategory'));
 			$data->month = GET('month', fn($value) => Filter::check(['?int', 'min' => 1, 'max' => 12], $value));
-			$data->week = GET('week', '?string');
+			$data->week = GET('week', fn($value) => Filter::check('?week', $value));
+			$data->eActionAsked = new \work\Action();
 
 			switch($data->category) {
 
@@ -457,7 +457,7 @@ new Page(function($data) {
 					\structure\MemberLib::setView('viewPlanningCategory', $data->eStructure, \structure\Member::TEAM);
 
 					$data->ccWorkingTimeMonthly = \series\AnalyzeLib::getMonthlyWorkingTime($data->eStructure, $data->year, $data->month, $data->week);
-					$data->workingTimeWeekly = \series\AnalyzeLib::getWeeklyWorkingTime($data->eStructure, $data->year, $data->month, $data->week);
+					$data->workingTimeWeekly = \series\AnalyzeLib::getWeeklyWorkingTime($data->eStructure, $data->year);
 					$data->ccTimesheetAction = \series\AnalyzeLib::getActionTimesheetByUser($data->eStructure, $data->year, $data->month, $data->week);
 					$data->ccTimesheetCategory = \series\AnalyzeLib::getCategoryTimesheetByUser($data->eStructure, $data->year, $data->month, $data->week);
 					break;
@@ -475,6 +475,14 @@ new Page(function($data) {
 						$data->ccPlantCompare = \series\CultivationLib::getPaceByStructure($data->eStructure, $data->yearCompare, $data->cAction);
 					} else {
 						$data->ccPlantCompare = new Collection();
+					}
+
+					$action = GET('action', '?int');
+					$data->eActionPace = \series\AnalyzeLib::getPaceAction($data->cAction, $data->ccPlant, $action);
+
+					// Celle que l'adresse demande suit d'une année à l'autre, celle que la page choisit seule dépend de l'année
+					if($data->eActionPace->notEmpty() and $data->eActionPace['id'] === $action) {
+						$data->eActionAsked = $data->eActionPace;
 					}
 					break;
 
@@ -517,7 +525,9 @@ new Page(function($data) {
 			$data->season = in_array($currentYear, $data->seasons) ? $currentYear : last($data->seasons);
 		}
 
-		$data->category = GET('category', 'string', $data->eStructure->getView('viewCultivationCategory'));
+		// Un onglet inconnu, d'une adresse ancienne ou retouchée, ouvre l'onglet retenu, comme une saison inconnue
+		$data->category = GET('category', [\structure\Member::AREA, \structure\Member::PLANT, \structure\Member::FAMILY, \structure\Member::ROTATION], $data->eStructure->getView('viewCultivationCategory'));
+		$data->seasonCompareAsked = NULL;
 
 		switch($data->category) {
 
@@ -527,6 +537,14 @@ new Page(function($data) {
 
 				$data->area = \plant\AnalyzeLib::getArea($data->eStructure, $data->seasons);
 				$data->areaByGreenhouse = \plant\AnalyzeLib::getAreaByGreenhouse($data->eStructure, $data->season);
+
+				$seasonCompare = GET('compare', '?int');
+				$data->seasonCompare = \plant\AnalyzeLib::getSeasonCompare($data->seasons, $data->season, $seasonCompare);
+
+				// Seule la saison que l'adresse demande, et que la structure a, y reste
+				if($data->seasonCompare === $seasonCompare) {
+					$data->seasonCompareAsked = $seasonCompare;
+				}
 				break;
 
 			case \structure\Member::PLANT :

@@ -33,8 +33,8 @@ abstract class ClosingSelectionUi {
 	/** Les cellules de la ligne de total, sans la ligne : l'aperçu en remplace le contenu, une ligne de tableau ne se remplaçant pas entière par une instruction ajax (voir `index.v.php`). */
 	abstract public function getTotalCells(FinancialYear $eFinancialYear, array $check): string;
 
-	/** Ce que le cadre orange dit d'une pièce apparue depuis le groupe passé. */
-	abstract protected function getNewCandidatesNotice(int $newCandidates): string;
+	/** Le geste que le cadre orange demande pour une pièce apparue depuis le groupe passé. */
+	abstract protected function getNewCandidatesRequest(int $newCandidates): string;
 
 	/** L'ouverture du bloc, avec ce que le JS du package lit dessus pour poster et pour l'aperçu. */
 	protected function getBlockOpening(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check): string {
@@ -145,13 +145,13 @@ abstract class ClosingSelectionUi {
 			$h .= '<div class="util-card-buttons mt-1">';
 				// Filtré sur le groupe : la date seule ramènerait toutes les écritures du 31 décembre,
 				// et l'utilisateur devrait retrouver les siennes au milieu.
-				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?hash='.encode($check['writtenHash']).'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre journal").'</a>';
+				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?hash='.encode($check['writtenHash']).'" class="btn btn-outline-primary btn-sm">'.s("Voir au livre-journal").'</a>';
 				if($eFinancialYear->acceptCheck()) {
 					$h .= $this->getSaveButton($form, $check, 'btn btn-outline-primary btn-sm');
 				}
 			$h .= '</div>';
 
-			$h .= $this->getChangeNotice($check);
+			$h .= $this->getChangeNotice($eFinancialYear, $check);
 			$h .= $this->getReversalNotice($eStructure, $check);
 
 		} else if($check['entry'] === []) {
@@ -162,7 +162,7 @@ abstract class ClosingSelectionUi {
 			if($check['isWritten']) {
 				$h .= \main\DesignUi::getTitle('h4', s("Écritures proposées"));
 				if($this->hasManualPartials($check) === FALSE) {
-					$h .= '<p>'.s("Plus rien n'est coché. Reprendre retire les écritures passées.").'</p>';
+					$h .= '<p>'.s("Plus rien n'est coché.").'</p>';
 				}
 				$h .= '<div class="util-card-buttons mt-1">'.$this->getSaveButton($form, $check, 'btn btn-primary').'</div>';
 			} else {
@@ -213,7 +213,7 @@ abstract class ClosingSelectionUi {
 				$h .= $this->getReversalNotice($eStructure, $check);
 			}
 
-			$h .= $this->getChangeNotice($check);
+			$h .= $this->getChangeNotice($eFinancialYear, $check);
 
 			if($eFinancialYear->acceptCheck()) {
 				$h .= '<div class="util-card-buttons mt-1">'.$this->getSaveButton($form, $check, 'btn btn-primary').'</div>';
@@ -269,19 +269,26 @@ abstract class ClosingSelectionUi {
 	/**
 	 * Ce qui a bougé depuis le groupe passé : une pièce née après lui, que la liste montre décochée,
 	 * ou une sélection qui ne redonne plus ses lignes, une pièce ayant changé de montant. Rien à dire
-	 * tant que ce qui est coché vaut ce qui est passé.
+	 * tant que ce qui est coché vaut ce qui est passé. Le geste n'est demandé qu'à qui a la case et le bouton :
+	 * sur un exercice clos, seul le constat reste.
 	 */
-	protected function getChangeNotice(array $check): string {
+	protected function getChangeNotice(FinancialYear $eFinancialYear, array $check): string {
 
 		if($check['newCandidates'] > 0) {
-			$message = $this->getNewCandidatesNotice($check['newCandidates']);
+			$message = p("Une pièce est apparue depuis le passage des écritures.", "{value} pièces sont apparues depuis le passage des écritures.", $check['newCandidates']);
+			$request = $this->getNewCandidatesRequest($check['newCandidates']);
 		} else if($check['isDiverging']) {
-			$message = s("Le total ne correspond plus à ce qui a déjà été enregistré, cliquez sur « Reprendre les écritures » pour mettre à jour vos écritures.");
+			$message = s("Le total ne correspond plus aux écritures passées.");
+			$request = s("Reprenez les écritures pour les mettre à jour.");
 		} else {
 			return '';
 		}
 
-		return \main\DesignUi::getCallout('todo', $message, 'mt-1');
+		if($eFinancialYear->acceptCheck() === FALSE) {
+			return \main\DesignUi::getCallout('info', $message, 'mt-1');
+		}
+
+		return \main\DesignUi::getCallout('todo', $message.' '.$request, 'mt-1');
 
 	}
 
@@ -295,7 +302,7 @@ abstract class ClosingSelectionUi {
 
 		$h = '<p class="mt-1">';
 			if($check['eJournalCode']->empty()) {
-				$h .= s("Le journal {code} « {name} » est créé au premier enregistrement s'il n'existe pas.", ['code' => \journal\JournalSetting::JOURNAL_CODE_REVERSABLE, 'name' => \journal\JournalCodeUi::getReversableName()]).' ';
+				$h .= s("Le journal {code} « {name} » sera créé quand vous passerez ces écritures.", ['code' => \journal\JournalSetting::JOURNAL_CODE_REVERSABLE, 'name' => \journal\JournalCodeUi::getReversableName()]).' ';
 			}
 			$h .= s("Le journal {code} sera proposé à l'extourne à l'ouverture de l'exercice suivant, et ces écritures y seront contrepassées.", ['code' => encode($journalCode)]);
 		$h .= '</p>';

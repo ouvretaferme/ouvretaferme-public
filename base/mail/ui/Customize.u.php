@@ -67,7 +67,7 @@ class CustomizeUi {
 			return '';
 		}
 
-		return ' <a data-ajax="/mail/customize:doDelete" post-id="'.$e['id'].'" data-confirm="'.s("Revenir sur le titre et le contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>';
+		return ' <a data-ajax="/mail/customize:doDelete" post-id="'.$e['id'].'" data-confirm="'.s("Revenir au titre et au contenu par défaut ?").'" class="btn btn-outline-primary">'.s("Réinitialiser").'</a>';
 
 	}
 
@@ -157,7 +157,7 @@ class CustomizeUi {
 		$h = '<div id="mail-customize-preview" class="mail-customize-preview">';
 			$h .= \main\DesignUi::getTitle('h3', s("Aperçu de l'e-mail"));
 			if($withConfiguration) {
-				$h .= \util\FormUi::info(s("Le bandeau et la signature se modifient sur la <link>page de configuration des e-mails</link>.", ['link' => '<a href="/structure/configuration:updateEmail?id='.$e['structure']->conf()['id'].'" target="_blank">']));
+				$h .= \util\FormUi::info(s("Modifiez le bandeau et la signature sur la <link>page de configuration des e-mails</link>.", ['link' => '<a href="/structure/configuration:updateEmail?id='.$e['structure']->conf()['id'].'" target="_blank">']));
 			}
 			$h .= '<div class="util-label mt-1">'.s("Titre de l'e-mail").'</div>';
 			$h .= '<p><b>'.encode($title).'</b></p>';
@@ -269,23 +269,32 @@ class CustomizeUi {
 			Customize::SALE_ORDER_FORM_PRIVATE, Customize::SALE_ORDER_FORM_PRO => [
 				'number' => s("Numéro de devis"),
 				'customer' => s("Nom du client"),
-				'structure' => s("Nom de votre ferme"),
+				'structure' => s("Nom de votre structure"),
 				'valid' => s("Date d'échéance du devis")
 			],
 
 			Customize::SALE_DELIVERY_NOTE_PRIVATE, Customize::SALE_DELIVERY_NOTE_PRO => [
 				'number' => s("Numéro du bon de livraison"),
 				'customer' => s("Nom du client"),
-				'structure' => s("Nom de votre ferme"),
+				'structure' => s("Nom de votre structure"),
 				'delivered' => s("Date de livraison")
 			],
 
-			Customize::SALE_INVOICE_PRIVATE, Customize::SALE_INVOICE_PRO,
+			Customize::SALE_INVOICE_PRIVATE, Customize::SALE_INVOICE_PRO => [
+				'number' => s("Numéro de facture"),
+				'customer' => s("Nom du client"),
+				'structure' => s("Nom de votre structure"),
+				'amount' => s("Montant de la facture"),
+				'date' => s("Date de facturation"),
+				'dueDate' => s("Date d'échéance"),
+				'sales' => s("Ventes facturées")
+			],
+
 			Customize::SALE_REMINDER_PRIVATE, Customize::SALE_REMINDER_PRO => [
 				'number' => s("Numéro de facture"),
 				'customer' => s("Nom du client"),
-				'structure' => s("Nom de votre ferme"),
-				'amount' => s("Montant de la facture"),
+				'structure' => s("Nom de votre structure"),
+				'amount' => s("Montant à payer"),
 				'date' => s("Date de facturation"),
 				'dueDate' => s("Date d'échéance"),
 				'sales' => s("Ventes facturées")
@@ -295,7 +304,7 @@ class CustomizeUi {
 				'number' => s("Numéro de facture"),
 				'customer' => s("Nom du client"),
 				'structure' => s("Nom de votre structure"),
-				'amount' => s("Montant de la facture"),
+				'amount' => s("Montant à payer"),
 				'date' => s("Date de facturation"),
 				'dueDate' => s("Date d'échéance"),
 				'reminded' => s("Date de la première relance"),
@@ -304,7 +313,7 @@ class CustomizeUi {
 
 			Customize::SHOP_CONFIRMED_NONE, Customize::SHOP_CONFIRMED_PLACE, Customize::SHOP_CONFIRMED_HOME => [
 				'number' => s("Numéro de vente"),
-				'structure' => s("Nom de votre ferme"),
+				'structure' => s("Nom de votre structure"),
 				'customer' => s("Nom du client"),
 				'amount' => s("Montant de la vente"),
 				'products' => s("Liste des produits commandés"),
@@ -356,25 +365,47 @@ class CustomizeUi {
 
 				[$eInvoice, $cSale] = $more;
 
-				if($cSale->count() === 1) {
-					$sales = s("Cette facture correspond à la livraison du {date}.", ['date' => \util\DateUi::numeric($cSale->first()['deliveredAt'])]);
+				// Une vente ne se rattache qu'à sa facture finale : un acompte et son avoir n'en ont aucune à citer
+				if($cSale->empty()) {
+					$sales = $eInvoice->isCreditNote() ?
+						s("Cet avoir correspond à un acompte.") :
+						s("Cette facture correspond à un acompte.");
+				} else if($cSale->count() === 1 and $cSale->first()->hasPass()) {
+					$offer = encode($cSale->first()['pass']['offer']['name']);
+					$sales = $eInvoice->isCreditNote() ?
+						s("Cet avoir correspond à votre abonnement {value}.", $offer) :
+						s("Cette facture correspond à votre abonnement {value}.", $offer);
+				// La date d'un avoir est celle que le producteur lui donne, pas celle d'une livraison
+				} else if($cSale->count() === 1) {
+					$date = \util\DateUi::numeric($cSale->first()['deliveredAt']);
+					$sales = $eInvoice->isCreditNote() ?
+						s("Cet avoir est daté du {date}.", ['date' => $date]) :
+						s("Cette facture correspond à la livraison du {date}.", ['date' => $date]);
 				} else {
 
-					$sales = s("Cette facture inclut :")."\n\n";
+					$sales = ($eInvoice->isCreditNote() ? s("Cette facture d'avoir inclut :") : s("Cette facture inclut :"))."\n\n";
 
 					foreach($cSale as $eSale) {
-						$sales .= '- '.s("Livraison du {date} ({amount})", ['date' => \util\DateUi::numeric($eSale['deliveredAt']), 'amount' => \util\TextUi::money($eSale['priceIncludingVat'])])."\n";
+						$arguments = ['date' => \util\DateUi::numeric($eSale['deliveredAt']), 'amount' => \util\TextUi::money($eSale['priceIncludingVat'])];
+						$sales .= '- '.($eSale->isCreditNote() ? s("Avoir du {date} ({amount})", $arguments) : s("Livraison du {date} ({amount})", $arguments))."\n";
 					}
 
 				}
+
+				$isReminder = in_array($type, [
+					Customize::SALE_REMINDER_PRIVATE, Customize::SALE_REMINDER_PRO,
+					Customize::SALE_REMINDER_SECOND_PRIVATE, Customize::SALE_REMINDER_SECOND_PRO
+				], TRUE);
+				$dueDate = $isReminder ? $eInvoice->getDueShown() : $eInvoice['dueDate'];
+				$due = ($dueDate !== NULL) ? \util\DateUi::textual($dueDate) : '?';
 
 				$variables = [
 					'number' => encode($eInvoice['number']),
 					'customer' => encode($eInvoice['customer']->getLegalName()),
 					'structure' => encode($eStructure['name']),
-					'amount' => \util\TextUi::money($eInvoice['priceIncludingVat']).($eInvoice['hasVat'] ? ' '.\selling\SaleUi::getTaxes(\selling\Sale::INCLUDING) : ''),
+					'amount' => $isReminder ? self::getReminderAmount($eInvoice) : self::getSentAmount($eInvoice),
 					'date' => \util\DateUi::textual($eInvoice['date']),
-					'dueDate' => ($eInvoice['dueDate'] !== NULL) ? \util\DateUi::textual($eInvoice['dueDate']) : '?',
+					'dueDate' => $isReminder ? \selling\InvoiceUi::getDueLabel($eInvoice, $due) : $due,
 					'sales' => $sales
 				];
 
@@ -385,6 +416,88 @@ class CustomizeUi {
 				return $variables;
 
 		}
+
+	}
+
+	private static function getInvoiceAmount(\selling\Invoice $eInvoice, float $amount): string {
+		return \util\TextUi::money($amount).($eInvoice['hasVat'] ? ' '.\selling\SaleUi::getTaxes(\selling\Sale::INCLUDING) : '');
+	}
+
+	/**
+	 * L'envoi d'une facture dit son montant, celui du PDF qu'il joint. Un abonnement dont un avoir est facturé à part dit aussi
+	 * ce qui reste à régler, d'après ce que lit la page de sa facture (`\selling\InvoiceLib::fillPaymentStatusShown()`). Un
+	 * avoir à rendre au client, en tout ou en partie (`overpaidShown`), ne s'y dit pas déduit.
+	 */
+	private static function getSentAmount(\selling\Invoice $eInvoice): string {
+
+		$amount = self::getInvoiceAmount($eInvoice, $eInvoice['priceIncludingVat']);
+
+		if(($eInvoice['overpaidShown'] ?? NULL) !== NULL) {
+			return s("{amount} (rien à régler)", ['amount' => $amount]);
+		}
+
+		if(($eInvoice['settledShown'] ?? NULL) !== NULL) {
+			return p("{amount} (rien à régler, avoir déduit)", "{amount} (rien à régler, avoirs déduits)", $eInvoice['settledShown']['count'], ['amount' => $amount]);
+		}
+
+		if(($eInvoice['owedShown']['deducted'] ?? 0.0) > 0.0) {
+			return p("{amount} (reste à régler {remaining}, avoir déduit)", "{amount} (reste à régler {remaining}, avoirs déduits)", $eInvoice['owedShown']['count'], ['amount' => $amount, 'remaining' => \util\TextUi::money($eInvoice['owedShown']['remaining'])]);
+		}
+
+		return $amount;
+
+	}
+
+	/**
+	 * Une relance réclame le net à payer de la facture, que dit le PDF qu'elle joint : l'acompte déjà réglé n'y est plus dû.
+	 * Elle le dit alors déduit, la facture et ses ventes portant encore le prix entier.
+	 *
+	 * Celle d'un abonnement réclame la part en retard à ce jour (`getAmountDue()`).
+	 */
+	private static function getReminderAmount(\selling\Invoice $eInvoice): string {
+
+		$passLate = $eInvoice->getPassLate();
+
+		if(
+			$passLate !== NULL and
+			$passLate['amount'] < $eInvoice['netPriceIncludingVat']
+		) {
+			return self::getAmountDue($eInvoice, $passLate['amount']);
+		}
+
+		$amount = self::getInvoiceAmount($eInvoice, $eInvoice['netPriceIncludingVat']);
+
+		if($eInvoice['netPriceIncludingVat'] === $eInvoice['priceIncludingVat']) {
+			return $amount;
+		}
+
+		return p("{amount} (acompte déduit)", "{amount} (acomptes déduits)", count($eInvoice['deposits']), ['amount' => $amount]);
+
+	}
+
+	/**
+	 * La part `$amount` de la facture d'un abonnement que son client a en retard, plus petite que son net à payer : l'e-mail
+	 * dit les deux sommes. Quand elle est tout ce qui reste dû, il dit aussi l'avoir qui en est déduit, que ce net ne compte
+	 * pas (`\selling\InvoiceLib::getOwed()`, lu dans `owedShown`) : un avoir se prend sur les dernières échéances, et ne
+	 * baisse celle que l'e-mail réclame qu'une fois les suivantes à zéro.
+	 */
+	public static function getAmountDue(\selling\Invoice $eInvoice, float $amount): string {
+
+		$eInvoice->expects(['netPriceIncludingVat', 'owedShown']);
+
+		$arguments = [
+			'amount' => self::getInvoiceAmount($eInvoice, $amount),
+			'total' => \util\TextUi::money($eInvoice['netPriceIncludingVat'])
+		];
+
+		if(
+			($eInvoice['owedShown']['deducted'] ?? 0.0) > 0.0 and
+			$eInvoice['owedShown']['remaining'] === $amount
+		) {
+			return p("{amount} (part en retard sur {total}, avoir déduit)", "{amount} (part en retard sur {total}, avoirs déduits)", $eInvoice['owedShown']['count'], $arguments);
+		}
+
+		return s("{amount} (part en retard sur {total})", $arguments);
 
 	}
 
@@ -538,17 +651,18 @@ class CustomizeUi {
 		foreach($cItem as $eItem) {
 
 			$number = self::getShopNumber($eItem);
+			$text = s("{name} : {number}", ['name' => encode($eItem['name']), 'number' => $number]);
 
 			if($mode === 'html') {
 				$products .= '<li>';
 				if($eItem['product']->notEmpty()) {
-					$products .= \product\ProductUi::getVignette($eItem['product'], '1.5rem').'  ';
+					$products .= \main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eItem['product'], '1.5rem'), '<span>'.$text.'</span>');
+				} else {
+					$products .= $text;
 				}
 			} else {
-				$products .= '- ';
+				$products .= '- '.$text;
 			}
-
-			$products .= s("{name} : {number}", ['name' => encode($eItem['name']), 'number' => $number]);
 
 			if($mode === 'html') {
 				$products .= '</li>';
@@ -790,7 +904,31 @@ class CustomizeUi {
 
 	}
 
-	public static function getDefaultTemplate(string $type, ?\selling\Sale $eSale = NULL) {
+	/**
+	 * La phrase d'une relance de facture qui date la somme réclamée, quand elle est due depuis un autre jour
+	 * (`\selling\Invoice::getDueShown()`) que la date d'échéance écrite sur le PDF joint : le client lirait deux dates
+	 * d'échéance pour la même facture. NULL quand les deux sont égales, ou sans facture. De plusieurs échéances, la phrase
+	 * donne elle-même le nombre, que `@dueDate` répéterait.
+	 */
+	private static function getReminderDue(\selling\Invoice $eInvoice): ?string {
+
+		if(
+			$eInvoice->empty() or
+			$eInvoice->getDueShown() === $eInvoice['dueDate']
+		) {
+			return NULL;
+		}
+
+		return p(
+			"Cette somme était à régler le @dueDate.",
+			"Cette somme réunit {value} échéances en retard, la plus ancienne depuis le {date}.",
+			$eInvoice->getPassLate()['count'],
+			['date' => \util\DateUi::textual($eInvoice->getDueShown())]
+		);
+
+	}
+
+	public static function getDefaultTemplate(string $type, ?\selling\Sale $eSale = NULL, \selling\Invoice $eInvoice = new \selling\Invoice()) {
 
 		switch($type) {
 
@@ -814,6 +952,17 @@ Cordialement,
 
 			case Customize::SALE_INVOICE_PRIVATE :
 			case Customize::SALE_INVOICE_PRO :
+
+				if($eInvoice->notEmpty() and $eInvoice->isCreditNote()) {
+					return s("Bonjour,
+
+Vous trouverez en pièce jointe notre facture d'avoir d'un montant de @amount.
+@sales
+
+Cordialement,
+@structure");
+				}
+
 				return s("Bonjour,
 
 Vous trouverez en pièce jointe notre facture d'un montant de @amount.
@@ -824,40 +973,55 @@ Cordialement,
 
 			case Customize::SALE_REMINDER_PRIVATE :
 			case Customize::SALE_REMINDER_PRO :
+
+				$due = self::getReminderDue($eInvoice);
+
 				return s("Bonjour,
 
 Nous sommes toujours en attente de paiement pour la facture @number du @date d'un montant de @amount.
-La date d'échéance de cette facture était fixée au @dueDate.
+{due}
 
 Nous vous prions de bien vouloir régulariser la situation.
-Si vous avez déjà réglé cette facture, vous pouvez ignorer cette relance.
+{settled}
 
 Cordialement,
-@structure");
+@structure", [
+					'due' => $due ?? s("La date d'échéance de cette facture était fixée au @dueDate."),
+					'settled' => ($due === NULL) ? s("Si vous avez déjà réglé cette facture, vous pouvez ignorer cette relance.") : s("Si vous avez déjà réglé cette somme, vous pouvez ignorer cette relance.")
+				]);
 
 			case Customize::SALE_REMINDER_SECOND_PRIVATE :
+
+				$due = self::getReminderDue($eInvoice);
+
 				return s("Bonjour,
 
 Nous vous avons relancé le @reminded au sujet de la facture @number du @date d'un montant de @amount, et nous n'avons toujours pas reçu son règlement.
-Son échéance était fixée au @dueDate.
+{due}
 
-Nous vous demandons de régler cette facture sans attendre. Si un problème vous en empêche, répondez à ce message pour que nous trouvions une solution ensemble.
-Si vous avez réglé cette facture entre-temps, vous pouvez ignorer cette relance.
+{ask}
 
 Cordialement,
-@structure");
+@structure", [
+					'due' => $due ?? s("Son échéance était fixée au @dueDate."),
+					'ask' => ($due === NULL) ?
+						s("Nous vous demandons de régler cette facture sans attendre.
+Si vous avez réglé cette facture entre-temps, vous pouvez ignorer cette relance.") :
+						s("Nous vous demandons de régler cette somme sans attendre.
+Si vous avez réglé cette somme entre-temps, vous pouvez ignorer cette relance.")
+				]);
 
 			case Customize::SALE_REMINDER_SECOND_PRO :
 				return s("Bonjour,
 
 Malgré notre relance du @reminded, la facture @number du @date d'un montant de @amount reste impayée.
-Son échéance était fixée au @dueDate.
+{due}
 
 Nous vous demandons de procéder à son règlement dans les plus brefs délais.
 Si vous avez réglé cette facture entre-temps, vous pouvez ignorer cette relance.
 
 Cordialement,
-@structure");
+@structure", ['due' => self::getReminderDue($eInvoice) ?? s("Son échéance était fixée au @dueDate.")]);
 
 			case Customize::SHOP_CONFIRMED_NONE :
 

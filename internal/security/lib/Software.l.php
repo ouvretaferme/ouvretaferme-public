@@ -48,6 +48,31 @@ class SoftwareLib {
 	];
 
 	/**
+	 * Les flux où un éditeur annonce une faille, une version de sécurité, ou une version de
+	 * sécurité à venir. Ils préviennent dès l'annonce, la veille de la version ou avant que la
+	 * distribution la reprenne, là où `SOFTWARES` et les paquets du système ne voient que ce qui
+	 * s'installe. `category` retient les entrées que l'éditeur étiquette ainsi, `filter` celles
+	 * dont le texte répond au motif, dans un flux qui annonce aussi le reste.
+	 *
+	 * `product` lit chaque annonce d'un flux qui couvre toute une gamme : l'annonce ne compte que si
+	 * sa grille de risque nomme ce produit, au score CVSS le plus fort qu'elle lui donne. Oracle
+	 * appelle « Critical Patch Update » chacun de ses correctifs, quelle qu'en soit la gravité.
+	 *
+	 * Sans flux ici : Chrome, dont chaque mise à jour hebdomadaire corrige des failles et dont la
+	 * branche se suit déjà.
+	 */
+	const ADVISORIES = [
+		'php' => ['name' => 'PHP', 'exposure' => self::EXPOSED, 'url' => 'https://www.php.net/feed.atom', 'category' => 'security'],
+		// Le flux des failles, où la pré-annonce d'une semaine avant porte le même titre que l'annonce,
+		// et quelques articles de fond que le motif écarte.
+		'node' => ['name' => 'Node.js', 'exposure' => self::EXPOSED, 'url' => 'https://nodejs.org/en/feed/vulnerability.xml', 'filter' => '/security release/i'],
+		'nginx' => ['name' => 'nginx', 'exposure' => self::EXPOSED, 'url' => 'https://nginx.org/index.rss', 'filter' => '/CVE-|vulnerabilit/i'],
+		'openssl' => ['name' => 'OpenSSL', 'exposure' => self::EXPOSED, 'url' => 'https://github.com/openssl/openssl/releases.atom', 'filter' => '/security patch release|CVE-/i'],
+		'mysql' => ['name' => 'MySQL', 'exposure' => self::INTERNAL, 'url' => 'https://www.oracle.com/ocom/groups/public/@otn/documents/webcontent/rss-otn-sec.xml', 'product' => 'MySQL Server'],
+		'redis' => ['name' => 'Redis', 'exposure' => self::INTERNAL, 'url' => 'https://github.com/redis/redis/releases.atom', 'filter' => '/urgency:\s*(security|critical)|CVE-/i'],
+	];
+
+	/**
 	 * Les paquets du système dont une faille est atteignable depuis l'extérieur : le serveur web,
 	 * PHP, et ce qui lit un fichier déposé ou une réponse distante. Les autres paquets comptent un
 	 * cran de moins. Nom du paquet source, préfixe compris pour une famille (`php8.4`).
@@ -74,12 +99,9 @@ class SoftwareLib {
 		'php' => 'php',
 		'git' => 'paquet git',
 		'tar' => 'paquet tar',
-		'file' => 'paquet file',
 		'grep' => 'paquet grep',
-		'find' => 'paquet findutils',
 		'xargs' => 'paquet findutils',
 		'mv' => 'paquet coreutils',
-		'rm' => 'paquet coreutils',
 		'wc' => 'paquet coreutils',
 		'cut' => 'paquet coreutils',
 		'timeout' => 'paquet coreutils',
@@ -117,6 +139,8 @@ class SoftwareLib {
 		'framework/api/composer.lock' => ['ecosystem' => 'Packagist', 'exposure' => self::EXPOSED],
 		'framework/util/composer.lock' => ['ecosystem' => 'Packagist', 'exposure' => self::INTERNAL],
 		'main/main/nodejs/package-lock.json' => ['ecosystem' => 'npm', 'exposure' => self::INTERNAL],
+		// Les paquets dont main/main/browser/copy.js recopie les fichiers servis dans les static/lib/.
+		'main/main/browser/package-lock.json' => ['ecosystem' => 'npm', 'exposure' => self::EXPOSED],
 	];
 
 	/**
@@ -131,10 +155,13 @@ class SoftwareLib {
 		'base/scene/static/lib/three-0.170.0.MapControls.js' => 'module de three, publié et corrigé avec lui',
 		'base/scene/static/lib/three-0.170.0.OrbitControls.js' => 'module de three, publié et corrigé avec lui',
 		'base/scene/static/lib/three-0.170.0.LICENSE' => 'licence, sans code',
-		'framework/util/static/lib/Sortable-1.11.0.js' => ['package' => 'sortablejs', 'pattern' => '/Sortable-([0-9.]+)\.js/'],
-		'framework/util/static/lib/bootstrap-icons-1.13.1.svg' => 'icônes en SVG, sans script',
+		'framework/util/static/lib/Sortable-1.15.7.js' => ['package' => 'sortablejs', 'pattern' => '/Sortable-([0-9.]+)\.js/'],
+		'framework/util/static/lib/Sortable-1.15.7.LICENSE' => 'licence, sans code',
+		'framework/util/static/lib/bootstrap-icons-1.13.1.svg' => 'icônes en SVG, sans script, copie modifiée de bootstrap-icons que main/main/browser/copy.js ne recopie pas',
 		'main/main/static/lib/chart-4.5.1.umd.min.js' => ['package' => 'chart.js', 'pattern' => '/chart-([0-9.]+)\.umd/'],
+		'main/main/static/lib/chart-4.5.1.LICENSE' => 'licence, sans code',
 		'production/map/static/lib/turf-7.2.0.min.js' => ['package' => '@turf/turf', 'pattern' => '/turf-([0-9.]+)\.min/'],
+		'production/map/static/lib/turf-7.2.0.LICENSE' => 'licence, sans code',
 	];
 
 	/**
@@ -225,15 +252,42 @@ class SoftwareLib {
 	 * rien : elle ne voit que ce que les listes d'apt connaissent, d'où leur date, que la veille
 	 * signale quand elles ne se rafraîchissent plus.
 	 *
-	 * @return array{packages: array<string, array{installed: string, security: bool}>, listsAt: ?string}
+	 * Une commande en échec rend une sortie vide, qui se lirait « aucune mise à jour » au moment même où
+	 * les paquets ne se mettent plus à jour (dpkg interrompu) : `failure` dit alors laquelle n'a pas été
+	 * lue, et la liste vide ne vaut rien.
+	 *
+	 * @return array{packages: array<string, array{installed: string, security: bool}>, listsAt: ?string, failure: ?string}
 	 */
 	public static function getSystemUpgrades(): array {
 
 		$listsAt = is_dir('/var/lib/apt/lists') ? self::getNewestModification('/var/lib/apt/lists') : NULL;
 
+		exec('dpkg-query -W -f=\'${db:Status-Abbrev}\t${binary:Package}\t${Package}\t${source:Package}\t${source:Version}\n\' 2>/dev/null', $installed, $installedCode);
+		exec('apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null', $simulated, $simulatedCode);
+
+		return self::readSystemUpgrades($installed, $installedCode, $simulated, $simulatedCode) + ['listsAt' => $listsAt];
+
+	}
+
+	/**
+	 * Les mises à jour en attente, lues dans les lignes et le code de sortie de la liste des paquets
+	 * installés (`dpkg-query`) puis de la simulation d'`apt-get upgrade`.
+	 *
+	 * @return array{packages: array<string, array{installed: string, security: bool}>, failure: ?string}
+	 */
+	public static function readSystemUpgrades(array $installed, int $installedCode, array $simulated, int $simulatedCode): array {
+
+		if($installedCode !== 0 or $installed === []) {
+			return ['packages' => [], 'failure' => 'liste des paquets installés en échec, code '.$installedCode];
+		}
+
+		if($simulatedCode !== 0) {
+			return ['packages' => [], 'failure' => 'simulation d\'apt en échec, code '.$simulatedCode];
+		}
+
 		$sources = [];
 
-		foreach(explode("\n", (string)shell_exec('dpkg-query -W -f=\'${db:Status-Abbrev}\t${binary:Package}\t${Package}\t${source:Package}\t${source:Version}\n\' 2>/dev/null')) as $line) {
+		foreach($installed as $line) {
 
 			$fields = explode("\t", $line);
 
@@ -247,7 +301,7 @@ class SoftwareLib {
 		$packages = [];
 
 		// « Inst libssl3t64 [3.0.13-0ubuntu3.4] (3.0.13-0ubuntu3.5 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64]) »
-		foreach(explode("\n", (string)shell_exec('apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null')) as $line) {
+		foreach($simulated as $line) {
 
 			if(preg_match('/^Inst (\S+) (?:\[[^\]]*\] )?\((\S+) ([^\[]*)/', $line, $match) !== 1 or isset($sources[$match[1]]) === FALSE) {
 				continue;
@@ -262,7 +316,7 @@ class SoftwareLib {
 
 		}
 
-		return ['packages' => $packages, 'listsAt' => $listsAt];
+		return ['packages' => $packages, 'failure' => NULL];
 
 	}
 

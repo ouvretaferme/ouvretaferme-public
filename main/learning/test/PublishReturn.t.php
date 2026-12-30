@@ -62,7 +62,7 @@ class PublishReturnTest extends LearningNetworkFixtureTest {
 
 		$panels = [
 			['learning/course:updateSettings', ['id' => (string)$eCourse['id']]],
-			['learning/course:updatePrice', ['id' => (string)$eCourse['id']]],
+			['learning/course:updateParameters', ['id' => (string)$eCourse['id']]],
 			['learning/course:updateDetails', ['id' => (string)$eCourse['id']]],
 			['learning/chapter:create', ['course' => (string)$eCourse['id']]],
 			['learning/lesson:create', ['chapter' => (string)$eChapter['id']]],
@@ -95,7 +95,7 @@ class PublishReturnTest extends LearningNetworkFixtureTest {
 
 		$panels = [
 			['learning/course:updateSettings', ['id' => (string)$eCourse['id']]],
-			['learning/course:updatePrice', ['id' => (string)$eCourse['id']]],
+			['learning/course:updateParameters', ['id' => (string)$eCourse['id']]],
 			['learning/course:updateDetails', ['id' => (string)$eCourse['id']]],
 			['learning/chapter:create', ['course' => (string)$eCourse['id']]],
 			['learning/lesson:create', ['chapter' => (string)$eChapter['id']]],
@@ -134,12 +134,12 @@ class PublishReturnTest extends LearningNetworkFixtureTest {
 			'level' => (string)$this->eLevel['id'],
 			'type' => $eCourse['type'],
 		];
-		$price = ['id' => (string)$eCourse['id'], 'paid' => '0'];
+		$parameters = ['id' => (string)$eCourse['id'], 'externalOnly' => '0', 'externalUrl' => '', 'enrollmentEndDays' => '1', 'paid' => '0', 'courseOnline' => ''];
 		$details = array_fill_keys(CourseLib::getPropertiesDetails(), '') + ['objectiveList' => ['posted' => '1'], 'id' => (string)$eCourse['id']];
 
 		$writes = [
 			['learning/course:doUpdateSettings', $settings, \ReloadAction::class],
-			['learning/course:doUpdatePrice', $price, \ReloadAction::class],
+			['learning/course:doUpdateParameters', $parameters, \ReloadAction::class],
 			['learning/course:doUpdateDetails', $details, \ReloadAction::class],
 			['learning/chapter:doCreate', ['course' => (string)$eCourse['id'], 'name' => 'zzTest module'], \ReloadAction::class],
 		];

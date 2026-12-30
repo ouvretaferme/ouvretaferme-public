@@ -78,9 +78,18 @@ Class OpeningLib {
 		$date = $eFinancialYear['startDate'];
 		$eJournalCode = \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_OD_BILAN);
 
+		$description = new FinancialYearUi()->getOpeningDescription($eFinancialYearPrevious);
+
 		$cOperationNew = new \Collection();
 
 		foreach($cOperation as $eOperation) {
+
+			// Le libellé du plan de l'exercice ouvert, à défaut celui de l'exercice clos, dont le compte vient
+			$eAccount = \account\AccountLib::askByClass($eOperation['accountNumber'], $eFinancialYear);
+
+			if($eAccount->empty()) {
+				$eAccount = \account\AccountLib::askByClass($eOperation['accountNumber'], $eFinancialYearPrevious);
+			}
 
 			$eOperationNew = new \journal\Operation([
 				'accountNumber' => $eOperation['accountNumber'],
@@ -88,9 +97,9 @@ Class OpeningLib {
 				'thirdParty' => new \thirdParty\ThirdParty(),
 				'date' => $date,
 				'paymentDate' => NULL, // OD : pas de règlement
-				'description' => $eOperation['account?']()->fetch(\structure\Structure::getConnected())['description'].' - '.new FinancialYearUi()->getOpeningDescription($eFinancialYearPrevious),
+				'description' => $eAccount->empty() ? $description : \journal\OperationLib::cutDescription($eAccount['description'], ' - '.$description),
 				'amount' => abs($eOperation['total']),
-				'document' => new FinancialYearUi()->getOpeningDescription($eFinancialYearPrevious),
+				'document' => $description,
 				'documentDate' => $date,
 				'type' => $eOperation['total'] < 0 ? \journal\Operation::DEBIT : \journal\Operation::CREDIT,
 				'financialYear' => $eFinancialYear,
@@ -144,7 +153,8 @@ Class OpeningLib {
 
 		}
 
-		return $cOperationNew->sort(['accountLabel' => SORT_ASC]);
+		// Les à-nouveaux s'écrivent dans cet ordre, que le FEC reprend
+		return $cOperationNew->sort(['accountLabel' => SORT_ASC], binary: TRUE);
 
 	}
 
@@ -225,6 +235,9 @@ Class OpeningLib {
 	 * celles qui portent un 408 ou un 4181, et les acomptes repris au 4191 : les pièces y sont
 	 * constatées en 401 et 411, que leur règlement soldera (ClosingAccrualLib::getEntryLines()). Le
 	 * report au 487 des souscriptions s'extourne aussi (ClosingDeferralLib::getPasses()).
+	 *
+	 * Chaque extourne garde son écriture d'origine sous `eOperationReversed`, qui ne s'écrit pas. Elle n'a pas encore
+	 * de lien entre sa taxe et sa base : OpeningReversalLib::create() le pose en l'écrivant.
 	 */
 	public static function getReversableData(FinancialYear $eFinancialYearPrevious, FinancialYear $eFinancialYear, string $hash): array {
 
@@ -299,6 +312,14 @@ Class OpeningLib {
 				$eOperationNew['number'] = NULL;
 				$eOperationNew['validatedAt'] = NULL;
 				$eOperationNew['operation'] = new \journal\Operation();
+				$eOperationNew['eOperationReversed'] = $eOperation;
+				// L'extourne est déclarée dans son exercice, que l'écriture d'origine l'ait été ou non : gardés, le lien à
+				// la déclaration et le jour de la rectificative la sortiraient de toute déclaration.
+				$eOperationNew['vatDeclaration'] = new \vat\Declaration();
+				$eOperationNew['vatRectifiedAt'] = NULL;
+				// La lettre appartient à l'exercice clos : l'extourne paraitrait soldée avec les lignes de même lettre de l'exercice ouvert
+				$eOperationNew['lettering'] = NULL;
+				$eOperationNew['letteredAt'] = NULL;
 				// L'extourne est écrite par l'ouverture, pas par l'import qui a peut-être écrit la ligne d'origine :
 				// retirer cet import ne la retire pas.
 				$eOperationNew['import'] = new Import();
@@ -313,7 +334,7 @@ Class OpeningLib {
 				$eOperationNew['createdAt'] = new \Sql('NOW()');
 				$eOperationNew['updatedAt'] = new \Sql('NOW()');
 				$eOperationNew['createdBy'] = $eUser;
-				$eOperationNew['description'] .= ' - '.new FinancialYearUi()->getOpeningDescription($eFinancialYearPrevious);
+				$eOperationNew['description'] = OpeningReversalLib::getDescription($eOperation['description'], $eFinancialYearPrevious);
 
 				$ccOperation[$journalCode]->append($eOperationNew);
 
@@ -333,14 +354,19 @@ Class OpeningLib {
 	public static function getAccrualCarried(FinancialYear $eFinancialYearPrevious): array {
 
 		$cOperation = \journal\Operation::model()
-			->select(['accountLabel', 'type', 'amount'])
+			->select(['id', 'hash', 'document', 'accountLabel', 'type', 'amount'])
 			->whereFinancialYear($eFinancialYearPrevious)
 			->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_ACCRUAL)
 			->getCollection();
 
+		$manualIds = self::getAccrualManualIds($cOperation);
 		$carried = ['receivable' => 0.0, 'debt' => 0.0];
 
 		foreach($cOperation as $eOperation) {
+
+			if(in_array($eOperation['id'], $manualIds, TRUE)) {
+				continue;
+			}
 
 			$sign = match($eOperation['type']) {
 				\journal\Operation::DEBIT => 1,
@@ -361,35 +387,68 @@ Class OpeningLib {
 
 	/**
 	 * Les lignes des écritures saisies à la main dans le groupe des factures non parvenues et à
-	 * établir : une écriture y est l'ensemble des lignes d'une même pièce, et elle est saisie quand
-	 * l'une d'elles porte le 408 ou le 4181 de la saisie à la main. Le 4191 des acomptes d'une
-	 * souscription repris en produit s'extourne de même : aucun règlement ne le solde, c'est la
-	 * finale qui reprend l'acompte entier (`ClosingAccrualLib::getUnsettledPasses()`).
+	 * établir : une écriture est saisie quand l'une de ses lignes porte le 408 ou le 4181 de la saisie
+	 * à la main. Le 4191 des acomptes d'une souscription repris en produit s'extourne de même : aucun
+	 * règlement ne le solde, c'est la finale qui reprend l'acompte entier
+	 * (`ClosingAccrualLib::getUnsettledPasses()`).
+	 *
+	 * Le groupe n'a qu'un hash pour toutes ses écritures, et deux fournisseurs peuvent partager un numéro : sous un
+	 * même numéro, une écriture va jusqu'à la ligne qui égalise débits et crédits, une fois son compte de tiers écrit.
+	 * Le compte d'un client est écrit en premier : des produits qui se compensent en partie la terminent trop tôt, et tout
+	 * le numéro peut s'extourner.
+	 *
+	 * Quand cette lecture ne sépare pas tout, tout le numéro s'extourne : un reste déséquilibré, ou une écriture qui
+	 * porte à la fois une saisie et une pièce reçue ou établie. Le 44585 est toujours celui d'une facture reçue, et un
+	 * dépôt de déclaration peut l'écrire après la pièce suivante (`ClosingAccrualLib::writeDeducted()`).
 	 */
 	public static function getAccrualManualIds(\Collection $cOperation): array {
 
-		$idsByDocument = [];
-		$documentsManual = [];
+		$classesManual = [\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_TO_PAY_CLASS, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_TO_GET_CLASS, \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS];
+		$classesDocument = [...\account\AccountSetting::THIRD_ACCOUNT_DEBT_CLASSES, \account\AccountSetting::VAT_BUY_UNPAID_DEDUCTED_CLASS];
+
+		$contains = fn(array $operations, array $classes) => array_any($operations, fn(\journal\Operation $eOperation) => \account\AccountLabelLib::isFromClasses($eOperation['accountLabel'], $classes));
+
+		$operationsByDocument = [];
 
 		foreach($cOperation as $eOperation) {
-
-			if(\journal\OperationLib::isAccrualHash($eOperation['hash']) === FALSE) {
-				continue;
+			if(\journal\OperationLib::isAccrualHash($eOperation['hash'])) {
+				$operationsByDocument[$eOperation['hash'].' '.$eOperation['document']][] = $eOperation;
 			}
-
-			$document = (string)$eOperation['document'];
-			$idsByDocument[$document][] = $eOperation['id'];
-
-			if(\account\AccountLabelLib::isFromClasses($eOperation['accountLabel'], [\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_TO_PAY_CLASS, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_TO_GET_CLASS, \account\AccountSetting::THIRD_ACCOUNT_RECEIVED_DEPOSIT_CLASS])) {
-				$documentsManual[$document] = TRUE;
-			}
-
 		}
 
 		$ids = [];
 
-		foreach(array_keys($documentsManual) as $document) {
-			array_push($ids, ...$idsByDocument[$document]);
+		foreach($operationsByDocument as $operations) {
+
+			usort($operations, fn(\journal\Operation $eOperation1, \journal\Operation $eOperation2) => $eOperation1['id'] <=> $eOperation2['id']);
+
+			$entries = [];
+			$entry = [];
+			$balance = 0.0;
+
+			foreach($operations as $eOperation) {
+
+				$entry[] = $eOperation;
+				$balance = round($balance + match($eOperation['type']) {
+					\journal\Operation::DEBIT => $eOperation['amount'],
+					\journal\Operation::CREDIT => -$eOperation['amount'],
+				}, 2);
+
+				if($balance === 0.0 and $contains($entry, [...$classesManual, ...$classesDocument])) {
+					$entries[] = $entry;
+					$entry = [];
+				}
+
+			}
+
+			$isSeparated = ($entry === [] and array_all($entries, fn(array $entry) => ($contains($entry, $classesManual) and $contains($entry, $classesDocument)) === FALSE));
+
+			foreach($isSeparated ? $entries : [$operations] as $entry) {
+				if($contains($entry, $classesManual)) {
+					array_push($ids, ...array_map(fn(\journal\Operation $eOperation) => $eOperation['id'], $entry));
+				}
+			}
+
 		}
 
 		return $ids;
@@ -526,7 +585,7 @@ Class OpeningLib {
 		return $cOperation;
 	}
 
-	public static function open(FinancialYear $eFinancialYearPrevious, FinancialYear $eFinancialYear, array $journalCodes, array $entryCorrections = []): void {
+	public static function open(FinancialYear $eFinancialYearPrevious, FinancialYear $eFinancialYear, array $journalCodes, array $entryCorrections = [], ?array $kept = NULL): void {
 
 		if($eFinancialYear->isCashReceipts()) {
 			throw new \NotExpectedAction('Unable to open a cash receipts financial year');
@@ -585,11 +644,35 @@ Class OpeningLib {
 		// Extournes, entières ou réduites à la saisie à la main selon le couple (getReversableData())
 		[$cJournalCode, $ccOperationReversed] = \financialYear\OpeningLib::getReversableData($eFinancialYearPrevious, $eFinancialYear, $hash);
 
+		$hashesKept = [];
+
+		// Sans écran, une reprise par exemple, personne n'a eu la question : tout s'extourne
+		if($isEntryBalance === FALSE and $kept !== NULL) {
+
+			$fw = new \FailWatch();
+
+			$hashesKept = OpeningReversalLib::getHashesKept($ccOperationReversed, $journalCodes, $kept);
+
+			if($fw->ok() === FALSE) {
+
+				FinancialYear::model()->rollBack();
+
+				throw new \FailAction($fw);
+
+			}
+
+		}
+
 		// Au bilan d'entrée, chaque créance ou dette constatée à la clôture doit être contre-passée ou soldée
 		// par son règlement : un journal laissé de côté en garderait une qui ne serait ni l'un ni l'autre.
+		$cOperationReversed = new \Collection();
+
 		foreach($cJournalCode as $eJournalCode) {
 			if($isEntryBalance or in_array((string)$eJournalCode['id'], $journalCodes)) {
-				$cOperation->mergeCollection($ccOperationReversed->offsetGet($eJournalCode['id']));
+				$cOperationReversed->mergeCollection($ccOperationReversed->offsetGet($eJournalCode['id'])->find(
+					fn(\journal\Operation $eOperation) => in_array($eOperation['eOperationReversed']['hash'], $hashesKept, TRUE) === FALSE,
+					clone: FALSE
+				));
 			}
 		}
 
@@ -603,7 +686,7 @@ Class OpeningLib {
 
 		}
 
-		if($cOperation->empty()) {
+		if($cOperation->empty() and $cOperationReversed->empty()) {
 			FinancialYearLib::saveHasOpeningBalance($eFinancialYear);
 			return;
 		}
@@ -618,7 +701,7 @@ Class OpeningLib {
 		// ne soit possible, l'écran de saisie ne permettant pas d'ajouter la contrepartie manquante.
 		if(
 			$eFinancialYear->isCashReceipts() === FALSE and
-			self::summarizeOpening($cOperation, new \Collection())['isBalanced'] === FALSE
+			self::summarizeOpening($cOperation, $cOperationReversed)['isBalanced'] === FALSE
 		) {
 
 			FinancialYear::model()->rollBack();
@@ -633,9 +716,17 @@ Class OpeningLib {
 
 		FinancialYearLib::saveHasOpeningBalance($eFinancialYear);
 
-		\journal\OperationLib::createCollection($cOperation);
+		if($cOperation->notEmpty()) {
+			\journal\OperationLib::createCollection($cOperation);
+		}
+
+		if($cOperationReversed->notEmpty()) {
+			OpeningReversalLib::create($cOperationReversed);
+		}
 
 		\journal\LetteringLib::letterOpening($eFinancialYear);
+
+		\vat\SettlementLib::writeOpeningFlips($eFinancialYear);
 
 		DocumentLib::cleanBilanCache($eFinancialYear);
 

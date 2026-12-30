@@ -86,6 +86,8 @@ class DateEnrollmentModel extends \ModuleModel {
 			'deliveryPostcode' => ['text8', 'min' => 1, 'max' => NULL, 'null' => TRUE, 'cast' => 'string'],
 			'deliveryCity' => ['text8', 'min' => 1, 'max' => NULL, 'null' => TRUE, 'cast' => 'string'],
 			'token' => ['textFixed', 'min' => 30, 'max' => 30, 'charset' => 'ascii', 'null' => TRUE, 'unique' => TRUE, 'cast' => 'string'],
+			'signingToken' => ['textFixed', 'min' => 30, 'max' => 30, 'charset' => 'ascii', 'null' => TRUE, 'unique' => TRUE, 'cast' => 'string'],
+			'signingCode' => ['textFixed', 'min' => 4, 'max' => 4, 'charset' => 'ascii', 'null' => TRUE, 'cast' => 'string'],
 			'trainee' => ['enum', [\learning\DateEnrollment::FARMER, \learning\DateEnrollment::SOLIDARITY, \learning\DateEnrollment::EMPLOYEE, \learning\DateEnrollment::PROJECT], 'null' => TRUE, 'cast' => 'enum'],
 			'diagnostic' => ['element32', 'learning\Diagnostic', 'null' => TRUE, 'cast' => 'element'],
 			'vivea' => ['enum', [\learning\DateEnrollment::FARMER, \learning\DateEnrollment::PUBLIC], 'null' => TRUE, 'cast' => 'enum'],
@@ -118,11 +120,12 @@ class DateEnrollmentModel extends \ModuleModel {
 			'attendedMinutes' => ['int16', 'min' => 30, 'max' => NULL, 'null' => TRUE, 'cast' => 'int'],
 			'attestationMailedAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
 			'closingMailedAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
+			'anonymizedAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
 			'createdAt' => ['datetime', 'cast' => 'string'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'date', 'user', 'structure', 'structureName', 'firstName', 'lastName', 'email', 'phone', 'birthDate', 'sex', 'deliveryStreet1', 'deliveryStreet2', 'deliveryPostcode', 'deliveryCity', 'token', 'trainee', 'diagnostic', 'vivea', 'viveaUnsure', 'status', 'canceledBy', 'requestedAt', 'committedAt', 'conditionsAcceptedAt', 'confirmedAt', 'canceledAt', 'mailedAt', 'remindedAt', 'linkMailedAt', 'price', 'priceCustom', 'paidAt', 'paymentMailedAt', 'subscribedAt', 'viveaAlready', 'viveaChanged', 'viveaBlock', 'viveaCapped', 'viveaAttestationMailedAt', 'reviewMailedAt', 'surveyMailedAt', 'surveyAnswered', 'attendedAt', 'attendedBy', 'attendedMinutes', 'attestationMailedAt', 'closingMailedAt', 'createdAt'
+			'id', 'date', 'user', 'structure', 'structureName', 'firstName', 'lastName', 'email', 'phone', 'birthDate', 'sex', 'deliveryStreet1', 'deliveryStreet2', 'deliveryPostcode', 'deliveryCity', 'token', 'signingToken', 'signingCode', 'trainee', 'diagnostic', 'vivea', 'viveaUnsure', 'status', 'canceledBy', 'requestedAt', 'committedAt', 'conditionsAcceptedAt', 'confirmedAt', 'canceledAt', 'mailedAt', 'remindedAt', 'linkMailedAt', 'price', 'priceCustom', 'paidAt', 'paymentMailedAt', 'subscribedAt', 'viveaAlready', 'viveaChanged', 'viveaBlock', 'viveaCapped', 'viveaAttestationMailedAt', 'reviewMailedAt', 'surveyMailedAt', 'surveyAnswered', 'attendedAt', 'attendedBy', 'attendedMinutes', 'attestationMailedAt', 'closingMailedAt', 'anonymizedAt', 'createdAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -135,13 +138,15 @@ class DateEnrollmentModel extends \ModuleModel {
 
 		$this->indexConstraints = array_merge($this->indexConstraints, [
 			['date', 'status', 'requestedAt'],
-			['structure']
+			['structure'],
+			['diagnostic']
 		]);
 
 		$this->uniqueConstraints = array_merge($this->uniqueConstraints, [
 			['user', 'date'],
 			['email', 'date'],
-			['token']
+			['token'],
+			['signingToken']
 		]);
 
 	}
@@ -276,6 +281,14 @@ class DateEnrollmentModel extends \ModuleModel {
 		return $this->where('token', ...$data);
 	}
 
+	public function whereSigningToken(...$data): DateEnrollmentModel {
+		return $this->where('signingToken', ...$data);
+	}
+
+	public function whereSigningCode(...$data): DateEnrollmentModel {
+		return $this->where('signingCode', ...$data);
+	}
+
 	public function whereTrainee(...$data): DateEnrollmentModel {
 		return $this->where('trainee', ...$data);
 	}
@@ -402,6 +415,10 @@ class DateEnrollmentModel extends \ModuleModel {
 
 	public function whereClosingMailedAt(...$data): DateEnrollmentModel {
 		return $this->where('closingMailedAt', ...$data);
+	}
+
+	public function whereAnonymizedAt(...$data): DateEnrollmentModel {
+		return $this->where('anonymizedAt', ...$data);
 	}
 
 	public function whereCreatedAt(...$data): DateEnrollmentModel {

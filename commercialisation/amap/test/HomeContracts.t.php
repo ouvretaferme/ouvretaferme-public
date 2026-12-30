@@ -16,7 +16,7 @@ namespace amap;
  * 5. le tableau de bord prépare ses tuiles : les contrats à rejoindre en tête pour qui ne tient rien,
  *    les contrats tenus pour qui tient un contrat ;
  * 6. la tuile Règlements dit le retard d'abord, sinon la prochaine échéance, et les deux qui suivent.
- * 7. la tuile Permanences ne dit jamais un compte supérieur à son total.
+ * 7. la tuile Permanences ne dit jamais un compte supérieur à son total, ni une permanence à venir comme faite.
  * 8. la tuile Adhésion n'attend un geste que d'une AMAP qui demande une cotisation : le reste à régler, orangé, une
  *    adhésion expirée, aucune adhésion.
  *
@@ -32,17 +32,17 @@ class HomeContractsTest extends SubscriptionFixtureTest {
 
 	public function testTheRhythmIsReadOnTheGapsBetweenDates(): void {
 
-		$this->assertEquals(Producer::W1, ContractLib::getFrequency(['2026-11-03', '2026-11-10', '2026-11-17', '2026-11-24']), 'quatre mardis de suite ne font pas « chaque semaine »');
-		$this->assertEquals(Producer::W2, ContractLib::getFrequency(['2026-11-03', '2026-11-17', '2026-12-01']), 'un mardi sur deux ne fait pas « une semaine sur deux »');
-		$this->assertEquals(Producer::M1, ContractLib::getFrequency(['2026-11-03', '2026-12-01', '2027-01-05']), 'un mardi par mois ne fait pas « une fois par mois »');
+		$this->assertEquals(Producer::W1, ContractLib::getFrequency(['2026-11-03', '2026-11-10', '2026-11-17', '2026-11-24'], [2]), 'quatre mardis de suite ne font pas « chaque semaine »');
+		$this->assertEquals(Producer::W2, ContractLib::getFrequency(['2026-11-03', '2026-11-17', '2026-12-01'], [2]), 'un mardi sur deux ne fait pas « une semaine sur deux »');
+		$this->assertEquals(Producer::M1, ContractLib::getFrequency(['2026-11-03', '2026-12-01', '2027-01-05'], [2]), 'un mardi par mois ne fait pas « une fois par mois »');
 
 		// Une semaine sautée, pour les fêtes, laisse le rythme à la semaine : trois écarts sur quatre
 		// le disent encore.
-		$this->assertEquals(Producer::W1, ContractLib::getFrequency(['2026-12-08', '2026-12-15', '2026-12-22', '2027-01-05', '2027-01-12']), 'une semaine sautée fait perdre le rythme hebdomadaire');
+		$this->assertEquals(Producer::W1, ContractLib::getFrequency(['2026-12-08', '2026-12-15', '2026-12-22', '2027-01-05', '2027-01-12'], [2]), 'une semaine sautée fait perdre le rythme hebdomadaire');
 
-		$this->assertEquals(NULL, ContractLib::getFrequency(['2026-11-03', '2026-11-10', '2026-12-01', '2026-12-15']), 'trois écarts qui ne s\'accordent pas donnent un rythme');
-		$this->assertEquals(NULL, ContractLib::getFrequency(['2026-11-03']), 'une date seule donne un rythme');
-		$this->assertEquals(NULL, ContractLib::getFrequency([]), 'aucune date donne un rythme');
+		$this->assertEquals(NULL, ContractLib::getFrequency(['2026-11-03', '2026-11-10', '2026-12-01', '2026-12-15'], [2]), 'trois écarts qui ne s\'accordent pas donnent un rythme');
+		$this->assertEquals(NULL, ContractLib::getFrequency(['2026-11-03'], [2]), 'une date seule donne un rythme');
+		$this->assertEquals(NULL, ContractLib::getFrequency([], [2]), 'aucune date donne un rythme');
 
 	}
 
@@ -64,6 +64,38 @@ class HomeContractsTest extends SubscriptionFixtureTest {
 		$this->assertEquals($this->getDeliveryDate($this->nth($cDistribution, 0)), $eContractOpen['distributionsFirst'], 'la première distribution n\'est pas la première de la saison');
 		$this->assertEquals($this->getDeliveryDate($this->nth($cDistribution, $cDistribution->count() - 1)), $eContractOpen['distributionsLast'], 'la dernière distribution n\'est pas la dernière de la saison');
 		$this->assertEquals(Producer::W1, $eContractOpen['distributionsFrequency'], 'une saison hebdomadaire ne se lit pas « chaque semaine »');
+
+	}
+
+	/** La saison court encore, mais sa dernière distribution est annulée : le contrat menait à une page sans rien à prendre. */
+	public function testAContractWithoutADistributionLeftIsNotOffered(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eContract, , , $cDistribution] = $this->contractsScene();
+
+		$this->tune($eContract, ['subscriptionLate' => Contract::PRORATA]);
+
+		$last = $cDistribution->count() - 1;
+
+		$this->setClock(new \DateTimeImmutable($this->getDeliveryDate($this->nth($cDistribution, $last - 1)))->modify('+1 day')->format('Y-m-d').' 09:00:00');
+
+		$path = ltrim(SubscriptionUi::urlContracts($eStructureAmap), '/');
+
+		$this->assertTrue($this->viewData($path)->cContractOpen->offsetExists($eContract['id']), 'un contrat dont une distribution reste à prendre en cours de saison n\'est plus proposé');
+
+		Distribution::model()->update($this->nth($cDistribution, $last), ['status' => Distribution::CANCELED]);
+
+		$this->assertFalse($this->viewData($path)->cContractOpen->offsetExists($eContract['id']), 'un contrat sans distribution à prendre est encore proposé');
+
+		$this->connect($this->userProducer);
+
+		$html = $this->flatten($this->renderRoute(ltrim(SubscriptionUi::urlEnroll($eContract['producer']['producer'], $eContract), '/')));
+
+		$this->assertTrue(str_contains($html, 'Il ne reste aucune distribution à prendre dans ce contrat'), 'l\'inscription par le producteur ne dit pas qu\'il ne reste rien à prendre');
+		$this->assertFalse(str_contains($html, '0 distribution'), 'la tête de l\'inscription annonce zéro distribution et une période vide');
 
 	}
 
@@ -121,14 +153,14 @@ class HomeContractsTest extends SubscriptionFixtureTest {
 
 	/**
 	 * Point 6. La tuile Règlements lit l'échéancier : le retard d'abord, somme des échéances passées et date de la
-	 * plus ancienne, sinon la prochaine date et sa somme, puis les deux qui suivent ; une échéance réglée ne compte
-	 * pas.
+	 * plus ancienne, sinon la prochaine date et sa somme, puis les deux dates qui suivent, une somme par date ; une
+	 * échéance réglée ou dont le chèque est reçu ne compte pas. Ventes et factures : `PaymentDue.t.php`.
 	 */
 	public function testThePaymentsTileReadsLateThenNext(): void {
 
 		$this->setClock('2026-12-10 09:00:00');
 
-		$payment = fn(int $id, string $dueAt, float $amount, ?string $paidAt = NULL) => new SubscriptionPayment(['id' => $id, 'dueAt' => $dueAt, 'amount' => $amount, 'paidAt' => $paidAt]);
+		$payment = fn(int $id, string $dueAt, float $amount, ?string $paidAt = NULL, ?string $checkReceivedAt = NULL) => new SubscriptionPayment(['id' => $id, 'dueAt' => $dueAt, 'amount' => $amount, 'paidAt' => $paidAt, 'checkReceivedAt' => $checkReceivedAt]);
 
 		$cSubscriptionPayment = new \Collection([
 			1 => $payment(1, '2026-11-15', 30.0, '2026-11-15'),
@@ -138,24 +170,44 @@ class HomeContractsTest extends SubscriptionFixtureTest {
 			5 => $payment(5, '2026-12-15', 10.0),
 			6 => $payment(6, '2027-01-15', 60.0),
 			7 => $payment(7, '2027-02-15', 60.0),
-			8 => $payment(8, '2027-03-15', 60.0)
+			8 => $payment(8, '2027-03-15', 60.0),
+			9 => $payment(9, '2026-12-02', 35.0, checkReceivedAt: '2026-11-01')
 		]);
 
-		$payments = SubscriptionPaymentLib::getHome($cSubscriptionPayment);
+		$payments = PaymentDueLib::getHome($cSubscriptionPayment, []);
 
 		$this->assertEquals('late', $payments['state'], 'deux échéances passées ne font pas un retard');
 		$this->assertEquals(60.0, $payments['amount'], 'le retard ne somme pas les seules échéances passées et non réglées');
 		$this->assertEquals('2026-11-20', $payments['date'], 'le retard ne part pas de l\'échéance la plus ancienne non réglée');
-		$this->assertEquals([4, 5], $payments['cSubscriptionPaymentAfter']->getIds(), 'le retard ne montre pas les deux échéances qui viennent');
+		$this->assertEquals(['2026-12-15' => 70.0, '2027-01-15' => 60.0], $payments['amountsAfter'], 'le retard ne montre pas les deux dates qui viennent, une somme par date');
 
-		$payments = SubscriptionPaymentLib::getHome($cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['dueAt'] >= '2026-12-10'));
+		$tile = fn(array $payments) => $this->flatten(new HomeUi()->getTilePayments($this->getStructure($this->amap), new \Collection(), $payments, new \Collection(), new \Collection()));
+
+		$this->assertEquals([TRUE, FALSE], [str_contains($tile($payments), 'en retard depuis le 20/11'), str_contains($tile($payments), '20/11/2026')], 'un retard de l\'année ne se date pas du jour et du mois seuls');
+
+		$this->setClock('2027-01-05 09:00:00');
+
+		$this->assertTrue(str_contains($tile(PaymentDueLib::getHome($cSubscriptionPayment, [])), 'en retard depuis le 20/11/2026'), 'un retard de l\'année passée ne dit pas son année');
+
+		$this->setClock('2026-12-10 09:00:00');
+
+		$payments = PaymentDueLib::getHome($cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['dueAt'] >= '2026-12-10'), []);
 
 		$this->assertEquals('next', $payments['state'], 'des échéances à venir ne font pas une prochaine échéance');
 		$this->assertEquals(70.0, $payments['amount'], 'la prochaine échéance ne somme pas les deux échéances du même jour');
 		$this->assertEquals('2026-12-15', $payments['date'], 'la prochaine échéance n\'est pas la plus proche');
-		$this->assertEquals([6, 7], $payments['cSubscriptionPaymentAfter']->getIds(), 'la prochaine échéance ne montre pas les deux dates suivantes');
+		$this->assertEquals(['2027-01-15' => 60.0, '2027-02-15' => 60.0], $payments['amountsAfter'], 'la prochaine échéance ne montre pas les deux dates suivantes');
 
-		$this->assertEquals('none', SubscriptionPaymentLib::getHome(new \Collection([1 => $payment(1, '2026-11-15', 30.0, '2026-11-15')]))['state'], 'une échéance réglée reste à régler');
+		$this->assertEquals([TRUE, FALSE, TRUE, TRUE], [str_contains($tile($payments), 'à régler le 15/12'), str_contains($tile($payments), '15/12/2026'), str_contains($tile($payments), '15/01/2027'), str_contains($tile($payments), '15/02/2027')], 'une échéance de l\'année prochaine ne dit pas son année, ou une de l\'année la dit');
+
+		$this->setClock('2026-12-20 09:00:00');
+
+		$paymentsNext = PaymentDueLib::getHome($cSubscriptionPayment->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['dueAt'] >= '2027-01-01'), []);
+
+		$this->assertTrue(str_contains($tile($paymentsNext), 'à régler le 15/01/2027'), 'la prochaine échéance, l\'année suivante, ne dit pas son année');
+
+		$this->assertEquals('none', PaymentDueLib::getHome(new \Collection([1 => $payment(1, '2026-11-15', 30.0, '2026-11-15')]), [])['state'], 'une échéance réglée reste à régler');
+		$this->assertEquals('none', PaymentDueLib::getHome(new \Collection([9 => $payment(9, '2026-12-02', 35.0, checkReceivedAt: '2026-11-01')]), [])['state'], 'une échéance dont le chèque est reçu reste à régler');
 
 	}
 
@@ -174,6 +226,14 @@ class HomeContractsTest extends SubscriptionFixtureTest {
 		[$value, $label, $tone] = HomeUi::getTileDutiesFigure(\amap\VolunteerLib::countPeriod($this->volunteers(3), 2), 2);
 		$this->assertEquals(['3', 'success'], [$value, $tone], 'trois postes pour deux demandés se comptent sur le total');
 		$this->assertTrue($label !== '', 'le nombre de postes pris n\'a pas de libellé');
+		$this->assertFalse(str_contains($label, 'à venir'), 'des permanences faites se disent à venir');
+
+		// Une permanence à venir compte dans le total sans se lire comme faite.
+		[$value, $label, $tone] = HomeUi::getTileDutiesFigure(\amap\VolunteerLib::countPeriod($this->volunteers(2, upcoming: 1), 2), 2);
+		$this->assertEquals(['2 sur 2', 'cette année, dont 1 à venir', 'success'], [$value, $label, $tone], 'une permanence à venir se lit comme faite');
+
+		[$value, $label] = HomeUi::getTileDutiesFigure(\amap\VolunteerLib::countPeriod($this->volunteers(3, upcoming: 2), 2), 2);
+		$this->assertEquals(['3', 'postes pris cette année, dont 2 à venir'], [$value, $label], 'au-delà du total, les permanences à venir se lisent comme faites');
 
 	}
 
@@ -188,27 +248,27 @@ class HomeContractsTest extends SubscriptionFixtureTest {
 
 		$membership = fn(string $status, string $startAt, string $endAt) => new Membership(['id' => 1, 'status' => $status, 'startAt' => $startAt, 'endAt' => $endAt, 'due' => FALSE]);
 
-		$tone = fn(Membership $eMembershipDue, Membership $eMembershipRetained) => HomeUi::getTileMembershipFigure($eMembershipDue, $eMembershipRetained)[2];
+		$tone = fn(\Collection $cMembershipDue, Membership $eMembershipRetained) => HomeUi::getTileMembershipFigure($cMembershipDue, $eMembershipRetained)[2];
 
-		$this->assertEquals('warning', $tone(new Membership(['id' => 2, 'remaining' => 15.0]), new Membership()), 'une cotisation à régler n\'est pas orangée');
-		$this->assertEquals('todo', $tone(new Membership(), new Membership()), 'un adhérent sans adhésion n\'a rien à faire');
-		$this->assertEquals('todo', $tone(new Membership(), $membership(Membership::EXPIRED, '2025-11-01', '2026-10-31')), 'une adhésion expirée n\'attend rien');
-		$this->assertEquals('success', $tone(new Membership(), $membership(Membership::VALID, '2026-11-01', '2027-10-31')), 'une adhésion valide attend un geste');
-		$this->assertEquals('success', $tone(new Membership(), $membership(Membership::VALID, '2027-01-01', '2027-12-31')), 'une adhésion à venir attend un geste');
+		$this->assertEquals('warning', $tone(new \Collection([new Membership(['id' => 2, 'remaining' => 15.0])]), new Membership()), 'une cotisation à régler n\'est pas orangée');
+		$this->assertEquals('todo', $tone(new \Collection(), new Membership()), 'un adhérent sans adhésion n\'a rien à faire');
+		$this->assertEquals('todo', $tone(new \Collection(), $membership(Membership::EXPIRED, '2025-11-01', '2026-10-31')), 'une adhésion expirée n\'attend rien');
+		$this->assertEquals('success', $tone(new \Collection(), $membership(Membership::VALID, '2026-11-01', '2027-10-31')), 'une adhésion valide attend un geste');
+		$this->assertEquals('success', $tone(new \Collection(), $membership(Membership::VALID, '2027-01-01', '2027-12-31')), 'une adhésion à venir attend un geste');
 
 		$eConfigurationWithoutFee = new Configuration(['id' => 1, 'features' => []]);
 
-		$this->assertEquals('', new HomeUi()->getTileMembership(new \structure\Structure(['id' => 1]), $eConfigurationWithoutFee, new Membership(), new Membership(), FALSE), 'une AMAP sans cotisation ni charte dit quelque chose d\'une adhésion');
+		$this->assertEquals('', new HomeUi()->getTileMembership(new \structure\Structure(['id' => 1]), $eConfigurationWithoutFee, new \Collection(), new Membership(), FALSE), 'une AMAP sans cotisation ni charte dit quelque chose d\'une adhésion');
 
 	}
 
 	/** `$number` postes déjà pris, tels que `VolunteerLib::countPeriod()` les compte. */
-	private function volunteers(int $number): \Collection {
+	private function volunteers(int $number, int $upcoming = 0): \Collection {
 
 		$cVolunteer = new \Collection();
 
 		for($id = 1; $id <= $number; $id++) {
-			$cVolunteer[$id] = new Volunteer(['id' => $id, 'past' => TRUE]);
+			$cVolunteer[$id] = new Volunteer(['id' => $id, 'past' => ($id <= $number - $upcoming)]);
 		}
 
 		return $cVolunteer;

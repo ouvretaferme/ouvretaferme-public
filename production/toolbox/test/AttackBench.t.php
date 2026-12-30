@@ -48,15 +48,18 @@ class AttackBenchTest extends \dev\ApiTest {
 	const INPUTS = [
 		'toolbox/compositionFormula:doCreate' => ['name' => 'Panier du banc', 'price' => '40', 'baskets' => '10'],
 		'toolbox/compositionLine:getSpecies' => ['week' => '20'],
+		'toolbox/treatment:query' => ['query' => 'to'],
 	];
 
 	/**
 	 * L'ajout d'une taille lit le plan de la structure postée, sans identifiant qui le désigne : F1, avec son plan. La
-	 * liste des espèces d'une semaine désigne la taille, dont elle lit la semaine.
+	 * liste des espèces d'une semaine désigne la taille, dont elle lit la semaine. Les suggestions de l'omnibox du
+	 * registre lisent la structure dans `id`, que la garde de la page borne à ses membres.
 	 */
 	const POSTS = [
 		'toolbox/compositionFormula:doCreate' => ['structureWithPlan', 'structure'],
 		'toolbox/compositionLine:getSpecies' => [CompositionFormula::class, 'formula'],
+		'toolbox/treatment:query' => [\structure\Structure::class, 'id'],
 	];
 
 	/** La taille s'ajoute au plan de la structure postée : avec `structure` à B, B l'ajoute chez lui. */
@@ -87,7 +90,7 @@ class AttackBenchTest extends \dev\ApiTest {
 			'toolbox/fertilization:material',
 			'toolbox/tool:doForget',
 			'toolbox/treatment:doCreate',
-			'toolbox/treatment:doUpdateProduct',
+			'toolbox/treatment:doComplete',
 		],
 	];
 
@@ -126,6 +129,7 @@ class AttackBenchTest extends \dev\ApiTest {
 		return match($element) {
 			'structureWithPlan' => $this->getPlan()['structure'],
 			CompositionFormula::class => $this->createFormula(),
+			\structure\Structure::class => \structure\StructureLib::getById(\structure\FixtureLib::F1),
 		};
 
 	}

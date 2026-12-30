@@ -257,7 +257,7 @@ class VatReversalDetailTest extends \financialYear\SelfConsumptionFixtureTest {
 	 */
 	private function writePurchase(string $date, string $class, string $type, float $base, ?float $tax): void {
 
-		$hash = \journal\OperationLib::generateHash();
+		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
 		$typeOther = match($type) {
 			\journal\Operation::DEBIT => \journal\Operation::CREDIT,
 			\journal\Operation::CREDIT => \journal\Operation::DEBIT,

@@ -3298,6 +3298,15 @@ class CompositionPanelTest extends \Test {
 
 		$this->checkQuantityTemplate(html_entity_decode(new CompositionUi()->getFormulaPanel($eCompositionPlan), ENT_QUOTES), $eCompositionPlan);
 
+		// `composition.js` pose l'unité en texte : l'attribut la porte telle que la structure l'a écrite, sans second échappement
+		$eCompositionLine['unit'] = new \product\Unit($eCompositionLine['unit']->getArrayCopy());
+		$eCompositionLine['unit']->merge(['fqn' => NULL, 'singular' => 'p\'tit&co', 'plural' => 'p\'tits&co', 'short' => 'p\'tit&co']);
+
+		$this->assertTrue(
+			str_contains(new CompositionUi()->getFormulaPanel($eCompositionPlan), 'data-species="'.$speciesId.'" data-quantity="'.$eCompositionLine['quantity'].'" data-unit="'.encode('p\'tit&co').'"'),
+			'une unité à apostrophe et esperluette, échappée une fois'
+		);
+
 		$eCompositionPlan = CompositionPlanLib::getForScreen($eStructure, NULL, $week);
 
 		$this->checkQuantityPosts(html_entity_decode(new CompositionUi()->getCellMenu($eCompositionPlan, $speciesId, $week), ENT_QUOTES), 'menu', $week, $speciesId, $posts, $eCompositionLine['quantityMore'], 'dans le menu de la case');
@@ -5943,7 +5952,7 @@ class CompositionPanelTest extends \Test {
 		// (`CompositionLib::getSource()`), et c'est l'écran d'une requête de geste qu'on compte.
 		CompositionPlanLib::getForScreen($eStructure, NULL);
 
-		$queries = $this->getQueries(fn() => CompositionPlanLib::getForScreen($eStructure, NULL));
+		$queries = \Database::capture(fn() => CompositionPlanLib::getForScreen($eStructure, NULL));
 
 		$this->assertEquals($reference, CompositionPlanLib::getByStructure($eStructure)['reference'], $reference.' : le plan mesuré');
 
@@ -6591,30 +6600,6 @@ class CompositionPanelTest extends \Test {
 
 		$this->assertTrue($action instanceof \FailAction, 'une quantité hors du pas est refusée');
 		$this->assertTrue(CompositionLineLib::getByWeekAndSpecies($eCompositionWeek, $eCompositionSpecies)->empty(), 'et n\'écrit rien');
-
-	}
-
-	/**
-	 * Les requêtes SQL que `$run` fait, dans l'ordre, relevées par le mode debug de `Database`, qui
-	 * les écrit sur la sortie en ligne de commande.
-	 */
-	private function getQueries(\Closure $run): array {
-
-		$debug = \Database::getDebug();
-
-		\Database::setDebug(TRUE);
-		ob_start();
-
-		try {
-			$run();
-		} finally {
-			$output = ob_get_clean();
-			\Database::setDebug($debug);
-		}
-
-		preg_match_all('/ : (.*) \(\S*?[\d.]+ s\.\S*\)$/m', $output, $matches);
-
-		return $matches[1];
 
 	}
 

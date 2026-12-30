@@ -235,6 +235,30 @@ class ApiKeyLib {
 	}
 
 	/**
+	 * Les clés et les applications de la structure `$data->eStructure`, puis ce que la page des clés en montre
+	 * (`fillManage()`), et vrai alors. La page des Intégrations et la page « Mes accès à l'API » de Construire s'ouvrent
+	 * ainsi. Quand `isOpen()` la dit fermée, `$closed` décide : il lève l'écran fermé, rend vrai pour que la page se
+	 * lise quand même, ou faux pour qu'elle ne lise rien de plus.
+	 */
+	public static function fillPage(\stdClass $data, \Closure $closed): bool {
+
+		$cAccessToken = \api\AccessTokenLib::getByReference($data->eStructure['id']);
+		$cAccessTokenApplication = \api\AccessTokenLib::getApplicationsByReference($data->eStructure['id']);
+
+		if(
+			self::isOpen($data, $cAccessToken, $cAccessTokenApplication) === FALSE and
+			$closed() === FALSE
+		) {
+			return FALSE;
+		}
+
+		self::fillManage($data, $cAccessToken, $cAccessTokenApplication);
+
+		return TRUE;
+
+	}
+
+	/**
 	 * Ce que la page des clés montre de la structure `$data->eStructure`, une fois `isOpen()` passé : les plafonds
 	 * ou l'écran fermé, l'historique, les clés, les applications, les abonnements et le bac à sable. La page des
 	 * Intégrations et la page « Mes accès à l'API » de Construire le lisent de la même façon. La clé et le secret
@@ -317,10 +341,18 @@ class ApiKeyLib {
 			)
 		);
 
-		if(\session\SessionLib::exists('apiKeyJwt')) {
-			$data->jwt = \session\SessionLib::get('apiKeyJwt');
-		} else {
-			$data->jwt = NULL;
+		// La clé ne se montre qu'une fois, et seulement sur la structure qui l'a reçue : Mes accès à l'API ouvre les clés
+		// de chaque structure du compte, et une clé dont l'affichage a été manqué ne paraît pas sous le nom d'une autre.
+		$data->jwt = NULL;
+
+		if(\session\SessionLib::exists('apiKeyCreated')) {
+
+			$created = \session\SessionLib::get('apiKeyCreated');
+
+			if($created['structure'] === $data->eStructure['id']) {
+				$data->jwt = $created['jwt'];
+			}
+
 		}
 
 		$data->webhookSecret = NULL;

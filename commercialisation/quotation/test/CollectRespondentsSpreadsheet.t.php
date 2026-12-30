@@ -40,7 +40,7 @@ class CollectRespondentsSpreadsheetTest extends CommunityDecorTest {
 		// Une confirmation sans auteur serait celle du suivi automatique, que la colonne Réponse ne
 		// date pas.
 		\user\ConnectionLib::setOnline($this->eUserMember);
-		SubmissionLib::confirm($this->producers[self::NAME_PRODUCER_FIRST], new \Collection());
+		$this->answer($this->producers[self::NAME_PRODUCER_FIRST]);
 		\user\ConnectionLib::setOnline($this->eUserInitial);
 
 		InvitationLib::create(new Invitation(['community' => $this->eStructureNetwork, 'email' => self::EMAIL_INVITED]));
@@ -97,10 +97,10 @@ class CollectRespondentsSpreadsheetTest extends CommunityDecorTest {
 
 		$this->assertEquals(
 			[NULL, self::EMAIL_INVITED, NULL, NULL, 0],
-			[$rows[0][0], $rows[0][1], $rows[0][2], $rows[0][4], $rows[0][5]],
-			'l\'invitation en attente vient d\'abord, sans nom ni département ni date'
+			[$rows[1][0], $rows[1][1], $rows[1][2], $rows[1][4], $rows[1][5]],
+			'l\'invitation en attente n\'a ni nom, ni département, ni date'
 		);
-		$this->assertTrue(str_starts_with((string)$rows[0][3], s("Invitée le {value}", '')), 'et se dit invitée');
+		$this->assertTrue(str_starts_with((string)$rows[1][3], s("Invitée le {value}", '')), 'et se dit invitée');
 
 		$this->assertFalse(in_array('zztest.entree@example.org', array_column(array_filter($rows, fn(array $row) => $row[0] === NULL), 1), TRUE), 'l\'invitation à l\'adresse des fermes n\'a pas de rangée, elle est la leur');
 
@@ -117,35 +117,25 @@ class CollectRespondentsSpreadsheetTest extends CommunityDecorTest {
 		$this->assertTrue(str_starts_with((string)$first[3], s("Envoyée le {value}", '')), 'et se dit envoyée');
 		$this->assertTrue(is_int($first[5]), 'et son nombre de prix');
 		$this->assertEquals([NULL, TRUE], [$second[4], is_int($second[5])], 'la ferme à la même adresse n\'a pas de date, l\'envoi est celui de la première');
-		$this->assertEquals([NULL, NULL, NULL], [$silent[3], $silent[4], $silent[5]], 'la ferme qui ne contribue pas n\'a ni réponse, ni date, ni nombre de prix');
+		$this->assertEquals([s("Ne partage pas ses prix"), NULL, NULL], [$silent[3], $silent[4], $silent[5]], 'la ferme qui ne contribue pas dit pourquoi, sans date ni nombre de prix');
 		$this->assertEquals([self::EMAIL_RESPONSE, '69', NULL], [$response[1], $response[2], $response[4]], 'la réponse sans compte porte son adresse et son département, sans date');
 
 		// Les deux rangées sans date, que seule la colonne Réponse sépare : une relance sur les
 		// dates vides écrirait sinon à une adresse qui a déjà envoyé.
-		$this->assertEquals(s("même adresse que {value}", self::NAME_PRODUCER_FIRST), $second[3], 'la ferme à la même adresse nomme la rangée qui a envoyé');
-		$this->assertEquals(s("sans réponse"), $response[3], 'la réponse sans compte se dit sans réponse');
+		$this->assertEquals(s("Même adresse que {value}", self::NAME_PRODUCER_FIRST), $second[3], 'la ferme à la même adresse nomme la rangée qui a envoyé');
+		$this->assertEquals(s("Sans réponse"), $response[3], 'la réponse sans compte se dit sans réponse');
 
-		// L'ordre de l'écran : `CommunityUi::getRespondents()` parcourt les invitations, puis les
-		// fermes rattachées, puis les réponses, sur les populations que la route a préparées.
-		$expected = [];
-
-		foreach($data->cInvitationPending as $eInvitation) {
-			$expected[] = $eInvitation['email'];
-		}
-
-		foreach($data->cMember as $eStructureProducer) {
-			$expected[] = $eStructureProducer['name'];
-		}
-
-		foreach($data->cResponse as $eResponse) {
-			$expected[] = $eResponse['name'];
-		}
+		$expected = [self::NAME_RESPONSE, self::EMAIL_INVITED, self::NAME_PRODUCER_FIRST, self::NAME_PRODUCER_SECOND, self::NAME_PRODUCER_SILENT];
 
 		$this->assertEquals($data->eCollect['respondentsScoped'], count($rows), 'autant de rangées que le compteur de la section');
-		$this->assertEquals($expected, array_map(fn(array $row) => $row[0] ?? $row[1], $rows), 'dans l\'ordre de la section');
+		$this->assertEquals($expected, array_map(fn(array $row) => $row[0] ?? $row[1], $rows), 'sans réponse, invitées, réponses envoyées, hors de la collecte');
 
 		// Le lien est la seule entrée du fichier : la section le porte dès qu'elle a une rangée.
-		$html = new CommunityUi()->getRespondents($this->eStructureNetwork, $data->cMember, $data->cResponse, $data->cInvitationPending, $data->eCollect, $data->eCollect['respondentsTotal'], $data->eCollect['respondentsScoped']);
+		$html = new CommunityUi()->getRespondents($this->eStructureNetwork, $data->eCollect);
+
+		preg_match_all('/<div class="quotation-respondents-name">(.*?)</s', str_replace('<wbr>', '', $html), $names);
+
+		$this->assertEquals(array_map(encode(...), $expected), array_map(trim(...), $names[1]), 'et l\'écran les montre dans le même ordre');
 
 		$this->assertTrue(str_contains($html, 'href="'.CommunityUi::urlRespondentsSpreadsheet($this->eStructureNetwork, $eCollect).'"'), 'la section porte le lien du tableur');
 
@@ -156,6 +146,25 @@ class CollectRespondentsSpreadsheetTest extends CommunityDecorTest {
 			$this->assertTrue($row[5] === NULL or is_int($row[5]), 'sa sixième un nombre de prix ou vide');
 			$this->assertEquals([], array_filter($row, is_float(...)), 'et aucune n\'est un montant');
 
+		}
+
+	}
+
+	/** L'écran nomme le département d'une ferme : chaque code postal que les relevés savent lire a le sien, la Corse comprise. */
+	public function testEveryDepartmentHasItsName(): void {
+
+		$departments = [];
+
+		foreach(range(1000, 98999, 100) as $postcode) {
+			$departments[] = QuotationSetting::getAreas('FR', sprintf('%05d', $postcode))[Reference::DEPARTMENT] ?? NULL;
+		}
+
+		$departments = array_values(array_unique(array_filter($departments)));
+
+		$this->assertTrue(count($departments) > 95 and in_array('20', $departments, TRUE), 'le cas : les départements des codes postaux, dont celui de la Corse');
+
+		foreach($departments as $department) {
+			$this->assertTrue(preg_match('/^\p{Lu}.+ \('.$department.'\)$/u', \structure\CommunityUi::getDepartment($department)) === 1, 'le département '.$department.' a un nom');
 		}
 
 	}

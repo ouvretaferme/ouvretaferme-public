@@ -9,6 +9,9 @@ class WorkSetting extends \Settings {
 
 	const CATEGORIES_STRUCTURELLES = [CATEGORIE_CULTURE, CATEGORIE_PRODUCTION];
 
+	/** Les catégories de matériel d'une structure (`ToolCategory`), celles du logiciel comprises. */
+	const TOOL_CATEGORIES_LIMIT = 50;
+
 	/**
 	 * Les actions principales de chaque structure lue dans le processus, rangées par id de structure : une
 	 * requête ou une boucle qui lit plusieurs structures ne rend jamais à l'une les couleurs de l'autre. Elles

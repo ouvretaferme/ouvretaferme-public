@@ -720,6 +720,12 @@ class DateEnrollmentSeatsTest extends LearningDateFixtureTest {
 		$this->assertTrue($build(10, '11') !== [], 'plus que les places');
 		$this->assertTrue($build(10, '0') !== [], 'zéro n\'est pas une limite');
 
+		// Les bornes que le navigateur tenait et que le panneau ne lui demande plus (`novalidate`)
+		$this->assertEquals([], $build(65535, '65535'), 'le plus grand nombre de places');
+		$this->assertEquals(['Date::seats.check'], $build(65536, ''), 'une place de trop');
+		$this->assertEquals(['Date::seatsVivea.check'], $build(NULL, '65536'), 'une place finançable de trop');
+		$this->assertEquals(['Date::seatsVivea.check'], $build(NULL, '-1'), 'un nombre négatif');
+
 		$eDateBuilt = new Date(['id' => $eDate['id'], 'seats' => 3, 'seatsVivea' => NULL]);
 		$fw = new \FailWatch();
 		$eDateBuilt->build(['seats', 'seatsVivea'], ['seats' => '0', 'seatsVivea' => '5']);

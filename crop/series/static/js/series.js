@@ -711,7 +711,7 @@ class Series {
 
 		const count = box.qs('.util-omnibox-count');
 
-		count.textContent = (filtered === false) ? '' : matched +' '+ count.dataset.label;
+		count.textContent = (filtered === false) ? '' : matched +' '+ ((matched > 1) ? count.dataset.label : count.dataset.labelOne);
 
 		qs('.series-filter-empty')?.classList.toggle('hide', filtered === false || matched > 0);
 
@@ -1237,7 +1237,8 @@ class Series {
 	// les repères à l'écran suivent sa largeur quand elle change sans que les
 	// semaines changent (fenêtre des années, mode Modifier du plan de culture,
 	// fenêtre du navigateur redimensionnée), le temps que le survol suivant les
-	// rende à la nouvelle largeur.
+	// rende à la nouvelle largeur. Un petit point n'y entre que tenu, pour qu'on
+	// lise la semaine où il va.
 	static renderMarks(track) {
 
 		const timeline = track.qs('.series-item-timeline');
@@ -1257,10 +1258,10 @@ class Series {
 		const zone = timeline.getBoundingClientRect();
 		const steps = [];
 
-		timeline.qsa('.series-item-timeline-event[data-week]', pill => {
+		timeline.qsa('.series-item-timeline-event[data-week], .series-plan-dot.series-item-timeline-holding', pill => {
 			const box = pill.getBoundingClientRect();
 			const shift = parseInt(pill.dataset.shift || 0);
-			steps.push({ts: Series.isoMonday(pill.dataset.week) + shift * 604800, x: box.left + box.width / 2 - zone.left, week: Series.shiftIsoWeek(pill.dataset.week, shift)});
+			steps.push({ts: Series.isoMonday(pill.dataset.week) + shift * 604800, x: box.left + box.width / 2 - zone.left, week: Series.shiftIsoWeek(pill.dataset.week, shift), held: pill.classList.contains('series-item-timeline-holding')});
 		});
 
 		// La campagne attendue est celle qu'on manipule ; à défaut, la récolte faite.
@@ -1279,7 +1280,7 @@ class Series {
 		});
 
 		// Le rendu est celui de toutes les frises qui datent des étapes (seriesMarks.js)
-		SeriesMarks.render(marks, zone.width, steps.map(step => ({ts: step.ts, x: step.x, label: Series.weekLabel(step.week)})), weeks => weeks +'\u00a0'+ Series.labels.weeksShort);
+		SeriesMarks.render(marks, zone.width, steps.map(step => ({ts: step.ts, x: step.x, label: Series.weekLabel(step.week), held: step.held})), weeks => weeks +'\u00a0'+ Series.labels.weeksShort);
 		marks.dataset.width = String(timeline.offsetWidth);
 
 	}
@@ -1459,11 +1460,20 @@ class Series {
 		ghost.classList.add('series-item-timeline-ghost', 'hide');
 		bar.parentNode.insertBefore(ghost, bar);
 
-		// Le ruban ne se déplace que si rien n'est fait : toutes les pastilles de la
-		// ligne et la campagne attendue suivent donc le geste, et les repères en
-		// dessous se recalculent.
-		const pills = [...track.querySelectorAll('.series-item-timeline-event-movable')];
+		// Ce qui est à faire et la campagne attendue suivent le geste, et les repères
+		// en dessous se recalculent. Ce qui est fait ne bouge pas. Les petits points
+		// suivent sans compter dans les bords du ruban, qui ne les entoure pas.
+		const pills = [...track.querySelectorAll('.series-item-timeline-event.series-item-timeline-event-movable')];
 		const periods = [...track.querySelectorAll('.series-item-timeline-event-period')];
+		const dots = [...track.querySelectorAll('.series-plan-dot.series-item-timeline-event-movable')];
+
+		const edges = Series.getShiftEdges(bar, track, [...pills, ...periods]);
+		const weekWidth = width * 604800 / duration;
+		const left0 = bar.offsetLeft;
+		const width0 = bar.offsetWidth;
+
+		// La place posée par le serveur, en pour cent, que restore() remet
+		const style = bar.getAttribute('style');
 
 		let weeks = 0;
 
@@ -1484,10 +1494,14 @@ class Series {
 
 			const px = Math.round(weeks * width * 604800 / duration);
 
+			const [leftWeeks, rightWeeks] = edges(weeks);
+
+			bar.style.left = (left0 + leftWeeks * weekWidth) + 'px';
+			bar.style.width = (width0 + (rightWeeks - leftWeeks) * weekWidth) + 'px';
+			bar.style.minWidth = 0;
+
 			// translateY(-50%) centre l'élément : le remplacer par un translateX
 			// seul le ferait remonter d'une demi-hauteur.
-			bar.style.transform = 'translate('+ px +'px, -50%)';
-
 			pills.forEach(pill => {
 				pill.style.transform = 'translate('+ px +'px, -50%)';
 				pill.dataset.shift = weeks;
@@ -1499,12 +1513,14 @@ class Series {
 				period.dataset.shiftLast = weeks;
 			});
 
+			dots.forEach(dot => dot.style.translate = px +'px');
+
 			Series.renderMarks(track);
 
 		};
 
 		const restore = () => {
-			bar.style.transform = '';
+			bar.setAttribute('style', style);
 			pills.forEach(pill => {
 				pill.style.transform = '';
 				delete pill.dataset.shift;
@@ -1514,6 +1530,7 @@ class Series {
 				delete period.dataset.shiftFirst;
 				delete period.dataset.shiftLast;
 			});
+			dots.forEach(dot => dot.style.translate = '');
 			Series.renderMarks(track);
 		};
 
@@ -1547,6 +1564,40 @@ class Series {
 		};
 
 		Series.followPointer(bar, e, move, up);
+
+	}
+
+	// Ce dont chaque bord du ruban se déplace, en semaines, pour un geste de
+	// `weeks` semaines : le ruban va de sa première à sa dernière marque, que le
+	// geste l'emporte ou qu'elle soit faite. Le bord d'une pérenne que l'année pose
+	// au-delà de ses marques reste en place, sauf quand rien n'est fait.
+	static getShiftEdges(bar, track, moving) {
+
+		const done = [...track.querySelectorAll('.series-item-timeline-event-done')];
+
+		if(done.length === 0) {
+			return weeks => [weeks, weeks];
+		}
+
+		const offset = ts => Math.round((ts - bar.dataset.first) / 604800);
+		const span = offset(bar.dataset.last);
+
+		const [held, moved] = [done, moving].map(nodes => nodes.map(node => (node.dataset.week === undefined) ?
+			{first: offset(node.dataset.first), last: offset(node.dataset.last) + 1} :
+			{first: offset(Series.isoMonday(node.dataset.week)), last: offset(Series.isoMonday(node.dataset.week))}));
+
+		if(Math.min(...[...held, ...moved].map(mark => mark.first)) > 0) {
+			held.push({first: 0, last: 0});
+		}
+
+		if(Math.max(...[...held, ...moved].map(mark => mark.last)) < span) {
+			held.push({first: span, last: span});
+		}
+
+		return weeks => [
+			Math.min(...held.map(mark => mark.first), ...moved.map(mark => mark.first + weeks)),
+			Math.max(...held.map(mark => mark.last), ...moved.map(mark => mark.last + weeks)) - span
+		];
 
 	}
 
@@ -1694,6 +1745,7 @@ class Series {
 	// descendre jusqu'à « seule » — et une bulle chargée à la demande dit ce que
 	// la suite contient : les interventions à faire égales ou postérieures, la
 	// récolte attendue. Ce qui suivrait est dessiné en fantôme pendant le glissé.
+	// Un petit point peut porter plusieurs interventions, qu'il emmène toutes.
 	static startTaskShift(pill, e) {
 
 		const track = pill.firstParent('.series-item-planning-timeline');
@@ -1708,6 +1760,10 @@ class Series {
 		const startX = e.clientX;
 		const startY = e.clientY;
 		const isTask = (pill.dataset.task !== undefined);
+		const tasks = isTask ? pill.dataset.task.split(' ') : [];
+
+		// Une intervention sans culture a sa marque sur chaque culture de la série : toutes suivent le geste
+		const pills = isTask ? Series.getTaskMarks(tasks) : [pill];
 
 		let armed = false;
 		let weeks = 0;
@@ -1773,8 +1829,7 @@ class Series {
 				return [];
 			}
 
-			const nodes = [];
-			(choice.dataset.tasks || '').split(',').filter(id => id).forEach(id => qsa('#series-wrapper [data-task="'+ id +'"]', node => nodes.push(node)));
+			const nodes = Series.getTaskMarks([...tasks, ...(choice.dataset.tasks || '').split(',')]).filter(node => pills.includes(node) === false);
 			(choice.dataset.cultivations || '').split(',').filter(id => id).forEach(id => qsa('#series-wrapper .series-item-timeline-event-period[data-cultivation="'+ id +'"]', node => nodes.push(node)));
 			return nodes;
 
@@ -1812,8 +1867,10 @@ class Series {
 				targets.classList.toggle('is-down', mode() === 'only');
 			}
 
-			pill.style.transform = 'translate('+ px +'px, -50%)';
-			pill.dataset.shift = weeks;
+			pills.forEach(node => {
+				node.style.translate = px +'px';
+				node.dataset.shift = weeks;
+			});
 
 			if(mode() !== previous) {
 				ghosts.forEach(ghost => ghost.remove());
@@ -1841,7 +1898,7 @@ class Series {
 			}
 
 			ghosts.forEach(ghost => {
-				ghost.style.transform = 'translate('+ px +'px, -50%)';
+				ghost.style.translate = px +'px';
 			});
 
 			Series.renderMarks(track);
@@ -1858,9 +1915,11 @@ class Series {
 			targets?.remove();
 
 			const restore = () => {
-				pill.classList.remove('series-item-timeline-pending');
-				pill.style.transform = '';
-				delete pill.dataset.shift;
+				pills.forEach(node => {
+					node.classList.remove('series-item-timeline-pending');
+					node.style.translate = '';
+					delete node.dataset.shift;
+				});
 				ghosts.forEach(ghost => ghost.remove());
 				ghosts = [];
 				Series.renderMarks(track);
@@ -1873,20 +1932,27 @@ class Series {
 				return;
 			}
 
-			pill.classList.add('series-item-timeline-pending');
-			ghosts.forEach(ghost => ghost.classList.add('series-item-timeline-pending'));
+			[...pills, ...ghosts].forEach(node => node.classList.add('series-item-timeline-pending'));
 
 			const body = new URLSearchParams();
 			body.append('structure', qs('#series-wrapper').dataset.structure);
+			body.append('increment', weeks);
+
+			// La suite d'une intervention prend déjà toutes celles de sa semaine : plusieurs ne se postent
+			// ensemble que déplacées seules
+			const collection = (tasks.length > 1 && mode() === 'only');
 
 			// Le choix « seule / avec les suivantes » vaut des deux côtés : une
 			// intervention d'itinéraire entraîne la suite comme celle d'une série.
-			body.append('id', pill.dataset.flow ?? pill.dataset.task);
-			body.append('mode', mode());
-			body.append('increment', weeks);
+			if(collection) {
+				tasks.forEach(id => body.append('ids[]', id));
+			} else {
+				body.append('id', pill.dataset.flow ?? tasks[0]);
+				body.append('mode', mode());
+			}
 
 			new Ajax.Query(track)
-				.url(pill.dataset.flow ? '/sequence/flow:doIncrementWeekPlan' : '/series/task:doIncrementPlanned')
+				.url(pill.dataset.flow ? '/sequence/flow:doIncrementWeekPlan' : (collection ? '/series/task:doIncrementPlannedCollection' : '/series/task:doIncrementPlanned'))
 				.body(body)
 				.fetch()
 				.then(json => Series.refused(json) && restore(), restore);
@@ -1895,6 +1961,11 @@ class Series {
 
 		Series.followPointer(pill, e, move, up);
 
+	}
+
+	// Les marques qui ne portent que des interventions de `ids`, sur toutes les lignes du plan
+	static getTaskMarks(ids) {
+		return [...document.querySelectorAll('#series-wrapper [data-task]')].filter(node => node.dataset.task.split(' ').every(id => ids.includes(id)));
 	}
 
 	static openShiftTargets(pill, track) {
@@ -1906,10 +1977,16 @@ class Series {
 
 		const targets = document.createElement('div');
 		targets.className = 'series-item-timeline-targets';
-		targets.style.left = (box.left + box.width / 2 - zone.left) + 'px';
 		targets.innerHTML = '<div class="series-item-timeline-target series-item-timeline-target-up">'+ Series.labels.withFollowing +'</div>'
 			+ '<div class="series-item-timeline-target series-item-timeline-target-down">'+ Series.labels.alone +'</div>';
 		track.append(targets);
+
+		// La frise coupe ce qui la déborde : près d'un bord, les cibles se décalent pour rester entières, celle qui est
+		// retenue comprise (agrandie à 1,08 par `.series-item-timeline-targets.is-up`)
+		const half = Math.max(...[...targets.children].map(node => node.offsetWidth)) * 1.08 / 2;
+		const center = box.left + box.width / 2 - zone.left;
+
+		targets.style.left = Math.max(half, Math.min(center, zone.width - half)) + 'px';
 
 		return targets;
 
@@ -1930,7 +2007,7 @@ class Series {
 
 		new Ajax.Query()
 			.method('get')
-			.url('/series/task:following?structure='+ qs('#series-wrapper').dataset.structure +'&id='+ pill.dataset.task)
+			.url('/series/task:following?structure='+ qs('#series-wrapper').dataset.structure +'&id='+ pill.dataset.task.split(' ')[0])
 			.fetch()
 			.then(() => {
 				if(qs('#series-choice') !== null) {
@@ -1956,9 +2033,10 @@ class Series {
 		let left = box.left - zone.left - 0.75 * 16;
 		left = Math.max(0, Math.min(left, zone.width - choice.getBoundingClientRect().width - 4));
 
-		// Sous la cible basse, pour ne pas la recouvrir.
+		// Sous la cible basse, qui la recouvrirait : comme elle, la bulle part du
+		// milieu de la ligne, que la marque tenue soit une étape ou un petit point.
 		choice.style.left = left + 'px';
-		choice.style.top = (box.bottom - zone.top + 34) + 'px';
+		choice.style.top = (zone.height / 2 + 62) + 'px';
 
 	}
 
@@ -2220,8 +2298,6 @@ class Series {
 
 		let sent = signature(read());
 		let timeout = null;
-		// Ajax.Query verrouille le rappel le temps d'une relecture : la suivante attend sa réponse
-		let pending = false;
 
 		const schedule = () => {
 
@@ -2237,22 +2313,18 @@ class Series {
 				const body = read();
 				const current = signature(body);
 
-				if(pending || current === sent) {
+				if(current === sent) {
 					return;
 				}
 
 				sent = current;
-				pending = true;
 				body.append('sequence', wrapper.dataset.sequence);
 
 				new Ajax.Query(wrapper)
+					.latest('series-tasks')
 					.url('/series/series:getTasksFromSequence')
 					.body(body)
-					.fetch()
-					.finally(() => {
-						pending = false;
-						schedule();
-					});
+					.fetch();
 
 			}, 300);
 

@@ -31,8 +31,8 @@ class NotificationUi {
 		$of = \structure\StructureUi::getText($eStructure, 'of');
 
 		return match($type) {
-			NotificationLib::ENROLLMENT => s("Un stagiaire commence une formation {of}, ou demande à s'y inscrire quand l'inscription attend votre confirmation.", ['of' => $of]),
-			NotificationLib::COMPLETED => s("Un stagiaire a suivi toutes les leçons obligatoires d'une formation {of}.", ['of' => $of]),
+			NotificationLib::ENROLLMENT => s("Un stagiaire commence une formation {of}, ou vous demande de confirmer son inscription.", ['of' => $of]),
+			NotificationLib::COMPLETED => s("Un stagiaire termine toutes les leçons obligatoires d'une formation {of}.", ['of' => $of]),
 			NotificationLib::REVIEW => s("Une personne donne son avis sur une formation {of}.", ['of' => $of])
 		};
 

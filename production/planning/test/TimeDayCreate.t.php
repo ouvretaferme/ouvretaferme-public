@@ -392,8 +392,8 @@ class TimeDayCreateTest extends HarvestFixtureTest {
 	 * (`Timesheet::canWrite()`) : depuis l'onglet de Bruno, Alice ainsi réduite n'ouvre pas le panneau et
 	 * n'envoie rien, même sans temps posté, que `TimeTeamLib::prepare()` n'aurait donc pas à refuser.
 	 *
-	 * Le rôle est retouché en mémoire sur le membre que les pages relisent, et rendu en fin de méthode
-	 * (même raison que `HarvestSalesTest::testDoSalesWithoutSelling()`).
+	 * Le rôle est retouché en mémoire sur le membre que les pages relisent, et rendu en fin de méthode : le
+	 * membre en cache survit au `rollBack()` de `tearDown()`.
 	 */
 	public function testRightsFullPlanning(): void {
 

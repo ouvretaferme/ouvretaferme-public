@@ -337,8 +337,7 @@ class DisposalVatReversalBuildingTest extends SaleFixtureTest {
 		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
 		$this->setVatChargeability(\structure\Configuration::CASH);
 
-		// `dispose()` seul : le refus tombe avant sa transaction, alors que le rollBack() de `disposeFromInput()`
-		// fermerait celle du test.
+		// `dispose()` seul : c'est elle qui refuse, avant toute transaction et toute écriture.
 		$refusal = $this->getRefusal(fn() => AssetLib::dispose($eAsset, $this->saleInput(['vatRate' => '']), simulate: FALSE));
 
 		$this->assertEquals('asset\\Asset::vatRate.missing', $refusal, 'la sortie ne s\'écrit pas sans le taux qui décide du reversement');
@@ -446,7 +445,7 @@ class DisposalVatReversalBuildingTest extends SaleFixtureTest {
 			'type' => \journal\Operation::CREDIT,
 			'vatRate' => $vatRate,
 			'vatRule' => \journal\Operation::VAT_STD_COLLECTED,
-			'hash' => \journal\OperationLib::generateHash(),
+			'hash' => \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_CASHFLOW),
 		]);
 
 		// Hors build() : seule la saisie construit `vatRule`, et le cas pose la ligne qu'il éprouve sans passer

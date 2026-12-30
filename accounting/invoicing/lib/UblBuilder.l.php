@@ -53,6 +53,12 @@ class UblBuilderLib {
 	private readonly array $issued;
 
 	/**
+	 * La structure était redevable de la TVA pour les ventes de la facture (`selling\Invoice::isVatLiable()`). Son
+	 * réglage du jour peut dire autre chose : une vente de décembre se facture encore en janvier.
+	 */
+	private readonly bool $hasVat;
+
+	/**
 	 * `$withSalePeriods` à FALSE rend la facture telle qu'elle était émise avant que les périodes d'abonnement
 	 * n'entrent en BG-14 et BG-26 (`selling\InvoicingLib::isIssuedWithSalePeriods()`).
 	 *
@@ -76,6 +82,7 @@ class UblBuilderLib {
 		$this->documentName = self::getDocumentName($this->isCreditNote);
 		$this->quantityName = self::getQuantityName($this->isCreditNote);
 		$this->issued = $issued;
+		$this->hasVat = $eInvoice->isVatLiable();
 		$this->salePeriods = ($withSalePeriods and $issued === []) ? self::getSalePeriods($eInvoice) : [];
 
 		$this->resolveParties();
@@ -391,7 +398,8 @@ class UblBuilderLib {
 		return [
 			'name' => $this->eStructure['legalName'],
 			'tradingName' => $this->eStructure['name'],
-			'vatNumber' => $this->eStructure->conf()['vatNumber'],
+			// La facture d'une structure en franchise n'a pas de numéro de TVA, comme son PDF (`selling\PdfUi::getVendorRegistrations()`)
+			'vatNumber' => $this->hasVat ? $this->eStructure->conf()['vatNumber'] : NULL,
 			'street1' => $this->eStructure['legalStreet1'],
 			'street2' => $this->eStructure['legalStreet2'],
 			'postcode' => $this->eStructure['legalPostcode'],
@@ -505,7 +513,7 @@ class UblBuilderLib {
 
 		foreach($this->eInvoice['vatByRate'] as $vatByRate) {
 
-			if(self::getInvoiceVatCode($this->eInvoice, $this->eStructure->hasVat(), $vatByRate['vatRate']) === 'K') {
+			if(self::getInvoiceVatCode($this->eInvoice, $this->hasVat, $vatByRate['vatRate']) === 'K') {
 				$eCustomer = $this->eInvoice['customer'];
 				return $eCustomer['deliveryCountry']['code'] ?? $eCustomer['invoiceCountry']['code'];
 			}
@@ -611,8 +619,8 @@ class UblBuilderLib {
 		foreach(array_values($this->eInvoice['vatByRate']) as $position => $vatByRate) {
 
 			if($this->issued === []) {
-				$vatCode = self::getInvoiceVatCode($this->eInvoice, $this->eStructure->hasVat(), $vatByRate['vatRate']);
-				$reasonCode = self::getTaxExemptionReasonCode($vatCode, $this->eStructure->hasVat());
+				$vatCode = self::getInvoiceVatCode($this->eInvoice, $this->hasVat, $vatByRate['vatRate']);
+				$reasonCode = self::getTaxExemptionReasonCode($vatCode, $this->hasVat);
 			} else {
 				['code' => $vatCode, 'reasonCode' => $reasonCode] = $this->getIssuedTax($position);
 			}
@@ -882,7 +890,7 @@ class UblBuilderLib {
 	private function buildDepositLine(array $vatByRate): string {
 
 		$vatCode = ($this->issued === []) ?
-			self::getInvoiceVatCode($this->eInvoice, $this->eStructure->hasVat(), $vatByRate['vatRate']) :
+			self::getInvoiceVatCode($this->eInvoice, $this->hasVat, $vatByRate['vatRate']) :
 			$this->getIssuedLine((string)$this->lineNumber)['vatCode'];
 		$amount = $this->signed(round($vatByRate['amountExcludingVat'], 2));
 
@@ -925,7 +933,7 @@ class UblBuilderLib {
 		if($this->issued === []) {
 			$periodStart = $line['date'];
 			$periodEnd = $line['date'];
-			$vatCode = self::resolveVatCode($line['eItem']['vatCode'], $this->eStructure->hasVat());
+			$vatCode = self::resolveVatCode($line['eItem']['vatCode'], $this->hasVat);
 			$unitCode = self::getUnitCode($line['unit']);
 			$note = $line['note'];
 		} else {
@@ -962,14 +970,48 @@ class UblBuilderLib {
 
 	}
 
+	/**
+	 * La quantité facturée (BT-129), dans l'unité du prix : 5 colis de 12 kg font 60 kg. La norme divise le prix par
+	 * BT-149, qui vaut donc 1 sur toutes les lignes, et les colis se lisent dans la description
+	 * (`LineUi::getPackagingDescription()`). Quatre décimales au plus (BR-FR-DEC-02).
+	 */
+	public static function getQuantity(\selling\Item $eItem): float {
+
+		$eItem->expects(['number', 'packaging']);
+
+		return round($eItem['number'] * ($eItem['packaging'] ?? 1.0), 4);
+
+	}
+
+	/**
+	 * La description de la ligne (BT-154), échappée, ou `NULL` sans colis. Une facture déjà émise garde la sienne, sauf
+	 * si son CII compte la ligne en colis : la quantité passe alors en unités, et la description dit les colis.
+	 */
+	private function getDescription(\selling\Item $eItem): ?string {
+
+		if($this->issued !== []) {
+
+			['priceBase' => $priceBase, 'description' => $description] = $this->getIssuedLine((string)$eItem['id']);
+
+			if($priceBase === 1.0) {
+				return ($description === NULL) ? NULL : encode($description);
+			}
+
+		}
+
+		return LineUi::getPackagingDescription($eItem);
+
+	}
+
 	private function buildLine(\selling\Sale $eSale, \selling\Item $eItem, float $amount): string {
 
-		[$unitPrice, $quantity] = self::normalizeLineSign($eItem->getInvoiceUnitPriceExcludingVat(), $this->signed($eItem['number']));
+		[$unitPrice, $quantity] = self::normalizeLineSign($eItem->getInvoiceUnitPriceExcludingVat(), $this->signed(self::getQuantity($eItem)));
+		$description = $this->getDescription($eItem);
 
 		if($this->issued === []) {
 			[$periodStart, $periodEnd] = self::getSalePeriod($eSale, $this->salePeriods);
 			$reference = ($eItem['reference'] !== NULL and $this->eStructure->conf(\selling\Configuration::class)['documentItemDetails']->value(\selling\Configuration::REFERENCE)) ? $eItem['reference'] : NULL;
-			$vatCode = self::resolveVatCode($eItem['vatCode'], $this->eStructure->hasVat());
+			$vatCode = self::resolveVatCode($eItem['vatCode'], $this->hasVat);
 		} else {
 			['period' => [$periodStart, $periodEnd], 'reference' => $reference, 'vatCode' => $vatCode] = $this->getIssuedLine((string)$eItem['id']);
 		}
@@ -983,7 +1025,9 @@ class UblBuilderLib {
 			<cbc:StartDate>'.$periodStart.'</cbc:StartDate><!--BT-134-->
 			<cbc:EndDate>'.$periodEnd.'</cbc:EndDate><!--BT-135-->
 		</cac:InvoicePeriod>
-		<cac:Item>
+		<cac:Item>'.
+		($description === NULL ? '' : '
+			<cbc:Description>'.$description.'</cbc:Description><!--BT-154-->').'
 			<cbc:Name>'.encode($eItem['name']).'</cbc:Name><!--BT-153-->';
 		if($reference !== NULL) {
 			$xml .= '
@@ -1031,7 +1075,8 @@ class UblBuilderLib {
 	public static function normalizeLineSign(float $unitPrice, float $quantity): array {
 
 		if($unitPrice < 0) {
-			return [abs($unitPrice), -$quantity];
+			// -1 * 0.0 vaut -0.0, écrit « -0 »
+			return [abs($unitPrice), ($quantity === 0.0) ? 0.0 : -$quantity];
 		}
 
 		// Un article gratuit à quantité négative donne 0.0 / -15 = -0.0 : non négatif, mais écrit « -0 », que BR-FR-DEC-03 refuse
@@ -1066,7 +1111,7 @@ class UblBuilderLib {
 		return '
 		<cac:Price><!--BG-29-->
 			<cbc:PriceAmount currencyID="EUR">'.$unitPrice.'</cbc:PriceAmount><!--BT-146-->
-			<cbc:BaseQuantity unitCode="'.$unitCode.'">'.($eItem['packaging'] ?? 1).'</cbc:BaseQuantity><!--BT-149-->'.
+			<cbc:BaseQuantity unitCode="'.$unitCode.'">1</cbc:BaseQuantity><!--BT-149-->'.
 			$allowanceXml.'
 		</cac:Price>';
 
@@ -1256,11 +1301,11 @@ class UblBuilderLib {
 
 	public static function getDocumentTypeCode(bool $isCreditNote, bool $isDeposit): string {
 
-		return match(TRUE) {
-			$isCreditNote => '381', // Avoir
-			$isDeposit => '386', // Acompte
-			default => '380', // facture commerciale
-		};
+		if($isCreditNote) {
+			return $isDeposit ? '503' : '381'; // Avoir d'une facture d'acompte (XP Z12-014, annexe A V1.5), avoir
+		}
+
+		return $isDeposit ? '386' : '380'; // Acompte, facture commerciale
 
 	}
 
@@ -1279,12 +1324,12 @@ class UblBuilderLib {
 	 */
 	public static function getSigned(bool $isCreditNote, float $amount): float {
 
-		if($isCreditNote === FALSE) {
-			return $amount;
+		// -1 * 0.0 vaut -0.0, comme round(-0.004, 2), et PHP l'écrit « -0 » : aucun validateur n'attend ce zéro-là.
+		if($amount === 0.0) {
+			return 0.0;
 		}
 
-		// -1 * 0.0 vaut -0.0, que PHP écrit « -0 » : aucun validateur n'attend ce zéro-là.
-		return ($amount === 0.0) ? 0.0 : -$amount;
+		return $isCreditNote ? -$amount : $amount;
 
 	}
 

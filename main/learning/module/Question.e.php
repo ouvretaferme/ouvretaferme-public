@@ -57,6 +57,23 @@ class Question extends QuestionElement {
 	}
 
 	/**
+	 * La dernière question d'un quiz qui valide sa leçon, sous une formation publiée, ne se retire pas.
+	 * `questions` est le nombre de questions du quiz. Le panneau le dit d'avance, et `QuestionLib::delete()`
+	 * rejuge la règle sous verrou.
+	 */
+	public function holdsQuiz(): bool {
+
+		$this->expects(['questions', 'lesson' => ['validation', 'course' => ['status']]]);
+
+		return (
+			$this['questions'] === 1 and
+			$this['lesson']['validation'] === Lesson::QUIZ and
+			$this['lesson']['course']['status'] === Course::PUBLISHED
+		);
+
+	}
+
+	/**
 	 * Une image de quiz se dépose par `/media/:put` sans élément : le hash revient au navigateur, qui
 	 * le poste avec la question. Un hash posté est donc celui d'un média que le compte a lui-même
 	 * déposé sous ce type, la même règle que `/media/:put` applique à un remplacement

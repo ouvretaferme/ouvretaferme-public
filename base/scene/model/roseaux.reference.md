@@ -8,7 +8,7 @@ Source : aucune photo. Le massif de roseaux et de massettes qui borde une mare o
 |---|---|---|
 | Emprise | 2,1 m | une touffe dense |
 | Hauteur | 2 m | plus haute qu'un homme |
-| Massettes | sept épis bruns à quatre pans, en pointe, de 0,39 m | portés au-dessus des feuilles |
+| Massettes | sept épis bruns à cinq pans, de 0,41 m, coiffés d'une pointe fine | portés au-dessus des feuilles |
 
 ## Traits qui le font reconnaitre, classés
 
@@ -34,3 +34,11 @@ Source : aucune photo. Le massif de roseaux et de massettes qui borde une mare o
 ## Modèle
 
 `roseaux.js`, 260 triangles, 3 couleurs, plafond d'un objet 900. Généré par Blender depuis `roseaux.blend` (skill 3d). Sans ancre.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des brins raides et clairsemés, des massettes carrées, un sol vide vu de dessus.
+- Trait retenu : une touffe de larges feuilles en ruban dont la pointe ploie, trois cassées, et sept massettes rondes à cinq pans coiffées de leur pointe.
+- Le plan ne peint que la face avant d'un triangle : chaque feuille est un ruban plié et fermé, au pied pointu.
+- Triangles 260 avant, 260 après, maximum 390 : le compte exact est gardé, `DecorWeightSentinel` le lit.
+- Le pied, mesuré sous 0,25 m, passe de 1,73 sur 1,05 m à 1,61 sur 0,98 m.
+- Source : cette fiche, aucune photo mesurée.

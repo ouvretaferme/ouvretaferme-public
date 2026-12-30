@@ -995,7 +995,7 @@ class Ca3_2025Ui extends CerfaUi {
 				$h .= '<td class="vat-cerfa-input">'.$this->form->number('8114', $this->data['8114'] ?? 0, $this->attributes).'</td>';
 
 				$h .= '<td class="vat-cerfa-number">'.s("AB").'</td>';
-				$h .= '<td>'.s("Total à payer acquitté par la société tête de groupe sur la déclaration récapitulative 3310- CA3G (lignes 28 + 29 + Z5)").'</td>';
+				$h .= '<td>'.s("Total à payer acquitté par la société tête de groupe sur la déclaration récapitulative 3310-CA3G (lignes 28 + 29 + Z5)").'</td>';
 				$h .= '<td class="vat-cerfa-identifier">'.s("9991").'</td>';
 				$h .= '<td class="vat-cerfa-input">'.$this->form->number('9991', $this->data['9991'] ?? 0, $this->attributes).'</td>';
 
@@ -1452,7 +1452,7 @@ class Ca3_2025Ui extends CerfaUi {
 
 			$h .= '<tr>';
 		$h .= '<td class="vat-cerfa-number">'.s("99").'</td>';
-		$h .= '<td colspan="4"><span class="ml-2">'.s("- Enjeux relatifs aux courses de trot (CGI, art. 1609 tertricies) (cf. notice pour les taux applicables").'</span></td>';
+		$h .= '<td colspan="4"><span class="ml-2">'.s("- Enjeux relatifs aux courses de trot (CGI, art. 1609 tertricies) (cf. notice pour les taux applicables)").'</span></td>';
 		$h .= '<td class="vat-cerfa-identifier">'.s("4266").'</td>';
 		$h .= '<td class="vat-cerfa-input">'.$this->form->number('4266', $this->data['4266'] ?? 0, $this->attributes).'</td>';
 			$h .= '</tr>';
@@ -1563,7 +1563,7 @@ class Ca3_2025Ui extends CerfaUi {
 
 			$h .= $this->basedLine('107B', s("Prélèvement progressif dû par les clubs de jeux (II de l'article 34 de la loi n°2017-1775 du 28 décembre 2017 de finances rectificative pour 2017)"), '4290', s("Base imposable"), labelColspan: 2);
 
-			$h .= $this->line('107C', s("Sommes constatées par les clubs de jeux au titre des \"orphelins\" (arrêté du 23 février 2021 relatif aux modalités de déclaration et d’encaissement des sommes qualifiées d’orphelins versées par les clubs de jeux"), '4304', labelColspan: 4);
+			$h .= $this->line('107C', s("Sommes constatées par les clubs de jeux au titre des \"orphelins\" (arrêté du 23 février 2021 relatif aux modalités de déclaration et d’encaissement des sommes qualifiées d’orphelins versées par les clubs de jeux)"), '4304', labelColspan: 4);
 
 			$h .= '<tr>';
 		$h .= '<td class="vat-cerfa-number">'.s("107D").'</td>';
@@ -1620,14 +1620,14 @@ class Ca3_2025Ui extends CerfaUi {
 				$h .= '</tr>';
 				$h .= '<tr>';
 					$h .= '<td rowspan="2">'.s("2-Ensembles articulés constitués d’un tracteur et d’une ou plusieurs semi-remorques").'</td>';
-					$h .= '<td>'.s("PTAC inférieur à 39 t").'</td>';
+					$h .= '<td>'.s("PTRA inférieur à 39 t").'</td>';
 					$h .= '<td>'.$this->form->number('4303-2a-number', $this->data['4303-2a-number'] ?? 0, $this->attributes).'</td>';
 					$h .= '<td>'.$this->form->number('4303-2a-sub-number', $this->data['4303-2a-sub-number'] ?? 0, $this->attributes).'</td>';
 					$h .= '<td>'.s("2a").'</td>';
 					$h .= '<td>'.$this->form->number('4303-2a-tax', $this->data['4303-2a-tax'] ?? 0, $this->attributes).'</td>';
 				$h .= '</tr>';
 				$h .= '<tr>';
-					$h .= '<td>'.s("PTAC supérieur ou égal à 39 t").'</td>';
+					$h .= '<td>'.s("PTRA supérieur ou égal à 39 t").'</td>';
 					$h .= '<td>'.$this->form->number('4303-2b-number', $this->data['4303-2b-number'] ?? 0, $this->attributes).'</td>';
 					$h .= '<td>'.$this->form->number('4303-2b-sub-number', $this->data['4303-2b-sub-number'] ?? 0, $this->attributes).'</td>';
 					$h .= '<td>'.s("2b").'</td>';
@@ -1655,8 +1655,7 @@ class Ca3_2025Ui extends CerfaUi {
 
 			$h .= '<tr>';
 		$h .= '<td class="vat-cerfa-number">'.s("117").'</td>';
-		$h .= '<td colspan="4">'.s("Taxe annuelle sur les émissions de dioxyde de carbone des véhicules de tourisme (CIBS, a du 1° de l’art. L421-
-94). Une fiche d’aide au calcul (formulaire n°2857-FC-SD) et sa notice sont disponibles sur impots.gouv.fr").'</td>';
+		$h .= '<td colspan="4">'.s("Taxe annuelle sur les émissions de dioxyde de carbone des véhicules de tourisme (CIBS, a du 1° de l’art. L421-94). Une fiche d’aide au calcul (formulaire n°2857-FC-SD) et sa notice sont disponibles sur impots.gouv.fr").'</td>';
 		$h .= '<td class="vat-cerfa-identifier">'.s("4323").'</td>';
 		$h .= '<td class="vat-cerfa-input">'.$this->form->number('4323', $this->data['4323'] ?? 0, $this->attributes).'</td>';
 			$h .= '</tr>';
@@ -1671,7 +1670,7 @@ class Ca3_2025Ui extends CerfaUi {
 
 			$h .= '<tr>';
 		$h .= '<td class="vat-cerfa-number"></td>';
-		$h .= '<td colspan="3">'.s("Nombre de véhicules ne relevant pas du nouveau dispositif d’immatriculation: (réception européenne, dont la première mise en circulation est intervenue à compter du 1er juin 2004 et non utilisés par le redevable avant le 1er janvier 2006)").'</td>';
+		$h .= '<td colspan="3">'.s("Nombre de véhicules ne relevant pas du nouveau dispositif d’immatriculation (réception européenne, dont la première mise en circulation est intervenue à compter du 1er juin 2004 et non utilisés par le redevable avant le 1er janvier 2006)").'</td>';
 		$h .= '<td>'.$this->form->number('4323-2', $this->data['4323-2'] ?? 0, $this->attributes).'</td>';
 		$h .= '<td class="vat-cerfa-identifier"></td>';
 		$h .= '<td class="vat-cerfa-input"></td>';
@@ -1718,7 +1717,7 @@ class Ca3_2025Ui extends CerfaUi {
 			$h .= $this->basedLine('124', s("Contribution sur les boissons non alcooliques contenant des sucres ajoutés (CGI, art.1613 ter)"), '4294', s("Nombre d’hectolitres"), labelColspan: 2, baseField: '4294-number');
 
 			$h .= $this->getAnnexSoftDrinks();
-			$h .= $this->basedLine('126', s("Contribution sur les boissons non alcooliques contenant des édulcorants de synthèse (CGI, art. 1613 quater II 2°),"), '4295', s("Nombre d’hectolitres"), labelColspan: 2, baseField: '4295-number');
+			$h .= $this->basedLine('126', s("Contribution sur les boissons non alcooliques contenant des édulcorants de synthèse (CGI, art. 1613 quater II 2°)"), '4295', s("Nombre d’hectolitres"), labelColspan: 2, baseField: '4295-number');
 
 			$h .= $this->getAnnexMineralWaters();
 
@@ -2707,7 +2706,7 @@ class Ca3_2025Ui extends CerfaUi {
 		$h .= '<td class="vat-cerfa-number" rowspan="2">'.s("133").'</td>';
 		$h .= '<td rowspan="2">'.s("– Paiement de l’acompte prévu à l’article 1693 quater du CGI dû au titre de la TSN {value}", $this->year).'</td>';
 		$h .= '<td class="text-center">'.s("Montant de l’acompte dû (a)").'</td>';
-		$h .= '<td class="text-center">'.s("Excédent d’acompte {value} (report (d) de la ligne 131 (b)", $this->lastYear).'</td>';
+		$h .= '<td class="text-center">'.s("Excédent d’acompte {value} (report (d) de la ligne 131) (b)", $this->lastYear).'</td>';
 		$h .= '<td class="text-center">'.s("Excédent restant à imputer sur l’acompte suivant ou le solde (si a-b &lt; 0)").'</td>';
 		$h .= '<td rowspan="2" class="vat-cerfa-identifier">'.s("4300").'</td>';
 		$h .= '<td rowspan="2" class="vat-cerfa-input">';

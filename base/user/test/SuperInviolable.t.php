@@ -299,6 +299,33 @@ class SuperInviolableTest extends \dev\ApiTest {
 	}
 
 	/**
+	 * 5 bis. Le champ du numéro ouvre le clavier du téléphone pour tous, et reste fermé pour un compte de l'équipe.
+	 */
+	public function testTeamPhoneFieldIsClosed(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$fields = [];
+
+		foreach(['équipe' => $this->eUserTeam, 'ordinaire' => $this->eUserOrdinary] as $account => $eUser) {
+
+			$html = new \util\FormUi()->dynamicField($eUser, 'phone');
+			$input = \Dom\HTMLDocument::createFromString('<!doctype html><html><body>'.$html.'</body></html>', LIBXML_NOERROR)->querySelector('input[name="phone"]');
+
+			$fields[$account] = [$input?->getAttribute('inputmode'), $input?->hasAttribute('disabled')];
+
+		}
+
+		$this->assertEquals([
+			'équipe' => ['tel', TRUE],
+			'ordinaire' => ['tel', FALSE]
+		], $fields, 'clavier demandé, champ fermé');
+
+	}
+
+	/**
 	 * 6. Le package `user` ne déclare aucune route de l'API : un compte ne s'y lit ni ne s'y écrit, la liste de l'équipe
 	 * non plus. Une route d'un autre package qui écrirait un compte ne serait pas vue ici.
 	 */

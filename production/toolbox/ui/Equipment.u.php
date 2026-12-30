@@ -70,7 +70,7 @@ class EquipmentUi {
 			word: s("carnet d'entretien"),
 			content: '<p>'.s("Notez le compteur de votre matériel et les entretiens que vous faites, et voyez venir la prochaine vidange ou le prochain contrôle.").'</p>',
 			buttons: $eStructure->canPlanning() ? '<a href="'.self::urlCreate($eStructure).'" class="btn btn-primary btn-xl">'.self::getFollow(FALSE).'</a>' : '',
-			friend: 'luciole-classique',
+			friend: 'tracteur',
 			tools: [
 				['calendar-check', s("Les entretiens à faire"), s("en retard ou bientôt, pour tout le matériel"), 'production'],
 				['speedometer2', s("Le compteur de chaque matériel"), s("en heures ou en kilomètres, dans l'année et comparé à l'an passé"), 'production'],
@@ -412,7 +412,7 @@ class EquipmentUi {
 			$items .= '<div class="dropdown-divider"></div>';
 		}
 
-		$items .= '<a data-ajax="/toolbox/equipment:doUpdateStatus" post-structure="'.$eStructure['id'].'" post-id="'.$eEquipment['id'].'" post-status="'.Equipment::INACTIVE.'" class="dropdown-item" '.attr('data-confirm', s("{value} sort du carnet. Son historique reste.", $eEquipment['tool']['name'])).'>'.s("Ne plus suivre").'</a>';
+		$items .= '<a data-ajax="/toolbox/equipment:doUpdateStatus" post-structure="'.$eStructure['id'].'" post-id="'.$eEquipment['id'].'" post-status="'.Equipment::INACTIVE.'" class="dropdown-item" '.attr('data-confirm', s("Ne plus suivre {value} ? Son historique est conservé.", $eEquipment['tool']['name'])).'>'.s("Ne plus suivre").'</a>';
 
 		return \main\DesignUi::getGear($items, encode($eEquipment['tool']['name']));
 
@@ -558,7 +558,7 @@ class EquipmentUi {
 		return [
 			'class' => 'autocomplete-link',
 			'value' => 'new',
-			'itemHtml' => \Asset::icon('check-lg').'<div>'.s("Valider « {value} »", encode($name)).'</div>',
+			'itemHtml' => \Asset::icon('plus-circle').'<div>'.s("Créer « {value} »", encode($name)).'</div>',
 			'itemText' => $name
 		];
 

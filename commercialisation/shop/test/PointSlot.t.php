@@ -36,7 +36,7 @@ class PointSlotTest extends \amap\AmapFixtureTest {
 
 		$this->forgetSeed();
 
-		Point::model()->beginTransaction();
+		$this->getTransactionModel()->openTestTransaction();
 
 		// Le cas se joue chez l'AMAP, comme sa page de points, et un point de ferme s'écrit sous la sienne (`createPoint()`)
 		$this->openStructure($this->getStructure($this->amap));
@@ -44,7 +44,7 @@ class PointSlotTest extends \amap\AmapFixtureTest {
 	}
 
 	public function tearDown(): void {
-		Point::model()->rollBack();
+		$this->getTransactionModel()->closeTestTransaction();
 	}
 
 	public function testAcceptSlot(): void {

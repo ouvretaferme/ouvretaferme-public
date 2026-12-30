@@ -1,6 +1,8 @@
 <?php
 namespace financialYear;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+
 /**
  * Les dates d'un exercice se modifient tant que rien n'a été produit pour sa période.
  *
@@ -14,12 +16,17 @@ namespace financialYear;
  *   ne commence le lendemain, et le voisin n'est jamais touché ;
  * - un exercice ouvert garde ses dates modifiables, ses documents déjà produits sont refaits.
  *
+ * Au réel simplifié de TVA, le début ne passe pas après le 31/12/2026 (vat\VatSetting::SIMPLIFIED_END), dernier jour où
+ * un exercice peut s'ouvrir à ce régime. Ce cas se joue par la page du panneau, `financialYear/index:doUpdate`.
+ *
  * Les exercices du test sont posés à partir de 2041, loin de tout exercice réel de la structure de
- * référence.
+ * référence, sauf ceux de la fin du réel simplifié, à qui ces exercices laissent la place.
  *
  * Lancement : dev/test package=financialYear file=DatesUpdate
  */
 class DatesUpdateTest extends \account\AccountingTest {
+
+	use \structure\PageReplayFixture;
 
 	private function createFinancialYear(string $startDate, string $endDate, string $taxSystem = FinancialYear::BA_REEL_NORMAL, string $accountingMode = FinancialYear::ACCOUNTING): FinancialYear {
 
@@ -303,6 +310,24 @@ class DatesUpdateTest extends \account\AccountingTest {
 
 	}
 
+	/** Une date vide ou impossible n'est dans aucun autre exercice : le refus demande la date. */
+	public function testInvalidDateAsksForADate(): void {
+
+		foreach(['' => 'vide', '2049-02-31' => 'impossible'] as $date => $label) {
+
+			$fw = new \FailWatch();
+
+			FinancialYearLib::getNewElementForCreate()->build(['startDate', 'endDate'], ['startDate' => $date, 'endDate' => $date]);
+
+			$this->assertEquals([
+				['FinancialYear::startDate.check', 'Indiquez une date de début.'],
+				['FinancialYear::endDate.check', 'Indiquez une date de fin.'],
+			], array_map(fn(array $fail) => [$fail[0], $fail[1]], array_values($fw->format())), 'une date '.$label);
+
+		}
+
+	}
+
 	public function testHistoryAndDocumentsFollowTheDates(): void {
 
 		$eFinancialYear = $this->createFinancialYear('2041-01-01', '2041-12-31');
@@ -330,6 +355,126 @@ class DatesUpdateTest extends \account\AccountingTest {
 			->getValue('generation');
 
 		$this->assertEquals(Document::WAITING, $generation, 'le document déjà produit est remis à refaire');
+
+	}
+
+	/**
+	 * Le réel simplifié de TVA ne s'ouvre plus après le 31/12/2026 : un exercice qui le porte ne peut pas voir son début
+	 * repoussé au 1er janvier 2027, ce que le contrôle du régime, fait à son choix, ne verrait pas.
+	 */
+	public function testSimplifiedVatHoldsTheStartIn2026(): void {
+
+		$this->clearFinancialYears();
+
+		$eFinancialYear = $this->createGeneralFinancialYear('2026-12-01', '2027-11-30', FinancialYear::REEL_SIMPLIFIE, FinancialYear::ANNUALLY);
+
+		$thrown = $this->postDates($eFinancialYear, '2027-01-01', '2027-11-30');
+
+		$this->assertTrue($thrown instanceof \FailAction, 'la page refuse, et a levé : '.$this->describeThrown($thrown));
+		$this->assertEquals(['financialYear\FinancialYear::startDate.vatAbolished'], $this->getFails($thrown), 'le refus dit la fin du réel simplifié, et lui seul');
+		$this->assertEquals(['2026-12-01', '2027-11-30', FinancialYear::REEL_SIMPLIFIE], $this->getSavedPeriod($eFinancialYear), 'l\'exercice garde ses dates et son régime');
+
+	}
+
+	/** Le même envoi au réel normal est accepté : c'est le régime qui retient le début, pas la date. */
+	public function testNormalVatLetsTheStartGoTo2027(): void {
+
+		$this->clearFinancialYears();
+
+		$eFinancialYear = $this->createGeneralFinancialYear('2026-12-01', '2027-11-30', FinancialYear::REEL_NORMAL, FinancialYear::QUARTERLY);
+
+		$thrown = $this->postDates($eFinancialYear, '2027-01-01', '2027-11-30');
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'la page enregistre, et a levé : '.$this->describeThrown($thrown));
+		$this->assertEquals(['2027-01-01', '2027-11-30', FinancialYear::REEL_NORMAL], $this->getSavedPeriod($eFinancialYear), 'le début est enregistré');
+
+	}
+
+	/**
+	 * Au réel simplifié, le début se repousse encore jusqu'au 1er décembre 2026, dernier 1er du mois avant la fin du régime :
+	 * le 31/12/2026 lui-même est refusé, comme tout début hors du 1er d'un mois. La fin de l'exercice, en 2027, n'y change rien.
+	 */
+	public function testSimplifiedVatLetsTheStartMoveWithin2026(): void {
+
+		$this->clearFinancialYears();
+
+		$eFinancialYear = $this->createGeneralFinancialYear('2026-11-01', '2027-10-31', FinancialYear::REEL_SIMPLIFIE, FinancialYear::ANNUALLY);
+
+		$thrown = $this->postDates($eFinancialYear, '2026-12-31', '2027-10-31');
+
+		$this->assertTrue($thrown instanceof \FailAction, 'la page refuse le 31/12/2026, et a levé : '.$this->describeThrown($thrown));
+		$this->assertEquals(['financialYear\FinancialYear::startDate.date'], $this->getFails($thrown), 'parce qu\'un exercice commence un 1er du mois, et non pour son régime de TVA');
+
+		$thrown = $this->postDates($eFinancialYear, '2026-12-01', '2027-10-31');
+
+		$this->assertTrue($thrown instanceof \ReloadAction, 'la page enregistre le 01/12/2026, et a levé : '.$this->describeThrown($thrown));
+		$this->assertEquals(['2026-12-01', '2027-10-31', FinancialYear::REEL_SIMPLIFIE], $this->getSavedPeriod($eFinancialYear), 'le début est enregistré, l\'exercice garde le réel simplifié');
+
+	}
+
+	/** Les exercices de la structure de référence couvrent 2026 et 2027 : ils laissent la place à celui du cas, le temps de la transaction. */
+	private function clearFinancialYears(): void {
+
+		// Sans le Lib : il efface aussi les documents, les déclarations de TVA et le plan de comptes de l'exercice, que le cas ne lit pas
+		FinancialYear::model()
+			->whereId('IN', FinancialYearLib::getAll()->getIds())
+			->delete();
+
+		FinancialYearLib::deleteCache($this->eStructure);
+
+		$this->assertTrue(FinancialYearLib::getAll()->empty(), 'précondition : la structure n\'a plus d\'exercice');
+
+	}
+
+	/** Un exercice au bénéfice industriel et commercial, seul à ouvrir le réel simplifié et le réel normal de TVA. */
+	private function createGeneralFinancialYear(string $startDate, string $endDate, string $vatSystem, string $vatFrequency): FinancialYear {
+
+		$eFinancialYear = $this->createFinancialYear($startDate, $endDate, FinancialYear::REEL_SIMPLIFIE_GENERAL);
+
+		// Sans build() : il contrôlerait le régime de TVA, que l'écran accepte ici, un exercice ouvert en 2026 admettant les deux
+		FinancialYear::model()->update($eFinancialYear, [
+			'plan' => FinancialYear::GENERAL,
+			'vatSystem' => $vatSystem,
+			'vatFrequency' => $vatFrequency,
+		]);
+
+		FinancialYearLib::deleteCache($this->eStructure);
+
+		return $this->reload($eFinancialYear);
+
+	}
+
+	/** Le panneau « Modifier un exercice comptable » envoyé à sa page, avec les seules dates changées. */
+	private function postDates(FinancialYear $eFinancialYear, string $startDate, string $endDate): \Throwable {
+
+		return $this->replayPage('financialYear/index', 'doUpdate', 'POST', \user\UserLib::getByEmail(\structure\FixtureLib::AUTHOR), [
+			'structure' => (string)static::STRUCTURE,
+			'id' => (string)$eFinancialYear['id'],
+			'startDate' => $startDate,
+			'endDate' => $endDate,
+			'taxSystem' => $eFinancialYear['taxSystem'],
+			'incomeTax' => FinancialYear::IR,
+			'legalCategory' => (string)$eFinancialYear['legalCategory'],
+			'accountingMode' => $eFinancialYear['accountingMode'],
+			'accountingType' => $eFinancialYear['accountingType'],
+			'plan' => $eFinancialYear['plan'],
+		]);
+
+	}
+
+	/** Les refus que la page a levés, aucun quand elle a enregistré. */
+	private function getFails(\Throwable $thrown): array {
+		return ($thrown instanceof \FailAction) ? array_map(fn(array $fail) => $fail[0].'\\'.$fail[1], $thrown->getFailWatch()->get()) : [];
+	}
+
+	/** Ce que la base porte de l'exercice : son début, sa fin, son régime de TVA. */
+	private function getSavedPeriod(FinancialYear $eFinancialYear): array {
+
+		return array_values(FinancialYear::model()
+			->select(['startDate', 'endDate', 'vatSystem'])
+			->whereId($eFinancialYear['id'])
+			->get()
+			->extracts(['startDate', 'endDate', 'vatSystem']));
 
 	}
 

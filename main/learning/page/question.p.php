@@ -1,7 +1,7 @@
 <?php
 /**
- * Le quiz d'une leçon, écrit par l'auteur depuis l'écran de la leçon : ajout et modification d'une
- * question dans un panneau, tri à la poignée, suppression.
+ * Le quiz d'une leçon, écrit par l'auteur depuis l'écran de la leçon : ajout, modification et
+ * suppression d'une question dans un panneau, tri à la poignée.
  *
  * Chaque geste répond par la seule section du quiz (`view/question.v.php`), jamais par l'écran
  * entier, où le contenu de la leçon peut être en cours de saisie : c'est la règle des fichiers de
@@ -100,7 +100,7 @@ new Page()
 
 		$fw = new FailWatch();
 
-		\learning\QuestionLib::updatePositions($eLesson, array_map(intval(...), $positions));
+		\learning\QuestionLib::updatePositions($eLesson, $positions);
 
 		$fw->validate();
 
@@ -141,7 +141,9 @@ new \learning\QuestionPage()
 	 * dernière question d'un quiz posé sous une formation publiée est refusée par
 	 * `QuestionLib::delete()`, qui parle, et non par un `accept*`, qui sortirait muet.
 	 */
-	->doDelete(function($data) {
+	->doDelete(function($data) use($throwOrigin) {
+
+		$throwOrigin($data->e['lesson'], 'Question::deleted');
 
 		$data->eLesson = $data->e['lesson'];
 		\learning\QuestionLib::fillEditor($data->eLesson);

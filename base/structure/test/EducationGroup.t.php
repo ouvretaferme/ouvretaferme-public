@@ -60,7 +60,7 @@ class EducationGroupTest extends CommunityFixtureTest {
 
 		$cases = [
 			'formation' => [Structure::COMMUNITY, Structure::EDUCATION, FALSE, FALSE, FALSE, FALSE],
-			'réseau' => [Structure::COMMUNITY, Structure::NETWORK, TRUE, TRUE, TRUE, TRUE],
+			'réseau' => [Structure::COMMUNITY, Structure::NETWORK, TRUE, TRUE, TRUE, FALSE],
 			'groupe comptable' => [Structure::COMMUNITY, Structure::ACCOUNTING, TRUE, TRUE, TRUE, TRUE],
 			'ferme' => [Structure::PRODUCER, NULL, TRUE, TRUE, TRUE, FALSE],
 		];
@@ -275,7 +275,6 @@ class EducationGroupTest extends CommunityFixtureTest {
 		$this->assertEquals(['staff' => 'admin'], $eStructureEducation->getAudienceRoles(), 'et le serveur n\'accepte qu\'eux');
 
 		$eStructureNetwork = $this->placeGroup(Structure::NETWORK);
-		$eStructureNetwork['shareCounts'] = AffiliationLib::countSharesByCommunity($eStructureNetwork);
 
 		$invites = $this->getStep($this->getStartSteps($eStructureNetwork, new \Collection()), 'community-start-invites');
 
@@ -388,7 +387,7 @@ class EducationGroupTest extends CommunityFixtureTest {
 	/**
 	 * Le conseiller d'un réseau d'accompagnement suit la même règle que le formateur (décision de
 	 * du 27/09/2026) : il n'entre dans aucun groupe, ni par l'invitation ni par le
-	 * rangement d'un membre, et le refus parle de groupe. Les rôles sont ceux que
+	 * rangement d'un membre, et le refus parle de sous-groupe. Les rôles sont ceux que
 	 * `RoleLib::createForStructure()` pose sur un réseau, le décor ayant été créé sous un autre type.
 	 */
 	public function testNetworkAdvisorNeverInSection(): void {
@@ -406,7 +405,7 @@ class EducationGroupTest extends CommunityFixtureTest {
 		$cSection = new \Collection([1 => new Section(['id' => 1, 'name' => 'Groupe maraîchage'])]);
 
 		$message = StructureUi::getText($eStructureNetwork, 'sectionStaff');
-		$this->assertTrue(str_contains($message, 'aucun groupe'), 'le refus parle de groupe dans un réseau');
+		$this->assertTrue(str_contains($message, 'pas de sous-groupe'), 'le refus parle de sous-groupe dans un réseau');
 
 		foreach($cRole as $eRole) {
 
@@ -454,12 +453,12 @@ class EducationGroupTest extends CommunityFixtureTest {
 		$eStructure = new Structure(['id' => 1, 'type' => Structure::COMMUNITY, 'communityType' => Structure::EDUCATION]);
 		$onboarding = ['state' => StructureCommunityLib::FARM];
 
-		$education = new StructureEducationUi()->getOnboarding($eStructure, $onboarding);
+		$education = new StructureEducationUi()->getOnboarding($eStructure, $onboarding, TRUE);
 
 		$this->assertTrue(str_contains($education, '/demarrer/ferme?producerType='.Structure::LEARNER.'"'));
 
 		// Le partage propose aussi de créer une ferme : le même geste mène au même endroit.
-		$share = new StructureEducationUi()->getOnboarding($eStructure, ['state' => StructureCommunityLib::SHARE]);
+		$share = new StructureEducationUi()->getOnboarding($eStructure, ['state' => StructureCommunityLib::SHARE], TRUE);
 		$this->assertTrue(str_contains($share, '/demarrer/ferme?producerType='.Structure::LEARNER.'"'));
 		$this->assertTrue(str_contains(StructureEducationUi::getText($eStructure, 'sectionStaff'), 'promotion'));
 
@@ -469,9 +468,10 @@ class EducationGroupTest extends CommunityFixtureTest {
 		$this->assertFalse(str_contains(StructureEducationUi::getText($eStructure, 'inviteAdmin'), "retirer l'administration"));
 
 		$eStructure['communityType'] = Structure::NETWORK;
-		$network = new StructureNetworkUi()->getOnboarding($eStructure, $onboarding);
+		$network = new StructureNetworkUi()->getOnboarding($eStructure, $onboarding, TRUE);
 
-		$this->assertTrue(str_contains($network, 'href="/demarrer/ferme"'));
+		// Depuis un réseau, la création dit d'où elle vient, pour y ramener la ferme à partager.
+		$this->assertTrue(str_contains($network, 'href="/demarrer/ferme?network=1"'));
 
 	}
 
@@ -523,6 +523,9 @@ class EducationGroupTest extends CommunityFixtureTest {
 	}
 
 	private function getStartSteps(Structure $eStructure, \Collection $cSection): string {
+
+		// Ce que `main/Lime.s.php` prépare avant de rendre le parcours
+		AffiliationLib::fillStructuresToAsk($eStructure);
 
 		return CommunityStartUi::getStartSteps($eStructure, $cSection, ['invites' => 0, 'members' => 1, 'staff' => 0], new Invite(), 1, CommunityStartUi::ORIGIN_HOME);
 

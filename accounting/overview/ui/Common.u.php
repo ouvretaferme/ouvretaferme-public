@@ -29,7 +29,7 @@ Class CommonUi {
 			$h .= '<div class="dropdown-title">'.s("Comparer avec un autre exercice").'</div>';
 
 			foreach($cFinancialYearOther as $eFinancialYearItem) {
-				$h .= '<a href="'.$url($eFinancialYearItem).'" class="dropdown-item '.($eFinancialYearItem->is($eFinancialYearComparison) ? 'selected' : '').'">'.s("Exercice {value}", $eFinancialYearItem->getLabel()).'</a>';
+				$h .= '<a '.attr('href', $url($eFinancialYearItem)).' class="dropdown-item '.($eFinancialYearItem->is($eFinancialYearComparison) ? 'selected' : '').'">'.s("Exercice {value}", $eFinancialYearItem->getLabel()).'</a>';
 			}
 
 		$h .= '</div>';
@@ -39,18 +39,21 @@ Class CommonUi {
 			return $h;
 		}
 
-		$h .= '<a href="'.$url(new \financialYear\FinancialYear()).'" class="btn btn-only-icon btn-outline-secondary">'.\Asset::icon('x-lg').'</a>';
+		$h .= '<a '.attr('href', $url(new \financialYear\FinancialYear())).' class="btn btn-only-icon btn-outline-secondary">'.\Asset::icon('x-lg').'</a>';
 
 		return '<div class="btn-group">'.$h.'</div>';
 
 	}
 
-	public function getDropdownClass(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $class, ?string $subtitle = NULL, ?string $label = NULL, ?string $withoutProofLabel = NULL): string {
+	/** `$items` porte les entrées propres à l'écran, à la suite de celles du compte. */
+	public function getDropdownClass(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $class, ?string $subtitle = NULL, ?string $label = NULL, ?string $withoutProofLabel = NULL, bool $isBadge = FALSE, string $items = ''): string {
 
 		$label ??= $class;
 
-		$h = '<a class="dropdown-toggle btn btn-outline-number" data-dropdown="bottom" style="border: none;">';
-			$h .= $label;
+		$h = $isBadge ?
+			'<a class="btn btn-badge btn-xs badge badge-reference dropdown-toggle" data-dropdown="bottom-start">' :
+			'<a class="dropdown-toggle btn btn-outline-number" data-dropdown="bottom" style="border: none;">';
+			$h .= encode($label);
 		$h .= '</a>';
 		$h .= '<div class="dropdown-list">';
 			$h .= '<div class="dropdown-title">';
@@ -62,7 +65,7 @@ Class CommonUi {
 			$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?accountLabel='.encode($class).'" class="dropdown-item">'.s("Voir les écritures au journal").'</a>';
 			// Le livre des recettes n'a ni grand-livre ni balance, leurs pages le refusent (journal/page/book.p.php)
 			if($eFinancialYear->isCashReceipts() === FALSE) {
-				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.encode($class).'" class="dropdown-item">'.s("Voir les enregistrements au grand-livre").'</a>';
+				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/grand-livre?accountLabel='.encode($class).'" class="dropdown-item">'.s("Voir les écritures au grand livre").'</a>';
 				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/balance?accountLabel='.encode($class).'" class="dropdown-item">'.s("Voir la balance").'</a>';
 			}
 			// Le menu sert une quinzaine d'écrans : seul celui dont la page prépare les emprunts (`LoanLib::getByAccounts()`) y mène
@@ -78,6 +81,10 @@ Class CommonUi {
 			if($withoutProofLabel !== NULL) {
 				$h .= '<div class="dropdown-divider"></div>';
 				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?accountLabel='.encode($withoutProofLabel).'&withoutProof=1" class="dropdown-item">'.s("Voir les écritures sans justificatif").'</a>';
+			}
+			if($items !== '') {
+				$h .= '<div class="dropdown-divider"></div>';
+				$h .= $items;
 			}
 		$h .= '</div>';
 

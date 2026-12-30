@@ -127,10 +127,7 @@ class RealignmentLib extends RealignmentCrud {
 	 */
 	private static function lockDate(Realignment $e): void {
 
-		Loan::model()
-			->select('id')
-			->whereId($e['loan'])
-			->getForUpdate();
+		Loan::model()->lockForUpdate($e['loan']);
 
 		$taken = Realignment::model()
 			->whereLoan($e['loan'])

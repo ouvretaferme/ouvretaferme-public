@@ -17,3 +17,11 @@ Pied en fleur (Nigella damascena), en parterre de fleurs à couper. Calé sur l'
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#8cc65a` et `#4f8f86` les feuilles et les tiges · `#aac8f0` les fleurs.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les fleurs sont des disques presque pleins, les feuilles sont larges, il n'y a pas de capsule.
+- Trait retenu : trois étoiles à cinq sépales pointus en deux bleus, cinq fils verts qui les dépassent ; une capsule gonflée à cinq côtes et trois cornes ; feuilles en fils.
+- Couleurs : `#6488da` en plus, le coeur et trois demi-sépales par fleur.
+- Triangles 68 avant, 91 après, maximum 102.
+- À savoir : trois fleurs au lieu de quatre, la capsule a pris la quatrième place.
+- Source : cette fiche, aucune photo mesurée.

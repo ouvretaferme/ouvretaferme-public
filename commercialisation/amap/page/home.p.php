@@ -25,19 +25,82 @@ $prepareRunning = function($data): void {
 };
 
 // La distribution du foyer, que le tableau de bord et l'onglet Distributions rendent l'un comme l'autre, avec la
-// bande de permanence de son deck. Le tableau de bord nomme aussi les dates qui la suivent (`$following`).
-$prepareHome = function($data, int $following = 0) use ($prepareRunning): void {
+// bande de permanence de son deck. Le tableau de bord nomme aussi les dates qui la suivent (`$following`), et
+// l'onglet ouvre la dernière quand plus aucune n'est à venir (`$past`).
+$prepareHome = function($data, int $following = 0, bool $past = FALSE) use ($prepareRunning): void {
 
 	$prepareRunning($data);
 
 	// La distribution parcourt aussi les dates passées d'un contrat arrivé à son terme, les accords à
 	// signer et les cagnottes ne regardent que ce qui court encore.
-	$data->eDistributionHome = \amap\SubscriptionDistributionLib::getHome($data->cSubscriptionCustomer, GET('date', '?string'), $data->eCustomer, $following);
+	$data->eDistributionHome = \amap\SubscriptionDistributionLib::getHome($data->cSubscriptionCustomer, GET('date', '?string'), $data->eCustomer, $following, $past);
 
 	$cVolunteerUpcoming = \amap\VolunteerLib::getUpcomingForHome($data->eStructure, $data->eCustomer);
 
 	// Une date passée n'a pas de bande de permanence, la liste ne portant que les dates à venir.
 	$data->cVolunteerHome = \amap\VolunteerLib::findByDistribution($cVolunteerUpcoming, $data->eDistributionHome);
+
+};
+
+// Ce qui reste à un adhérent que le bureau a sorti de l'AMAP : les contrats gardés, leurs distributions jusqu'à la
+// dernière, et ce qu'il doit, un contrat terminé compris tant qu'il en reste à régler.
+$prepareRetired = function($data): void {
+
+	// Un brouillon ne l'engage à rien, une résiliée qui garde des dates le tient encore.
+	$cSubscription = \amap\SubscriptionLib::getByAmapAndCustomer($data->eStructure, $data->eCustomer)
+		->find(fn(\amap\Subscription $eSubscription) => $eSubscription->isEngaged());
+
+	$data->cSubscriptionRunning = $cSubscription->find(fn(\amap\Subscription $eSubscription) => \amap\SubscriptionLib::isRunning($eSubscription));
+
+	$data->eDistributionHome = \amap\SubscriptionDistributionLib::getHome($data->cSubscriptionRunning, GET('date', '?string'), $data->eCustomer, PHP_INT_MAX);
+
+	$cSubscriptionSettled = \amap\PaymentDueLib::getSettled($cSubscription, $data->eCustomer);
+
+	$data->cSubscriptionPayment = \amap\PaymentDueLib::getScheduled($cSubscriptionSettled);
+	\amap\SubscriptionPaymentLib::fillChecks($data->cSubscriptionPayment);
+	$data->pieces = \amap\PaymentDueLib::getPieces($cSubscriptionSettled);
+	$data->cWalletRefund = \amap\WalletRefundLib::getForMember($data->eCustomer);
+
+	$data->cSubscriptionOver = $cSubscriptionSettled->find(fn(\amap\Subscription $eSubscription) => (
+		\amap\SubscriptionLib::isRunning($eSubscription) === FALSE and
+		(
+			$data->cSubscriptionPayment->contains(fn(\amap\SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['subscription']->is($eSubscription)) or
+			array_any($data->pieces, fn(array $piece) => $piece['cSubscription']->contains(fn(\amap\Subscription $eSubscriptionPiece) => $eSubscriptionPiece->is($eSubscription)))
+		)
+	));
+
+	foreach([$data->cSubscriptionRunning, $data->cSubscriptionOver] as $cSubscriptionShown) {
+
+		\amap\SubscriptionDistributionLib::fillSubscriptions($cSubscriptionShown);
+		\amap\SubscriptionDistributionLib::fillSubscriptionsNextDistribution($cSubscriptionShown);
+
+		\amap\SubscriptionLib::fillAbsencesAllowed($cSubscriptionShown);
+		\amap\SubscriptionLib::fillContractProducts($cSubscriptionShown);
+		\amap\SubscriptionRequestLib::fillCancelWaitingBySubscriptions($cSubscriptionShown);
+
+		foreach($cSubscriptionShown as $eSubscription) {
+
+			[$eSubscription['paymentModeEffective'], $eSubscription['invoicingEffective']] = \amap\SubscriptionLib::getPaymentMode($eSubscription);
+
+			$eSubscription['forOther'] = ($eSubscription['customer']->is($data->eCustomer) === FALSE);
+			$eSubscription['contract']['cMethodAccepted'] = \amap\ContractLib::getPaymentMethods($eSubscription['contract']);
+			$eSubscription['contract']['walletOnline'] = \amap\ContractLib::acceptWalletOnline($eSubscription['contract']);
+
+		}
+
+	}
+
+	// Après la boucle, `find()` copiant les souscriptions : le partage dit comment il se règle.
+	$data->cSubscriptionSecond = $data->cSubscriptionRunning->find(fn(\amap\Subscription $eSubscription) => $eSubscription['forOther']);
+
+	\amap\SubscriptionDistributionLib::fillDeliveredBySubscriptions($data->cSubscriptionOver);
+
+	$data->cCustomerWallet = \amap\WalletLib::getForHome(
+		$data->cSubscriptionRunning, $data->eCustomer,
+		\amap\WalletLib::getRefilled(get_exists('refilled'), GET('wallet', '?int')),
+		$cSubscriptionSettled->find(fn(\amap\Subscription $eSubscription) => \amap\SubscriptionLib::isRunning($eSubscription) === FALSE),
+		withRemaining: TRUE
+	);
 
 };
 
@@ -119,7 +182,7 @@ $prepareContractsOpen = function($data): void {
 	// Une copie que le bloc de la saison propose de reprendre ou de signer ne se propose pas une seconde fois.
 	$contractsExcluded = array_merge($contractsHeld, $contractsCanceled, $contractsWaiting, $data->contractsContinued);
 
-	$data->cContractOpen = $data->cContractSubscribable->find(fn(\amap\Contract $eContract) => in_array($eContract['id'], $contractsExcluded, TRUE) === FALSE);
+	$data->cContractOpen = \amap\SubscriptionLib::findNotExhausted($data->cContractSubscribable->find(fn(\amap\Contract $eContract) => in_array($eContract['id'], $contractsExcluded, TRUE) === FALSE), $data->eCustomer);
 
 	\amap\SubscriptionLib::fillPlacesLeft($data->cContractOpen);
 
@@ -129,7 +192,7 @@ $prepareContractsOpen = function($data): void {
 
 };
 
-// La cotisation que l'adhérent doit encore, que le tableau de bord et l'onglet Adhésion rendent. Quand il lui
+// Les cotisations que l'adhérent doit encore, que le tableau de bord et l'onglet Adhésion rendent. Quand il lui
 // manque l'adhésion qu'un contrat exige, c'est l'onglet Contrats qui le dit, au-dessus des contrats ouverts.
 // Les moyens de règlement ne servent qu'à l'onglet Adhésion, qui les propose ; le tableau de bord n'y lit que le reste
 // à régler (`$settleMethods`).
@@ -138,25 +201,27 @@ $prepareMembershipDue = function($data, bool $settleMethods = FALSE): void {
 	$data->membershipMissing = \amap\SubscriptionLib::isMembershipMissing($data->eStructure, $data->eCustomer);
 	$data->eConfiguration = $data->eStructure->conf(\amap\Configuration::class);
 
-	$data->eMembershipDue = $data->membershipMissing ? new \amap\Membership() : \amap\MembershipLib::getDueByCustomer($data->eStructure, $data->eCustomer);
+	$data->cMembershipDue = $data->membershipMissing ? new Collection() : \amap\MembershipLib::getAllDueByCustomer($data->eStructure, $data->eCustomer);
 
-	if($settleMethods and $data->eMembershipDue->notEmpty()) {
-		\amap\MembershipLib::fillSettleMethods($data->eMembershipDue, $data->eConfiguration);
+	if($settleMethods) {
+		foreach($data->cMembershipDue as $eMembership) {
+			\amap\MembershipLib::fillSettleMethods($eMembership, $data->eConfiguration);
+		}
 	}
 
 };
 
 // Quand aucune cotisation n'est due, l'adhésion que la liste des adhérents retient, celle qui court ou la dernière, que
-// la tuile Adhésion du tableau de bord et l'onglet Adhésion disent. Une AMAP qui demande une cotisation attend un geste
+// la tuile Adhésion du tableau de bord dit. Une AMAP qui demande une cotisation attend un geste
 // d'adhésion, formulaire ouvert ou e-mail au bureau, de qui n'a pas d'adhésion valide (`membershipAsked`). Après
-// `$prepareMembershipDue`. L'onglet lit en plus le montant et le règlement de l'adhésion (`$properties`).
-$prepareMembershipRetained = function($data, array $properties = []): void {
+// `$prepareMembershipDue`.
+$prepareMembershipRetained = function($data): void {
 
 	$data->eMembershipRetained = new \amap\Membership();
 
-	if($data->eMembershipDue->empty() and $data->eConfiguration->hasFeature('membership')) {
+	if($data->cMembershipDue->empty() and $data->eConfiguration->hasFeature('membership')) {
 
-		$cMembershipRetained = \amap\MembershipLib::getRetainedByCustomers($data->eStructure, new Collection([$data->eCustomer['id'] => $data->eCustomer]), $properties);
+		$cMembershipRetained = \amap\MembershipLib::getRetainedByCustomers($data->eStructure, new Collection([$data->eCustomer['id'] => $data->eCustomer]));
 
 		if($cMembershipRetained->offsetExists($data->eCustomer['id'])) {
 
@@ -171,8 +236,8 @@ $prepareMembershipRetained = function($data, array $properties = []): void {
 
 	$data->membershipAsked = (
 		$data->eConfiguration->hasFeature('membership') and
-		$data->eMembershipDue->empty() and
-		($data->eMembershipRetained->empty() or $data->eMembershipRetained['status'] === \amap\Membership::EXPIRED)
+		$data->cMembershipDue->empty() and
+		($data->eMembershipRetained->empty() or $data->eMembershipRetained->isEnded())
 	);
 
 };
@@ -255,7 +320,7 @@ new Page(function($data) {
 		// (`acceptAmapRetired()` ou `acceptAmapHome()`).
 
 	})
-	->get('/amap/{id@int}', function($data) use ($prepareHome, $prepareSubscriptions, $prepareContractsOpen, $prepareMembershipDue, $prepareMembershipRetained, $prepareCharterAccepted, $prepareNamed, $prepareEmails) {
+	->get('/amap/{id@int}', function($data) use ($prepareRetired, $prepareHome, $prepareSubscriptions, $prepareContractsOpen, $prepareMembershipDue, $prepareMembershipRetained, $prepareCharterAccepted, $prepareNamed, $prepareEmails) {
 
 		// Le retiré garde ce tableau de bord, réduit à ce qu'il doit encore, et les autres adresses de l'espace
 		// l'y ramènent : son départ ne règle ni ses paniers, ni sa cotisation.
@@ -265,27 +330,16 @@ new Page(function($data) {
 
 			\structure\StructureLib::connectDatabase($data->eStructure, migrate: FALSE);
 
-			$cSubscription = \amap\SubscriptionLib::getByAmapAndCustomer($data->eStructure, $data->eCustomer);
-
-			// Un brouillon ne l'engage à rien, une résiliée qui garde des dates le tient encore.
-			$data->cSubscriptionRunning = $cSubscription->find(fn(\amap\Subscription $eSubscription) => (
-				$eSubscription->isEngaged() and
-				\amap\SubscriptionLib::isRunning($eSubscription)
-			));
-
-			\amap\SubscriptionDistributionLib::fillSubscriptions($data->cSubscriptionRunning);
-			\amap\SubscriptionDistributionLib::fillSubscriptionsNextDistribution($data->cSubscriptionRunning);
-
-			\amap\SubscriptionLib::fillAbsencesAllowed($data->cSubscriptionRunning);
-			\amap\SubscriptionLib::fillContractProducts($data->cSubscriptionRunning);
-			\amap\SubscriptionRequestLib::fillCancelWaitingBySubscriptions($data->cSubscriptionRunning);
+			$prepareRetired($data);
 
 			$data->eConfiguration = $data->eStructure->conf(\amap\Configuration::class);
-			$data->eMembershipDue = \amap\MembershipLib::getDueByCustomer($data->eStructure, $data->eCustomer, ended: TRUE);
+			$data->cMembershipDue = \amap\MembershipLib::getAllDueByCustomer($data->eStructure, $data->eCustomer);
 
-			if($data->eMembershipDue->notEmpty()) {
-				\amap\MembershipLib::fillSettleMethods($data->eMembershipDue, $data->eConfiguration);
+			foreach($data->cMembershipDue as $eMembership) {
+				\amap\MembershipLib::fillSettleMethods($eMembership, $data->eConfiguration);
 			}
+
+			\amap\MembershipRequestLib::fillAsk($data->eStructure, $data->eConfiguration, $data->eCustomer, $data->eUserOnline);
 
 			throw new AmapAction($data);
 
@@ -307,6 +361,9 @@ new Page(function($data) {
 		$prepareContractsOpen($data);
 		$prepareMembershipDue($data);
 		$prepareNamed($data);
+
+		// La tuile Contrats nomme chaque formule comme le producteur l'a créée, avec sa quantité.
+		\amap\SubscriptionLib::fillContractProducts($data->cSubscriptionNamed);
 
 		// La tuile Mes e-mails, que chacune de ses bascules rend à nouveau.
 		$prepareEmails($data, $data->cSubscriptionHome);
@@ -332,8 +389,9 @@ new Page(function($data) {
 			->find(fn(\amap\Subscription $eSubscription) => $eSubscription['continuation'] === \amap\SubscriptionLib::CONTINUATION_READY)
 			->count();
 
-		// La tuile Règlements : l'échéancier de l'onglet, résumé à ce qui reste à régler.
-		$data->payments = \amap\SubscriptionPaymentLib::getHome(\amap\SubscriptionPaymentLib::getDueBySubscriptions($data->cSubscriptionRunning));
+		// La tuile Règlements : l'onglet, résumé à ce qui reste à régler.
+		$cSubscriptionSettled = \amap\PaymentDueLib::getSettled($data->cSubscriptionContract, $data->eCustomer);
+		$data->payments = \amap\PaymentDueLib::getHome(\amap\PaymentDueLib::getScheduled($cSubscriptionSettled), \amap\PaymentDueLib::getPieces($cSubscriptionSettled));
 
 		// La tuile Permanences compte sur la période de l'onglet Permanences, et propose le premier poste où
 		// l'adhérent peut encore s'inscrire.
@@ -356,7 +414,7 @@ new Page(function($data) {
 
 		// Le geste d'adhésion, formulaire ouvert ou e-mail au bureau, se pose aussi sur les sachets de qui ne tient rien.
 		if($data->seeds or $data->membershipAsked) {
-			$data->eConfiguration['membershipRequestOpen'] = \amap\MembershipRequestLib::isOpen($data->eStructure, $data->eConfiguration);
+			\amap\MembershipRequestLib::fillAsk($data->eStructure, $data->eConfiguration, $data->eCustomer, $data->eUserOnline);
 		}
 
 		$prepareCharterAccepted($data);
@@ -385,7 +443,7 @@ new Page(function($data) {
 
 		$validateTab($data);
 
-		$prepareHome($data);
+		$prepareHome($data, past: TRUE);
 
 		// Une flèche ne remplace que les voisines et le deck, l'adresse de l'onglet reste celle d'une page entière.
 		if(\Route::getRequestedOrigin() === \amap\HomeUi::NEIGHBOUR) {
@@ -422,7 +480,7 @@ new Page(function($data) {
 		\amap\SubscriptionLib::fillSeeds($data->cContractOpen);
 
 		// Le bloc de l'adhésion manquante mène au formulaire d'adhésion quand il s'ouvre, à un e-mail au bureau sinon.
-		$data->eConfiguration['membershipRequestOpen'] = \amap\MembershipRequestLib::isOpen($data->eStructure, $data->eConfiguration);
+		\amap\MembershipRequestLib::fillAsk($data->eStructure, $data->eConfiguration, $data->eCustomer, $data->eUserOnline);
 
 		// Le retour d'un envoi de plusieurs contrats, ceux qui repartent (`SubscriptionUi::getContractsNext()`),
 		// nomme ce qui vient d'être souscrit, et seulement ce que l'adhérent tient vraiment : une adresse
@@ -451,23 +509,39 @@ new Page(function($data) {
 		throw new AmapAction($data);
 
 	})
-	->get('/amap/{id@int}/reglements', function($data) use ($validateTab, $prepareRunning, $prepareSubscriptions) {
+	->get('/amap/{id@int}/reglements', function($data) use ($validateTab, $prepareRunning, $prepareSubscriptions, $prepareMembershipDue) {
 
 		$validateTab($data);
 
 		$prepareRunning($data);
 		$prepareSubscriptions($data);
+		$prepareMembershipDue($data);
 
-		$data->cSubscriptionPayment = \amap\SubscriptionPaymentLib::getSpaceRows(\amap\SubscriptionPaymentLib::getDueBySubscriptions($data->cSubscriptionRunning));
+		$cSubscriptionSettled = \amap\PaymentDueLib::getSettled($data->cSubscriptionContract, $data->eCustomer);
+
+		$data->cSubscriptionPayment = \amap\PaymentDueLib::getScheduled($cSubscriptionSettled);
+		\amap\SubscriptionPaymentLib::fillChecks($data->cSubscriptionPayment);
+		$data->pieces = \amap\PaymentDueLib::getPieces($cSubscriptionSettled);
+		$data->cWalletRefund = \amap\WalletRefundLib::getForMember($data->eCustomer);
+
+		// Le second adhérent d'un partage ne règle rien : l'onglet lui dit qui règle et comment.
+		$data->cSubscriptionSecond = $data->cSubscriptionRunning->find(fn(\amap\Subscription $eSubscription) => (
+			$eSubscription->isEngaged() and
+			$eSubscription['customer']->is($data->eCustomer) === FALSE
+		));
+
+		foreach($data->cSubscriptionSecond as $eSubscription) {
+			[$eSubscription['paymentModeEffective'], $eSubscription['invoicingEffective']] = \amap\SubscriptionLib::getPaymentMode($eSubscription);
+		}
 
 		$eCustomerRefilled = \amap\WalletLib::getRefilled(get_exists('refilled'), GET('wallet', '?int'));
 
-		$data->cCustomerWallet = \amap\WalletLib::getForHome($data->cSubscriptionHome, $data->eCustomer, $eCustomerRefilled);
+		$data->cCustomerWallet = \amap\WalletLib::getForHome($data->cSubscriptionHome, $data->eCustomer, $eCustomerRefilled, $data->cSubscriptionOver, withRemaining: TRUE);
 
 		throw new AmapAction($data);
 
 	})
-	->get('/amap/{id@int}/adhesion', function($data) use ($validateTab, $prepareMembershipDue, $prepareMembershipRetained, $prepareCharterAccepted) {
+	->get('/amap/{id@int}/adhesion', function($data) use ($validateTab, $prepareMembershipDue, $prepareCharterAccepted) {
 
 		$validateTab($data);
 
@@ -477,10 +551,13 @@ new Page(function($data) {
 		}
 
 		$prepareMembershipDue($data, settleMethods: TRUE);
-		$prepareMembershipRetained($data, ['amount', 'sale' => ['paymentStatus']]);
 
-		if($data->membershipAsked) {
-			$data->eConfiguration['membershipRequestOpen'] = \amap\MembershipRequestLib::isOpen($data->eStructure, $data->eConfiguration);
+		// Une AMAP qui n'a que sa charte ne lit aucune adhésion.
+		if($data->eConfiguration->hasFeature('membership')) {
+			$data->cMembership = \amap\MembershipLib::getForSpace($data->eStructure, $data->eCustomer, $data->cMembershipDue);
+			\amap\MembershipRequestLib::fillAsk($data->eStructure, $data->eConfiguration, $data->eCustomer, $data->eUserOnline);
+		} else {
+			$data->cMembership = new Collection();
 		}
 
 		$prepareCharterAccepted($data);
@@ -579,6 +656,8 @@ new Page()
 		if($data->eStructure->active()) {
 			throw new RedirectAction(\amap\HomeUi::url($data->eStructure), httpStatus: 'HTTP/1.1 302 Found');
 		}
+
+		\amap\CloseLib::fillServing($data->eStructure);
 
 		$data->logged = $data->eUserOnline->notEmpty();
 

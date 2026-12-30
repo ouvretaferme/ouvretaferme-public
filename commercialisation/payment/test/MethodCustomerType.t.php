@@ -2,12 +2,13 @@
 namespace payment;
 
 require_once __DIR__.'/../../../base/structure/test/StructureConnectionFixture.php';
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
 
 /**
  * Un mode de règlement se réserve aux particuliers, aux professionnels, ou se propose aux deux (chantier caisse, lot
- * R20). Une vente sans client compte pour un particulier, et la caisse vend toujours comme à un particulier. Effet de
- * commerce est réservé aux professionnels dans toutes les structures et sur la ligne modèle, et la cagnotte aux particuliers,
- * sans qu'une structure puisse le modifier.
+ * R20). Une vente sans client compte pour un particulier, et la caisse vend toujours comme à un particulier. Une structure
+ * neuve reçoit l'effet de commerce réservé aux professionnels, ce qu'elle peut changer ensuite, et la cagnotte réservée
+ * aux particuliers, ce qu'elle ne peut pas modifier.
  *
  * Le refus ne joue que sur un mode qui change : des règlements par effet de commerce ont été enregistrés pour des
  * particuliers avant la réserve, et ils restent modifiables.
@@ -21,6 +22,7 @@ require_once __DIR__.'/../../../base/structure/test/StructureConnectionFixture.p
 class MethodCustomerTypeTest extends \dev\TransactionTest {
 
 	use \structure\StructureConnectionFixture;
+	use \structure\PageReplayFixture;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return Payment::model();
@@ -63,7 +65,37 @@ class MethodCustomerTypeTest extends \dev\TransactionTest {
 			return;
 		}
 
-		$this->assertEquals(Method::PRO, $eMethodTemplate['customerType'], 'une structure neuve le copie réservé aux professionnels');
+		$this->assertEquals(Method::PRO, $eMethodTemplate['customerType'], 'la ligne modèle est réservée aux professionnels');
+
+	}
+
+	/** Une structure neuve reçoit chaque mode du référentiel avec le type de client de sa ligne modèle. */
+	public function testNewStructureKeepsTheReservedTypes(): void {
+
+		$eStructureNew = new \structure\Structure([
+			'type' => \structure\Structure::PRODUCER,
+			'name' => 'zzTest modes réservés',
+			'legalEmail' => 'modes.reserves@example.org',
+			'legalCountry' => \user\CountryLib::getByCode('FR'),
+		]);
+
+		// Sans build(), qui jugerait la saisie du formulaire de création, ni StructureLib::create(), dont le CREATE DATABASE
+		// validerait la transaction : seule compte ici une structure qui n'a encore aucun mode
+		\structure\Structure::model()->insert($eStructureNew);
+
+		MethodLib::duplicateForStructure($eStructureNew);
+
+		$this->assertEquals(
+			[MethodLib::BILL_EXCHANGE => Method::PRO, MethodLib::CASH => Method::ALL, MethodLib::WALLET => Method::PRIVATE],
+			Method::model()
+				->select(['fqn', 'customerType'])
+				->whereStructure($eStructureNew)
+				->whereFqn('IN', [MethodLib::BILL_EXCHANGE, MethodLib::CASH, MethodLib::WALLET])
+				->sort(['fqn' => SORT_ASC])
+				->getCollection()
+				->getColumn('customerType', 'fqn'),
+			'l\'effet de commerce est réservé aux professionnels, la cagnotte aux particuliers, et les espèces ouvertes aux deux'
+		);
 
 	}
 
@@ -75,13 +107,15 @@ class MethodCustomerTypeTest extends \dev\TransactionTest {
 			->whereCustomerType('!=', Method::PRIVATE)
 			->count(), 'aucune cagnotte ouverte aux professionnels');
 
+		$this->assertEquals(Method::PRIVATE, MethodLib::getByFqn(\structure\StructureLib::getById(\structure\FixtureLib::F1), MethodLib::WALLET)['customerType'] ?? NULL, 'témoin : la structure du décor a une cagnotte, réservée aux particuliers');
+
 		$eMethodTemplate = MethodLib::getTemplates()->find(fn(Method $e) => $e['fqn'] === MethodLib::WALLET, limit: 1, default: new Method());
 
 		if($this->assertDecorPresent($eMethodTemplate->notEmpty(), 'la ligne modèle de la cagnotte') === FALSE) {
 			return;
 		}
 
-		$this->assertEquals(Method::PRIVATE, $eMethodTemplate['customerType'], 'une structure neuve la copie réservée aux particuliers');
+		$this->assertEquals(Method::PRIVATE, $eMethodTemplate['customerType'], 'la ligne modèle est réservée aux particuliers');
 
 	}
 
@@ -93,22 +127,31 @@ class MethodCustomerTypeTest extends \dev\TransactionTest {
 		// La structure et le prestataire, que lisent la garde de l'état (`Method::acceptStatusUpdate()`) et le nom d'une carte
 		$this->assertFalse(in_array('customerType', $getProperties(new Method(['fqn' => MethodLib::WALLET, 'structure' => new \structure\Structure(), 'cardProvider' => NULL]))), 'la cagnotte');
 		$this->assertTrue(in_array('customerType', $getProperties(new Method(['fqn' => MethodLib::CASH, 'structure' => new \structure\Structure(), 'cardProvider' => NULL]))), 'les espèces');
+		$this->assertTrue(in_array('customerType', $getProperties(new Method(['fqn' => MethodLib::BILL_EXCHANGE, 'structure' => new \structure\Structure(), 'cardProvider' => NULL]))), 'l\'effet de commerce');
 
 	}
 
-	/** La caisse ne propose jamais un mode réservé aux professionnels, même à un client nommé. */
+	/** La caisse ne propose jamais un mode réservé aux professionnels, même à un client nommé, ni son appareil. */
 	public function testMarketNeverOffersAProMethod(): void {
 
 		$eSale = $this->getSale(\selling\Customer::PRO);
 
-		$eMethod = MethodLib::getByFqn($eSale['structure'], MethodLib::BILL_EXCHANGE);
-
-		if($this->assertDecorPresent($eMethod->notEmpty(), 'l\'effet de commerce de la structure') === FALSE) {
+		if($this->assertBillExchangeReserved($eSale['structure']) === FALSE) {
 			return;
 		}
 
-		$this->assertFalse(MethodLib::getForMarket($eSale['structure'], new \selling\Customer())->offsetExists($eMethod['id']), 'sans client');
-		$this->assertFalse(MethodLib::getForMarket($eSale['structure'], $eSale['customer'])->offsetExists($eMethod['id']), 'avec un client professionnel');
+		foreach([
+			'sans client' => MethodLib::getForMarket($eSale['structure'], new \selling\Customer()),
+			'avec un client professionnel' => MethodLib::getForMarket($eSale['structure'], $eSale['customer']),
+			'sur l\'écran de l\'appareil' => MethodLib::getForMarketScreen($eSale['structure']),
+		] as $case => $cMethod) {
+
+			$methods = $cMethod->getColumn('fqn');
+
+			$this->assertFalse(in_array(MethodLib::BILL_EXCHANGE, $methods, TRUE), 'l\'effet de commerce n\'est pas proposé '.$case);
+			$this->assertTrue(in_array(MethodLib::CASH, $methods, TRUE), 'témoin : les espèces sont proposées '.$case);
+
+		}
 
 	}
 
@@ -129,11 +172,11 @@ class MethodCustomerTypeTest extends \dev\TransactionTest {
 		// Le réglage se pose comme avant la réserve, ce que `build()` refuserait désormais : c'est l'état hérité qu'on éprouve
 		\selling\ConfigurationLib::updateProperty($eStructure, 'marketSalePaymentMethod', new Method(['id' => $eMethodBill['id']]));
 
-		$this->assertTrue(MethodLib::getMarketDefault($eStructure)->empty(), 'l\'effet de commerce reste le mode par défaut de la caisse');
+		$this->assertTrue(MethodLib::getMarketDefault($eStructure)->empty(), 'l\'effet de commerce posé par défaut se lit comme vide');
 
 		\selling\ConfigurationLib::updateProperty($eStructure, 'marketSalePaymentMethod', new Method(['id' => $eMethodCash['id']]));
 
-		$this->assertTrue(MethodLib::getMarketDefault($eStructure)->is($eMethodCash), 'témoin : les espèces ne sont plus le mode par défaut');
+		$this->assertTrue(MethodLib::getMarketDefault($eStructure)->is($eMethodCash), 'témoin : les espèces posées par défaut se lisent');
 
 	}
 
@@ -144,16 +187,14 @@ class MethodCustomerTypeTest extends \dev\TransactionTest {
 
 			$eSale = $this->getSale($type);
 
-			$eMethod = MethodLib::getByFqn($eSale['structure'], MethodLib::BILL_EXCHANGE);
-
-			if(
-				$this->assertDecorPresent($eMethod->notEmpty(), 'l\'effet de commerce de la structure') === FALSE or
-				$eMethod['status'] !== Method::ACTIVE
-			) {
-				continue;
+			if($this->assertBillExchangeReserved($eSale['structure']) === FALSE) {
+				return;
 			}
 
-			$this->assertEquals($offered, MethodLib::getForManualPayment($eSale['structure'], $eSale['customer'])->offsetExists($eMethod['id']), 'effet de commerce pour un client '.$type);
+			$methods = MethodLib::getForManualPayment($eSale['structure'], $eSale['customer'])->getColumn('fqn');
+
+			$this->assertEquals($offered, in_array(MethodLib::BILL_EXCHANGE, $methods, TRUE), 'effet de commerce pour un client '.$type);
+			$this->assertTrue(in_array(MethodLib::CASH, $methods, TRUE), 'espèces pour un client '.$type);
 
 		}
 
@@ -166,21 +207,16 @@ class MethodCustomerTypeTest extends \dev\TransactionTest {
 
 			$eSale = $this->getSale($type);
 
-			$eMethod = MethodLib::getByFqn($eSale['structure'], MethodLib::BILL_EXCHANGE);
-
-			if($this->assertDecorPresent($eMethod->notEmpty(), 'l\'effet de commerce de la structure') === FALSE) {
+			if($this->assertBillExchangeReserved($eSale['structure']) === FALSE) {
 				return;
 			}
 
-			$fw = new \FailWatch();
+			$eMethod = MethodLib::getByFqn($eSale['structure'], MethodLib::BILL_EXCHANGE);
 
-			// prepare() conclut le build() de chaque règlement par `$fw->validate()`, qui lève sur un refus
-			try {
-				PaymentTransactionLib::prepare($eSale, $this->getInput($eSale, ['', ''], [$eMethod['id']]));
-			} catch(\FailAction) {
-			}
+			[$fails, $methods] = $this->prepare($eSale, [''], [$eMethod['id']]);
 
-			$this->assertEquals($refused, $fw->has('Payment::method.customerType'), 'client '.$type);
+			$this->assertEquals($refused ? ['Payment::method.customerType'] : [], $fails, 'les refus pour un client '.$type);
+			$this->assertEquals($refused ? [] : [$eMethod['id']], $methods, 'le règlement par effet de commerce d\'un client '.$type);
 
 		}
 
@@ -190,11 +226,138 @@ class MethodCustomerTypeTest extends \dev\TransactionTest {
 	public function testExistingPaymentKeepsItsMethod(): void {
 
 		$eSale = $this->getSale(\selling\Customer::PRIVATE);
-		$eMethod = MethodLib::getByFqn($eSale['structure'], MethodLib::BILL_EXCHANGE);
 
-		if($this->assertDecorPresent($eMethod->notEmpty(), 'l\'effet de commerce de la structure') === FALSE) {
+		if($this->assertBillExchangeReserved($eSale['structure']) === FALSE) {
 			return;
 		}
+
+		$eMethod = MethodLib::getByFqn($eSale['structure'], MethodLib::BILL_EXCHANGE);
+
+		$ids = $this->createPayment($eSale, $eMethod);
+
+		[$fails, $methods] = $this->prepare($eSale, $ids, [$eMethod['id']]);
+
+		$this->assertEquals([], $fails, 'le mode déjà posé passe');
+		$this->assertEquals([$eMethod['id']], $methods, 'le règlement garde l\'effet de commerce');
+
+	}
+
+	/** Le règlement enregistré par un autre mode ne prend pas l'effet de commerce : c'est le mode posé qui se garde, pas la ligne. */
+	public function testExistingPaymentDoesNotTakeAProMethod(): void {
+
+		$eSale = $this->getSale(\selling\Customer::PRIVATE);
+
+		if($this->assertBillExchangeReserved($eSale['structure']) === FALSE) {
+			return;
+		}
+
+		$eMethodCash = MethodLib::getByFqn($eSale['structure'], MethodLib::CASH);
+
+		if($this->assertDecorPresent($eMethodCash->notEmpty(), 'les espèces de la structure') === FALSE) {
+			return;
+		}
+
+		$ids = $this->createPayment($eSale, $eMethodCash);
+
+		$this->assertEquals([[], [$eMethodCash['id']]], $this->prepare($eSale, $ids, [$eMethodCash['id']]), 'témoin : le règlement renvoyé avec son mode passe');
+
+		$this->assertEquals([['Payment::method.customerType'], []], $this->prepare($eSale, $ids, [MethodLib::getByFqn($eSale['structure'], MethodLib::BILL_EXCHANGE)['id']]), 'le règlement en espèces d\'un particulier ne devient pas un effet de commerce');
+
+	}
+
+	/** Le geste groupé de la liste des ventes suit la règle du panneau, et une sélection refusée n'écrit rien. */
+	public function testBatchFollowsTheCustomerType(): void {
+
+		$eSalePrivate = $this->getSale(\selling\Customer::PRIVATE);
+		$eSalePro = $this->getSale(\selling\Customer::PRO);
+
+		if($this->assertBillExchangeReserved($eSalePro['structure']) === FALSE) {
+			return;
+		}
+
+		$eMethodExchange = MethodLib::getByFqn($eSalePro['structure'], MethodLib::BILL_EXCHANGE);
+		$eMethodCash = MethodLib::getByFqn($eSalePro['structure'], MethodLib::CASH);
+
+		$announce = fn(Method $eMethod, \selling\Sale ...$sales) => $this->replayPage('selling/sale', 'doUpdatePaymentNotPaidCollection', 'POST', \user\UserLib::getByEmail('decor.f1.admin@example.org'), [
+			'ids' => array_map(fn(\selling\Sale $eSale) => $eSale['id'], $sales),
+			'paymentMethod' => $eMethod['id'],
+		]);
+
+		$announced = fn(): array => [
+			PaymentTransactionLib::getAll($eSalePrivate)->first()['method']['id'],
+			PaymentTransactionLib::getAll($eSalePro)->first()['method']['id'],
+		];
+
+		$this->assertTrue($announce($eMethodCash, $eSalePrivate, $eSalePro) instanceof \ReloadAction, 'témoin : les espèces vont aux deux clients');
+		$this->assertEquals([$eMethodCash['id'], $eMethodCash['id']], $announced(), 'les espèces ne sont pas annoncées');
+
+		$action = $announce($eMethodExchange, $eSalePro, $eSalePrivate);
+
+		$this->assertTrue($action instanceof \FailAction and $action->getFailWatch()->has('Payment::method.customerTypeBatch'), 'l\'effet de commerce est annoncé à un particulier');
+		$this->assertEquals([$eMethodCash['id'], $eMethodCash['id']], $announced(), 'le refus a changé un des deux règlements');
+		$this->assertTrue(str_contains((AlertUi::getError('Payment::method.customerTypeBatch', [$eMethodExchange]))(), 'qu\'aux professionnels'), 'le message ne dit pas à qui le mode est réservé');
+
+		$this->assertTrue($announce($eMethodExchange, $eSalePro) instanceof \ReloadAction, 'l\'effet de commerce est refusé à un professionnel');
+		$this->assertEquals([$eMethodCash['id'], $eMethodExchange['id']], $announced(), 'l\'effet de commerce n\'est pas annoncé au professionnel');
+
+	}
+
+	/**
+	 * La cagnotte choisie pour plusieurs ventes va à celle dont le client en a une, et le refus nomme l'autre : sans lui,
+	 * l'écran annoncerait les deux ventes modifiées.
+	 */
+	public function testBatchNamesTheSaleWithoutWallet(): void {
+
+		$eSaleWith = $this->getSale(\selling\Customer::PRIVATE);
+		$eSaleWithout = $this->getSale(\selling\Customer::PRIVATE);
+
+		$eMethodWallet = MethodLib::getByFqn($eSaleWith['structure'], MethodLib::WALLET);
+		$eMethodCash = MethodLib::getByFqn($eSaleWith['structure'], MethodLib::CASH);
+
+		if($this->assertDecorPresent($eMethodWallet->notEmpty() and $eMethodWallet['status'] === Method::ACTIVE, 'la cagnotte de la structure est active') === FALSE) {
+			return;
+		}
+
+		$this->inStructure($eSaleWith['structure'], fn() => WalletLib::enable($eSaleWith['customer'], 0));
+
+		$announce = fn(Method $eMethod, \selling\Sale ...$sales) => $this->replayPage('selling/sale', 'doUpdatePaymentNotPaidCollection', 'POST', \user\UserLib::getByEmail('decor.f1.admin@example.org'), [
+			'ids' => array_map(fn(\selling\Sale $eSale) => $eSale['id'], $sales),
+			'paymentMethod' => $eMethod['id'],
+		]);
+
+		$announced = fn(): array => [
+			PaymentTransactionLib::getAll($eSaleWith)->first()['method']['id'],
+			PaymentTransactionLib::getAll($eSaleWithout)->first()['method']['id'],
+		];
+
+		$this->assertTrue($announce($eMethodCash, $eSaleWith, $eSaleWithout) instanceof \ReloadAction, 'témoin : les espèces vont aux deux ventes');
+
+		$action = $announce($eMethodWallet, $eSaleWithout, $eSaleWith);
+
+		$this->assertTrue($action instanceof \FailAction and $action->getFailWatch()->has('Payment::method.walletMissing'), 'la vente dont le client n\'a pas de cagnotte est sautée sans le dire');
+		$this->assertEquals([$eMethodWallet['id'], $eMethodCash['id']], $announced(), 'la cagnotte va à la seule vente dont le client en a une');
+		$this->assertTrue($action instanceof \FailAction and str_contains(json_encode($action->getFailWatch()->format(), JSON_UNESCAPED_UNICODE), 'n°'.$eSaleWithout['document']), 'le refus ne nomme pas la vente sautée');
+
+		$this->assertTrue($announce($eMethodWallet, $eSaleWith) instanceof \ReloadAction, 'témoin : la cagnotte seule va à la vente dont le client en a une');
+
+	}
+
+	/** L'effet de commerce de la structure du décor est actif et réservé aux professionnels, sans quoi aucun cas n'a de sens. */
+	private function assertBillExchangeReserved(\structure\Structure $eStructure): bool {
+
+		$eMethod = MethodLib::getByFqn($eStructure, MethodLib::BILL_EXCHANGE);
+
+		return $this->assertDecorPresent(
+			$eMethod->notEmpty() and $eMethod['status'] === Method::ACTIVE and $eMethod['customerType'] === Method::PRO,
+			'l\'effet de commerce de la structure, actif et réservé aux professionnels'
+		);
+
+	}
+
+	/**
+	 * Un règlement de 1 € déjà enregistré sur la vente, et son identifiant tel que le panneau le poste.
+	 */
+	private function createPayment(\selling\Sale $eSale, Method $eMethod): array {
 
 		// Sans `build()`, qui refuse désormais l'effet de commerce à un particulier (`Payment::method.customerType`) :
 		// c'est le règlement enregistré avant la réserve qu'on éprouve
@@ -204,21 +367,29 @@ class MethodCustomerTypeTest extends \dev\TransactionTest {
 			'amountIncludingVat' => 1.0,
 		])));
 
-		$eSale = \selling\SaleLib::getById($eSale['id']);
-		$cPayment = PaymentTransactionLib::getAll($eSale, index: 'id');
+		$ids = array_map(strval(...), PaymentTransactionLib::getAll($eSale)->getIds());
+
+		$this->assertEquals(1, count($ids), 'le règlement du décor est enregistré');
+
+		return $ids;
+
+	}
+
+	/**
+	 * Les refus de l'enregistrement du panneau, par leur nom, et les modes des règlements qu'il rend.
+	 */
+	private function prepare(\selling\Sale $eSale, array $ids, array $methods): array {
 
 		$fw = new \FailWatch();
+		$cPayment = new \Collection();
 
+		// prepare() conclut le build() de chaque règlement par `$fw->validate()`, qui lève sur un refus
 		try {
-			PaymentTransactionLib::prepare($eSale, $this->getInput(
-				$eSale,
-				array_merge(array_map(strval(...), $cPayment->getIds()), ['']),
-				array_values($cPayment->makeArray(fn(Payment $e) => $e['method']['id']))
-			));
+			$cPayment = PaymentTransactionLib::prepare(\selling\SaleLib::getById($eSale['id']), $this->getInput($eSale, [...$ids, ''], $methods));
 		} catch(\FailAction) {
 		}
 
-		$this->assertFalse($fw->has('Payment::method.customerType'), 'le mode déjà posé passe : '.json_encode($fw->get()));
+		return [array_column($fw->get(), 1), $cPayment->makeArray(fn(Payment $ePayment) => $ePayment['method']['id'])];
 
 	}
 

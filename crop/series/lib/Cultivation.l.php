@@ -296,7 +296,7 @@ class CultivationLib extends CultivationCrud {
 			->whereStructure($eStructure)
 			->whereSeason($season)
 			->wherePlant($ePlant)
-			->sort(['startWeek' => SORT_ASC])
+			->sort(['startWeek' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection()
 			->filter(fn($eCultivation) => $eCultivation['series']['status'] === Series::OPEN);
 
@@ -333,7 +333,7 @@ class CultivationLib extends CultivationCrud {
 			->whereStructure($eStructure)
 			->whereSeason($season)
 			->wherePlant($ePlant)
-			->sort(['startWeek' => SORT_ASC])
+			->sort(['startWeek' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
 
 	}
@@ -404,9 +404,10 @@ class CultivationLib extends CultivationCrud {
 		self::addSearchTools($eStructure, self::getTasksForSearch($eStructure, $ccCultivation), $ccCultivation);
 		self::addSearchIdle($eStructure, $ccCultivation);
 
-		// Le temps de travail et le chiffre d'affaires prévisionnel, que la console d'affichage montre sans recharger l'écran
+		// Le temps de travail, le chiffre d'affaires prévisionnel, les semences et les plants, que la console d'affichage montre sans recharger l'écran
 		self::fillWorkingTime($eStructure, $ccCultivation);
 		self::fillSales($eStructure, $ccCultivation);
+		self::fillSeedlingQuantity($ccCultivation);
 
 		return $ccCultivation;
 
@@ -437,6 +438,7 @@ class CultivationLib extends CultivationCrud {
 
 		self::fillWorkingTime($eStructure, $ccCultivation);
 		self::fillSales($eStructure, $ccCultivation);
+		self::fillSeedlingQuantity($ccCultivation);
 
 		$cccCultivation = new \Collection();
 
@@ -452,6 +454,58 @@ class CultivationLib extends CultivationCrud {
 		}
 
 		return $cccCultivation->setDepth(3);
+
+	}
+
+	/**
+	 * Les cultures d'une saison qu'une structure implante sur la copie de l'espèce `$ePlantReference`, avec ce que la
+	 * frise du plan de culture lit sans geste (`CultivationUi::getTimeline()`) : la série, la récolte et les interventions
+	 * de semis et de plantation dans leur ordre. `$action` borne l'implantation comme la bibliothèque de cultures la
+	 * range, `startAction` et le plant d'une plantation (`aggregate\CultivationLib::getByPlant()`), et NULL n'en écarte
+	 * aucune. Comme la projection de la bibliothèque (`aggregate\CultivationProjectionLib`), seules les séries annuelles
+	 * entrent, et une semaine d'implantation hors de 1 à 53, celle d'une implantation d'une autre année que la saison,
+	 * n'a pas de mois du calendrier. La tête de ligne de la frise est la cellule du plan de culture
+	 * (`CultivationUi::getPlanSeriesLink()`), qui lit l'espèce, la semaine de départ et les variétés (décidé le 2026-12-17).
+	 */
+	public static function getByPlantReference(\structure\Structure $eStructure, \reference\Plant $ePlantReference, int $season, ?string $action): \Collection {
+
+		$cPlant = \plant\Plant::model()
+			->select(['id'])
+			->whereStructure($eStructure)
+			->whereReference($ePlantReference)
+			->getCollection();
+
+		if($cPlant->empty()) {
+			return new \Collection();
+		}
+
+		return Cultivation::model()
+			->select([
+				'id', 'structure', 'startWeek', 'startAction', 'harvestWeeks', 'harvestWeeksExpected',
+				'plant' => ['name'],
+				'series' => ['name', 'structure', 'season', 'mode', 'cycle', 'perennialSeason', 'perennialLifetime', 'status'],
+				'cSlice' => SliceLib::delegateByCultivation(),
+				'cTask' => Task::model()
+					->select([
+						'cultivation',
+						'action' => ['name', 'fqn'],
+						'plannedWeek', 'doneWeek',
+						'status'
+					])
+					->whereAction('IN', \work\ActionLib::getByStructure($eStructure, fqn: [ACTION_SEMIS_DIRECT, ACTION_SEMIS_PEPINIERE, ACTION_PLANTATION]))
+					->where(new \Sql('COALESCE(doneWeek, plannedWeek) IS NOT NULL'))
+					->sort(new \Sql('COALESCE(doneWeek, plannedWeek), id'))
+					->delegateCollection('cultivation')
+			])
+			->whereStructure($eStructure)
+			->wherePlant('IN', $cPlant)
+			->whereSeries('IN', new SeriesModel()->select('id')->whereStructure($eStructure)->whereSeason($season)->whereCycle(Series::ANNUAL)->getSql())
+			->whereSeason($season)
+			->whereStartWeek('BETWEEN', new \Sql('1 AND 53'))
+			->whereStartAction($action, if: $action !== NULL)
+			->whereSeedling('IN', [Cultivation::YOUNG_PLANT, Cultivation::YOUNG_PLANT_BOUGHT], if: $action === Cultivation::PLANTING)
+			->sort(['startWeek' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection(index: 'id');
 
 	}
 
@@ -518,17 +572,23 @@ class CultivationLib extends CultivationCrud {
 	/**
 	 * Les semaines où la frise d'une culture porte un point d'une autre intervention (`CultivationUi::getPlanTasks()`),
 	 * à partir de ses interventions `$cTask` : pour chaque semaine, ses interventions dans l'ordre de leur nom. Une
-	 * intervention est une action à un état, donc deux tailles à faire la même semaine n'en font qu'une. Les semaines sont
-	 * les lundis, en timestamp, dans l'ordre.
+	 * intervention est une action à un état, donc deux tailles à faire la même semaine n'en font qu'une, qui garde les deux
+	 * dans son `cTask` : le glissé du point les emmène ensemble. Les semaines sont les lundis, en timestamp, dans l'ordre.
 	 *
-	 * @return array<int, list<array{action: \work\Action, status: string}>>
+	 * @return array<int, list<array{action: \work\Action, status: string, cTask: \Collection}>>
 	 */
 	public static function getOtherTasksWeeks(\Collection $cTask): array {
 
 		$weeks = [];
 
 		foreach($cTask as $eTask) {
-			$weeks[strtotime($eTask['doneWeek'] ?? $eTask['plannedWeek'])][$eTask['action']['id'].'-'.$eTask['status']] = ['action' => $eTask['action'], 'status' => $eTask['status']];
+
+			$ts = strtotime($eTask['doneWeek'] ?? $eTask['plannedWeek']);
+			$key = $eTask['action']['id'].'-'.$eTask['status'];
+
+			$weeks[$ts][$key] ??= ['action' => $eTask['action'], 'status' => $eTask['status'], 'cTask' => new \Collection()];
+			$weeks[$ts][$key]['cTask'][$eTask['id']] = $eTask;
+
 		}
 
 		ksort($weeks);
@@ -559,6 +619,7 @@ class CultivationLib extends CultivationCrud {
 		self::fillHarvestedByWeek($eStructure, $eSeries['season'], $ccCultivation);
 		self::fillWorkingTime($eStructure, $ccCultivation);
 		self::fillSales($eStructure, $ccCultivation);
+		self::fillSeedlingQuantity($ccCultivation);
 
 		return $cCultivation;
 
@@ -605,11 +666,10 @@ class CultivationLib extends CultivationCrud {
 			->select([
 				'series' => [
 					'cccPlace' => PlaceLib::delegateBySeries(),
-					// Déplacer une série entière n'a de sens que si rien n'est encore
-					// fait : une intervention faite ne bouge pas, le geste étirerait
-					// la série au lieu de la déplacer.
-					'tasksDone' => new TaskModel()
-						->whereStatus(Task::DONE)
+					// Ce qu'un décalage de la série déplace (TaskLib::incrementPlannedBySeriesCollection())
+					'tasksTodo' => new TaskModel()
+						->whereStatus(Task::TODO)
+						->wherePlannedWeek('!=', NULL)
 						->group('series')
 						->delegateProperty('series', new \Sql('COUNT(*)', 'int'), fn($value) => $value ?? 0)
 				],
@@ -1602,6 +1662,7 @@ class CultivationLib extends CultivationCrud {
 				'seeds' => 0,
 				'youngPlantsProduced' => 0,
 				'youngPlantsBought' => 0,
+				'firstWeek' => NULL,
 				'cultivations' => []
 			];
 
@@ -1626,6 +1687,14 @@ class CultivationLib extends CultivationCrud {
 		$seedsVariety[$varietyId]['youngPlantsProduced'] += $youngPlantsProduced;
 		$seedsVariety[$varietyId]['youngPlantsBought'] += $youngPlantsBought;
 		$seedsVariety[$varietyId]['targeted'] = ($targeted or $seedsVariety[$varietyId]['targeted']);
+
+		// Le premier besoin de la variété est la plus tôt des premières interventions d'implantation de ses cultures
+		if(
+			$eCultivation['firstTaskWeek'] !== NULL and
+			($seedsVariety[$varietyId]['firstWeek'] === NULL or $eCultivation['firstTaskWeek'] < $seedsVariety[$varietyId]['firstWeek'])
+		) {
+			$seedsVariety[$varietyId]['firstWeek'] = $eCultivation['firstTaskWeek'];
+		}
 
 	}
 
@@ -1663,17 +1732,79 @@ class CultivationLib extends CultivationCrud {
 				default => NULL
 			}, error: $error);
 
-			$eSlice['seeds'] = $eCultivation->getSeeds($eSlice, safetyMargin: match($eCultivation['seedling']) {
-				Cultivation::SOWING => $eCultivation['plant']['seedsSafetyMargin'],
-				Cultivation::YOUNG_PLANT => $eCultivation['plant']['plantsSafetyMargin'],
-				default => NULL
-			});
+			$eSlice['seeds'] = $eCultivation->getSeeds($eSlice, safetyMargin: self::getSafetyMargin($eCultivation));
 
 			$eSlice['area'] = self::getArea($eCultivation['series'], $eCultivation, $eSlice);
 
 		}
 
 		$eCultivation['sliceError'] = $error;
+
+	}
+
+	// La marge de sécurité de l'espèce, en pourcentage, sur ce que la culture sème ou élève : des plants achetés n'en ont pas
+	private static function getSafetyMargin(Cultivation $eCultivation): ?int {
+
+		return match($eCultivation['seedling']) {
+			Cultivation::SOWING => $eCultivation['plant']['seedsSafetyMargin'],
+			Cultivation::YOUNG_PLANT => $eCultivation['plant']['plantsSafetyMargin'],
+			default => NULL
+		};
+
+	}
+
+	/**
+	 * Le nombre de semences et de plants de chaque culture, toutes variétés ensemble et marge de sécurité comprise, comme
+	 * Semences et plants les compte (`calculateSeeds()`) : les plants réunissent ceux que la structure produit et ceux
+	 * qu'elle achète. NULL quand la culture n'en demande pas, ou quand il manque sa densité ou sa surface. Une pérenne ne
+	 * s'implante qu'à sa première saison.
+	 */
+	public static function fillSeedlingQuantity(\Collection $ccCultivation): void {
+
+		foreach($ccCultivation as $cCultivation) {
+
+			foreach($cCultivation as $eCultivation) {
+
+				$eCultivation['seeds'] = NULL;
+				$eCultivation['youngPlants'] = NULL;
+
+				$eSeries = $eCultivation['series'];
+
+				if(
+					$eCultivation['seedling'] === NULL or
+					($eSeries['cycle'] === Series::PERENNIAL and $eSeries['perennialSeason'] !== 1)
+				) {
+					continue;
+				}
+
+				$safetyMargin = self::getSafetyMargin($eCultivation);
+
+				// Sans variété, la culture se compte entière
+				$cSlice = $eCultivation['cSlice']->empty() ? new \Collection([new Slice()]) : $eCultivation['cSlice'];
+
+				foreach($cSlice as $eSlice) {
+
+					$seeds = $eCultivation->getSeeds($eSlice, safetyMargin: $safetyMargin);
+
+					if($seeds !== NULL) {
+						$eCultivation['seeds'] += $seeds;
+					}
+
+					if($eCultivation['seedling'] === Cultivation::SOWING) {
+						continue;
+					}
+
+					$youngPlants = $eCultivation->getYoungPlants($eSlice, safetyMargin: $safetyMargin);
+
+					if($youngPlants !== NULL) {
+						$eCultivation['youngPlants'] += $youngPlants;
+					}
+
+				}
+
+			}
+
+		}
 
 	}
 
@@ -2609,17 +2740,37 @@ class CultivationLib extends CultivationCrud {
 
 		foreach($cCultivation as $eCultivation) {
 
-			$weeks = $eCultivation['harvestWeeksExpected'];
+			Cultivation::model()->beginTransaction();
 
-			sort($weeks);
+			// Relue sous verrou comme la semaine prévue d'une intervention (TaskLib::incrementPlanned()) : lue pour tout le
+			// lot puis écrite en absolu, la récolte ne bougerait qu'une fois sous deux décalages simultanés
+			if(Cultivation::model()->reloadForUpdate($eCultivation, ['harvestWeeksExpected']) and $eCultivation['harvestWeeksExpected']) {
 
-			$firstTs = strtotime($increment.' week', strtotime(week_date_starts($weeks[0])));
-			$lastTs = strtotime($increment.' week', strtotime(week_date_starts(end($weeks))));
+				$weeks = $eCultivation['harvestWeeksExpected'];
 
-			self::updateHarvestPeriodExpected($eCultivation, $firstTs, $lastTs);
+				sort($weeks);
+
+				$firstTs = strtotime($increment.' week', strtotime(week_date_starts($weeks[0])));
+				$lastTs = strtotime($increment.' week', strtotime(week_date_starts(end($weeks))));
+
+				// La récolte prévue suit les interventions sans être jugée sur l'année, même après TaskLib::incrementPlannedFollowing()
+				self::updateHarvestPeriodExpected($eCultivation, $firstTs, $lastTs, checkSeason: FALSE);
+
+			}
+
+			Cultivation::model()->commit();
 
 		}
 
+	}
+
+	/**
+	 * Une récolte prévue tombe l'année de la saison de sa série, la précédente ou la suivante, comme une intervention
+	 * (Task::planned, étape `season`) : ni la frise ni les récoltes de la semaine ne la montrent plus loin. Une semaine
+	 * et un mois commencent par leur année, lue en entier : un glissé forgé peut en porter plus de quatre chiffres.
+	 */
+	public static function acceptHarvestSeason(array $periods, int $season): bool {
+		return (array_filter($periods, fn(string $period) => abs((int)$period - $season) > 1) === []);
 	}
 
 	// Deux ans de campagne, c'est déjà une erreur de saisie : la base porte des périodes de 1 293 semaines qu'aucun
@@ -2630,34 +2781,47 @@ class CultivationLib extends CultivationCrud {
 		$lastTs = strtotime(week_date_starts($last));
 
 		return (
-			$firstTs >= strtotime('2000-01-01') and
 			$lastTs >= $firstTs and
 			$lastTs - $firstTs <= 104 * 7 * 86400 + 3600
 		);
 
 	}
 
-	public static function updateHarvestPeriodExpected(Cultivation $e, int $firstTs, int $lastTs): void {
+	/**
+	 * L'année de la récolte se juge avant sa durée, qui ne borne pas à elle seule une date forgée. `$checkSeason` à FALSE la
+	 * laisse de côté, pour des semaines déjà contrôlées.
+	 */
+	public static function updateHarvestPeriodExpected(Cultivation $e, int $firstTs, int $lastTs, bool $checkSeason = TRUE): void {
 
 		if($lastTs < $firstTs) {
 			[$firstTs, $lastTs] = [$lastTs, $firstTs];
 		}
 
-		if(
-			$firstTs < strtotime('2000-01-01') or
-			self::acceptHarvestSpan(date('o-\WW', $firstTs), date('o-\WW', $lastTs)) === FALSE
-		) {
-			\Fail::log('Cultivation::harvestPeriod.check');
-			return;
-		}
-
 		// Les bornes arrivent en secondes et un décalage de N × 604 800 s traverse
 		// les changements d'heure : fin octobre, un lundi minuit devient un dimanche
 		// 23 h, qui appartient à la semaine d'avant. On recale chaque borne sur son
-		// lundi et on avance de semaine en semaine par le calendrier, pas par les
-		// secondes — sinon la campagne perd une semaine à chaque passage.
-		$firstTs = strtotime('monday this week', $firstTs + 12 * 3600);
-		$lastTs = strtotime('monday this week', $lastTs + 12 * 3600);
+		// lundi avant de la juger, et on avance de semaine en semaine par le calendrier,
+		// pas par les secondes, sinon la campagne perd une semaine à chaque passage.
+		$firstTs = strtotime('monday this week', strtotime('+12 hours', $firstTs));
+		$lastTs = strtotime('monday this week', strtotime('+12 hours', $lastTs));
+
+		$bounds = [date('o-\WW', $firstTs), date('o-\WW', $lastTs)];
+
+		if($checkSeason) {
+
+			$e->expects(['season']);
+
+			if(self::acceptHarvestSeason($bounds, $e['season']) === FALSE) {
+				\Fail::log('Cultivation::harvestPeriod.season');
+				return;
+			}
+
+		}
+
+		if(self::acceptHarvestSpan(...$bounds) === FALSE) {
+			\Fail::log('Cultivation::harvestPeriod.check');
+			return;
+		}
 
 		$weeks = [];
 
@@ -2692,7 +2856,8 @@ class CultivationLib extends CultivationCrud {
 		$weeks[] = $week;
 		sort($weeks);
 
-		self::updateHarvestPeriodExpected($e, strtotime(week_date_starts($weeks[0])), strtotime(week_date_starts(end($weeks))));
+		// L'intervention qu'on associe est déjà jugée sur l'année
+		self::updateHarvestPeriodExpected($e, strtotime(week_date_starts($weeks[0])), strtotime(week_date_starts(end($weeks))), checkSeason: FALSE);
 
 	}
 
@@ -2751,13 +2916,19 @@ class CultivationLib extends CultivationCrud {
 
 	}
 
-	public static function canDelete(Cultivation $eCultivation): bool {
+	public static function canDelete(Cultivation $eCultivation, bool $lock = FALSE): bool {
 
 		$eCultivation->expects('series');
 
-		return Cultivation::model()
-			->whereSeries($eCultivation['series'])
-			->count() > 1;
+		$mCultivation = Cultivation::model()
+			->select('id')
+			->whereSeries($eCultivation['series']);
+
+		if($lock) {
+			$mCultivation->option('for-update');
+		}
+
+		return $mCultivation->getCollection()->count() > 1;
 
 	}
 
@@ -2817,14 +2988,15 @@ class CultivationLib extends CultivationCrud {
 	}
 
 	/**
-	 * Ce que la frise du formulaire lit d'une production en plus de ses semaines : le matériel de ses étapes
-	 * (`actionsTools`), vide sur une production neuve, pour l'afficher.
+	 * Ce que la frise du formulaire lit d'une production en plus de ses semaines : le matériel que ses étapes posent
+	 * (`actionsTools`) et celui qu'elles retirent (`actionsToolsTaken`), vides sur une production neuve, pour l'afficher.
 	 */
 	public static function fillFrise(Cultivation $e): void {
 
 		$e['actionsTools'] ??= [];
+		$e['actionsToolsTaken'] ??= [];
 
-		$tools = array_merge(...array_values($e['actionsTools']));
+		$tools = array_merge(...array_values($e['actionsTools']), ...array_map(array_keys(...), array_values($e['actionsToolsTaken'])));
 
 		$e['cToolFrise'] = \work\ToolLib::askCollection(array_values(array_unique($tools)), $e['structure']);
 
@@ -2832,7 +3004,7 @@ class CultivationLib extends CultivationCrud {
 
 	/**
 	 * `$actions` à NULL crée une intervention par semaine d'implantation que la production porte, avec son matériel
-	 * (`actionsTools`), que seul le formulaire poste : l'API l'écarte (Series_0_1betaApi::getCreateInput()).
+	 * (`actionsTools`), que seul le formulaire poste : l'API le refuse (Series_0_1betaApi::checkCultivations()).
 	 */
 	public static function createTasks(Cultivation $e, ?array $actions = NULL): void {
 
@@ -2889,7 +3061,7 @@ class CultivationLib extends CultivationCrud {
 	 */
 	public static function writeTasks(Cultivation $e): void {
 
-		$e->expects(['actions', 'series', 'structure', 'isFirst']);
+		$e->expects(['actions', 'series', 'structure', 'isFirst', 'index']);
 
 		self::createToolsNew($e);
 
@@ -2951,14 +3123,14 @@ class CultivationLib extends CultivationCrud {
 						$eTask['plannedWeek'] !== NULL and
 						$week !== NULL
 					) {
-						$shift = [$eTask['plannedWeek'], $week];
+						$shift = [$action, $eTask['plannedWeek'], $week];
 					}
 
 					TaskLib::updatePlannedCollection(new \Collection([$eTask]), $week);
 
 				}
 
-				// Le build pose une entrée pour chaque étape de `actions`, vide quand rien n'est choisi : le matériel posté remplace celui de l'intervention.
+				// Le build pose une entrée pour chaque étape de `actions`, vide quand rien n'est choisi : le matériel posté remplace celui que l'intervention pose.
 				// Une étape vidée n'en a pas, son intervention garde le sien
 				if($week !== NULL) {
 					self::writeTaskTools($eTask, $actionsTools[$action]);
@@ -3027,10 +3199,13 @@ class CultivationLib extends CultivationCrud {
 	 * Les autres interventions de la production suivent son implantation déplacée du même nombre de semaines, comme
 	 * celles d'un itinéraire (SeriesLib::prepareFlows()) : à faire, à une semaine, ni répétées, ni d'implantation ni de
 	 * récolte, que la frise porte par ses tuiles et ses semaines. Une intervention posée sur la série sans production suit
-	 * la première production du formulaire (`isFirst`, SeriesLib::prepareUpdate()). Ni la saison ni la récolte ne bornent le
-	 * décalage, et une intervention faite ne bouge pas.
+	 * la première production du formulaire (`isFirst`, SeriesLib::prepareUpdate()). La récolte ne borne pas le décalage, et une
+	 * intervention faite ne bouge pas.
+	 *
+	 * Une seule intervention que l'étape `$action` entrainerait hors de la saison refuse la semaine `$to` (décidé le
+	 * 2026-12-26), sous la tuile de l'étape. L'appelant annule alors ce qu'il a écrit (SeriesLib::updateWithCultivations()).
 	 */
-	private static function shiftTasks(Cultivation $e, string $from, string $to): void {
+	private static function shiftTasks(Cultivation $e, string $action, string $from, string $to): void {
 
 		$weeks = (int)round((strtotime($to) - strtotime($from)) / (7 * 86400));
 
@@ -3045,27 +3220,41 @@ class CultivationLib extends CultivationCrud {
 
 		$cTask = Task::model()
 			->select([
-				'id', 'structure', 'cultivation', 'plannedWeek',
+				'id', 'structure', 'season', 'cultivation', 'plannedWeek',
 				'series' => fn() => $eSeries,
-				'action' => ['fqn', 'soil']
+				'action' => ['fqn', 'name', 'soil']
 			])
 			->whereSeries($eSeries)
 			->whereStatus(Task::TODO)
 			->whereRepeat(NULL)
 			->wherePlannedWeek('!=', NULL)
+			->sort(['plannedWeek' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection()
-			->find(fn(Task $eTask) => in_array($eTask['action']['fqn'], [ACTION_SEMIS_PEPINIERE, ACTION_SEMIS_DIRECT, ACTION_PLANTATION, ACTION_RECOLTE], TRUE) === FALSE);
+			->find(fn(Task $eTask) => (
+				in_array($eTask['action']['fqn'], [ACTION_SEMIS_PEPINIERE, ACTION_SEMIS_DIRECT, ACTION_PLANTATION, ACTION_RECOLTE], TRUE) === FALSE and
+				($eTask['cultivation']->empty() ? $e['isFirst'] : $eTask['cultivation']->is($e))
+			));
+
+		$cTaskRefused = TaskLib::getIncrementRefused($cTask, $weeks);
+
+		if($cTaskRefused->notEmpty()) {
+
+			// Celle qui irait le plus loin : une semaine d'implantation qui la garde dans la saison y garde les autres
+			$eTaskRefused = ($weeks > 0) ? $cTaskRefused->last() : $cTaskRefused->first();
+
+			Cultivation::fail('actions.season', [
+				'eTask' => $eTaskRefused,
+				'week' => TaskLib::incrementWeek($eTaskRefused['plannedWeek'], $weeks)
+			], wrapper: 'actions['.$e['index'].']['.$action.']');
+
+			return;
+
+		}
 
 		$byWeek = [];
 
 		foreach($cTask as $eTask) {
-
-			if($eTask['cultivation']->empty() ? ($e['isFirst'] === FALSE) : ($eTask['cultivation']->is($e) === FALSE)) {
-				continue;
-			}
-
-			$byWeek[toWeek(strtotime($eTask['plannedWeek'].' '.sprintf('%+d', $weeks).' WEEK'))][] = $eTask;
-
+			$byWeek[TaskLib::incrementWeek($eTask['plannedWeek'], $weeks)][] = $eTask;
 		}
 
 		foreach($byWeek as $week => $tasks) {
@@ -3100,13 +3289,11 @@ class CultivationLib extends CultivationCrud {
 
 	private static function writeTaskTools(Task $eTask, array $tools): void {
 
-		$eTask->expects(['tools']);
-
-		if($eTask['tools'] === $tools) {
+		if(\work\ToolLib::getLaid($eTask) === $tools) {
 			return;
 		}
 
-		$eTask['tools'] = $tools;
+		$eTask['tools'] = \work\ToolLib::replaceLaid($eTask, $tools);
 
 		TaskLib::update($eTask, ['tools']);
 
@@ -3393,16 +3580,19 @@ class CultivationLib extends CultivationCrud {
 
 			$actions = [];
 			$actionsTools = [];
+			$actionsToolsTaken = [];
 
-			// Les interventions sont triées par semaine : la première de chaque action est celle que la tuile montre, avec son
-			// matériel, que SeriesLib::prepareFlows() remplace par celui que la tuile poste
+			// Dans l'ordre de `$cFlow`, la première intervention de chaque action est celle que la tuile montre, avec le
+			// matériel qu'elle pose, que SeriesLib::prepareFlows() remplace par celui que la tuile poste
 			foreach(self::getImplantationFlows($cFlow, $eCultivation['crop']) as $eFlow) {
 				$actions[$eFlow['action']['fqn']] ??= \sequence\Flow::toSeasonWeek($season, $eFlow['weekOnly'], $eFlow['yearOnly']);
-				$actionsTools[$eFlow['action']['fqn']] ??= $eFlow['tools'];
+				$actionsTools[$eFlow['action']['fqn']] ??= \work\ToolLib::getLaid($eFlow);
+				$actionsToolsTaken[$eFlow['action']['fqn']] ??= \work\ToolLib::getTakenUncounted($eFlow);
 			}
 
 			$eCultivation['actions'] = $actions;
 			$eCultivation['actionsTools'] = $actionsTools;
+			$eCultivation['actionsToolsTaken'] = $actionsToolsTaken;
 
 		}
 
@@ -3447,6 +3637,8 @@ class CultivationLib extends CultivationCrud {
 		$harvestedNormalizedUpdate = array_intersect(['mainUnit', 'bunchWeight', 'unitWeight'], $properties);
 
 		if($harvestedNormalizedUpdate) {
+			$e->calculateHarvested();
+			$properties[] = 'harvested';
 			$e->calculateHarvestedNormalized();
 			$properties[] = 'harvestedNormalized';
 		}
@@ -3518,7 +3710,14 @@ class CultivationLib extends CultivationCrud {
 
 		Cultivation::model()->beginTransaction();
 
-		if(self::canDelete($e) === FALSE) {
+		// La série se tient avant de compter ses cultures, et le compte se lit sous verrou : deux retraits simultanés
+		// compteraient sinon chacun deux cultures, et la série resterait sans aucune (décidé le 2026-12-18).
+		Series::model()
+			->whereId($e['series'])
+			->getForUpdate();
+
+		if(self::canDelete($e, lock: TRUE) === FALSE) {
+			Cultivation::model()->commit();
 			Cultivation::fail('canNotDelete');
 			return;
 		}

@@ -39,9 +39,9 @@ class QuantityComplementLib extends ComplementLib {
 				continue;
 			}
 
-			// La récolte se répartit au dixième (`TaskLib::buildHarvests()`, précision 1 de `distribute()`) :
-			// « 12,24 » s'écrirait 12,2, donc la confirmation le dit dès la lecture.
-			$number = round((float)($match[1].$match[2].'.'.($match[4] ?? '0')), 1);
+			// La récolte s'écrit au centième (`TaskLib::buildHarvests()`) : « 12,244 » s'écrirait 12,24, donc la
+			// confirmation le dit dès la lecture.
+			$number = round((float)($match[1].$match[2].'.'.($match[4] ?? '0')), \series\TaskLib::HARVEST_PRECISION);
 			unset($words[$position]);
 
 			// « 0 », « 0, », « -0,0 » en cours de frappe : le début de 0,5, pas encore une quantité nulle. `-0.0`

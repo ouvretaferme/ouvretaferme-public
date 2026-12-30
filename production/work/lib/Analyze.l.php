@@ -1,6 +1,10 @@
 <?php
 namespace work;
 
+/**
+ * Un temps ramené à 0 h reste en ligne (`series\TimesheetLib`) : les répartitions par période et par méthode ne
+ * le comptent pas, comme les autres lectures du temps, sans quoi la part de chaque méthode se rapporte à un total nul.
+ */
 class AnalyzeLib {
 
 	public static function getActionMonths(Action $eAction, Category $eCategory, int $year): array {
@@ -16,7 +20,7 @@ class AnalyzeLib {
 		$ccTimesheet = \series\Timesheet::model()
 			->select([
 				$period => match($period) {
-					'week' => new \Sql('WEEK(date, 1)', 'int'),
+					'week' => new \Sql('WEEK(date, 3)', 'int'),
 					'month' => new \Sql('EXTRACT(MONTH FROM date)', 'int')
 				},
 				'timeTotal' => new \Sql('SUM(m1.time)'),
@@ -26,7 +30,8 @@ class AnalyzeLib {
 			->where('m2.structure', $eCategory['structure'])
 			->where('m2.action', $eAction, if: $eAction->notEmpty())
 			->where('m2.category', $eCategory)
-			->where(new \Sql('EXTRACT(YEAR FROM date)'), $year)
+			->where(new \Sql(($period === 'week') ? \series\AnalyzeLib::WEEK_YEAR : 'EXTRACT(YEAR FROM date)'), $year)
+			->where('m1.time > 0')
 			->group(new \Sql('m1_'.$period.', m1_user'))
 			->sort(new \Sql('m1_timeTotal DESC'))
 			->getCollection(NULL, NULL, [$period, 'user']);
@@ -57,7 +62,7 @@ class AnalyzeLib {
 
 		}
 
-		$cTimesheetUser->sort(new \Sql('timeTotal DESC'));
+		$cTimesheetUser->sort(['timeTotal' => SORT_DESC]);
 
 		return [$cTimesheetPeriod, $cTimesheetUser];
 
@@ -93,6 +98,7 @@ class AnalyzeLib {
 			->where('m2.action', $eAction, if: $eAction->notEmpty())
 			->where('m2.category', $eCategory)
 			->where(new \Sql('EXTRACT(YEAR FROM date)'), $year)
+			->where('m1.time > 0')
 			->group(new \Sql('m2.methods'))
 			->getCollection();
 

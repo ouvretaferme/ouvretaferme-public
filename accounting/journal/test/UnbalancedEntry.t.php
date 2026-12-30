@@ -42,7 +42,8 @@ class UnbalancedEntryTest extends \account\AccountingTest {
 			$charge = [['6063', Operation::DEBIT, 100.0, $hasVat ? 20.0 : 0.0]];
 
 			if($accountingMode === \financialYear\FinancialYear::CASH_RECEIPTS) {
-				$this->assertAccepted($label.', dépense sans contrepartie au livre des recettes', $eFinancialYear, $charge, checkCount: FALSE);
+				$cOperation = $this->assertAccepted($label.', dépense sans contrepartie au livre des recettes', $eFinancialYear, $charge, checkCount: FALSE);
+				$this->assertChargeRule($label.', dépense sans contrepartie au livre des recettes', $cOperation, $hasVat);
 				return;
 			}
 
@@ -52,6 +53,7 @@ class UnbalancedEntryTest extends \account\AccountingTest {
 				['6063', Operation::DEBIT, 100.0, 0.0],
 				['401', Operation::CREDIT, 100.0, 0.0],
 			]);
+			$this->assertChargeRule($label.', charge contre le fournisseur', $cOperationBalanced, $hasVat);
 
 			$this->assertAccepted($label.', groupe déséquilibré tout en journal de bilan', $eFinancialYear, [
 				['101', Operation::CREDIT, 1000.0, 0.0],
@@ -131,6 +133,11 @@ class UnbalancedEntryTest extends \account\AccountingTest {
 
 		return $cOperation;
 
+	}
+
+	/** La règle de TVA de la charge, première ligne saisie : la TVA déductible chez une assujettie, la règle sans TVA (`VAT_0`) sinon. */
+	private function assertChargeRule(string $label, \Collection $cOperation, bool $hasVat): void {
+		$this->assertEquals($hasVat ? Operation::VAT_STD_DEDUCTIBLE : Operation::VAT_0, OperationLib::getById($cOperation->first()['id'])['vatRule'], $label.' : la charge prend la règle de TVA de la structure');
 	}
 
 	/**
@@ -214,23 +221,7 @@ class UnbalancedEntryTest extends \account\AccountingTest {
 
 	private function setRegime(\financialYear\FinancialYear $eFinancialYear, string $accountingMode, bool $hasVat): void {
 
-		// Sans build() : le cas pose l'assujettissement, que le formulaire de la configuration n'a pas à valider ici
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
-		// Sans build() : le cas pose le régime d'un exercice qui a déjà des écritures, ce que l'écran refuserait
-		\financialYear\FinancialYear::model()
-			->whereId($eFinancialYear['id'])
-			->update([
-				'accountingMode' => $accountingMode,
-				'accountingType' => \financialYear\FinancialYear::CASH,
-			]);
-
-		$eFinancialYear['accountingMode'] = $accountingMode;
-		$eFinancialYear['accountingType'] = \financialYear\FinancialYear::CASH;
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+		$this->applyRegime($eFinancialYear, $accountingMode, $hasVat, \financialYear\FinancialYear::CASH);
 		\account\AccountLib::emptyCache($this->eStructure, $eFinancialYear);
 
 	}

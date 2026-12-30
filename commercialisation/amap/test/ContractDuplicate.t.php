@@ -25,7 +25,9 @@ namespace amap;
  *    celles que la copie postée porte, et une période sans distribution n'en nomme aucune ;
  * 7. une fin au 31 décembre 9999 se compte jusqu'au bout, à la saisie comme à la duplication.
  * 8. le délai des ventes s'écrit en base à la création, au défaut du schéma, et la copie garde celui
- *    de l'original.
+ *    de l'original ;
+ * 9. le panneau et la saisie de ses deux dates s'affichent, et comptent les distributions que le
+ *    producteur livre, sans celle qu'il a reportée.
  *
  * La liste des propriétés datées que la copie doit poser est tenue par `ContractDuplicateSentinel`,
  * qui ne dépend d'aucun décor.
@@ -422,6 +424,37 @@ class ContractDuplicateTest extends DistributionFixtureTest {
 		$this->assertEquals([\FailAction::class, 'Contract::startAt.heldDates'], $duplicate('2027-09-02', '2028-06-29'), 'la copie passe sans date tenue');
 		$this->assertEquals([\FailAction::class, 'Contract::startAt.heldDates'], $duplicate('', ''), 'la copie sans période passe sans date tenue');
 		$this->assertEquals($before, $this->last($eProducer)['id'], 'un refus a créé une copie');
+
+	}
+
+	/** Les données de la page suffisent aux autres cas : celui-ci rend le panneau, qui compte ces distributions. */
+	public function testThePanelCountsTheDistributionsDelivered(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->setClock(self::CLOCK);
+		$this->connect($this->userProducer);
+
+		[$eProducer, $eContract] = $this->seasons('2026-11-19', '2026-11-26');
+
+		$this->assertTrue(str_contains($this->renderRoute('amap/contract:duplicate?id='.$eContract['id']), 'amap-contract-duplicate-terms'), 'le panneau ne s\'affiche pas');
+
+		$terms = 'amap/contract:getDuplicateTerms?id='.$eContract['id'].'&startAt=2027-03-04&endAt=2027-03-25';
+
+		$this->assertTrue(str_contains($this->renderRoute($terms), '4 jeudis'), 'la saisie de mars 2027 ne compte pas ses quatre jeudis');
+
+		$eDistribution = DistributionHolderLib::getInContractByProducer($eProducer)
+			->find(fn(Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] === '2027-03-11', limit: 1);
+
+		// Sans le geste : le décor veut l'état que laisse un report, pas ses gardes ni ses paniers.
+		DistributionHolder::model()
+			->whereProducer($eProducer)
+			->whereDistribution($eDistribution)
+			->update(['status' => DistributionHolder::POSTPONED]);
+
+		$this->assertTrue(str_contains($this->renderRoute($terms), '3 jeudis'), 'la distribution reportée se compte encore');
 
 	}
 

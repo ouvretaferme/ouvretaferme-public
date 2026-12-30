@@ -137,6 +137,35 @@ class SubthemeTest extends LearningFixtureTest {
 
 	}
 
+	/** Une formation qui prend la sous-thématique par une autre connexion pendant que la suppression s'écrit. */
+	public function testDeleteSeesACourseCommittedElsewhere(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eTheme = $this->createTheme('zzTest thématique de la sous-thématique');
+		$eSubtheme = $this->createSubtheme($eTheme, 'zzTest sous-thématique supprimée');
+
+		// La vue de la transaction du test est posée par cette lecture.
+		$this->assertFalse(Course::model()->whereSubtheme($eSubtheme)->exists(), 'aucune formation sur la sous-thématique au départ');
+
+		$this->commitCourseElsewhere([
+			'theme' => $eTheme['id'],
+			'subtheme' => $eSubtheme['id'],
+		]);
+
+		$this->assertFalse(Course::model()->whereSubtheme($eSubtheme)->exists(), 'la vue du test ne voit pas la formation validée ailleurs');
+
+		$fw = new \FailWatch();
+		SubthemeLib::delete($eSubtheme);
+		$this->assertEquals(['Subtheme::deleteUsed'], array_column($fw->get(), 1), 'la garde lue sous verrou voit la formation validée ailleurs');
+		$this->assertTrue(Subtheme::model()->whereId($eSubtheme)->exists(), 'la sous-thématique reste');
+
+	}
+
 	/**
 	 * L'administration, par les Lib que jouent ses pages : une sous-thématique neuve prend la place
 	 * suivante, l'ordre posté doit les nommer toutes, une sous-thématique portée ne se supprime pas, et

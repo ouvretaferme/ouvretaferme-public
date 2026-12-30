@@ -89,8 +89,8 @@ class Sale extends SaleElement {
 	}
 
 	/**
-	 * La vente de la souscription d'un abonnement. L'avoir de ses livraisons porte aussi l'abonnement, mais il n'est ni
-	 * réglé par échéances ni facturé au règlement.
+	 * La vente de la souscription d'un abonnement. L'avoir de ses livraisons porte aussi l'abonnement, mais il ne se règle
+	 * pas par échéances.
 	 */
 	public function isPassSubscription(): bool {
 
@@ -117,13 +117,12 @@ class Sale extends SaleElement {
 
 	/**
 	 * Le montant réglé que la vente accepte. Une souscription d'abonnement est réglée pour son montant entier, ou pour la
-	 * somme de ses premières échéances (`\pass\PaymentLib::acceptPaidAmount()`) : chaque règlement payé reçoit sa facture
-	 * (`\pass\PassLib::invoiceOnPayment()`), et un règlement qui n'en couvrirait aucune resterait sans facture alors que
-	 * sa TVA est exigible à l'encaissement (CGI, art. 269, 2, a). Chaque voie qui écrit un règlement lit cette garde
-	 * (`\payment\PaymentTransactionLib`, `\cash\TransactionLib::reconciliateWithElement()`), en amont quand le
-	 * prestataire encaisse.
+	 * somme de ses premières échéances (`\pass\PaymentLib::acceptPaidAmount()`, qui en dit la raison). Chaque voie qui
+	 * écrit un règlement lit cette garde (`\payment\PaymentTransactionLib`,
+	 * `\cash\TransactionLib::reconciliateWithElement()`), en amont quand le prestataire encaisse. `$isRefund` dit si
+	 * l'écriture rend de l'argent au client, ce que seule la souscription distingue.
 	 */
-	public function acceptPaidAmount(float $amount): bool {
+	public function acceptPaidAmount(float $amount, bool $isRefund = TRUE): bool {
 
 		$this->expects(['pass', 'duplicateOf', 'priceIncludingVat']);
 
@@ -136,7 +135,7 @@ class Sale extends SaleElement {
 			return \pass\PaymentLib::acceptCreditNoteAmount($this, $amount);
 		}
 
-		return \pass\PaymentLib::acceptPaidAmount($this, $amount);
+		return \pass\PaymentLib::acceptPaidAmount($this, $amount, $isRefund);
 
 	}
 
@@ -177,6 +176,45 @@ class Sale extends SaleElement {
 
 	}
 
+	/**
+	 * L'heure que le ticket imprime : celle du paiement sur l'appareil, ou celle où la vente faite en ligne a été payée, et
+	 * non celle où elle a été commencée (`getSoldAt()`).
+	 */
+	public function getTicketAt(): string {
+
+		$this->expects(['marketDevice']);
+
+		if($this['marketDevice']->notEmpty()) {
+
+			$this->expects(['marketSoldAt']);
+
+			return $this['marketSoldAt'];
+
+		}
+
+		$this->expects(['statusAt', 'createdAt']);
+
+		return $this['statusAt'] ?? $this['createdAt'];
+
+	}
+
+	/**
+	 * Le numéro de la vente sur son poste, que son ticket imprime, ou NULL. Une vente reprise d'une mise de côté n'en a pas
+	 * (MarketLib::resumeFromMarket()) : le ticket que l'appareil a remis au client porte celui que garde la mise de côté
+	 * reprise, `$eMarketDeviceSetAside` (MarketDeviceSetAsideLib::getBySale()), et le duplicata doit porter le même.
+	 */
+	public function getTicketSequence(MarketDeviceSetAside $eMarketDeviceSetAside): ?int {
+
+		$this->expects(['marketSequence']);
+
+		if($this['marketSequence'] !== NULL) {
+			return $this['marketSequence'];
+		}
+
+		return $eMarketDeviceSetAside->empty() ? NULL : $eMarketDeviceSetAside['sequence'];
+
+	}
+
 	public function isImported(): bool {
 
 		$this->expects(['imported']);
@@ -206,6 +244,58 @@ class Sale extends SaleElement {
 	public function hasSuccessfulPayment(): bool {
 
 		return in_array($this['paymentStatus'], [Sale::OVERPAID, Sale::PARTIAL_PAID, Sale::PAID]);
+
+	}
+
+	/**
+	 * La pièce qui dit où en est le règlement de la vente : sa facture quand elle en a une, la vente sinon. Facturée, une
+	 * vente se règle sur sa facture (`\payment\PaymentTransactionLib::associateFinalInvoice()`) et garde l'état qu'elle
+	 * avait avant.
+	 *
+	 * Une facture qui déduit des acomptes n'attend que le reste : tant que rien n'y est réglé, ou si ce reste ne sera pas
+	 * payé, son état ignore ce que le client a versé, et la vente, arrêtée à ses acomptes, le dit.
+	 */
+	public function getPaymentDocument(): Sale|Invoice {
+
+		$this->expects(['invoice']);
+
+		$eInvoice = $this['invoice'];
+
+		if($eInvoice->empty()) {
+			return $this;
+		}
+
+		$eInvoice->expects(['paymentStatus', 'paymentDepositAmount']);
+
+		if(
+			$eInvoice['paymentDepositAmount'] > 0.0 and
+			in_array($eInvoice['paymentStatus'], [NULL, Invoice::NOT_PAID, Invoice::FAILED, Invoice::NEVER_PAID], TRUE)
+		) {
+			return $this;
+		}
+
+		return $eInvoice;
+
+	}
+
+	/**
+	 * L'état du règlement à lire : celui que la page a pu décider (`SaleLib::fillPaymentStatusShown()`), celui de la pièce
+	 * qui se règle sinon (`getPaymentDocument()`).
+	 */
+	public function getPaymentStatusShown(): ?string {
+		return $this['paymentStatusShown'] ?? $this->getPaymentDocument()['paymentStatus'];
+	}
+
+	/**
+	 * L'état du règlement que lit la recherche des ventes (`SaleLib::applyPaymentStatus()`) : celui de la facture quand la
+	 * vente en a une, et Non payé sans aucun règlement. Contrairement à `getPaymentDocument()`, une facture qui déduit des
+	 * acomptes y garde le sien.
+	 */
+	public function getPaymentStatusSearched(): string {
+
+		$this->expects(['paymentStatus', 'invoice']);
+
+		return ($this['invoice']->empty() ? $this['paymentStatus'] : $this['invoice']['paymentStatus']) ?? Sale::NOT_PAID;
 
 	}
 
@@ -423,12 +513,21 @@ class Sale extends SaleElement {
 	 * même temps que l'écriture. La condition est l'état de l'élément, pas le rôle du lecteur, et
 	 * `ModuleApi` n'appelle que les `accept*` (`framework/core/Api.php:446`).
 	 *
-	 * `acceptUpdate()` et `acceptDelete()` en héritent, donc `ModulePage` refuse aussi.
+	 * `acceptUpdate()` en hérite, donc `ModulePage` refuse aussi. `acceptDelete()` non : la suppression de la vente
+	 * d'une place par l'inscription le juge (`SaleLib::delete()`), et la route de suppression groupée nomme les deux.
+	 *
+	 * Une vente d'un groupe ne s'écrit pas non plus à la main : c'est la vente d'une place, que l'inscription
+	 * fabrique et juge payée sur son total (`acceptCreditNote()`). Ses règlements restent ouverts, sous leurs
+	 * propres gardes (`acceptUpdatePayment()`).
 	 */
 	public function acceptWrite(): bool {
 
-		$this->expects(['structure']);
-		return $this['structure']->acceptWrite();
+		$this->expects(['structure' => ['type']]);
+
+		return (
+			$this['structure']->acceptWrite() and
+			$this['structure']->isCommunity() === FALSE
+		);
 
 	}
 
@@ -469,6 +568,14 @@ class Sale extends SaleElement {
 
 		if($this->empty()) {
 
+			// La commande serait refusée à l'enregistrement (`CustomerLib::acceptShopOrder()`)
+			if(
+				$eCustomer->notEmpty() and
+				$eCustomer->acceptShopOrder() === FALSE
+			) {
+				return FALSE;
+			}
+
 			if($eDate['deliveryDate'] === NULL) {
 				return TRUE;
 			} else {
@@ -496,10 +603,28 @@ class Sale extends SaleElement {
 	}
 
 	public function acceptCreate(): bool {
+
 		return (
-			$this['structure']['isLegal'] and
+			$this->acceptCreatePanel() and
 			$this['structure']->isVatAccountingConfigured()
 		);
+
+	}
+
+	/**
+	 * Le panneau de saisie s'ouvre avant que la structure ait dit si elle est redevable de la TVA : il pose alors la
+	 * question à la place du formulaire (`SaleUi::createVat()`), et `acceptCreate()` refuse toute vente sans la réponse.
+	 */
+	public function acceptCreatePanel(): bool {
+
+		$this->expects(['structure' => ['type']]);
+
+		return (
+			// Un groupe ne vend que les places que l'inscription fabrique (`acceptWrite()`)
+			$this['structure']->isCommunity() === FALSE and
+			$this['structure']['isLegal']
+		);
+
 	}
 
 	public function canUpdate(): bool {
@@ -514,18 +639,17 @@ class Sale extends SaleElement {
 
 	}
 
-	public function canUpdatePreparationStatus(): bool {
-
-		return $this->canWrite();
-
-	}
-
 	/**
 	 * Une vente qui porte un règlement en cagnotte, payé ou non, garde son client : le changement se reporte sur tous
 	 * ses règlements, et la cagnotte de l'un serait débitée ou recréditée pour l'achat de l'autre.
 	 */
 	public function acceptUpdateCustomer(): bool {
+
+		$this->expects(['structure' => ['type']]);
+
 		return (
+			// Le client d'une place est celui de l'inscription (`acceptWrite()`)
+			$this['structure']->isCommunity() === FALSE and
 			$this->isComposition() === FALSE and
 			$this->isPass() === FALSE and
 			$this->hasPass() === FALSE and
@@ -533,12 +657,26 @@ class Sale extends SaleElement {
 			$this['closed'] === FALSE and
 			$this['shopShared'] === FALSE and
 			$this['invoice']->empty() and
+			$this->hasDepositInvoice() === FALSE and
 			$this->isOnlineRefundSent() === FALSE and
 			$this->hasWalletPayment() === FALSE and
 			// La cagnotte qui a reçu le trop-perçu est celle de ce client
 			$this['overpaidAllocation'] !== Sale::WALLET and
 			$this->isBasketOpen() === FALSE
 		);
+
+	}
+
+	/**
+	 * Un règlement de la vente a sa facture d'acompte. Elle nomme le client qui l'a payé, et la facture finale, qui la
+	 * déduit, doit nommer le même. Un acompte rendu garde sa facture et son avoir, donc son client aussi.
+	 */
+	public function hasDepositInvoice(): bool {
+
+		$this->expects(['cPayment']);
+
+		return $this['cPayment']->contains(fn(\payment\Payment $ePayment) => $ePayment['invoiceProfile'] === \payment\Payment::DEPOSIT);
+
 	}
 
 	public function hasWalletPayment(): bool {
@@ -591,8 +729,19 @@ class Sale extends SaleElement {
 
 	}
 
+	/**
+	 * L'avoir d'un abonnement porte ce qui est rendu au client, que la fiche de l'abonnement réserve à qui gère la
+	 * structure (`\pass\Pass::canWrite()`), comme les règlements d'une facture (`Invoice::canWrite()`) : ses règlements se
+	 * notent, se corrigent et se retirent avec le même droit. Les échéances, sur la souscription, gardent celui de la
+	 * vente. Les routes des règlements, l'API et les écrans lisent cette seule garde.
+	 */
 	public function canUpdatePayment(): bool {
-		return $this->canUpdate();
+
+		return (
+			$this->canUpdate() and
+			($this->isPassCreditNote() === FALSE or $this->canManage())
+		);
+
 	}
 
 	/**
@@ -638,12 +787,20 @@ class Sale extends SaleElement {
 
 	}
 
+	/**
+	 * Un lien de paiement encaisse, il lui faut donc un reste dû : ni un avoir ni un trop-perçu n'en ont. Une commande se
+	 * règle dans sa boutique, alors que la souscription d'un abonnement s'y confirme sans être réglée. Un brouillon n'en
+	 * reçoit que pour la place d'une formation, qu'il soit né ainsi (`DateEnrollmentSaleLib::createSale()`) ou que le vendeur
+	 * l'y ait remis.
+	 */
 	public function acceptPaymentLink(): bool {
 
 		return (
-			$this['shop']->empty() and
-			$this->acceptPaymentLinkState() and
-			\payment\LinkLib::getPartners($this['structure']) !== []
+			($this['shop']->empty() or $this->isPassSubscription()) and
+			$this->acceptPaymentLinkState([Sale::DRAFT, Sale::CONFIRMED, Sale::PREPARED, Sale::DELIVERED]) and
+			\payment\PaymentTransactionLib::getOwedByElement($this) > 0.0 and
+			\payment\LinkLib::getPartners($this['structure']) !== [] and
+			($this['preparationStatus'] !== Sale::DRAFT or \payment\DateEnrollmentSaleLib::isDateEnrollmentSale($this))
 		);
 
 	}
@@ -656,6 +813,7 @@ class Sale extends SaleElement {
 
 		return (
 			$this->acceptPaymentLinkState() and
+			\payment\PaymentTransactionLib::getOwedByElement($this) > 0.0 and
 			(
 				\payment\LinkLib::getPartners($this['structure']) !== [] or
 				\payment\LinkLib::acceptReconnect($this['structure'])
@@ -675,6 +833,41 @@ class Sale extends SaleElement {
 	}
 
 	/**
+	 * La souscription d'un abonnement sans facture que ses avoirs couvrent, soldée ou à trop-perçu, n'attend plus d'argent :
+	 * ni lien de paiement ni TPE, comme sa facture (`Invoice::acceptPaymentUncovered()`). La question coûte des lectures à
+	 * une souscription, et aucune à une autre vente, d'où une méthode à part de `acceptPaymentLink()` et de
+	 * `acceptTerminalCheckout()`, que les listes lisent à chaque ligne : leurs écrans lisent `passCovered`, posé en une fois
+	 * pour toute la liste (`SaleLib::fillPaymentStatusShown()`).
+	 */
+	public function acceptPaymentUncovered(): bool {
+
+		$this->expects(['invoice']);
+
+		return (
+			$this->isPassSubscription() === FALSE or
+			$this['invoice']->notEmpty() or
+			\pass\PaymentLib::getCoverageBySale($this)['covered'] === []
+		);
+
+	}
+
+	/**
+	 * Tant qu'un débit de la carte du client n'a pas d'issue connue, quelle que soit l'échéance
+	 * (`\pass\Pass::isCardAwaited()`), ni lien de paiement ni TPE n'encaissent l'abonnement, que le client paierait deux
+	 * fois. Rien d'autre ne se ferme, et l'abonnement garde son état et son reste dû. À part comme
+	 * `acceptPaymentUncovered()`, pour la même raison : les écrans lisent `passCardAwaited`, posé en une fois pour toute la
+	 * liste (`SaleLib::fillPaymentStatusShown()`).
+	 */
+	public function acceptPaymentOutsideDebit(): bool {
+
+		return (
+			$this->isPassSubscription() === FALSE or
+			\pass\PaymentLib::getSalesCardAwaited([$this['id']]) === []
+		);
+
+	}
+
+	/**
 	 * Ce qui a été payé au-delà du prix, NULL sans trop-perçu. Une vente sans article n'a rien à encaisser
 	 * (`PaymentTransactionLib::getOwedByElement()`) : tout ce qu'elle a reçu est perçu en trop.
 	 */
@@ -689,10 +882,78 @@ class Sale extends SaleElement {
 	}
 
 	/**
+	 * Le plus petit reste à régler, en euros, que le client lit sur sa commande (`getOwedForCustomer()`) : un règlement
+	 * arrondi, 12,30 € donnés pour 12,33 €, ne se réclame pas.
+	 */
+	const OWED_FOR_CUSTOMER_MIN = 1.0;
+
+	/**
+	 * Le reste à régler, TTC, que le client lit sur sa commande livrée et payée en partie, NULL quand il n'en lit aucun :
+	 * il ne lit jamais une somme qu'il ne doit pas. La pièce qui se règle donne l'état et le montant (`getPaymentDocument()`).
+	 *
+	 * Une commande sans règlement reçu n'en dit rien : la boutique la marque Non payé dès la commande
+	 * (`\shop\SaleLib::createDirectPayment()`), et cet état ne prouve pas que le producteur attend son règlement (décidé le
+	 * 2026-12-27).
+	 */
+	public function getOwedForCustomer(): ?float {
+
+		$this->expects(['preparationStatus', 'credited', 'invoice']);
+
+		$eInvoice = $this['invoice'];
+		$eDocument = $this->getPaymentDocument();
+
+		if(
+			$this->isSale() === FALSE or
+			$this['preparationStatus'] !== Sale::DELIVERED or
+			$eDocument['paymentStatus'] !== Sale::PARTIAL_PAID or
+			$this->hasPass() or
+			$this->isAmapSale() or
+			// Le montant de la pièce compte encore ce que l'avoir retire
+			$this['credited'] > 0.0
+		) {
+			return NULL;
+		}
+
+		// La facture se juge même quand la vente, arrêtée à ses acomptes, est la pièce qui se règle : son reste n'est pas celui
+		// de cette seule commande, ou la structure ne l'attend plus
+		if(
+			$eInvoice->notEmpty() and
+			(count($eInvoice['sales']) > 1 or $eInvoice['paymentStatus'] === Invoice::NEVER_PAID)
+		) {
+			return NULL;
+		}
+
+		$this->expects(['cPayment']);
+		$eDocument->expects(['cPayment']);
+
+		$isRefund = fn(\payment\Payment $ePayment) => (
+			$ePayment['status'] === \payment\Payment::PAID and
+			$ePayment['amountIncludingVat'] < 0.0
+		);
+
+		// Un remboursement noté sans avoir baisse le montant réglé : le reste compterait ce qui a été rendu au client. Noté sur
+		// la facture électronique, il se lit sur la vente et non sur la facture (`\payment\PaymentTransactionLib::createForTransaction()`)
+		if(
+			$eDocument['cPayment']->contains($isRefund) or
+			$this['cPayment']->contains($isRefund)
+		) {
+			return NULL;
+		}
+
+		$owed = \payment\PaymentTransactionLib::getOwedByElement($eDocument);
+
+		// Le reste d'un avoir remboursé en partie est négatif : il revient au client
+		return ($owed >= self::OWED_FOR_CUSTOMER_MIN) ? $owed : NULL;
+
+	}
+
+	/**
 	 * Choisir ce que devient le trop-perçu (`\payment\OverpaidLib`) ne vaut que pour une vente ordinaire : la vente
 	 * d'un abonnement a son propre geste (`\pass\PassLib::refundOverpaid()`), et une vente d'AMAP, une adhésion ou une
 	 * commande d'une boutique collective ont un prix que l'AMAP ou le client réécrivent, que le choix ne saurait
-	 * geler. Une vente facturée se choisit sur sa facture. Le choix se fige dès qu'un règlement est en comptabilité.
+	 * geler. Une vente facturée se choisit sur sa facture, et celle dont l'acompte est facturé sur sa facture finale, qui
+	 * déduit l'acompte et corrige sa taxe : le choix fait sur la vente la fermerait à toute facture
+	 * (`acceptGenerateCommonInvoice()`). Le choix se fige dès qu'un règlement est en comptabilité.
 	 * Une vente sans prix, ou que ses règlements ne dépassent pas, n'a aucun trop-perçu à traiter, quel que soit son
 	 * statut de règlement.
 	 */
@@ -723,8 +984,30 @@ class Sale extends SaleElement {
 			$this->hasPass() === FALSE and
 			$this->isSharedRegime() === FALSE and
 			$this->isAmapSale() === FALSE and
+			$this->hasDepositInvoice() === FALSE and
 			\payment\OverpaidLib::hasPaymentAccounted($this) === FALSE
 		);
+
+	}
+
+	/**
+	 * Les règlements font le compte de la vente. Leur somme s'arrondit au centime avant d'être comparée : une addition de
+	 * flottants s'écarte du prix de quelques millionièmes (0,1 + 0,2), et l'écran de marché, la clôture et le terminal
+	 * jugent sur cette seule règle.
+	 */
+	public function hasPaymentConsistency(): bool {
+
+		$this->expects(['priceIncludingVat', 'cPayment']);
+
+		return ($this->getPaymentTotal() === $this['priceIncludingVat']);
+
+	}
+
+	public function getPaymentTotal(): float {
+
+		$this->expects(['cPayment']);
+
+		return round($this['cPayment']->reduce(fn($e, $v) => $v + $e['amountIncludingVat'], 0), 2);
 
 	}
 
@@ -806,10 +1089,6 @@ class Sale extends SaleElement {
 
 	}
 
-	public function isOverpaidAllocationUndone(): bool {
-		return \payment\OverpaidLib::isUndone($this);
-	}
-
 	/**
 	 * Le règlement passe par le TPE tant qu'il se change encore, comme pour un lien de paiement. Une vente de boutique
 	 * s'encaisse aussi, au retrait de la commande. Le reste dû n'y entre pas : l'envoi depuis la fiche le juge en plus
@@ -823,14 +1102,14 @@ class Sale extends SaleElement {
 	 * Un lien de paiement et le TPE encaissent comme un règlement noté à la main : la souscription d'un abonnement réglé
 	 * par la cagnotte n'en reçoit pas (`acceptManualPayment()`), sa cagnotte débitant encore chaque livraison faite.
 	 */
-	private function acceptPaymentLinkState(): bool {
+	private function acceptPaymentLinkState(array $statuses = [Sale::CONFIRMED, Sale::PREPARED, Sale::DELIVERED]): bool {
 
 		return (
 			$this['profile'] === Sale::SALE and
 			$this->acceptManualPayment() and
 			$this['invoice']->empty() and
 			$this->acceptUpdatePayment() and
-			in_array($this['preparationStatus'], [Sale::CONFIRMED, Sale::PREPARED, Sale::DELIVERED]) and
+			in_array($this['preparationStatus'], $statuses) and
 			$this['paymentStatus'] !== Sale::PAID
 		);
 
@@ -1201,8 +1480,8 @@ class Sale extends SaleElement {
 	/**
 	 * L'état que dit la facture finale d'un abonnement, et sa souscription, quand les avoirs de livraisons déduisent ce
 	 * que les règlements n'en couvrent pas (`\pass\PaymentLib::getFinalsSettled()`) : Soldée. L'avoir ne paie pas la
-	 * facture, il rectifie son prix (CGI, art. 289, I, 5), d'où un autre mot que Payé. Comme `DEDUCTED`, il n'est jamais
-	 * écrit : l'état en base reste celui des règlements reçus.
+	 * facture, il rectifie son prix (CGI, art. 289, I, 5 ; repris au 1er janvier 2027 par CIBS, art. L216-25), d'où un
+	 * autre mot que Payé. Comme `DEDUCTED`, il n'est jamais écrit : l'état en base reste celui des règlements reçus.
 	 */
 	const SETTLED = 'settled';
 
@@ -1242,10 +1521,13 @@ class Sale extends SaleElement {
 
 	public function acceptCreateItems(): bool {
 
+		$this->expects(['structure' => ['type']]);
+
 		// Le contenu d'une livraison d'abonnement est celui de la souscription, comme dans `Item::acceptWrite()`.
 		// Pas de motif dans `getCreateItemsRefusal()` : il ne sert qu'aux ventes d'une distribution d'AMAP, où
 		// aucune vente d'abonnement n'entre
 		return (
+			$this['structure']->isCommunity() === FALSE and
 			$this->isPass() === FALSE and
 			$this->isOverpaidAllocationFrozen() === FALSE and
 			$this->getCreateItemsRefusal() === NULL
@@ -1283,7 +1565,11 @@ class Sale extends SaleElement {
 
 	public function acceptUpdatePreparationStatus(): bool {
 
+		$this->expects(['structure' => ['type']]);
+
 		return (
+			// L'état d'une place suit son paiement (`DateEnrollmentSaleLib::postPaymentSucceed()`), pas un geste (`acceptWrite()`)
+			$this['structure']->isCommunity() === FALSE and
 			$this['closed'] === FALSE and
 			$this->isReadonly() === FALSE and
 			$this->isComposition() === FALSE and
@@ -1505,17 +1791,6 @@ class Sale extends SaleElement {
 
 	}
 
-	public function acceptRegenerateDocument(string $type): bool {
-
-		$this->expects(['invoice']);
-
-		return match($type) {
-			Pdf::DELIVERY_NOTE => $this->acceptGenerateDocument($type),
-			Pdf::ORDER_FORM => $this->acceptGenerateDocument($type)
-		};
-
-	}
-
 	public function acceptOrderForm(): bool {
 
 		return
@@ -1555,8 +1830,6 @@ class Sale extends SaleElement {
 
 		return (
 			$this->acceptInvoice() and
-			// Une souscription d'abonnement ne se facture que par `\pass\PassLib` (`SaleLib::getAcceptedForInvoice()`)
-			$this->hasPass() === FALSE and
 			$this['items'] > 0 and
 			// Le trop-perçu choisi sur la vente serait écrit sur sa facture, qui ne le connaît pas
 			$this['overpaidAllocation'] === NULL
@@ -1584,6 +1857,7 @@ class Sale extends SaleElement {
 		return (
 			$this->acceptGenerateCommonInvoice() and
 			$this['invoice']->empty() and
+			($this->hasPass() === FALSE or $this['invoiceRefusal'] === NULL) and // `\pass\PassLib::fillInvoiceRefusals()`
 			(
 				in_array($this['preparationStatus'], SellingSetting::SALE_INVOICE_STATUS) or
 				(
@@ -1596,15 +1870,18 @@ class Sale extends SaleElement {
 
 	/**
 	 * Une facture d'acompte ne reprend pas l'empreinte de sa vente, seule la facture finale le fait
-	 * (`InvoiceLib::createFinal()`) : elle reste refusée à une vente déjà en comptabilité.
+	 * (`InvoiceLib::createFinal()`) : elle reste refusée à une vente déjà en comptabilité, comme à un
+	 * abonnement, dont la facture s'ouvre dès la souscription.
 	 */
 	public function acceptGenerateDepositInvoice(): bool {
 
 		return (
+			$this->hasPass() === FALSE and
 			$this->acceptGenerateCommonInvoice() and
 			$this->isAccounted() === FALSE and
-			// Pas de facture d'acompte sur un débit de cagnotte : elle n'est due qu'entre assujettis (CGI, art. 289, I, 1, c),
-			// et le client d'une cagnotte est un particulier. La TVA est exigible au débit de la cagnotte (BOI-TVA-BASE-20-40, § 280)
+			// Pas de facture d'acompte sur un débit de cagnotte : elle n'est due qu'à un assujetti ou à une personne morale
+			// (CGI, art. 289, I, 1, c ; repris au 1er janvier 2027 par CIBS, art. L216-32), et le client d'une cagnotte est
+			// un particulier. La TVA est exigible au débit de la cagnotte (BOI-TVA-BASE-20-40, § 280)
 			$this->hasWalletPayment() === FALSE and
 			$this['paymentStatus'] === Sale::PARTIAL_PAID and
 			in_array($this['preparationStatus'], SellingSetting::SALE_DEPOSIT_STATUS)
@@ -1651,10 +1928,12 @@ class Sale extends SaleElement {
 		);
 	}
 
+	// Hors de sa boutique, la souscription d'un abonnement perdrait le mode de règlement que le client y a choisi
 	public function acceptDissociateShop(): bool {
 		return (
 			$this['shop']->notEmpty() and
 			$this['shop']->isShared() === FALSE and
+			$this->isPassSubscription() === FALSE and
 			$this->isBasketOpen() === FALSE
 		);
 	}
@@ -1785,6 +2064,8 @@ class Sale extends SaleElement {
 			$this->acceptDeletePaymentStatus() and
 			$this->acceptDeleteMarketSale() and
 			$this->acceptUpdateComposition() and
+			// L'acompte rendu en entier laisse la vente sans rien de payé, mais sa facture et son avoir la citent toujours
+			$this->hasDepositInvoice() === FALSE and
 			$this->isOnlineRefundSent() === FALSE
 		);
 
@@ -1927,6 +2208,18 @@ class Sale extends SaleElement {
 	}
 
 	/**
+	 * La vente est celle d'un redevable de la TVA, pour le bon de commande ou le bon de livraison de cette vente seule. Les
+	 * ventes d'une facture se jugent ensemble (`Invoice::isVatLiable()`).
+	 */
+	public function isVatLiable(): bool {
+
+		$this->expects(['hasVat', 'vatApplication', 'vat', 'structure', 'deliveredAt', 'priceExcludingVat', 'duplicateOf']);
+
+		return VatRegimeLib::isLiable(new \Collection([$this]));
+
+	}
+
+	/**
 	 * Les prix unitaires des lignes de la vente se saisissent toutes taxes comprises : la règle est celle
 	 * d'une ligne (`Item::isUnitPriceIncluding()`), qui ne tient qu'à la vente et à sa structure.
 	 */
@@ -2017,6 +2310,7 @@ class Sale extends SaleElement {
 
 		if(
 			$this['closed'] or
+			$this->acceptUpdatePreparationStatus() === FALSE or
 			in_array($this['preparationStatus'], $this->isMarketSale() ? [] : [Sale::BASKET, Sale::DRAFT, Sale::PREPARED, Sale::DELIVERED, Sale::CANCELED, Sale::EXPIRED]) === FALSE
 		) {
 			return FALSE;
@@ -2034,6 +2328,7 @@ class Sale extends SaleElement {
 
 		if(
 			$this['closed'] or
+			$this->acceptUpdatePreparationStatus() === FALSE or
 			$this->isPass() or
 			$this->hasPass()
 		) {
@@ -2082,6 +2377,7 @@ class Sale extends SaleElement {
 			$this['customer']['user']->notEmpty() and
 			$this['preparationStatus'] === Sale::CONFIRMED and
 			in_array($this['paymentStatus'], [NULL, Sale::NOT_PAID]) and
+			$this['shop']->isOpen() and
 			$this['shop']['hasPayment'] and
 			$this['shop']['shared'] === FALSE and
 			$this['shopDate']['deliveryDate'] !== NULL
@@ -2092,6 +2388,11 @@ class Sale extends SaleElement {
 	public function acceptUpdateByCustomer(): bool {
 
 		if($this['shop']->empty()) {
+			return FALSE;
+		}
+
+		// La commande d'une boutique fermée se relit seulement
+		if($this['shop']->isOpen() === FALSE) {
 			return FALSE;
 		}
 
@@ -2361,11 +2662,13 @@ class Sale extends SaleElement {
 			->required();
 
 		$l->property('customer')
-			// Le client remplacé, que l'étape `typeChange` compare au nouveau : `required` pose ce dernier sur la vente
+			// Le client remplacé et le régime de TVA de la vente, que les étapes `typeChange` et `vatChange` comparent au
+			// nouveau client : `required` pose ce dernier sur la vente, avec le sien
 			->addAfterCast('old', function(mixed $value, \PropertyList $l): bool {
 
 				if($l->for === 'update') {
 					$this['oldCustomer'] = $this['customer'];
+					$this['oldVatApplication'] = $this->isVatLiable() ? $this['vatApplication'] : NULL;
 				}
 
 				return TRUE;
@@ -2499,6 +2802,24 @@ class Sale extends SaleElement {
 				return $eCustomer['type'] === $this['type'];
 
 			})
+			// Changer de client ne recalcule pas la TVA des lignes : la vente d'un redevable ne passe qu'à un client du même
+			// régime. Celle d'une structure en franchise n'a de TVA pour aucun client
+			->addAfterCheck('vatChange', function(Customer $eCustomer, \PropertyList $l): bool {
+
+				$l->skipIfInvalid('customer');
+
+				if(
+					$l->for !== 'update' or
+					$eCustomer->empty() or
+					$eCustomer->is($this['oldCustomer']) or
+					$this['oldVatApplication'] === NULL
+				) {
+					return TRUE;
+				}
+
+				return $eCustomer['vatApplication'] === $this['oldVatApplication'];
+
+			})
 			->addAfterCheck('market', function(Customer $eCustomer, \PropertyList $l): bool {
 
 				$this->expects(['profile']);
@@ -2620,7 +2941,8 @@ class Sale extends SaleElement {
 					return Sale::testWriteComposition($date);
 				}
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('discountPercent')
 			->addAfterCast('default', function(mixed &$value): bool {
@@ -2654,9 +2976,12 @@ class Sale extends SaleElement {
 		// `dissociateShop()`, et créer une vente hors boutique par un build sans cette origine
 		$l->property('shopDate')
 			->required(fn(\PropertyList $l): bool => $l->origin === 'associate')
-			->addAfterCheck('type', function(\shop\Date &$eDate): bool {
+			->addAfterCheck('type', function(\shop\Date &$eDate, \PropertyList $l): bool {
 
 				if($eDate->notEmpty()) {
+
+					// Le type de la vente est celui de son client
+					$l->skipIfInvalid('customer');
 
 					// La date et la boutique d'une boutique collective appartiennent à la structure qui la tient. Quand la
 					// vente est celle de la structure ouverte, la boutique se vérifie parmi celles où cette structure entre,
@@ -2746,7 +3071,35 @@ class Sale extends SaleElement {
 			});
 
 		$l->property('shopPoint')
-			->addAfterCast('available', function(\shop\Point &$ePoint): bool {
+			// Par l'API, le producteur choisit le point comme sur l'écran de la vente (`shopPointPermissive`), sous le nom que rend
+			// la lecture. Celui que la vente a déjà reste admis une fois supprimé, et l'adresse de livraison ne bouge pas
+			->addAfterCast('unknown', function(\shop\Point &$ePoint, \PropertyList $l): bool {
+
+				if($l->origin !== 'api') {
+					return TRUE;
+				}
+
+				if($ePoint->is($this['shopPoint'])) {
+					$ePoint = $this['shopPoint'];
+					return TRUE;
+				}
+
+				$this['oldShopPoint'] = $this['shopPoint'];
+
+				if($ePoint->empty()) {
+					return TRUE;
+				}
+
+				$ePoint = \shop\PointLib::getValidBySale($this, $ePoint['id']);
+
+				return $ePoint->notEmpty();
+
+			})
+			->addAfterCast('available', function(\shop\Point &$ePoint, \PropertyList $l): bool {
+
+				if($l->origin === 'api') {
+					return TRUE;
+				}
 
 				$this->expects([
 					'shop' => ['hasPoint'],
@@ -2846,20 +3199,20 @@ class Sale extends SaleElement {
 			});
 
 		$l->property('source')
-			->replaceCheck(function(?string $source) {
+			->replaceCheck(function(?string $source): bool {
 
-				if($this->acceptCatalog() and $source === NULL) {
+				if($this->acceptCatalog() === FALSE) {
+					$this['source'] = 'sale-direct';
+					return TRUE;
+				}
+
+				if(in_array($source, ['sale-catalog', 'sale-direct'], TRUE) === FALSE) {
 					return FALSE;
 				}
 
-				if(
-					$this->acceptCatalog() and
-					$source === 'sale-catalog'
-				) {
-					$this['source'] = 'sale-catalog';
-				} else {
-					$this['source'] = 'sale-direct';
-				}
+				$this['source'] = $source;
+
+				return TRUE;
 
 			});
 
@@ -2946,7 +3299,9 @@ class Sale extends SaleElement {
 
 				}
 
-			});
+			})
+			// La liste se construit dans l'ordre de la structure, et une vente directe la vide
+			->refuseReplaced(fn(?array $catalogs, \PropertyList $l): array => empty($catalogs) ? [] : array_intersect((array)$l->input['catalogs'], $catalogs));
 
 		$l->property('productsList')
 			->replaceCheck(function(mixed $value, \PropertyList $l): bool {
@@ -2994,7 +3349,9 @@ class Sale extends SaleElement {
 					$this['shipping'] > 0.0
 				);
 
-			});
+			})
+			// Un marché garni par ses catalogues ne lit pas cette liste, que le client croirait ajoutée à leurs produits
+			->refuseReplaced(fn(mixed $value): mixed => ($this['source'] === 'sale-direct') ? $value : []);
 
 		$l->property('productsBasket')
 			->replaceCheck(function(): bool {
@@ -3105,7 +3462,7 @@ class Sale extends SaleElement {
 
 	public function build(array $properties, array $input, \PropertyList $l = new \PropertyList()): void {
 
-		\user\User::propertyAddress('delivery', $properties);
+		\user\User::propertyAddress('delivery', $properties, $l);
 
 		parent::build($properties, $input, $l);
 

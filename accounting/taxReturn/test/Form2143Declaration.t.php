@@ -21,6 +21,8 @@ class Form2143DeclarationTest extends \Test {
 		'siret' => '00000000000000',
 		'startDate' => '2026-01-01',
 		'endDate' => '2026-12-31',
+		'isStartEditable' => TRUE,
+		'isEndEditable' => TRUE,
 	];
 
 	/**
@@ -57,6 +59,29 @@ class Form2143DeclarationTest extends \Test {
 
 	private function value(array $declaration, string $code): int|string|null {
 		return $declaration['cases'][$code]['value'];
+	}
+
+	/** L'aide des deux dates : la clôture parle des associés et du liquidateur, qu'une entreprise individuelle n'a pas. */
+	public function testHelpOfTheDates(): void {
+
+		$eStructure = new \structure\Structure(['id' => \structure\FixtureLib::F5]);
+
+		$read = function(int $legalCategory) use($eStructure): array {
+
+			$eFinancialYear = new \financialYear\FinancialYear(['id' => 1, 'plan' => \financialYear\FinancialYear::AGRICULTURAL, 'legalCategory' => $legalCategory, 'eDepositShown' => new Deposit()]);
+
+			['declaration' => $declaration] = $this->compute(10000);
+			$declaration['isCompany'] = $eFinancialYear->isCompany();
+
+			$text = strip_tags(new Declaration2143Ui()->getPanel($eStructure, $eFinancialYear, $declaration, TRUE));
+
+			return [str_contains($text, 'votre activité a commencé'), str_contains($text, 'comptes du liquidateur')];
+
+		};
+
+		$this->assertEquals([TRUE, TRUE], $read(6598), 'une société a les deux aides');
+		$this->assertEquals([TRUE, FALSE], $read(\structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL), 'une entreprise individuelle n\'a pas celle de la clôture');
+
 	}
 
 	/**

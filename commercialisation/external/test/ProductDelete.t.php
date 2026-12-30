@@ -66,6 +66,29 @@ class ProductDeleteTest extends ImportFixtureTest {
 
 	}
 
+	/** La suppression ouvre la seule base de la structure : relever celles de tout le serveur prend plusieurs secondes. */
+	public function testOnlyTheBaseOfTheStructureIsRead(): void {
+
+		$eProduct = $this->createProduct('Carotte cave');
+
+		$queries = \Database::capture(fn() => $this->delete($eProduct));
+
+		$this->assertTrue($this->findQuery($queries, fn(string $query) => str_contains($query, Mapping::model()->getTable())) !== NULL, 'témoin : la correspondance est cherchée');
+		$this->assertEquals(NULL, $this->findQuery($queries, fn(string $query) => str_contains($query, 'information_schema')), 'aucune requête ne parcourt les bases du serveur');
+
+	}
+
+	public function testStructureWithoutBase(): void {
+
+		$eProduct = new \product\Product([
+			'id' => 1,
+			'structure' => new \structure\Structure(['id' => \structure\Structure::model()->select(['last' => new \Sql('MAX(id)', 'int')])->get()['last'] + 1])
+		]);
+
+		$this->assertFalse(ProductLib::isProductUsed($eProduct), 'une structure sans base ne cite aucun produit');
+
+	}
+
 	private function delete(\product\Product $eProduct): void {
 
 		\product\ProductLib::delete(\product\Product::model()

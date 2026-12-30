@@ -39,6 +39,9 @@ class OperationAttachPrefixTest extends \bank\BankFixtureTest {
 
 		parent::setUp();
 
+		// À l'engagement, la recherche part de la ligne de banque des écritures et n'écarte aucune classe
+		$this->requalifyAsCash();
+
 		$this->cashflow = $this->createBankCashflow(\bank\Cashflow::DEBIT, -self::AMOUNT, 'Rattachement par préfixe')['id'];
 
 		$this->hashCharge = $this->createUnbalancedOperation(self::ACCOUNT_CHARGE)['hash'];

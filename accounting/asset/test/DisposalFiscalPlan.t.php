@@ -55,7 +55,7 @@ class DisposalFiscalPlanTest extends AssetFixtureTest {
 
 	}
 
-	/** La même, reprise au 01/01/2026 après deux annuités : cumul 400, dérogatoire repris 80, vendue 700. */
+	/** La même, reprise au 01/01/2026 après deux annuités : le plan propose 400 de cumul et 80 de dérogatoire, vendue 700. */
 	public function testResidualResumedSold(): void {
 
 		$eFinancialYear = $this->findFinancialYearByYear('2026');
@@ -72,7 +72,6 @@ class DisposalFiscalPlanTest extends AssetFixtureTest {
 			'acquisitionDate' => '2024-01-01',
 			'startDate' => '2024-01-01',
 			'resumeDate' => $eFinancialYear['startDate'],
-			'economicAmortization' => 400.0,
 		]);
 
 		// (240 − 200) × 2
@@ -201,7 +200,7 @@ class DisposalFiscalPlanTest extends AssetFixtureTest {
 
 		// Sans build() : le formulaire de dépréciation n'accepte plus de saisie sur l'exercice clos que le décor vise,
 		// et borne le montant par une valeur à la clôture que le décor pose lui-même.
-		DepreciationLib::create(new Depreciation([
+		self::depreciateBeforeClosing(new Depreciation([
 			'asset' => AssetLib::getById($eAsset['id']),
 			'financialYear' => $eFinancialYearClosed,
 			'amount' => 100.0,
@@ -833,7 +832,6 @@ class DisposalFiscalPlanTest extends AssetFixtureTest {
 				'acquisitionDate' => '2023-01-01',
 				'startDate' => '2023-01-01',
 				'resumeDate' => $eFinancialYear['startDate'],
-				'economicAmortization' => 720.0,
 			]);
 
 			$this->setRegime($eFinancialYear, $accountingMode, $hasVat);
@@ -935,7 +933,7 @@ class DisposalFiscalPlanTest extends AssetFixtureTest {
 	}
 
 	/**
-	 * 60 mois en comptabilité et 36 en fiscal depuis le 01/01/2023, repris au 01/01/2026 avec un cumul de 720, vendu
+	 * 60 mois en comptabilité et 36 en fiscal depuis le 01/01/2023, repris au 01/01/2026 avec le cumul du plan, 720, vendu
 	 * 1 000 : le plan fiscal est soldé, la période de sortie reprend au 145 l'amortissement comptable de la période, puis
 	 * la sortie reprend le reste. La reprise de la période se lit sur le 145 de la veille, sans les écritures de la
 	 * sortie elle-même (`AmortizationLib::getExcessBalance()`, `before`).
@@ -956,7 +954,6 @@ class DisposalFiscalPlanTest extends AssetFixtureTest {
 			'acquisitionDate' => '2023-01-01',
 			'startDate' => '2023-01-01',
 			'resumeDate' => $eFinancialYear['startDate'],
-			'economicAmortization' => 720.0,
 		]);
 
 		// 1 200 − 720
@@ -1062,6 +1059,7 @@ class DisposalFiscalPlanTest extends AssetFixtureTest {
 		$cOperationWritten = \journal\OperationAsset::model()
 			->select(['operation' => ['accountLabel', 'type', 'amount']])
 			->whereAsset($eAsset)
+			->sort(['operation' => SORT_ASC])
 			->getCollection()
 			->getColumnCollection('operation');
 

@@ -157,8 +157,10 @@ class ContributeLib {
 	 * Un atelier par filière, sans doublon : deux filières peuvent tomber sur le même
 	 * — les légumes et les plants sont tous deux du maraîchage — et `ProductionLib`
 	 * refuse un fqn déjà posé sur la ferme.
+	 *
+	 * Une ferme qui a retiré ses ateliers cotés garde les filières qu'elle suivait, qui ne se suivent pas deux fois.
 	 */
-	private static function createProductions(\structure\Structure $eStructure, array $sectors, ?string $organic): void {
+	public static function createProductions(\structure\Structure $eStructure, array $sectors, ?string $organic): void {
 
 		if($sectors === []) {
 			return;
@@ -166,12 +168,17 @@ class ContributeLib {
 
 		$cSector = SectorLib::getByCommunity()->find(fn(Sector $eSector) => in_array($eSector['id'], $sectors, TRUE));
 
+		$sectorsFollowed = FollowLib::getByStructure($eStructure);
 		$fqns = [];
 
 		foreach($cSector as $eSector) {
 
-			if($eSector['production'] !== NULL) {
-				$fqns[$eSector['production']] = TRUE;
+			if($eSector['production']->notEmpty()) {
+				$fqns[\reference\ProductionLib::getAll()->findById($eSector['production'])['fqn']] = TRUE;
+			}
+
+			if(array_key_exists($eSector['id'], $sectorsFollowed)) {
+				continue;
 			}
 
 			FollowLib::create(new Follow([

@@ -36,3 +36,10 @@ Myrtillier arbustif, dit myrtillier américain (Vaccinium corymbosum, éricacée
 
 ## Jugement à l'aveugle (au banc, avec FRUITS)
 Lot 35, trois juges. Les trois le nomment myrtillier, sûrs, sur les baies bleu poudré, les rameaux rougeâtres et les petites feuilles ovales ; seconde hypothèse camerisier. Défaut nommé : en v2 le bleu se perd presque, les baies devraient pendre sous les rameaux.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un plant clairsemé et hérissé, des baies suspendues en l'air.
+- Trait retenu : un petit buisson serré, un dôme bas couvert de petites feuilles pointues de deux verts, quelques pousses rouges qui en sortent. Les baies bleues tombent sur l'épaule du dôme.
+- Écart à la fiche : elle demande un vase plus haut que large, aux cannes nues sur le premier tiers. Le contrat le tient plus large que haut (1,2 m sur 0,76) : le pied nu est plus court.
+- Triangles 300 avant, 299 après, maximum 450.
+- Source : cette fiche, aucune photo mesurée.

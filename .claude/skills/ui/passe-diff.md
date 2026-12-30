@@ -13,7 +13,7 @@ largeurs et sur chaque panneau ouvert, puis enchaîne les commandes ci-dessous.
 |---|---|
 | un `.css` | `css.md` |
 | un `.u.php`, un `.v.php`, `Design.u.php`, un libellé | `conventions.md` |
-| un `@media` à 767 ou 575 px, une classe `-sm-down`, une page de `PAGES` (`SocleContradictionSentinel`) | `mobile.md` |
+| un `@media` à 767 ou 575 px, une classe `-sm-down`, une liste (`util-table-stack`, `util-list-cards`, `data-label`, `getGear()` dans un rang), une page de `PAGES` (`SocleContradictionSentinel`) | `mobile.md` |
 
 Le verdict nomme chaque annexe lue. Une annexe que le diff touche et que le verdict ne nomme pas
 renvoie la passe.
@@ -24,6 +24,23 @@ place qu'elle répartit entre voisins ») : colonne par colonne, sur chaque lign
 chaque rangée de blocs, avec les données réelles, aucun texte tassé ni contenu repoussé contre un
 bord à côté d'un grand vide. Il se joue à 1199, à 360 **et à 1560**, parce qu'un tableau qui tient à
 1199 peut s'ouvrir en vide au-delà, et c'est là que travaille l'utilisateur.
+
+**La lecture au téléphone se juge, pas seulement la largeur**. Un écran sans débord à 360 px peut rester illisible : chaque ligne passée en carte, sans
+que rien dise quoi regarder. Dès que le diff change une disposition, le verdict porte cette ligne :
+
+`Au téléphone : lu en premier, <quoi> ; à remplir, <quoi, ou rien> ; comparé à <écran déjà migré>, <ce qui diffère, ou rien> ; mobile.md, règle <n>`
+
+- **Ce qui est lu en premier est ce que la personne est venue chercher.** Quand la réponse hésite,
+  l'écran repart au maquetteur.
+- **Le premier champ à remplir et le bouton se voient sans défiler**, et chaque champ porte son
+  libellé au-dessus de lui.
+- **L'écran se pose à 360 px à côté d'un écran déjà migré de la même famille**, la liste des clients
+  pour une liste, la fiche d'une série pour une fiche, et le verdict nomme ce qui diffère. Une
+  différence sans raison renvoie aussi au maquetteur : un écran peut passer toutes les mesures et ne
+  ressembler à aucun autre.
+- **L'écran est plein** : plusieurs lignes, un nom de 50 caractères, une valeur vide, un montant à six
+  chiffres, dans une structure fictive. Un écran à deux lignes passe toujours.
+- **La ligne ne s'écrit pas par l'auteur du code**, qui sait déjà où regarder : un agent neuf la remplit.
 
 ⚠️ **`git diff HEAD` ne voit pas un fichier non suivi.** Une feuille neuve, qui n'existait pas au
 commit précédent, sortait verte de chacune des quatre commandes de
@@ -42,6 +59,16 @@ sort -u /tmp/css-lot.txt | tee /tmp/css-lot-final.txt
 # forme que le diff, donc une seule expression suffit ensuite.
 xargs -a /tmp/css-lot-final.txt -I {} sh -c 'git diff HEAD -- "{}" | grep -q . && git diff HEAD -- "{}" || git diff --no-index /dev/null "{}"' > /tmp/css-lignes.txt
 wc -l /tmp/css-lignes.txt
+
+# Le compte par feuille, en tête du verdict : ajoutées, retirées. Les feuilles de package, prises ensemble, ne
+# grossissent pas ; sinon chaque règle qui y reste porte sa raison dans le rendu du codeur, ou le lot est à
+# corriger. Sur un arbre partagé, le compte se lit sur le patch du lot : git apply --numstat <patch>
+xargs -a /tmp/css-lot-final.txt git diff HEAD --numstat --
+
+# Placement de cellules : dans une feuille de package, chaque ligne sortie se confronte au balisage. Sur une
+# cellule d'util-table-stack, une variante manque au socle (annexe css.md, « Règles CSS »). Étalon :
+# `printf '+\tgrid-column: 1 / -1;\n' | grep -cE '^\+\s*(order|grid-(column|row|template-columns))\s*:'` rend 1.
+grep -nE '^\+\s*(order|grid-(column|row|template-columns))\s*:|^\+\s*display:\s*contents' /tmp/css-lignes.txt
 
 # !important nouveaux : à justifier un par un
 grep -n '^+.*!important' /tmp/css-lignes.txt

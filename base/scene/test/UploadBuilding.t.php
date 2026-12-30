@@ -224,8 +224,7 @@ class UploadBuildingTest extends \Test {
 	// Une seule sonde pour toute la classe : chaque méthode lit son morceau du résultat et les fichiers écrits
 	public function init(): void {
 
-		$this->directory = sys_get_temp_dir().'/building-'.bin2hex(random_bytes(6));
-		mkdir($this->directory);
+		$this->directory = \structure\TemporaryDirectoryTest::create('building');
 
 		$this->result = NodeTest::run($this, self::PROBE, 'ce test monte les bâtiments', arguments: ['--input-type=module', '-', LIME_DIRECTORY.'/base/scene', $this->directory]);
 
@@ -233,9 +232,7 @@ class UploadBuildingTest extends \Test {
 
 	public function finalize(): void {
 
-		if($this->directory !== '') {
-			exec('rm -rf '.escapeshellarg($this->directory));
-		}
+		\structure\TemporaryDirectoryTest::delete($this->directory);
 
 	}
 

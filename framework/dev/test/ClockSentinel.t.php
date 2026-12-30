@@ -92,6 +92,8 @@ class ClockSentinelTest extends SentinelTest {
 		// Le jeton est validé par la bibliothèque OAuth, qui lit l'heure de la machine
 		'framework/api/lib/PersonalAccessToken.l.php' => 1,
 		'connector/mcp/lib/Bench.l.php' => 1,
+		// Le journal des interblocages s'écrit avant que l'horloge figée par la méthode soit rendue
+		'framework/dev/lib/Test.l.php' => 1,
 		// Une échéance de cache ou de session survit à la requête qui l'a posée
 		'framework/core/Cache.php' => 2,
 		'framework/session/lib/Session.l.php' => 1,
@@ -100,6 +102,8 @@ class ClockSentinelTest extends SentinelTest {
 		// Une tâche boucle jusqu'à une heure : figée, elle ne s'arrête pas
 		'framework/core/Page.php' => 2,
 		'framework/storage/lib/Buffer.l.php' => 1,
+		// Le retrait d'une connexion s'arrête au bout de vingt secondes d'appels à Stripe : figée, la boucle n'a plus de borne
+		'connector/stripe/lib/Link.l.php' => 2,
 		// Une version d'image doit changer à chaque rotation, sinon le navigateur garde l'ancienne
 		'base/media/view/index.v.php' => 2,
 		'framework/editor/ui/Editor.u.php' => 1,
@@ -107,6 +111,8 @@ class ClockSentinelTest extends SentinelTest {
 		'commercialisation/shop/ui/Basket.u.php' => 1,
 		// La date d'un fichier temporaire est posée par le système de fichiers
 		'production/aid/lib/Watch.l.php' => 1,
+		// L'âge des listes transmises aux sentinelles se compare à l'heure à laquelle le lanceur les a dressées, qu'un test ne fige pas
+		'framework/dev/lib/Sentinel.l.php' => 1,
 		// En dev, une heure figée laisse la clé du verrou de nettoyage inchangée, et le nettoyage ne se rejoue plus
 		'base/media/lib/Clean.l.php' => 1,
 		// La signature d'un appel entre serveurs est comparée à l'heure de l'autre serveur

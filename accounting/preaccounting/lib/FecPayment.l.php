@@ -42,6 +42,168 @@ class FecPaymentLib extends FecLib {
 	}
 
 	/**
+	 * La date de la pièce que generate() écrit : celle du mouvement bancaire pour un règlement qui solde un tiers
+	 * (isAccrualPayment()) ou qui compte au jour de la banque (isEnteredByBank()), la sienne sinon. Elle choisit le mois où
+	 * la synthèse et l'écran proposent le règlement (PaymentLib::getEntryDates()) et l'exercice où l'import l'écrit
+	 * (ImportLib::importPayment()) : un mois choisi sur une autre date écrirait hors de son exercice, et l'import de tout le
+	 * mois s'arrêterait.
+	 *
+	 * Sans exercice à la date du mouvement, rien ne dit encore si le règlement solde un tiers : noté dans un exercice à
+	 * l'engagement, il attend cet exercice, au lieu d'entrer dans le sien avec le produit de son document.
+	 */
+	public static function getEntryDate(\payment\Payment $ePayment, \Collection $cFinancialYear = new \Collection()): string {
+
+		$referenceDate = self::getReferenceDate($ePayment);
+		$paymentDate = self::getPaymentDate($ePayment);
+
+		if(
+			$paymentDate === $referenceDate or
+			($ePayment['source'] === \payment\Payment::SALE and \financialYear\ClosingSelfConsumptionLib::isDeclared($ePayment['sale']))
+		) {
+			return $referenceDate;
+		}
+
+		if(self::isAccrualPayment($ePayment, $cFinancialYear)) {
+			return $paymentDate;
+		}
+
+		if(
+			\financialYear\FinancialYearLib::getFinancialYearForDate($paymentDate, $cFinancialYear)->empty() and
+			self::isAccrual(\financialYear\FinancialYearLib::getFinancialYearForDate($referenceDate, $cFinancialYear)) and
+			self::isSpotSale($ePayment->getElement()) === FALSE
+		) {
+			return $paymentDate;
+		}
+
+		return self::isEnteredByBank($ePayment, $cFinancialYear) ? $paymentDate : $referenceDate;
+
+	}
+
+	/**
+	 * Le règlement, noté un jour et inscrit au compte bancaire un autre, entre-t-il en comptabilité au jour de la banque ?
+	 *
+	 * Un virement ou un prélèvement est encaissé le jour où la somme est inscrite au compte (BOI-TVA-BASE-20-20, § 50 ;
+	 * BOI-BA-REG-10-20-10, § 90), et un mode que rien ne définit se lit de même. Un chèque et des espèces sont encaissés à
+	 * leur remise (mêmes textes, § 40 et § 90) : ils gardent leur date, comme une carte. Quand l'exercice de cette date
+	 * est clos, plus aucun mois ne les prendrait : le jour de la banque sert alors de secours, et la taxe d'un chèque est
+	 * déclarée en retard, une seule fois.
+	 *
+	 * Le jour de la banque ne vaut ni dans un exercice clos ni avant le premier exercice, où rien ne s'écrirait. Sans
+	 * exercice encore ouvert à ce jour, le virement l'attend. Une vente sans tiers d'un exercice à l'engagement garde sa
+	 * date, qui est celle de son produit. Un règlement importé garde la date de sa pièce, exercice rouvert ou non : l'import
+	 * l'a clos. Celui qui ne l'est pas a été importé avant que l'import ne close, et reste au mois où il est affiché.
+	 */
+	private static function isEnteredByBank(\payment\Payment $ePayment, \Collection $cFinancialYear): bool {
+
+		if(
+			$ePayment['cashflow']->empty() or
+			$ePayment['paidAt'] === NULL or
+			$ePayment['cashflow']['date'] === $ePayment['paidAt'] or
+			($ePayment['source'] === \payment\Payment::SALE and \financialYear\ClosingSelfConsumptionLib::isDeclared($ePayment['sale']))
+		) {
+			return FALSE;
+		}
+
+		if($ePayment['accountingHash'] !== NULL) {
+			return ($ePayment['closed'] and self::isWrittenByBank($ePayment));
+		}
+
+		$eFinancialYearNoted = \financialYear\FinancialYearLib::getFinancialYearForDate($ePayment['paidAt'], $cFinancialYear);
+		$eFinancialYearBank = \financialYear\FinancialYearLib::getFinancialYearForDate($ePayment['cashflow']['date'], $cFinancialYear);
+
+		if($eFinancialYearBank->empty()) {
+			if($ePayment['cashflow']['date'] < $ePayment['paidAt']) {
+				return FALSE;
+			}
+		} else if($eFinancialYearBank->acceptAdd() === FALSE) {
+			return FALSE;
+		}
+
+		if(
+			$eFinancialYearNoted->notEmpty() and
+			$eFinancialYearNoted->acceptAdd() === FALSE
+		) {
+			return $eFinancialYearBank->notEmpty();
+		}
+
+		$eMethod = \payment\MethodLib::ask($ePayment['method'], $ePayment['structure']);
+
+		if(
+			$eMethod->notEmpty() and
+			($eMethod->isCard() or in_array($eMethod['fqn'], [\payment\MethodLib::CHECK, \payment\MethodLib::CASH], TRUE))
+		) {
+			return FALSE;
+		}
+
+		return (self::isAccrual($eFinancialYearNoted) and self::isSpotSale($ePayment->getElement())) === FALSE;
+
+	}
+
+	/** La pièce du règlement importé est-elle au jour de la banque ? */
+	private static function isWrittenByBank(\payment\Payment $ePayment): bool {
+
+		if($ePayment->offsetExists('isWrittenByBank') === FALSE) {
+			self::fillWrittenByBank(new \Collection([$ePayment]));
+		}
+
+		return $ePayment['isWrittenByBank'];
+
+	}
+
+	private static function fillWrittenByBank(\Collection $cPayment): void {
+
+		$cPaymentMoved = $cPayment->find(fn(\payment\Payment $ePayment) => (
+			$ePayment['accountingHash'] !== NULL and
+			$ePayment['closed'] and
+			$ePayment['cashflow']->notEmpty() and
+			$ePayment['cashflow']['date'] !== $ePayment['paidAt']
+		), clone: FALSE);
+
+		if($cPaymentMoved->empty()) {
+			return;
+		}
+
+		$ccOperation = \journal\Operation::model()
+			->select(['id', 'hash', 'date'])
+			->whereHash('IN', $cPaymentMoved->getColumn('accountingHash'))
+			->getCollection(index: ['hash', 'id']);
+
+		foreach($cPaymentMoved as $ePayment) {
+
+			$hash = $ePayment['accountingHash'];
+
+			$ePayment['isWrittenByBank'] = (
+				$ccOperation->offsetExists($hash) and
+				$ccOperation[$hash]->contains(fn(\journal\Operation $eOperation) => $eOperation['date'] === $ePayment['cashflow']['date'])
+			);
+
+		}
+
+	}
+
+	/**
+	 * Ce que getEntryDate() et isAccrualPayment() lisent des règlements, chargés avec ResumeLib::getPaymentSelection().
+	 * Chaque règlement a sa copie de la vente, et chaque copie est lue.
+	 */
+	public static function fillEntryDate(\Collection $cPayment, \Collection $cFinancialYear): void {
+
+		$cSale = new \Collection();
+
+		foreach($cPayment as $ePayment) {
+			if($ePayment['source'] === \payment\Payment::SALE) {
+				$cSale[] = $ePayment['sale'];
+			}
+		}
+
+		\financialYear\ClosingSelfConsumptionLib::fillDeclared($cSale, $cFinancialYear);
+		\pass\PaymentLib::fillPaymentMode($cSale);
+		self::fillDelivery($cPayment);
+		self::fillAccrualImportableByPayments($cPayment, $cFinancialYear);
+		self::fillWrittenByBank($cPayment);
+
+	}
+
+	/**
 	 * Le débit de la cagnotte qui règle la part d'une livraison faite d'un abonnement (`\pass\PassLib::debitWallet()`)
 	 * porte le produit de cette part, quelle que soit la tenue : la vente de la souscription n'entre jamais comme pièce
 	 * (`SaleLib::filterForAccountingCheck()`), il n'a donc ni tiers à solder ni pièce à attendre. La part livrée qu'aucun
@@ -85,7 +247,7 @@ class FecPaymentLib extends FecLib {
 
 		return (
 			self::acceptSettlement($eDocument, $eFinancialYear, $cFinancialYear)
-			or (self::acceptAccrualImportBefore($eDocument, $eFinancialYear) and self::acceptAccrualImport($eDocument, $cFinancialYear))
+			or (self::acceptAccrualImportBefore($eDocument, $eFinancialYear) and self::acceptAccrualImport($eDocument, $cFinancialYear) and self::isAccrualImportable($eDocument, $eFinancialYear))
 			or self::isAwaitingClosing($ePayment, $cFinancialYear)
 		);
 
@@ -100,7 +262,8 @@ class FecPaymentLib extends FecLib {
 	 * livraison ; une livraison qu'OTF ne connaît pas fait un acompte, que la clôture constate au besoin.
 	 *
 	 * La livraison n'est lue que pour un document daté après l'exercice du règlement : celle d'une facture se pose
-	 * avant, par fillDelivery().
+	 * avant, par fillDelivery(). Un document de l'exercice du règlement fait un acompte sous l'option pour les débits
+	 * seulement, pour la taxe (isDebitAdvancePayment()).
 	 *
 	 * Limite : un document de N+1 déjà importé quand son règlement de N l'est ne fait pas d'acompte, et le règlement
 	 * s'écrit 512/411 par generateAccrualPaymentData(), comme avant cette règle. La TVA d'un acompte sur des biens, ou
@@ -132,10 +295,13 @@ class FecPaymentLib extends FecLib {
 
 		if(
 			self::isAccrual($eFinancialYear) === FALSE or
-			$eFinancialYear->acceptAdd() === FALSE or
-			self::getDocumentDate($eDocument) <= $eFinancialYear['endDate']
+			$eFinancialYear->acceptAdd() === FALSE
 		) {
 			return FALSE;
+		}
+
+		if(self::getDocumentDate($eDocument) <= $eFinancialYear['endDate']) {
+			return self::isDebitAdvancePayment($ePayment, $eDocument);
 		}
 
 		// L'exercice du document reprend l'acompte par sa pièce, qu'un exercice en trésorerie ou au livre des recettes n'écrit
@@ -150,6 +316,78 @@ class FecPaymentLib extends FecLib {
 		$deliveredAt = self::getDeliveryDate($eDocument);
 
 		return ($deliveredAt === NULL or $deliveredAt > $eFinancialYear['endDate']);
+
+	}
+
+	/**
+	 * Dans l'exercice du règlement, le règlement d'une vente reçu avant le mois de son document en est l'acompte pour la
+	 * TVA : la taxe d'un acompte est exigible à son encaissement, à concurrence du montant encaissé, pour un bien (CGI,
+	 * art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2) comme pour une prestation (CGI, art. 269, 2, c ;
+	 * repris au 1er janvier 2027 par CIBS, art. L214-6). Aux encaissements, la pièce du règlement fait déjà passer la taxe
+	 * de l'attente au collecté à sa date. Sous l'option pour les débits, la pièce du document écrit la sienne au 44571 à
+	 * la date du document : le règlement entre alors en acompte, au 4191 avec sa taxe, et la pièce du document le reprend
+	 * (generateAdvanceTakeover()), comme d'un exercice au suivant. Reçu le mois de son document, il l'attend : la taxe
+	 * tombe dans le même mois.
+	 *
+	 * Le produit reste dans l'exercice, la livraison n'y change rien et ne se lit pas. Livré avant le règlement, un bien
+	 * a sa taxe exigible à la livraison (CGI, art. 269, 2, a ; repris au 1er janvier 2027 par CIBS, art. L214-2) : la
+	 * déclarer au règlement la retarde moins que la déclarer au document, et ne l'avance jamais.
+	 *
+	 * Restent hors de la règle une structure non redevable de la TVA à la date du règlement, qui n'a rien à déclarer,
+	 * l'achat, dont la taxe attend la facture pour se déduire (`$isVatDeferred` de generateFecData()), et le débit d'une
+	 * cagnotte : la structure a encaissé l'argent à la recharge, sans vente désignée, et le débit qui l'affecte à
+	 * celle-ci n'est pas lu ici comme l'encaissement d'un acompte. Il attend son document comme avant cette règle.
+	 */
+	private static function isDebitAdvancePayment(\payment\Payment $ePayment, \selling\Invoice|\invoicing\Invoicing|\selling\Sale $eDocument): bool {
+
+		$ePayment->expects(['methodWallet']);
+
+		if(
+			$ePayment['methodWallet']->notEmpty() or
+			($eDocument instanceof \invoicing\Invoicing and $eDocument->isBuyer())
+		) {
+			return FALSE;
+		}
+
+		$paymentDate = self::getPaymentDate($ePayment);
+
+		if(substr(self::getDocumentDate($eDocument), 0, 7) <= substr($paymentDate, 0, 7)) {
+			return FALSE;
+		}
+
+		// La configuration se lit à deux dates, chacune par son historique : la réponse reste sur le règlement, que l'import,
+		// la synthèse et l'écart de règlement interrogent tour à tour dans la même requête
+		$key = $paymentDate.'|'.self::getDocumentDate($eDocument);
+
+		if(($ePayment['debitAdvanceVat'] ?? NULL) === NULL or $ePayment['debitAdvanceVat']['key'] !== $key) {
+			$ePayment['debitAdvanceVat'] = [
+				'key' => $key,
+				'value' => (
+					\structure\ConfigurationLib::getConfigurationForDate(\structure\Structure::getConnected(), 'hasVat', $paymentDate) === TRUE and
+					self::getSaleVatPendingAccount($eDocument) === NULL
+				),
+			];
+		}
+
+		return $ePayment['debitAdvanceVat']['value'];
+
+	}
+
+	/**
+	 * isDebitAdvancePayment() pour une sélection SQL, qui ne lit pas la configuration date par date : la structure est
+	 * redevable de la TVA au premier et au dernier jour des règlements, et sous l'option pour les débits au premier jour
+	 * des règlements et au dernier de l'exercice, où tombent les documents. Un changement daté entre ces bornes n'est
+	 * pas lu : la synthèse compte alors prêt un règlement que l'écran du mois fait attendre, ou l'inverse.
+	 */
+	public static function acceptDebitAdvance(\structure\Structure $eStructure, string $from, string $to, string $end): bool {
+
+		$hasVat = \structure\ConfigurationLib::getConfigurationForDates($eStructure, 'hasVat', [$from, $to]);
+
+		if($hasVat[$from] !== TRUE or $hasVat[$to] !== TRUE) {
+			return FALSE;
+		}
+
+		return (array_values(array_unique(\structure\ConfigurationLib::getVatChargeabilityByDates($eStructure, [$from, $end]))) === [\structure\Configuration::DEBIT]);
 
 	}
 
@@ -226,8 +464,11 @@ class FecPaymentLib extends FecLib {
 	 * en comptabilité complète tenue en trésorerie, il suit l'exercice à l'engagement du document. Le
 	 * document entré à sa date, le règlement solde son tiers quelle que soit la tenue de son propre
 	 * exercice (D19) ; passé avant lui, il écrirait le produit dans l'exercice suivant et le document
-	 * ne pourrait plus entrer (acceptAccrualDocument()). Le livre des recettes n'a jamais de tiers à
-	 * solder, et un règlement antérieur au document reste au circuit de sa tenue.
+	 * ne pourrait plus entrer (acceptAccrualDocument()). Un règlement antérieur au document reste au
+	 * circuit de sa tenue.
+	 *
+	 * Au livre des recettes du micro-BA, il attend de même le document qui peut encore entrer à l'engagement : écrit
+	 * avant lui, sa taxe et sa recette restent à leur date (isAccrualImportable()).
 	 */
 	private static function acceptAccrualImportBefore(\selling\Invoice|\invoicing\Invoicing|\selling\Sale $eDocument, \financialYear\FinancialYear $eFinancialYear): bool {
 
@@ -237,8 +478,37 @@ class FecPaymentLib extends FecLib {
 
 		return (
 			$eFinancialYear->notEmpty()
-			and $eFinancialYear->isCashReceipts() === FALSE
+			and ($eFinancialYear->isCashReceipts() === FALSE or self::isReceiptYear($eFinancialYear))
 			and self::getDocumentDate($eDocument) < $eFinancialYear['startDate']
+		);
+
+	}
+
+	/**
+	 * Au livre des recettes, le document que l'import à l'engagement écrira encore (FecLib::getAccrualImportableIds()),
+	 * lu sur le champ que fillAccrualImportable() a posé : un appelant qui ne l'a pas posé lève une erreur plutôt que
+	 * de répondre faux. Ailleurs, acceptAccrualImport() suffit.
+	 */
+	private static function isAccrualImportable(\selling\Invoice|\invoicing\Invoicing|\selling\Sale $eDocument, \financialYear\FinancialYear $eFinancialYear): bool {
+
+		if(self::isReceiptYear($eFinancialYear) === FALSE) {
+			return TRUE;
+		}
+
+		$eDocument->expects(['accrualImportable']);
+
+		return $eDocument['accrualImportable'];
+
+	}
+
+	/** Le règlement d'un document de tiers, daté d'un exercice au livre des recettes : sa pièce n'a pas toujours de ligne de tiers (isReceiptSettlement()). */
+	public static function isReceiptPayment(\payment\Payment $ePayment, \Collection $cFinancialYear = new \Collection()): bool {
+
+		// Une structure qui n'a jamais tenu de livre des recettes au micro-BA ne lit pas la date du règlement
+		return (
+			($cFinancialYear->empty() ? \financialYear\FinancialYearLib::getAll() : $cFinancialYear)->contains(fn(\financialYear\FinancialYear $eFinancialYear) => self::isReceiptYear($eFinancialYear))
+			and self::isReceiptYear(\financialYear\FinancialYearLib::getFinancialYearForDate(self::getPaymentDate($ePayment), $cFinancialYear))
+			and self::isAccrualPayment($ePayment, $cFinancialYear)
 		);
 
 	}
@@ -319,6 +589,27 @@ class FecPaymentLib extends FecLib {
 		return $this->missingByPayment;
 	}
 
+	/**
+	 * Un règlement dont une écriture enregistre déjà l'opération bancaire (CashflowEntryLib::fill()) n'écrit pas la banque
+	 * une seconde fois. En trésorerie il n'écrit rien : la vente se lit dans cette écriture ou au compte du client. À
+	 * l'engagement, la TVA que sa facture a mise en attente quitte l'attente à la date du règlement (article 269 du CGI, 2 ;
+	 * repris au 1er janvier 2027 par CIBS, art. L214-2, et CIBS, art. L214-6), et aucune autre écriture ne la déclarerait : il
+	 * en garde les lignes, que CashflowEntryLib::fillState() retire quand elles sont déjà écrites. L'acompte d'une vente
+	 * (isAdvancePayment()) garde celles des encaissements, que fillState() signale sans les écrire.
+	 */
+	private function isVatOnly(\payment\Payment $ePayment): bool {
+
+		return (
+			($ePayment['cashflowEntry'] ?? NULL) !== NULL and
+			($ePayment['source'] === \payment\Payment::SALE and \financialYear\ClosingSelfConsumptionLib::isDeclared($ePayment['sale'])) === FALSE and
+			(
+				self::isAccrualPayment($ePayment, $this->getFinancialYears()) or
+				(self::isAdvancePayment($ePayment, $this->getFinancialYears()) and ($ePayment['source'] !== \payment\Payment::INVOICING or $ePayment['invoicing']->isBuyer() === FALSE))
+			)
+		);
+
+	}
+
 	public function generate(): array {
 
 		$fecData = [];
@@ -329,9 +620,6 @@ class FecPaymentLib extends FecLib {
 		$cSale = new \Collection();
 		$cInvoicing = new \Collection();
 
-		// Chaque règlement a sa copie de la vente, et chaque copie est lue par isDeclared()
-		$cSaleCopies = new \Collection();
-
 		foreach($this->cPayment as $ePayment) {
 			if($ePayment['source'] === \payment\Payment::INVOICE) {
 				$cInvoice[$ePayment['invoice']['id']] = $ePayment['invoice'];
@@ -339,14 +627,11 @@ class FecPaymentLib extends FecLib {
 				$cInvoicing[$ePayment['invoicing']['id']] = $ePayment['invoicing'];
 			} else {
 				$cSale[$ePayment['sale']['id']] = $ePayment['sale'];
-				$cSaleCopies[] = $ePayment['sale'];
 			}
 		}
 
-		\financialYear\ClosingSelfConsumptionLib::fillDeclared($cSaleCopies, $this->getFinancialYears());
-		// isAccrualPayment() lit dans la boucle si la vente est la souscription d'un abonnement réglé par la cagnotte
-		\pass\PaymentLib::fillPaymentMode($cSaleCopies);
-		self::fillDelivery($this->cPayment);
+		self::fillEntryDate($this->cPayment, $this->getFinancialYears());
+		$this->loadDepositFinals($cInvoice->find(fn(\selling\Invoice $eInvoice) => $eInvoice['profile'] === \selling\Invoice::DEPOSIT)->getIds());
 		$cccPaymentBySource = \payment\PaymentTransactionLib::getAllByElements($cInvoice, $cSale, $cInvoicing);
 		self::loadAccruedSales($cInvoice, $this->getFinancialYears());
 		$this->prepareVatDeducted($cInvoicing);
@@ -362,6 +647,12 @@ class FecPaymentLib extends FecLib {
 		InvoicingLib::attachItemsToLines($cInvoicingLine);
 
 		foreach($this->cPayment as $ePayment) {
+
+			$isVatOnly = $this->isVatOnly($ePayment);
+
+			if($isVatOnly === FALSE and ($ePayment['cashflowEntry'] ?? NULL) !== NULL) {
+				continue;
+			}
 
 			if($ePayment['source'] === \payment\Payment::INVOICE) {
 
@@ -384,7 +675,7 @@ class FecPaymentLib extends FecLib {
 				$eCustomer = new \selling\Customer();
 
 				$document = $eElement['number'] ?? '';
-				$description = \invoicing\InvoicingUi::getName($eElement);
+				$description = \invoicing\InvoicingUi::getText($eElement);
 
 			} else {
 
@@ -396,10 +687,10 @@ class FecPaymentLib extends FecLib {
 
 			}
 
-			$referenceDate = self::getReferenceDate($ePayment);
-			$documentDate = $referenceDate;
+			$documentDate = self::getReferenceDate($ePayment);
 			// Date de règlement (DateRglt)
 			$paymentDate = self::getPaymentDate($ePayment);
+			$referenceDate = self::isEnteredByBank($ePayment, $this->getFinancialYears()) ? $paymentDate : $documentDate;
 
 			// Direction de l'écriture : OUT (vente, VEN/44571) par défaut, IN (achat, ACH/44566, sens inversé) pour les invoicing d'achat
 			$isPurchase = FALSE;
@@ -427,6 +718,13 @@ class FecPaymentLib extends FecLib {
 
 			$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($referenceDate, $this->getFinancialYears());
 			$isCashReceipts = $eFinancialYear->isCashReceipts();
+
+			// Comme la ligne du cahier de caisse (`FecCashLib::generateSellingLines()`) : le règlement attend que son document
+			// soit corrigé, et le reste du mois s'importe
+			if(RatioTransactionLib::isZeroDocumentPaid($eElement, new \Collection([$ePayment]))) {
+				$this->missingByPayment[$ePayment['id']] = FecLib::MISSING_ZERO_DOCUMENT;
+				continue;
+			}
 
 			if($ePayment['source'] === \payment\Payment::SALE and \financialYear\ClosingSelfConsumptionLib::isDeclared($eElement)) {
 
@@ -474,6 +772,7 @@ class FecPaymentLib extends FecLib {
 			// (FecLib::isDepositAdvance()) ; facture finale => reprise (inverse 4191/44587 + produit)
 			$isDeposit = FALSE;
 			$itemsDeposit = [];
+			$itemsDepositRatio = [];
 			$vatDeposit = 0.0;
 
 			if($ePayment['source'] === \payment\Payment::INVOICE) {
@@ -482,25 +781,29 @@ class FecPaymentLib extends FecLib {
 
 				if($eElement['profile'] === \selling\Invoice::FINAL and count($eElement['deposits']) > 0) {
 					$cInvoiceDeposit = InvoiceLib::getDepositsByIds($eElement['deposits']);
-					$itemsDeposit = self::generateDepositTakeover($cInvoiceDeposit, $referenceDate, $document, $ePayment, isCashReceipts: $isCashReceipts);
+					$itemsDeposit = self::generateDepositTakeover($cInvoiceDeposit, $eElement, $referenceDate, $document, $ePayment, isCashReceipts: $isCashReceipts);
+					$itemsDepositRatio = self::getDepositItemsForRatio($itemsDeposit, $cInvoiceDeposit);
 				}
 
 			} else if($ePayment['source'] === \payment\Payment::INVOICING) {
 
 				$isDeposit = self::isDepositAdvance($eElement['profile'], $isPurchase, $isCashReceipts);
 
-				if($eElement['profile'] === \invoicing\Invoicing::FINAL and count($eElement['deposits']) > 0) {
-					$cInvoicingDeposit = InvoicingLib::getByIds($eElement['deposits']);
-					$itemsDeposit = self::generateInvoicingDepositTakeover($cInvoicingDeposit, $referenceDate, $document, $eElement, $ePayment['id'], isPurchase: $isPurchase, isCashReceipts: $isCashReceipts);
-					$vatDeposit = $this->getInvoicingDepositVat($cInvoicingDeposit);
+				$cDeposit = InvoicingLib::getDeposits($eElement);
+
+				if($cDeposit->notEmpty()) {
+					$itemsDeposit = self::generateInvoicingDepositTakeover($cDeposit, $referenceDate, $document, $eElement, $ePayment['id'], isPurchase: $isPurchase, isCashReceipts: $isCashReceipts);
+					$itemsDepositRatio = $isPurchase ? $itemsDeposit : self::getDepositItemsForRatio($itemsDeposit, $cDeposit);
+					$vatDeposit = $this->getInvoicingDepositVat($cDeposit);
 				}
 
 			}
 
 			$isAdvance = self::isAdvancePayment($ePayment, $this->getFinancialYears());
-			$isAccrual = self::isAccrualPayment($ePayment, $this->getFinancialYears());
+			$isAccrual = ($isVatOnly or self::isAccrualPayment($ePayment, $this->getFinancialYears()));
 
-			// La reprise des factures d'acompte appartient à la pièce de la finale, que l'acompte précède
+			// La pièce de la finale, que ce règlement précède, reprend les factures d'acompte. La ventilation les lit quand même : il ne
+			// doit, taux par taux, que sa part de la taxe qu'elles laissent à la finale
 			if($isAdvance) {
 				$itemsDeposit = [];
 				$vatDeposit = 0.0;
@@ -526,7 +829,7 @@ class FecPaymentLib extends FecLib {
 				$items = $this->generateAccrualPaymentData(
 					eDocument        : $eElement,
 					cPayment         : $cPayment,
-					itemsDeposit     : $itemsDeposit,
+					itemsDeposit     : $itemsDepositRatio,
 					ePayment         : $ePayment,
 					eJournalCode     : $eJournalCode,
 					document         : $document,
@@ -544,10 +847,15 @@ class FecPaymentLib extends FecLib {
 					counterpartAccountLabel: $thirdAccountLabel,
 					vatAccruedAccount: self::getVatAccruedAccount($eElement, $isPurchase, $this->getFinancialYears()),
 					vatDeposit       : $vatDeposit,
+					isVatOnly        : $isVatOnly,
 				);
+
+				$isReceipt = $this->isReceiptSettlement($eElement, $paymentDate);
 
 				if(
 					$items !== [] and
+					$isVatOnly === FALSE and
+					$isReceipt === FALSE and
 					$isPurchase === FALSE and
 					$isReversed === FALSE and
 					$eElement instanceof \invoicing\Invoicing === FALSE
@@ -567,14 +875,14 @@ class FecPaymentLib extends FecLib {
 					);
 				}
 
-				if($items !== []) {
+				if($items !== [] and $isVatOnly === FALSE) {
 
 					$this->appendCommissionLines(
 						items         : $items,
 						ePayment      : $ePayment,
-						isCashReceipts: FALSE,
+						isCashReceipts: $isReceipt,
 						date          : $paymentDate,
-						eJournalCode  : \journal\JournalCodeLib::getBank(),
+						eJournalCode  : $isReceipt ? $eJournalCode : \journal\JournalCodeLib::getBank(),
 						description   : $description,
 						document      : $document,
 						documentDate  : $documentDate,
@@ -604,7 +912,7 @@ class FecPaymentLib extends FecLib {
 					$this->cAccount,
 					($eFinancialYear->notEmpty() and $eFinancialYear->isCashReceipts()),
 					cPayment: $cPayment,
-					itemsDeposit: $itemsDeposit,
+					itemsDeposit: $itemsDepositRatio,
 					vatDeposit: $vatDeposit,
 					settleRemainder: $isGapSettled,
 					splitAssets: ($isPurchase and $isAdvance === FALSE),
@@ -630,7 +938,8 @@ class FecPaymentLib extends FecLib {
 					isReversed       : $isReversed,
 					paymentDate      : $paymentDate,
 					vatDeducted      : ($ePayment['source'] === \payment\Payment::INVOICING and $isAdvance === FALSE) ? $this->getVatDeducted($eElement, $isPurchase, $isCashReceipts, isAccrual: FALSE) : [],
-					// Sans facture, la taxe d'un achat ne se déduit pas (CGI, art. 271, II, 1, a) : elle entre avec la facture
+					// Sans facture, la taxe d'un achat ne se déduit pas (CGI, art. 271, II, 1, a ; repris au 1er janvier 2027 par
+					// CIBS, art. L224-3) : elle entre avec la facture
 					isVatDeferred    : ($isAdvance and $isPurchase),
 				);
 
@@ -701,7 +1010,7 @@ class FecPaymentLib extends FecLib {
 			if(count($items) > 0) { // On a comptabilisé la facture => on comptabilise la reprise sur les acomptes
 
 				// La ventilation de chaque règlement lit la reprise, mais un seul l'écrit
-				if(self::isDepositTakeoverPayment($ePayment, $cPayment)) {
+				if($itemsDeposit !== [] and self::isDepositTakeoverPayment($ePayment, $cPayment, $eElement, $this->forImport)) {
 					$fecData = array_merge($fecData, $itemsDeposit);
 				}
 

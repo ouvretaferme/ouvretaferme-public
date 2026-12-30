@@ -27,8 +27,9 @@ class SigAssociationTest extends \preaccounting\FecFixtureTest {
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
-			$this->setRegime($accountingMode);
-			$this->setHasVat($hasVat);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
+
+			$this->assertEquals($hasVat, $this->eStructure->conf()['hasVat'], $label.' : le produit lit l\'assujettissement annoncé');
 
 			$before = $this->computeByPlan();
 			$this->write('7300');
@@ -167,18 +168,6 @@ class SigAssociationTest extends \preaccounting\FecFixtureTest {
 			->update(['plan' => $plan]);
 
 		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
-
-	}
-
-	/**
-	 * L'assujettissement écrit sans `build()` : le test pose l'état dont il a besoin, que le formulaire de la
-	 * configuration n'a pas à valider ici, et `AccountingTest::setUp()` a retiré l'historique qui primerait sur lui.
-	 */
-	private function setHasVat(bool $hasVat): void {
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
 
 	}
 

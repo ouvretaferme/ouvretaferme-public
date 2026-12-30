@@ -40,11 +40,11 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 		return ['thirdParty', 'document', 'accountNumber', 'amount'];
 	}
 
-	protected function getNewCandidatesNotice(int $newCandidates): string {
-		return p("Une pièce est apparue depuis l'enregistrement, cochez-la si elle doit être constatée puis cliquez sur « Reprendre les écritures » pour mettre à jour vos écritures.", "{value} pièces sont apparues depuis l'enregistrement, cochez celles qui doivent être constatées puis cliquez sur « Reprendre les écritures » pour mettre à jour vos écritures.", $newCandidates);
+	protected function getNewCandidatesRequest(int $newCandidates): string {
+		return p("Cochez-la si elle doit être constatée, puis reprenez les écritures.", "Cochez celles qui doivent être constatées, puis reprenez les écritures.", $newCandidates);
 	}
 
-	/** Le contenu du point, sous son titre et sa marge : la phrase, le tableau, l'écriture, ou à défaut la marche à suivre au livre journal. */
+	/** Le contenu du point, sous son titre et sa marge : la phrase, le tableau, l'écriture. */
 	public function closeCheckDetail(\structure\Structure $eStructure, FinancialYear $eFinancialYear, array $check): string {
 
 		$isEditable = $eFinancialYear->acceptCheck();
@@ -66,8 +66,9 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 						: s("Cochez ce qui était encore dû au {date}. Ne cochez pas une facture payée sans règlement saisi dans Ouvretaferme, ou saisissez son règlement.", ['date' => \util\DateUi::numeric($eFinancialYear['endDate'], \util\DateUi::DATE)])
 					).'</p>';
 
-				} else {
+				} else if($hasLines or $check['excluded']['cDocumentTakeover']->empty()) {
 
+					// Une finale dont la reprise reste à importer est encore due sans être proposée : sans autre pièce, l'écran ne dit rien
 					$h .= '<p>';
 						// Les deux jeux de sources de `ClosingAccrualLib::getCandidates()`. En trésorerie, les pièces encore
 						// dues au dernier jour, depuis le premier exercice de la suite en trésorerie (`getCashYearsBefore()`),
@@ -89,6 +90,7 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 				}
 
 				$h .= $this->getPreviousNotices($eFinancialYear, $check);
+				$h .= $this->getAccruedNotice($check['cDocumentAccruedBefore']);
 				if($hasDeposits and $isEditable) {
 					$h .= $this->getPurchaseDepositNotice($eFinancialYear, $check, isPaidSaid: $this->isGrouped($check));
 				}
@@ -104,22 +106,6 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 			if($check['isWritten'] or $check['entry'] !== [] or $isEditable) {
 
 				$h .= $this->entryForClosing($eStructure, $eFinancialYear, $check);
-
-			// Une simulation n'a rien à saisir : l'exercice en cours, ces écritures se passeront à sa clôture
-			} else if($eFinancialYear->isClosingSimulation() === FALSE) {
-
-				$h .= '<p>'.s("Saisissez-les sur l'exercice à imputer, en utilisant les comptes suivants selon qu'il s'agit d'une FNP ou d'une FAE :").'</p>';
-
-				$h .= '<ul class="financial-year-check-list">';
-					$h .= '<li>'.s("Le compte <b>{charge}</b> (au crédit) ou <b>{product}</b> (au débit)", ['charge' => \account\AccountSetting::CHARGE_ACCOUNT_CLASS, 'product' => \account\AccountSetting::PRODUCT_ACCOUNT_CLASS]).'</li>';
-					$h .= '<li>'.s("Les comptes de TVA <b>{charge}</b> (au crédit) ou <b>{product}</b> (au débit)", ['charge' => \account\AccountSetting::VAT_CHARGES_TO_PAY_CLASS, 'product' => \account\AccountSetting::VAT_CHARGES_TO_COLLECT_CLASS]).'</li>';
-					$h .= '<li>'.s("Les comptes de contrepartie <b>{charge}</b> (au débit) ou <b>{product}</b> (au crédit)", [
-						'charge' => join(', ', [\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_TO_PAY_CLASS, \account\AccountSetting::EMPLOYEE_TO_PAY_CLASS, \account\AccountSetting::SOCIAL_TO_PAY_CLASS, \account\AccountSetting::TAXES_TO_PAY_CLASS, \account\AccountSetting::INTERESTS_TO_PAY_CLASS]),
-						'product' => join(', ', [\account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_TO_GET_CLASS, \account\AccountSetting::SOCIAL_TO_GET_CLASS, \account\AccountSetting::TAXES_TO_GET_CLASS, \account\AccountSetting::INTERESTS_TO_GET_CLASS])
-					]).'</li>';
-				$h .= '</ul>';
-
-				$h .= '<p>'.s("En les ajoutant dans un journal dit « extournable », leur contrepassation vous sera proposée à l'ouverture de l'exercice suivant.").'</p>';
 
 			}
 
@@ -154,15 +140,22 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 				'customer' => \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS,
 			];
 
-			$families = $excluded['repriseFamilies'];
+			$text = p("<b>{value} pièce</b> datée de {year}, pour <b>{amount}</b>, n'est pas proposée, parce que l'exercice {year} a été repris de votre fichier FEC.", "<b>{value} pièces</b> datées de {year}, pour <b>{amount}</b>, ne sont pas proposées, parce que l'exercice {year} a été repris de votre fichier FEC.", $excluded['repriseCount'], $values);
 
-			if(count($families) > 1) {
-				// Une pièce n'a qu'une famille : deux familles font au moins deux pièces
-				$text = s("<b>{value} pièces</b> datées de {year}, pour <b>{amount}</b>, ne sont pas proposées, parce que l'exercice {year} a été repris de votre fichier FEC. Vérifiez qu'elles sont dans les soldes des comptes {supplier} et {customer} au {date}, et ajoutez celle qui manque par « <b>Ajouter une dette</b> » ou « <b>Ajouter une créance</b> ».", ['value' => $excluded['repriseCount']] + $values);
-			} else if($families[0] === ClosingAccrualLib::FAMILY_SUPPLIER) {
-				$text = p("<b>{value} pièce</b> datée de {year}, pour <b>{amount}</b>, n'est pas proposée, parce que l'exercice {year} a été repris de votre fichier FEC. Vérifiez qu'elle est dans le solde du compte {supplier} au {date}, et sinon ajoutez-la par « <b>Ajouter une dette</b> ».", "<b>{value} pièces</b> datées de {year}, pour <b>{amount}</b>, ne sont pas proposées, parce que l'exercice {year} a été repris de votre fichier FEC. Vérifiez qu'elles sont dans le solde du compte {supplier} au {date}, et ajoutez celle qui manque par « <b>Ajouter une dette</b> ».", $excluded['repriseCount'], $values);
-			} else {
-				$text = p("<b>{value} pièce</b> datée de {year}, pour <b>{amount}</b>, n'est pas proposée, parce que l'exercice {year} a été repris de votre fichier FEC. Vérifiez qu'elle est dans le solde du compte {customer} au {date}, et sinon ajoutez-la par « <b>Ajouter une créance</b> ».", "<b>{value} pièces</b> datées de {year}, pour <b>{amount}</b>, ne sont pas proposées, parce que l'exercice {year} a été repris de votre fichier FEC. Vérifiez qu'elles sont dans le solde du compte {customer} au {date}, et ajoutez celle qui manque par « <b>Ajouter une créance</b> ».", $excluded['repriseCount'], $values);
+			// Une simulation n'ajoute aucune ligne : le constat reste seul
+			if($eFinancialYear->acceptCheck()) {
+
+				$families = $excluded['repriseFamilies'];
+
+				if(count($families) > 1) {
+					// Une pièce n'a qu'une famille : deux familles font au moins deux pièces
+					$text .= ' '.s("Vérifiez qu'elles sont dans les soldes des comptes {supplier} et {customer} au {date}, et ajoutez comme dette ou comme créance celle qui manque.", $values);
+				} else if($families[0] === ClosingAccrualLib::FAMILY_SUPPLIER) {
+					$text .= ' '.p("Vérifiez qu'elle est dans le solde du compte {supplier} au {date}, et sinon ajoutez-la comme dette.", "Vérifiez qu'elles sont dans le solde du compte {supplier} au {date}, et ajoutez comme dette celle qui manque.", $excluded['repriseCount'], $values);
+				} else {
+					$text .= ' '.p("Vérifiez qu'elle est dans le solde du compte {customer} au {date}, et sinon ajoutez-la comme créance.", "Vérifiez qu'elles sont dans le solde du compte {customer} au {date}, et ajoutez comme créance celle qui manque.", $excluded['repriseCount'], $values);
+				}
+
 			}
 
 			$h .= '<p>'.$text.'</p>';
@@ -170,16 +163,40 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 		}
 
 		if($excluded['notReversed']['count'] > 0) {
-			$h .= '<p>'.p("<b>{value} pièce</b> datée d'un exercice précédent, pour <b>{amount}</b>, est déjà à votre bilan par les à-nouveaux du {date}. Elle n'est pas reprise.", "<b>{value} pièces</b> datées d'un exercice précédent, pour <b>{amount}</b>, sont déjà à votre bilan par les à-nouveaux du {date}. Elles ne sont pas reprises.", $excluded['notReversed']['count'], ['amount' => \util\TextUi::money($excluded['notReversed']['amountIncludingVat']), 'date' => $opening]).'</p>';
+			$h .= '<p>'.p("<b>{value} pièce</b> datée d'un exercice précédent, pour <b>{amount}</b>, est déjà à votre bilan par les à-nouveaux du {date}. Elle n'est pas proposée.", "<b>{value} pièces</b> datées d'un exercice précédent, pour <b>{amount}</b>, sont déjà à votre bilan par les à-nouveaux du {date}. Elles ne sont pas proposées.", $excluded['notReversed']['count'], ['amount' => \util\TextUi::money($excluded['notReversed']['amountIncludingVat']), 'date' => $opening]).'</p>';
 		}
 
 		if($this->isGrouped($check) and $check['groups'][ClosingAccrualLib::GROUP_PREVIOUS]['notAccrued'] > 0) {
-			$h .= '<p>'.s("Si vous cochez une pièce pas constatée à la clôture du {date}, sa charge ou son produit entre dans le résultat de {year}. Pour le résultat imposable de {yearPrevious}, votre interlocuteur est le service des impôts des entreprises (SIE).", [
+			$h .= '<p>'.s("Si vous cochez une pièce non constatée à la clôture du {date}, sa charge ou son produit entre dans le résultat de {year}. Pour le résultat imposable de {yearPrevious}, votre interlocuteur est le service des impôts des entreprises (SIE).", [
 				'date' => \util\DateUi::numeric($excluded['eFinancialYearPrevious']['endDate'], \util\DateUi::DATE),
 				'year' => FinancialYearUi::getYear($eFinancialYear),
 				'yearPrevious' => FinancialYearUi::getYear($excluded['eFinancialYearPrevious']),
 			]).'</p>';
 		}
+
+		return $h;
+
+	}
+
+	/** Les finales dont la créance écrite dépasse le reste dû (getAccruedBeforeTakeover()). */
+	public function getAccruedNotice(\Collection $cDocument): string {
+
+		if($cDocument->empty()) {
+			return '';
+		}
+
+		$h = '<p>'.p("La créance de cette facture dépasse son reste dû. Reprenez les écritures pour ne garder que ce montant.", "La créance de ces factures dépasse leur reste dû. Reprenez les écritures pour ne garder que ces montants.", $cDocument->count()).'</p>';
+		$h .= '<ul>';
+
+			foreach($cDocument as $eDocument) {
+				$h .= '<li>'.s("Facture <b>{number}</b> du {date}, reste dû de {amount}", [
+					'number' => encode($eDocument['number']),
+					'date' => \util\DateUi::numeric($eDocument['date'], \util\DateUi::DATE),
+					'amount' => '<b>'.\util\TextUi::money($eDocument['amountDue']).'</b>',
+				]).'</li>';
+			}
+
+		$h .= '</ul>';
 
 		return $h;
 
@@ -561,7 +578,7 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 			$h .= '<tr>';
 				$h .= '<td></td>';
 				$h .= '<td colspan="'.($columns - 1).'" class="color-muted">';
-					$h .= p("<link>{value} justificatif à rapprocher</link> n'est pas complété.", "<link>{value} justificatifs à rapprocher</link> ne sont pas complétés.", $count, ['link' => $link]);
+					$h .= p("Il manque la date ou le montant de <link>{value} justificatif à rapprocher</link>.", "Il manque la date ou le montant de <link>{value} justificatifs à rapprocher</link>.", $count, ['link' => $link]);
 				$h .= '</td>';
 			$h .= '</tr>';
 		$h .= '</tbody>';
@@ -725,13 +742,13 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 					$h .= '<div class="util-annotation">'.s("Pas encore dans vos tiers").'</div>';
 				}
 				if($candidate['isNew']) {
-					$h .= '<div><span class="badge badge-info">'.s("Nouvelle depuis les écritures").'</span></div>';
+					$h .= '<div><span class="badge badge-info">'.s("Nouvelle depuis le passage des écritures").'</span></div>';
 				}
 				if($hideSmall !== '') {
 					$h .= '<div class="util-annotation hide-md-up">'.($isGrouped ? $this->getPaymentShort($candidate) : $this->getWhenShort($candidate)).'</div>';
 				}
 			$h .= '</td>';
-			$h .= '<td>';
+			$h .= '<td'.($candidate['isPreviousAccrued'] ? ' class="util-table-stack-block"' : '').'>';
 				$h .= $this->getDocument($candidate);
 				$h .= $this->getPrevious($candidate);
 				$h .= $this->getPurchaseDepositLines($candidate);
@@ -747,7 +764,7 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 			if($isEditable and $candidate['isAccountChosen']) {
 				$h .= '<td class="util-table-stack-block financial-year-accrual-field" data-wrapper="accountNumber['.$candidate['key'].']" data-proof-account>';
 					$h .= $this->getAccountField($form, $candidate['eAccount'], 'accountNumber['.$candidate['key'].']', ['classPrefix' => \account\AccountSetting::CHARGE_ACCOUNT_CLASS]);
-					$h .= $this->getAccountMissingNotice($candidate['isAccountMissing']);
+					$h .= $this->getAccountMissingNotice($candidate['isAccountMissing'], $candidate['family']);
 				$h .= '</td>';
 			} else {
 				$h .= '<td class="'.trim($hideSmall).'" data-label="'.s("Compte").'">'.($candidate['isAccountMissing'] ? $this->getAccountMissing() : encode(implode(', ', array_keys($candidate['accounts'])))).'</td>';
@@ -809,11 +826,8 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 				: s("Laissez décoché l'acompte d'une commande pas encore livrée. Ce que vous en avez réglé reste au compte {deposit}.", ['deposit' => \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEPOSIT_CLASS]));
 		$h .= '</p>';
 
-		// Le bouton d'ajout s'appelle comme la liste le rend, en groupes en trésorerie (`getAddBody()`)
-		$add = $eFinancialYear->isCashAccounting() ? s("Ajouter une dette") : s("Ajouter une facture non parvenue");
-
 		$h .= '<p>';
-			$h .= s("Par « {add} », ajoutez le reste d'une commande que l'acompte ne paie qu'en partie, ou, pour un acompte qui mêle plusieurs natures de charge, laissez-le décoché et saisissez chaque nature.", ['add' => $add]).' ';
+			$h .= s("Ajoutez une ligne pour le reste d'une commande que l'acompte ne couvre qu'en partie. Pour un acompte qui mêle plusieurs natures de charge, laissez-le décoché et ajoutez une ligne par nature.").' ';
 			$h .= s("Réclamez la facture définitive à votre fournisseur, qui doit en principe l'émettre dès la livraison.");
 		$h .= '</p>';
 
@@ -822,12 +836,12 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 	}
 
 	/**
-	 * Sous la pièce d'un exercice précédent que la clôture de l'exercice précédent a constatée, la mention qui dit
-	 * pourquoi elle arrive cochée (`ClosingAccrualLib::applyPrevious()`). Le titre de son groupe dit déjà d'où elle vient.
+	 * Sous la pièce que la clôture de l'exercice précédent a constatée, la mention qui dit pourquoi elle arrive cochée
+	 * (`ClosingAccrualLib::applyPrevious()`, `applyCreditNotesAccrued()`).
 	 */
 	protected function getPrevious(array $candidate): string {
 
-		if($candidate['isPrevious'] === FALSE or $candidate['isPreviousAccrued'] === FALSE) {
+		if($candidate['isPreviousAccrued'] === FALSE) {
 			return '';
 		}
 
@@ -851,7 +865,7 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 		$h = '<tr class="tr-sub'.($candidate['isChecked'] ? ' hide' : '').'" data-deducted>';
 			$h .= '<td colspan="'.($isEditable ? 8 : 7).'" class="util-table-stack-block financial-year-accrual-deducted">';
 				$h .= '<div class="financial-year-accrual-deducted-content">';
-					$h .= '<div class="util-annotation color-warning">'.\Asset::icon('exclamation-triangle-fill').' '.s("La déclaration du {from} au {to} a déjà déduit la TVA de cette facture. Tant qu'elle n'est pas cochée, {amount} de cette TVA restent au compte {account} de votre bilan, sans dette fournisseur en face.", [
+					$h .= '<div class="util-annotation color-warning">'.\Asset::icon('exclamation-triangle-fill').' '.s("Vous avez déduit la TVA de cette facture dans la déclaration du {from} au {to}. Tant que la facture n'est pas cochée, {amount} de cette TVA restent au compte {account} de votre bilan, sans dette fournisseur en face.", [
 						'from' => \util\DateUi::numeric($signal['from'], \util\DateUi::DATE),
 						'to' => \util\DateUi::numeric($signal['to'], \util\DateUi::DATE),
 						'amount' => \util\TextUi::money($signal['amount']),
@@ -890,8 +904,15 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 	}
 
 	/** Sous le compte vide d'une ligne qui le choisit, la phrase que `reconciliation.js` cache dès qu'un compte est posé. */
-	protected function getAccountMissingNotice(bool $isAccountMissing): string {
-		return '<div class="util-annotation'.($isAccountMissing ? '' : ' hide').'" data-account-missing>'.s("Choisissez un compte pour constater cette dette.").'</div>';
+	protected function getAccountMissingNotice(bool $isAccountMissing, string $family): string {
+
+		$message = match($family) {
+			ClosingAccrualLib::FAMILY_SUPPLIER => s("Choisissez un compte pour constater cette dette."),
+			ClosingAccrualLib::FAMILY_CUSTOMER => s("Choisissez un compte pour constater cette créance."),
+		};
+
+		return '<div class="util-annotation'.($isAccountMissing ? '' : ' hide').'" data-account-missing>'.$message.'</div>';
+
 	}
 
 	/**
@@ -994,7 +1015,7 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 			$h .= '<td class="text-end financial-year-accrual-total"><span data-manual-total>'.\util\TextUi::money($candidate['amountIncludingVat']).'</span></td>';
 			$h .= '<td class="util-table-stack-block financial-year-accrual-field" data-wrapper="accountNumber['.$index.']">';
 				$h .= $this->getAccountField($form, $candidate['eAccount'], 'accountNumber['.$index.']');
-				$h .= $this->getAccountMissingNotice($candidate['eAccount']->empty());
+				$h .= $this->getAccountMissingNotice($candidate['eAccount']->empty(), $candidate['family']);
 			$h .= '</td>';
 		$h .= '</tr>';
 
@@ -1231,7 +1252,7 @@ class ClosingAccrualUi extends ClosingSelectionUi {
 		}
 
 		if($candidate['eProof']->notEmpty()) {
-			$url = \proof\ProofUi::url($candidate['eProof']);
+			$url = \proof\ProofUi::urlView($candidate['eProof']);
 		} else if($candidate['eInvoicing']->notEmpty()) {
 			$url = \invoicing\InvoicingUi::url($candidate['eInvoicing']);
 		} else if($candidate['eInvoice']->notEmpty()) {

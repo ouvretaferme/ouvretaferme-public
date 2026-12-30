@@ -53,8 +53,10 @@ class PlatformLib {
 		'synchronizeWithValidToken',
 		'synchronizeWithoutFail',
 		'synchronizeInvoice',
+		'getEvents',
 		'sendEvent',
 		'afterSendEvent',
+		'updatePdpPaymentStatus',
 		'forget',
 	];
 
@@ -71,56 +73,28 @@ class PlatformLib {
 	 */
 	public static function getPlatform(): array {
 
-		return self::$platform ??= self::check(self::notify('getPlatform'));
-
-	}
-
-	/**
-	 * Refuse deux plateformes, une opération que OPERATIONS ne connaît pas et une opération manquante.
-	 * Pure, pour être éprouvée sur des déclarations construites par un test sans toucher au registre
-	 * chargé.
-	 *
-	 * @return array<string, \Closure>
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one invoicing platform can be declared, '.count($declarations).' are');
-		}
-
-		$platform = first($declarations);
-
-		foreach($platform as $operation => $callback) {
-
-			if(in_array($operation, self::OPERATIONS, TRUE) === FALSE) {
-				throw new \Exception('Invoicing platform operation \''.$operation.'\' is unknown');
-			}
-
-			if($callback instanceof \Closure === FALSE) {
-				throw new \Exception('Invoicing platform operation \''.$operation.'\' is not a closure');
-			}
-
-		}
-
-		foreach(self::OPERATIONS as $operation) {
-
-			if(array_key_exists($operation, $platform) === FALSE) {
-				throw new \Exception('Invoicing platform operation \''.$operation.'\' is missing');
-			}
-
-		}
-
-		return $platform;
+		return self::$platform ??= self::notifyService('getPlatform', self::OPERATIONS);
 
 	}
 
 	public static function exists(): bool {
 
 		return self::getPlatform() !== [];
+
+	}
+
+	/**
+	 * L'annuaire de la plateforme peut-il départager l'adresse saisie pour un client ou un tiers ? Sinon son absence
+	 * n'apprend rien, et l'adresse n'est pas refusée à ce titre. Une instance sous verrou (`MainSetting::cutOff()`),
+	 * la démo, le bac à sable et hier, ne joint aucun service tiers.
+	 */
+	public static function isAddressDirectoryOpen(): bool {
+
+		return (
+			self::exists() and
+			InvoicingSetting::$addressDirectoryOpen and
+			\main\MainSetting::isCutOff() === FALSE
+		);
 
 	}
 
@@ -281,6 +255,21 @@ class PlatformLib {
 	}
 
 	/**
+	 * Les événements de cycle de vie que la plateforme porte sur une facture, `details` sous la forme envoyée à
+	 * sendEvent(), `[]` sans plateforme. Une plateforme déclarée qui ne les rend pas lève, PlatformUnreachableException si
+	 * elle n'a pas répondu, au lieu de rendre une liste vide.
+	 *
+	 * @return list<array{id: int, status: string, details: array, createdAt: string}>
+	 */
+	public static function getEvents(int $partnerId): array {
+
+		$platform = self::getPlatform();
+
+		return $platform === [] ? [] : $platform['getEvents']($partnerId);
+
+	}
+
+	/**
 	 * Le jour de la première connexion de la structure à la plateforme, dans la base de structure
 	 * ouverte, NULL si elle ne s'y est jamais connectée.
 	 */
@@ -331,7 +320,7 @@ class PlatformLib {
 	}
 
 	/**
-	 * Une adresse de la structure par sa valeur, NULL si elle n'en a pas de telle.
+	 * Une adresse de la structure par sa valeur, NULL si elle n'en a pas de telle ou si la plateforme ne l'a pas créée.
 	 *
 	 * @return array{id: int, identifier: string, name: ?string}|null
 	 */
@@ -458,8 +447,8 @@ class PlatformLib {
 	}
 
 	/**
-	 * Rapatrie les factures et les événements de la structure. Sans `$force`, ne repasse pas sur une
-	 * synchronisation de moins d'une minute.
+	 * Rapatrie les factures et les événements de la structure. Sans `$force`, c'est une page qui synchronise
+	 * au passage : rien n'est demandé moins d'une minute après la dernière tentative, réussie ou non.
 	 */
 	public static function synchronize(\structure\Structure $eStructure, bool $force = FALSE): void {
 
@@ -518,6 +507,17 @@ class PlatformLib {
 	public static function afterSendEvent(Invoicing $eInvoicing, string $status): void {
 
 		self::getWrite('afterSendEvent')($eInvoicing, $status);
+
+	}
+
+	/**
+	 * Repose sur la facture le règlement qu'annoncent ses événements enregistrés et ses propres totaux
+	 * (`pdpPaymentAmount`, `pdpPaymentStatus`, `pdpPaidAt`), sans rien demander à la plateforme ni créer de règlement :
+	 * une reprise de ces colonnes, dont le calcul appartient au connecteur.
+	 */
+	public static function updatePdpPaymentStatus(Invoicing $eInvoicing): void {
+
+		self::getWrite('updatePdpPaymentStatus')($eInvoicing);
 
 	}
 

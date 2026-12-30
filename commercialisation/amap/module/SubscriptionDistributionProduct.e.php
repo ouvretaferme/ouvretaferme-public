@@ -17,7 +17,7 @@ class SubscriptionDistributionProduct extends SubscriptionDistributionProductEle
 	public static function getSelection(): array {
 
 		return parent::getSelection() + [
-			'product' => ['name', 'profile', 'vat', 'unit', 'variantOf']
+			'product' => ['name', 'profile', 'vat', 'unit' => \product\Unit::getSelection(), 'variantOf']
 		];
 
 	}

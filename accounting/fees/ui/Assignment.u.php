@@ -28,7 +28,7 @@ class AssignmentUi {
 			$h .= '<dd>'.\util\TextUi::money($assignable['amount']).'</dd>';
 		$h .= '</dl>';
 
-		$h .= \main\DesignUi::getCallout('info', s("L'écriture ne peut plus être modifiée et reste sans tiers dans la comptabilité. La déclaration de {value} compte cette somme pour le bénéficiaire choisi.", $year));
+		$h .= \main\DesignUi::getCallout('info', s("L'écriture ne peut plus être modifiée et reste sans tiers dans la comptabilité. Dans la déclaration de {value}, cette somme sera comptée pour le bénéficiaire que vous choisissez.", $year));
 
 		$h .= $form->openAjax(\structure\StructureUi::urlConnected('/fees/doAssign', $eStructure), ['autocomplete' => 'off']);
 

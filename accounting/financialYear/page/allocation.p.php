@@ -92,8 +92,12 @@ new \financialYear\FinancialYearPage(function($data) {
 			\Fail::log('ResultAllocation::entryValidated');
 		}
 
+		// Vide en entreprise individuelle : aucune date à écrire.
+		$eFinancialYearOld = new \financialYear\FinancialYear();
+
 		// La date du procès-verbal se pose sur l'exercice avant tout le reste : c'est elle qui datera
 		// les écritures, et build() sur l'exercice applique les contraintes du schéma sur une date.
+		// Elle ne s'écrit en base qu'avec l'affectation, par record().
 		//
 		// Exigée ici, alors que la colonne reste nullable : un exercice sans affectation n'a pas de
 		// date, mais une affectation sans date en aurait une quand même — celle du premier jour de
@@ -111,29 +115,11 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		} else {
 
-			// L'état d'avant, que FinancialYearLib::update() compare pour journaliser le changement.
-			// Aucune page ne le pose toute seule : c'est à l'appelant de le faire (voir
-			// financialYear/index.p.php), et son absence produit un warning puis une réponse HTML là
-			// où l'appelant attend du JSON.
+			// L'état d'avant, que FinancialYearLib::update() compare pour journaliser le changement :
+			// record() le pose sur l'exercice en écrivant la date.
 			$eFinancialYearOld = clone $data->e;
 
 			$data->e->build(['allocationDate'], $_POST);
-
-			$data->e['eOld'] = $eFinancialYearOld;
-
-			if($fw->ok()) {
-
-				// FinancialYearLib::update() lit nOperation pour décider s'il peut encore toucher aux
-				// bornes de l'exercice. La sélection de la page ne le porte pas, et son absence
-				// produisait un warning puis une réponse HTML là où l'appelant attend du JSON.
-				$data->e['nOperation'] = \journal\OperationLib::countByFinancialYear($data->e);
-
-				// Une liste de noms de propriétés, pas extracts() : Crud::update() fait
-				// ->select($properties)->update($e), donc une carte y ferait passer les valeurs pour
-				// des noms de colonnes.
-				\financialYear\FinancialYearLib::update($data->e, ['allocationDate']);
-
-			}
 
 		}
 
@@ -195,7 +181,7 @@ new \financialYear\FinancialYearPage(function($data) {
 
 		$fw->validate();
 
-		\financialYear\ResultAllocationLib::record($data->e, $eFinancialYearPrevious, $result, $cResultAllocation);
+		\financialYear\ResultAllocationLib::record($data->e, $eFinancialYearPrevious, $result, $cResultAllocation, $eFinancialYearOld);
 
 		throw new ReloadAction('financialYear', 'ResultAllocation::recorded');
 

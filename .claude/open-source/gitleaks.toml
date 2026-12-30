@@ -64,11 +64,13 @@ regexes = [
 	'''^[^\n]*['"]eyJmb2xkZXIiOiAiaW5ib3VuZC10ZXN0IiwgImZpbGVuYW1lIjogIjNhOTJjNWQwLWVtbCJ9['"][^\n]*$''',  # email-text.json
 	'''^[^\n]*['"]eyJmb2xkZXIiOiAiaW5ib3VuZC10ZXN0IiwgImZpbGVuYW1lIjogIjdmNDFiM2U4LWVtbCJ9['"][^\n]*$''',  # email-attachment.json
 	# Clés d'appareil de caisse des tests (MarketDevice.key, que l'appareil tire, et non son secret), tapées à la main.
+	'''^[^\n]*['"]0123456789abcdef0123456789abcdef['"][^\n]*$''',  # MarketMobileTicketApi.t.php
 	'''^[^\n]*['"]0c9e8d7b-6a5f-4e3d-8b2c-1a0f9e8d7c62['"][^\n]*$''',  # MarketClose.t.php
 	'''^[^\n]*['"]0d3f5b79-2a4c-4e6d-9f7a-1b3c5d7e9f13['"][^\n]*$''',  # MarketDeviceTicketEmail.t.php
 	'''^[^\n]*['"]0f3b6d21-8c4a-4e7f-b9d2-5a1c3e7f9b08['"][^\n]*$''',  # MarketDeviceEngine.t.php, MarketDeviceQueue.t.php, MarketDeviceRefused.t.php
 	'''^[^\n]*['"]1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d['"][^\n]*$''',  # MarketDeviceSetAsideRefused.t.php
 	'''^[^\n]*['"]1d2e3f40-5162-4738-89a0-b1c2d3e4f506['"][^\n]*$''',  # MarketCancel.t.php
+	'''^[^\n]*['"]2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e['"][^\n]*$''',  # MarketDeviceSetAsideRefused.t.php
 	'''^[^\n]*['"]2b8e5d14-7a3c-4f96-8d01-6c9e3a5f2b78['"][^\n]*$''',  # MarketDeviceTicketScreen.t.php
 	'''^[^\n]*['"]2c7e9a41-5b3d-4f86-9e12-7a0b4c6d8e53['"][^\n]*$''',  # MarketMobileLostApi.t.php
 	'''^[^\n]*['"]2e4c6a8b-1d3f-1e5a-9b7c-0d2e4f6a8b1c['"][^\n]*$''',  # MarketDeviceService.t.php
@@ -77,6 +79,8 @@ regexes = [
 	'''^[^\n]*['"]3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d['"][^\n]*$''',  # MarketDeviceNotPaid.t.php
 	'''^[^\n]*['"]3b9d6e27-8f41-4c5a-a2e8-71d0c4b9f613['"][^\n]*$''',  # MarketCalculation.t.php
 	'''^[^\n]*['"]3c1a7e52-9b4d-4f08-a6c3-5e2d8f1b7a90['"][^\n]*$''',  # MarketDeviceEndAnswer.t.php
+	'''^[^\n]*['"]3c2d1e0f-9a8b-4c6d-8e4f-5a3b2c1d0e93['"][^\n]*$''',  # MarketDeviceChanges.t.php
+	'''^[^\n]*['"]3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f['"][^\n]*$''',  # MarketDeviceSetAsideRefused.t.php
 	'''^[^\n]*['"]3e7a9c15-2b4d-4f6e-8a1c-5d7e9f0b2c46['"][^\n]*$''',  # MarketDeviceTicket.t.php
 	'''^[^\n]*['"]3e8a1c57-9b2d-4f6e-8a0c-5d7b9e1f3a24['"][^\n]*$''',  # MarketDeviceSend.t.php
 	'''^[^\n]*['"]3e9a1c57-8d24-4b6f-a0c3-7f1e5d2b9a46['"][^\n]*$''',  # MarketDeviceCorrectFixture.t.php
@@ -89,12 +93,14 @@ regexes = [
 	'''^[^\n]*['"]5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f['"][^\n]*$''',  # MarketDeviceResume.t.php
 	'''^[^\n]*['"]5c8e2a71-3d9b-4f60-a2e4-7b1d9c3f6e85['"][^\n]*$''',  # MarketDeviceReceived.t.php
 	'''^[^\n]*['"]5d0b8e3a-1f2c-4a6b-9c7d-3e4f5a6b7c80['"][^\n]*$''',  # MarketDeviceDraftFixture.t.php
+	'''^[^\n]*['"]5d1c8e3a-7f42-4b96-a0d8-3e6b9c2f7a15['"][^\n]*$''',  # MarketAddProductsApi.t.php
 	'''^[^\n]*['"]5d2e8f13-7a4b-4c9e-8d1f-2b6a0c3e9f47['"][^\n]*$''',  # MarketDeviceCut.t.php
 	'''^[^\n]*['"]5d6e7f80-91a2-1b3c-8d4e-5f60718293a4['"][^\n]*$''',  # MarketDeviceInput.t.php
 	'''^[^\n]*['"]5d6e7f80-91a2-4b3c-8d4e-5f60718293a4['"][^\n]*$''',  # MarketDeviceInput.t.php
 	'''^[^\n]*['"]5d6e7f8091a24b3c8d4e5f60718293a40000['"][^\n]*$''',  # MarketDeviceInput.t.php
 	'''^[^\n]*['"]5d8e2a41-9c3b-4f7e-a612-0b4c7d9e1f35['"][^\n]*$''',  # MarketDeviceAtomic.t.php, MarketDeviceSale.t.php, MarketDeviceSeal.t.php
 	'''^[^\n]*['"]5e0b7c32-9a4d-4f18-b6e3-1d8c2f7a9b45['"][^\n]*$''',  # MarketMobileKeyApi.t.php
+	'''^[^\n]*['"]5e0b7c34-91d2-4a6f-8b13-c7f2a9d6e405['"][^\n]*$''',  # IdentifierApi.t.php
 	'''^[^\n]*['"]6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d['"][^\n]*$''',  # MarketDeviceSetAside.t.php
 	'''^[^\n]*['"]6b0d2f84-1a3c-4e5f-9b7d-8c2e4a6f0b13['"][^\n]*$''',  # MarketDeviceSend.t.php
 	'''^[^\n]*['"]6b1d3f57-8e9a-4c2b-9d4e-7f1a3c5e7b98['"][^\n]*$''',  # MarketDeviceTicket.t.php
@@ -103,6 +109,7 @@ regexes = [
 	'''^[^\n]*['"]6b2e9d14-3a7c-4f58-8e1b-5c0d7a9f2e46['"][^\n]*$''',  # MarketMobileNotPaidApi.t.php
 	'''^[^\n]*['"]6d0c2a94-3b1e-4f58-a7c3-9e2b4d8f1a65['"][^\n]*$''',  # MarketDeviceQueue.t.php
 	'''^[^\n]*['"]6d4f2a81-0c7e-4b39-8e15-9a3c6b2f0d74['"][^\n]*$''',  # MarketDeviceEndAnswer.t.php
+	'''^[^\n]*['"]6f1c2b7e-3a94-4d05-8e6b-1c9d7f2a5b38['"][^\n]*$''',  # ApiWriteTour.t.php
 	'''^[^\n]*['"]7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f['"][^\n]*$''',  # MarketDeviceDuplicate.t.php
 	'''^[^\n]*['"]7c1d5e2a-9b3f-4a6c-8e10-2d4f6a8b0c1e['"][^\n]*$''',  # MarketSaleLock.t.php
 	'''^[^\n]*['"]7c1f4a92-3e5b-4d8a-b0c6-2f9e8d7a6b51['"][^\n]*$''',  # MarketDeviceSale.t.php
@@ -127,7 +134,9 @@ regexes = [
 	'''^[^\n]*['"]a83d1f56-2c7e-4b90-8f4a-6e5b9c0d3172['"][^\n]*$''',  # MarketMobileKeyApi.t.php
 	'''^[^\n]*['"]b41f7d02-6c3e-4a58-9e17-2c8d0f6a3b95['"][^\n]*$''',  # MarketDeviceCorrectFixture.t.php
 	'''^[^\n]*['"]c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f['"][^\n]*$''',  # MarketDeviceState.t.php
+	'''^[^\n]*['"]d2b7c4e9-1f3a-4c58-8b06-5e9a7d1c3f42['"][^\n]*$''',  # ItemDescriptionKept.t.php
 	'''^[^\n]*['"]d5b8e2f4-6a1c-4d9e-8f3b-2c7a5e1d9b60['"][^\n]*$''',  # MarketDevicesApi.t.php
 	'''^[^\n]*['"]d5f81b2e-3c4a-4e97-8b60-1a2c3e5f7b94['"][^\n]*$''',  # MarketMobileLostApi.t.php
 	'''^[^\n]*['"]f1e2d3c4-b5a6-4978-8a6b-5c4d3e2f1a0b['"][^\n]*$''',  # MarketDeviceService.t.php
+	'''^[^\n]*['"]fedcba9876543210fedcba9876543210['"][^\n]*$''',  # MarketMobileTicketApi.t.php
 ]

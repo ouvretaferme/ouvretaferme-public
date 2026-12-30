@@ -110,6 +110,67 @@ class ClosingSaleBreakdownTest extends \Test {
 	}
 
 	/**
+	 * Un retour qui dépasse les ventes (PCG, art. 1214-41) laisse un compte débiteur, ventilé puis relu dans l'autre sens.
+	 * Chaque cas pose la balance d'avant, passe l'écriture que le point donne, puis relit le point deux fois : les mêmes
+	 * montants à ventiler, la même répartition, et plus rien à passer.
+	 */
+	public function testReadBackSignedAmounts(): void {
+
+		$targets = ClosingSaleBreakdownLib::getTargets($this->plan());
+
+		foreach([
+			'un compte débiteur seul' => [
+				['70100000' => -100.00],
+				['70120000' => -100.00],
+				[['70100000', \journal\Operation::CREDIT, 100.00], ['70120000', \journal\Operation::DEBIT, 100.00]],
+			],
+			'un débiteur et un créditeur' => [
+				['70100000' => 300.50, '70100100' => -100.25],
+				['70120000' => 200.25],
+				[['70100000', \journal\Operation::DEBIT, 300.50], ['70100100', \journal\Operation::CREDIT, 100.25], ['70120000', \journal\Operation::CREDIT, 200.25]],
+			],
+			'une part négative parmi des positives' => [
+				['70100000' => 300.00],
+				['70120000' => 350.00, '70130000' => -50.00],
+				[['70100000', \journal\Operation::DEBIT, 300.00], ['70120000', \journal\Operation::CREDIT, 350.00], ['70130000', \journal\Operation::DEBIT, 50.00]],
+			],
+		] as $label => [$initial, $amounts, $expected]) {
+
+			$trialBalance = [];
+
+			foreach($initial as $accountLabel => $amount) {
+				$trialBalance[$accountLabel] = ['accountLabel' => 'Ventes', 'debit' => max(0.0, -$amount), 'credit' => max(0.0, $amount)];
+			}
+
+			$balances = ClosingSaleBreakdownLib::getBalances($trialBalance, new \Collection(), $this->plan());
+			$data = ClosingSaleBreakdownLib::getEntryData($balances, $targets, $amounts, new \Collection());
+
+			$this->assertEquals($expected, array_map(fn(array $line) => [$line['accountLabel'], $line['type'], $line['amount']], $data['entry']), $label.' : l\'écriture');
+
+			$cOperationWritten = new \Collection(array_map(fn(array $line) => $this->operation(...$line), $expected));
+
+			foreach($expected as [$accountLabel, $type, $amount]) {
+				$trialBalance[$accountLabel] ??= ['accountLabel' => 'Ventes', 'debit' => 0.0, 'credit' => 0.0];
+				$trialBalance[$accountLabel][$type === \journal\Operation::DEBIT ? 'debit' : 'credit'] += $amount;
+			}
+
+			foreach(['relu', 'relu une seconde fois'] as $read) {
+
+				$balances = ClosingSaleBreakdownLib::getBalances($trialBalance, $cOperationWritten, $this->plan());
+				$written = ClosingSaleBreakdownLib::getWrittenAmounts($targets, $cOperationWritten);
+				$data = ClosingSaleBreakdownLib::getEntryData($balances, $targets, $written, $cOperationWritten);
+
+				$this->assertEquals(array_values($initial), array_column($balances, 'amount'), $label.', '.$read.' : ce qui était à ventiler');
+				$this->assertEquals($amounts, $written, $label.', '.$read.' : la répartition');
+				$this->assertEquals([0.0, FALSE], [$data['remaining'], $data['isDiverging']], $label.', '.$read.' : plus rien à répartir, et le groupe est à jour');
+
+			}
+
+		}
+
+	}
+
+	/**
 	 * Le groupe passé est la mémoire de la répartition : ses crédits se relisent comme montants, et ses
 	 * débits rajoutés au solde du moment redonnent ce qui était à ventiler.
 	 */

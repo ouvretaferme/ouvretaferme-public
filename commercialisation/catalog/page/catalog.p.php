@@ -44,7 +44,7 @@ new \catalog\CatalogPage(fn($data) => \structure\StructureLib::connectByIds(\cat
 
 		throw new ViewAction($data);
 
-	}, addValidate: ['acceptDuplicate'])
+	}, addValidate: ['canWrite', 'acceptDuplicate'])
 	->write('doDuplicate', function($data) {
 
 		$fw = new \FailWatch();
@@ -57,7 +57,7 @@ new \catalog\CatalogPage(fn($data) => \structure\StructureLib::connectByIds(\cat
 
 		throw new RedirectAction(\structure\StructureUi::urlSellingCatalog($eCatalogNew['structure']).'?catalog='.$eCatalogNew['id'].'&success=catalog\\Catalog::duplicated');
 	}, addValidate: ['acceptDuplicate'])
-	->doDelete(fn($data) => throw new RedirectAction(\structure\StructureUi::urlSellingCatalog($data->e['structure']).'?success=shop\\Catalog::deleted'));
+	->doDelete(fn($data) => throw new RedirectAction(\structure\StructureUi::urlSellingCatalog($data->e['structure']).'?success=catalog\\Catalog::deleted'));
 
 new Page()
 	->post('/api/catalog/offers', function($data) {

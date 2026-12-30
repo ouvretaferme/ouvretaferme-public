@@ -3,11 +3,10 @@ namespace toolbox;
 
 /**
  * Le décor des tests de doublons (lot r40), commun à `CompositionDuplicateTest`, dont les refus
- * laissent la transaction du test ouverte, et à `CompositionDuplicateRollBackTest`, dont les refus
+ * laissent la transaction de l'appelant ouverte, et à `CompositionDuplicateRollBackTest`, dont les refus
  * l'annulent.
  *
- * La structure éprouvée n'a pas de plan : tout ce que le test écrit est neuf, et rien d'elle ne peut
- * être abîmé par un `rollBack()` qui viderait la pile.
+ * La structure éprouvée n'a pas de plan : tout ce que le test écrit est neuf.
  */
 abstract class CompositionDuplicateFixtureTest extends \dev\TransactionTest {
 

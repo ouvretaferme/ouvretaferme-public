@@ -44,7 +44,9 @@ class RemindLib {
 		$sent = 0;
 
 		foreach($cConfiguration as $eConfiguration) {
-			$sent += self::remindDistributionByAmap($eConfiguration);
+			\structure\StructureLib::runInStructurePass($eConfiguration['amap'], 'amap/cron/remind:distribution', migrate: FALSE, closure: function() use($eConfiguration, &$sent) {
+				$sent += self::remindDistributionByAmap($eConfiguration);
+			});
 		}
 
 		return $sent;
@@ -112,8 +114,8 @@ class RemindLib {
 	 *
 	 * Un adhérent reçoit l'e-mail quand il retire ce jour-là un panier ou une commande, ou qu'une de ses
 	 * commandes par date se passe encore. Celui dont tous les paniers du jour sont absents ou reportés
-	 * ne reçoit rien, ni celui qui a arrêté l'e-mail (`RemindStop`), ni une fiche désactivée ou sans
-	 * adresse.
+	 * ne reçoit rien, ni celui qui a arrêté l'e-mail (`RemindStop`), ni une fiche sans adresse. Celui que le
+	 * bureau a sorti de l'AMAP le reçoit pour un panier que son contrat lui sert encore, jamais pour une commande.
 	 *
 	 * La carte se lit toujours avec la fiche du destinataire : d'une souscription partagée un jeudi sur
 	 * deux, chacun ne lit que ses jeudis, et une commande ne se propose qu'à son titulaire. Elle
@@ -126,31 +128,40 @@ class RemindLib {
 
 		$eStructureAmap = $eConfiguration['amap'];
 
-		$recipients = [];
+		$cCustomer = self::getDistributionCustomers($eStructureAmap);
+		$ccSubscription = SubscriptionLib::getRunningForHomes($eStructureAmap, $cCustomer);
 
-		foreach(self::getDistributionCustomers($eStructureAmap) as $eCustomer) {
+		$homes = [];
+
+		foreach($cCustomer as $eCustomer) {
 
 			$eDistributionHome = SubscriptionDistributionLib::getHome(
-				SubscriptionLib::getRunningByAmapAndCustomer($eStructureAmap, $eCustomer),
+				$ccSubscription[$eCustomer['id']] ?? new \Collection(),
 				$eDistribution['shopDate']['deliveryDate'],
 				$eCustomer
 			);
 
-			if($eDistributionHome->is($eDistribution) === FALSE) {
-				continue;
+			if($eDistributionHome->is($eDistribution)) {
+				$homes[$eCustomer['id']] = $eDistributionHome;
 			}
 
-			self::groupHomeByProducer($eDistributionHome);
+		}
+
+		self::groupHomesByProducer($eDistribution, $homes);
+
+		$recipients = [];
+
+		foreach($homes as $customer => $eDistributionHome) {
 
 			if($eDistributionHome['picks'] === FALSE) {
 				continue;
 			}
 
 			$eDistributionHome['eConfiguration'] = $eConfiguration;
-			$eDistributionHome['eCustomer'] = $eCustomer;
-			$eDistributionHome['stopKey'] = RemindStopLib::getStopKey($eCustomer);
+			$eDistributionHome['eCustomer'] = $cCustomer[$customer];
+			$eDistributionHome['stopKey'] = RemindStopLib::getStopKey($cCustomer[$customer]);
 
-			$recipients[$eCustomer['id']] = $eDistributionHome;
+			$recipients[$customer] = $eDistributionHome;
 
 		}
 
@@ -160,8 +171,8 @@ class RemindLib {
 
 	/**
 	 * Les adhérents de l'AMAP à qui l'e-mail peut partir : titulaires et seconds adhérents d'une
-	 * souscription signée ou résiliée chez un de ses producteurs, dont la fiche est active et porte une
-	 * adresse, hors ceux qui ont arrêté l'e-mail. Ce que chacun a ce jour-là se lit ensuite sur sa carte.
+	 * souscription signée ou résiliée chez un de ses producteurs, dont la fiche porte une adresse, sortis de
+	 * l'AMAP compris, hors ceux qui ont arrêté l'e-mail. Ce que chacun a ce jour-là se lit ensuite sur sa carte.
 	 */
 	private static function getDistributionCustomers(\structure\Structure $eStructureAmap): \Collection {
 
@@ -190,7 +201,6 @@ class RemindLib {
 				if(
 					$eCustomer->empty() or
 					$eCustomer['email'] === NULL or
-					$eCustomer['status'] !== \selling\Customer::ACTIVE or
 					in_array($eCustomer['id'], $stopped, TRUE)
 				) {
 					continue;
@@ -209,6 +219,41 @@ class RemindLib {
 	}
 
 	/**
+	 * Les cartes d'une même date, une par adhérent, rangées chacune pour l'e-mail (`groupHomeByProducer()`).
+	 * Les adresses des points et les producteurs qui livrent ce jour-là sont ceux de la date : ils se
+	 * lisent une fois pour toutes les cartes.
+	 */
+	public static function groupHomesByProducer(Distribution $eDistribution, array $homes): void {
+
+		if($homes === []) {
+			return;
+		}
+
+		$points = [];
+
+		foreach($homes as $eDistributionHome) {
+			array_push($points, ...$eDistributionHome['cPointHome']->getIds());
+		}
+
+		$cPointAddress = \shop\Point::model()
+			->select(['id', 'address', 'place'])
+			->whereId('IN', array_unique($points))
+			->getCollection(NULL, NULL, 'id');
+
+		$cProducerServing = Producer::model()
+			->select(['id', 'producer' => ['name']])
+			->join(DistributionHolder::model(), 'm1.id = m2.producer AND m2.status = '.DistributionHolder::model()->format(DistributionHolder::ACTIVE))
+			->where('m2.distribution', $eDistribution)
+			->getCollection(NULL, NULL, 'id')
+			->sort(['producer' => ['name']], natural: TRUE);
+
+		foreach($homes as $eDistributionHome) {
+			self::groupHomeByProducer($eDistributionHome, $cPointAddress, $cProducerServing);
+		}
+
+	}
+
+	/**
 	 * La carte de la date rangée pour l'e-mail : sur chaque point de retrait (`cPointHome`), son
 	 * adresse et les producteurs qui y servent l'adhérent (`cProducerHome`), chacun avec ses lignes
 	 * (`cSubscriptionDistribution`), ses commandes encore ouvertes (`cSubscriptionOrder`), et s'il
@@ -221,14 +266,9 @@ class RemindLib {
 	 * La distribution porte les producteurs qui livrent ce jour-là sans rien pour lui
 	 * (`cProducerOther`), et si l'adhérent y retire ou peut y commander quelque chose (`picks`).
 	 */
-	public static function groupHomeByProducer(Distribution $eDistribution): void {
+	private static function groupHomeByProducer(Distribution $eDistribution, \Collection $cPointAddress, \Collection $cProducerServing): void {
 
 		$eDistribution->expects(['id', 'cPointHome']);
-
-		$cPointAddress = \shop\Point::model()
-			->select(['id', 'address', 'place'])
-			->whereId('IN', $eDistribution['cPointHome']->getIds())
-			->getCollection(NULL, NULL, 'id');
 
 		$producersSeen = [];
 
@@ -317,13 +357,7 @@ class RemindLib {
 
 		}
 
-		$eDistribution['cProducerOther'] = Producer::model()
-			->select(['id', 'producer' => ['name']])
-			->join(DistributionHolder::model(), 'm1.id = m2.producer AND m2.status = '.DistributionHolder::model()->format(DistributionHolder::ACTIVE))
-			->where('m2.distribution', $eDistribution)
-			->getCollection(NULL, NULL, 'id')
-			->find(fn(Producer $eProducer) => in_array($eProducer['id'], $producersSeen, TRUE) === FALSE)
-			->sort(['producer' => ['name']], natural: TRUE);
+		$eDistribution['cProducerOther'] = $cProducerServing->find(fn(Producer $eProducer) => in_array($eProducer['id'], $producersSeen, TRUE) === FALSE);
 
 	}
 
@@ -332,9 +366,10 @@ class RemindLib {
 	 * personnes que l'e-mail des règlements vient de prévenir de leur permanence (H13).
 	 *
 	 * Le rappel de permanence part même quand la passe des règlements lève, avec les personnes prévenues
-	 * jusque-là : il ne dépendait d'aucun autre envoi avant elle, et une erreur sur une seule AMAP en
-	 * priverait sinon tout le parc ce matin-là, une permanence du jour même étant perdue. L'exception
-	 * repart ensuite, pour que le passage reste en échec.
+	 * jusque-là : il ne dépendait d'aucun autre envoi avant elle, et tout le parc en serait sinon privé ce
+	 * matin-là, une permanence du jour même étant perdue. L'exception repart ensuite, pour que le passage
+	 * reste en échec. Une erreur sur une seule AMAP n'arrive pas jusqu'ici
+	 * (`StructureLib::runInStructurePass()`).
 	 *
 	 * Les deux passes arrivent en argument, le cron y passe `remindPayment()` et `DutyLib::remind()` :
 	 * c'est ce qui permet à un test d'éprouver, sur sa seule AMAP, un passage où la première lève.
@@ -371,7 +406,9 @@ class RemindLib {
 		$sent = 0;
 
 		foreach($cConfiguration as $eConfiguration) {
-			$sent += self::remindPaymentByAmap($eConfiguration, $mentioned);
+			\structure\StructureLib::runInStructurePass($eConfiguration['amap'], 'RemindLib::remindPayment', migrate: FALSE, closure: function() use($eConfiguration, &$mentioned, &$sent) {
+				$sent += self::remindPaymentByAmap($eConfiguration, $mentioned);
+			});
 		}
 
 		return $sent;
@@ -465,7 +502,9 @@ class RemindLib {
 		$sent = 0;
 
 		foreach($cConfiguration as $eConfiguration) {
-			$sent += self::remindUnpaidByAmap($eConfiguration);
+			\structure\StructureLib::runInStructurePass($eConfiguration['amap'], 'amap/cron/payment:unpaid', migrate: FALSE, closure: function() use($eConfiguration, &$sent) {
+				$sent += self::remindUnpaidByAmap($eConfiguration);
+			});
 		}
 
 		return $sent;
@@ -605,9 +644,11 @@ class RemindLib {
 	 * - `payers`, la vente livrée ce jour-là d'un contrat réglé à la distribution
 	 *   (`SaleLib::getUnpaidBySubscriptions()`), ou d'un contrat sur facture la facture émise depuis
 	 *   la distribution précédente (`deliveryDateBefore`) jusqu'à celle-ci
-	 *   (`SaleLib::getUnpaidByInvoiceDate()`), tant que rien n'y est encaissé, une fois par pièce ;
+	 *   (`SaleLib::getUnpaidByInvoiceDate()`), tant qu'il en reste à régler, une fois par pièce, avec la
+	 *   part de ces contrats dans ce reste (`owed`) ;
 	 * - `payments`, sous l'échéancier, les échéances échues depuis la distribution précédente
-	 *   (`deliveryDateBefore`) jusqu'à celle-ci, que le producteur n'a pas notées réglées.
+	 *   (`deliveryDateBefore`) jusqu'à celle-ci, que le producteur n'a pas notées réglées et dont il
+	 *   n'a pas reçu le chèque.
 	 *
 	 * Chaque dette appartient ainsi à une seule distribution, réservée une fois : elle n'est rappelée
 	 * qu'une fois. Une facture se rattache à sa date et non aux livraisons qu'elle porte : émise
@@ -618,7 +659,7 @@ class RemindLib {
 	 *
 	 * Une souscription en brouillon ne doit rien, une souscription annulée doit encore ce qu'elle a
 	 * reçu. Le rappel éteint sur un contrat (`remindPayment`) l'éteint ici aussi, et une fiche sans
-	 * adresse ou qui a quitté l'AMAP ne reçoit rien.
+	 * adresse ne reçoit rien. Qui a quitté l'AMAP doit encore ce qu'il a reçu, et se relance comme les autres.
 	 *
 	 * Une vente déjà rappelée (`RemindUnpaid`) ne revient pas. `$salesOnly` ne garde que les ventes
 	 * livrées depuis moins de trente jours, pour une distribution dont les factures et les échéances
@@ -668,6 +709,7 @@ class RemindLib {
 				->whereDueAt('>', $eDistribution['deliveryDateBefore'], if: $eDistribution['deliveryDateBefore'] !== NULL)
 				->whereDueAt('<=', $eDistribution['shopDate']['deliveryDate'])
 				->wherePaidAt(NULL)
+				->whereCheckReceivedAt(NULL)
 				->whereAmount('>', 0)
 				->sort(['dueAt' => SORT_ASC, 'id' => SORT_ASC])
 				->getCollection()
@@ -715,6 +757,8 @@ class RemindLib {
 
 		foreach($unpaid as $payer => $line) {
 
+			$line['cSubscription']->sort(['id' => SORT_ASC]);
+
 			foreach($line['cSubscription'] as $eSubscription) {
 
 				$customer = $addRecipient($eSubscription);
@@ -739,10 +783,7 @@ class RemindLib {
 
 			$eCustomer = $recipient['customer'];
 
-			if(
-				$eCustomer['email'] === NULL or
-				$eCustomer['status'] !== \selling\Customer::ACTIVE
-			) {
+			if($eCustomer['email'] === NULL) {
 				continue;
 			}
 
@@ -813,7 +854,7 @@ class RemindLib {
 	}
 
 	/**
-	 * Les souscriptions signées servies à cette date, dont le rappel n'a pas été éteint, par
+	 * Les souscriptions servies à cette date, signées ou résiliées, dont le rappel n'a pas été éteint, par
 	 * identifiant. Un producteur qui ne livre pas ce jour-là n'y attend aucun règlement.
 	 */
 	private static function getPaymentSubscriptions(Distribution $eDistribution): \Collection {
@@ -838,7 +879,7 @@ class RemindLib {
 			$eSubscription = $eSubscriptionDistribution['subscription'];
 
 			if(
-				$eSubscription['status'] === Subscription::SIGNED and
+				$eSubscription->isEngaged() and
 				$eSubscription['remindPayment']
 			) {
 				$cSubscription[$eSubscription['id']] = $eSubscription;
@@ -926,13 +967,13 @@ class RemindLib {
 
 	/**
 	 * Les personnes à qui écrire pour cette distribution, chacune avec ce qu'on attend d'elle ce
-	 * jour-là. Seules les souscriptions signées servies ce jour, report compris, dont le rappel n'a
-	 * pas été éteint, comptent :
+	 * jour-là. Seules les souscriptions servies ce jour, report compris, dont le rappel n'a pas été éteint,
+	 * comptent, celle d'une personne sortie de l'AMAP comme les autres :
 	 * - `wallets`, la cagnotte d'une souscription réglée par la cagnotte, quand son solde ne couvre pas
 	 *   les distributions jusqu'à celle-ci comprise (`WalletLib::getByCustomersAt()`), une fois par
 	 *   cagnotte : elle réunit les contrats d'un même producteur. Elle porte `refill` quand la fiche,
 	 *   reliée à un compte, se recharge en ligne, la porte de `/payment/wallet:refill` ;
-	 * - `sales`, la vente du jour d'un contrat réglé à la distribution, qui reste due
+	 * - `sales`, la vente du jour d'un contrat réglé à la distribution, avec sa part de ce qui en reste dû
 	 *   (`SaleLib::getDueBySubscriptions()`), une fois par vente : elle réunit elle aussi les contrats
 	 *   d'un même producteur.
 	 *
@@ -1013,10 +1054,7 @@ class RemindLib {
 
 			$eCustomer = $recipient['customer'];
 
-			if(
-				$eCustomer['email'] === NULL or
-				$eCustomer['status'] !== \selling\Customer::ACTIVE
-			) {
+			if($eCustomer['email'] === NULL) {
 				continue;
 			}
 
@@ -1277,7 +1315,7 @@ class RemindLib {
 			'cSubscriptionDistributionHosted' => new \Collection(),
 			'cSubscriptionDistributionProduct' => $cSubscriptionDistributionProduct,
 			'eDistributionContent' => $eDistributionContent,
-			'eSaleDue' => new \selling\Sale()
+			'amountDue' => NULL
 		]);
 
 		$eSubscriptionBasket = self::getExampleSubscription($eCustomer);
@@ -1319,7 +1357,7 @@ class RemindLib {
 				'picks' => TRUE,
 				'cSubscriptionDistribution' => new \Collection([
 					$line($eSubscriptionBread, 0.0, new DistributionContent(), new \Collection([
-						new SubscriptionDistributionProduct(['product' => new \product\Product(['name' => 'Pain de campagne']), 'number' => 2.0])
+						new SubscriptionDistributionProduct(['product' => new \product\Product(['name' => 'Pain de campagne', 'unit' => new \product\Unit()]), 'number' => 2.0])
 					]))
 				]),
 				'cSubscriptionOrder' => new \Collection()
@@ -1357,7 +1395,7 @@ class RemindLib {
 			'wallets' => [],
 			'sales' => [
 				[
-					'sale' => new \selling\Sale(['priceIncludingVat' => 24.0]),
+					'sale' => new \selling\Sale(['owed' => 24.0]),
 					'cSubscription' => new \Collection([self::getExampleSubscription($eCustomer)])
 				]
 			],
@@ -1381,7 +1419,7 @@ class RemindLib {
 			'customer' => $eCustomer,
 			'payers' => [
 				[
-					'payer' => new \selling\Sale(['priceIncludingVat' => 24.0]),
+					'payer' => new \selling\Sale(['owed' => 24.0]),
 					'cSubscription' => new \Collection([self::getExampleSubscription($eCustomer)])
 				]
 			],
@@ -1440,7 +1478,8 @@ class RemindLib {
 		return new \selling\Customer([
 			'firstName' => 'Camille',
 			'lastName' => 'Martin',
-			'name' => 'Camille Martin'
+			'name' => 'Camille Martin',
+			'status' => \selling\Customer::ACTIVE
 		]);
 
 	}
@@ -1457,7 +1496,7 @@ class RemindLib {
 
 		return new Subscription([
 			'customer' => $eCustomer,
-			'product' => new \product\Product(['name' => 'Panier de légumes']),
+			'product' => new \product\Product(['name' => 'Panier de légumes', 'unit' => new \product\Unit()]),
 			'contract' => new Contract([
 				'name' => 'Légumes',
 				'profile' => Contract::SEASON_BASKET,

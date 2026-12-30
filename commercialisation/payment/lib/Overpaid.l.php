@@ -4,8 +4,8 @@ namespace payment;
 /**
  * Ce que la structure fait de ce qu'une vente ordinaire ou une facture a reçu au-delà du dû (`overpaidAllocation`) :
  * un pourboire gardé, un versement dans la cagnotte du client, une somme à rendre, ou l'écart de règlement automatique.
- * Le choix couvre le montant en trop du moment où il est fait (`overpaidAllocationAmount`) ; un trop-perçu plus grand
- * loge le reste en écart automatique.
+ * Le choix couvre le montant en trop du moment où il est fait (`overpaidAllocationAmount`), et pour une somme à rendre ce
+ * qui en est déjà rendu ; un trop-perçu plus grand loge le reste en écart automatique.
  *
  * Le choix se fige dès qu'un règlement payé de la pièce est en comptabilité ou au cahier de caisse
  * (`isFrozen()`) : l'écriture passée reste ce qu'elle était, une correction se fait par une écriture nouvelle. Les
@@ -47,7 +47,7 @@ class OverpaidLib {
 
 	/**
 	 * Ce que la fiche montre du trop-perçu : le bouton qui ouvre le choix, le choix fait avec son pourboire réparti
-	 * entre les taux, et s'il est figé ou défait.
+	 * entre les taux ou ce qu'il reste à rendre au client, et s'il est figé ou défait.
 	 */
 	public static function fill(\selling\Sale|\selling\Invoice $e): void {
 
@@ -56,6 +56,10 @@ class OverpaidLib {
 		$e['overpaidUndone'] = self::isUndone($e);
 		$e['overpaidAccrual'] = ($e['overpaidUndone'] and self::isAccrual($e));
 		$e['overpaidRefunded'] = self::getRefundedFromAllocation($e);
+		// Un remboursement d'avant le trop-perçu n'en a rien rendu, alors que `getRefundLeft()` le retire de la somme à rendre
+		$e['overpaidRefundLeft'] = ($e['overpaidAllocation'] === \selling\Sale::REFUND) ?
+			max(round((float)$e['overpaidAllocationAmount'] - self::getOverpaidRefunded($e['cPayment'], round($e['paymentAmount'] - ($e->getOverpaid() ?? 0.0), 2)), 2), 0.0) :
+			0.0;
 		$e['overpaidTipByVat'] = ($e['overpaidAllocation'] === \selling\Sale::TIP) ?
 			self::getTipByVat($e, (float)$e['overpaidAllocationAmount']) :
 			[];
@@ -229,6 +233,34 @@ class OverpaidLib {
 	}
 
 	/**
+	 * Ce que les règlements négatifs ont déjà rendu du trop-perçu, dans l'ordre des règlements : la part de chacun qui
+	 * ramène le payé vers `$due`. Un remboursement noté quand le payé ne dépassait pas `$due` ne rend aucun trop-perçu.
+	 */
+	private static function getOverpaidRefunded(\Collection $cPayment, float $due): float {
+
+		$paid = 0.0;
+		$refunded = 0.0;
+
+		foreach((clone $cPayment)->sort('id') as $ePayment) {
+
+			if($ePayment['status'] !== Payment::PAID) {
+				continue;
+			}
+
+			$before = max(round($paid - $due, 2), 0.0);
+			$paid = round($paid + $ePayment['amountIncludingVat'], 2);
+
+			if($ePayment['amountIncludingVat'] < 0.0) {
+				$refunded = round($refunded + $before - max(round($paid - $due, 2), 0.0), 2);
+			}
+
+		}
+
+		return $refunded;
+
+	}
+
+	/**
 	 * Le choix ne couvre plus ce qu'il couvrait : le trop-perçu du moment, avec ce qu'un choix « à rendre » a déjà
 	 * rendu, est passé sous le montant choisi. Le seul prédicat du choix défait, que lisent `reset()` et la fiche.
 	 */
@@ -381,10 +413,29 @@ class OverpaidLib {
 	 * Le choix de la structure, sous le verrou de la pièce relue : un second envoi du même choix n'écrit rien, et
 	 * un choix qui change reprend d'abord la cagnotte versée par le précédent. Le montant couvert est le trop-perçu
 	 * du moment, jamais une valeur postée.
+	 *
+	 * Un versement dans la cagnotte règle les ventes livrées de l'AMAP qui l'attendaient, dans cette transaction
+	 * (`\amap\SaleLib::debitWalletByCustomer()`) : la fiche du client se tient donc avant toute lecture simple
+	 * (`ModuleModel::getForUpdate()`), que `lock()` fait avec la pièce entière. Sinon le réglé d'une vente ne compterait pas
+	 * le règlement qu'un autre crédit y écrit pendant l'attente de la fiche.
 	 */
 	public static function update(\selling\Sale|\selling\Invoice $e, string $allocation): void {
 
 		$e->model()->beginTransaction();
+
+			if($allocation === \selling\Sale::WALLET) {
+
+				// La pièce d'abord, dans l'ordre de `lock()` puis `WalletLib::isEnabledForUpdate()` : le client seul, sous son verrou
+				$eCustomer = $e->model()
+					->select(['customer'])
+					->whereId($e)
+					->getForUpdate()['customer'];
+
+				if($eCustomer->notEmpty()) {
+					\selling\Customer::model()->lockForUpdate($eCustomer);
+				}
+
+			}
 
 			$eElementLocked = self::lock($e);
 
@@ -400,6 +451,11 @@ class OverpaidLib {
 			}
 
 			$amount = $eElementLocked->getOverpaid();
+
+			// `getRefundedByPayment()` retire du choix les remboursements de la pièce, même ceux d'avant lui : il doit les couvrir
+			if($allocation === \selling\Sale::REFUND) {
+				$amount = round($amount + self::getOverpaidRefunded($eElementLocked['cPayment'], round($eElementLocked['paymentAmount'] - $amount, 2)), 2);
+			}
 
 			// L'écart automatique s'écrit en comptabilité : sans elle dans Ouvretaferme, il ne s'écrirait nulle part
 			if(

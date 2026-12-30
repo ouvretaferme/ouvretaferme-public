@@ -4,6 +4,9 @@
  * l'enregistrer n'écrit rien. Le média orphelin part au nettoyage de nuit.
  *
  * Un type s'y range par une sous-classe qui ne porte que son nom (`maintenanceDone.js`).
+ *
+ * Le menu du cadre est porté sous `body` tant qu'il est ouvert (`Lime.Dropdown`) : une entrée retrouve son cadre par
+ * le bouton du menu, et le cadre ses entrées par le même bouton.
  */
 class MediaHash extends Media {
 
@@ -29,8 +32,13 @@ class MediaHash extends Media {
 		camera.classList.toggle('media-image-no', hash === null);
 		camera.classList.toggle('media-image-upload-empty', hash === null);
 
-		camera.qsa('[data-action="media-hash-remove"], .dropdown-divider', node => node.classList.toggle('hide', hash === null));
+		const list = Lime.Dropdown.getListFromButton(camera.qs('.media-image-dropdown'));
+		list.qsa('[data-action="media-hash-remove"], .dropdown-divider', node => node.classList.toggle('hide', hash === null));
 
+	};
+
+	static remove(item) {
+		this.fill(item.closest('.dropdown-list').button.firstParent('.media-image-upload[data-type]'), null, null);
 	};
 
 }
@@ -39,6 +47,6 @@ document.delegateEventListener('click', 'a[data-action="media-hash-remove"]', fu
 
 	e.preventDefault();
 
-	MediaHash.fill(this.firstParent('.media-image-upload[data-type]'), null, null);
+	MediaHash.remove(this);
 
 });

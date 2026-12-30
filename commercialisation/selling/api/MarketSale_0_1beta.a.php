@@ -76,6 +76,24 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 		 * déjà ajoutée au marché ou laissée en dehors fait mettre la vente reçue de côté, sous le motif
 		 * `unsealed-done`, pour qu'elle ne compte pas deux fois. Une clé inconnue, ou déclarée sur un autre marché ou par
 		 * une autre personne, laisse la vente être reçue comme sans clé.
+		 *
+		 * Une vente payée s'annule par un avoir et se corrige par un avoir suivi d'une vente neuve, comme à la caisse du
+		 * site : ce sont deux ventes de la même forme, que le même service scelle et numérote dans sa file. L'avoir porte
+		 * `corrects`, le numéro et le sceau de la vente, et l'exact opposé de ce qu'elle porte aujourd'hui, que
+		 * `GET marketSale/{id}` rend sous `correction`. La vente neuve porte `creditNote`, le numéro et le sceau de l'avoir,
+		 * et n'entre dans le marché qu'après lui. Un avoir que le serveur refuse est mis de côté, sous le motif
+		 * `correction-refused` ou `after-close`, et la vente qu'il voulait annuler compte toujours : l'argent ne se rend au
+		 * client qu'après un 201, ou un 200 au renvoi. Ces deux champs ne vont pas avec `unsealedKey`.
+		 *
+		 * Un règlement en cagnotte débite celle du client, sous zéro quand son solde ne suffit pas, comme à la caisse du site :
+		 * le vendeur lit le solde avant (`GET customer/{id}`). L'avoir la recrédite. Hors de l'application de
+		 * Ouvretaferme, sous une clé personnelle ou le jeton d'une application tierce, une vente réglée par la cagnotte
+		 * est mise de côté, sous le motif `wallet-refused`, et son avoir aussi.
+		 *
+		 * L'appareil qui a déjà imprimé le ticket de la vente joint l'acte à l'envoi (`ticketSeal`, le même que celui de
+		 * `PATCH marketDevice/{id}/ticket`). Il ne se lit qu'une fois la vente reçue ou mise de côté, et ne change ni l'un ni
+		 * l'autre (MarketLib::ticketFromMarketDeviceSent()). La réponse dit alors sous `ticket` s'il est pris : faux,
+		 * l'appareil le renvoie seul par l'autre route.
 		 */
 		$this->requestPost('marketSale', [], function(\ApiData $data) {
 
@@ -86,7 +104,7 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 			$fw = new \FailWatch();
 
 			MarketDevice_0_1betaApi::writeOrRetry(function() use($data, $eMarket) {
-				$data->e = MarketLib::createFromMarket($eMarket, $data->body, $data->eAccessToken['user'], acceptDeviceEngaged: TRUE, acceptDeclared: TRUE);
+				$data->e = MarketLib::createFromMarket($eMarket, $data->body, $data->eAccessToken['user'], acceptWallet: $data->eAccessToken->isOfficial(), acceptDeviceEngaged: TRUE, acceptDeclared: TRUE);
 			});
 
 			$fw->validate(onKo: function(\FailWatch $fw) {
@@ -123,6 +141,18 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 				throw new \ResourceApiException($fw);
 
 			});
+
+			// L'acte joint ne se lit qu'une fois l'envoi jugé, pour qu'il ne puisse pas en changer le verdict
+			if(($data->body['ticketSeal'] ?? NULL) !== NULL) {
+
+				$data->push('ticket', MarketLib::ticketFromMarketDeviceSent(
+					$data->e,
+					MarketDeviceLib::getSendVerdict($fw, $data->e),
+					MarketDeviceLib::getByKey($eMarket, $data->body['key'], $data->eAccessToken['user']),
+					$data->body
+				));
+
+			}
 
 			// Le marché relu après l'écriture : une clôture faite depuis un autre appareil pendant l'envoi s'y lit, et le poste
 			// cesse de vendre sans attendre que sa vente suivante parte de côté
@@ -251,11 +281,11 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 		 * (PaymentMarketLib::getByMethod()) : seul SumUp tient deux lignes, celle payée au TPE, qui ne
 		 * change plus, et celle du reste.
 		 */
-		$this->requestPatch('marketSale/{id}/payment', [], function(\ApiData $data) {
+		$this->requestPatch('marketSale/{id}/payment', ['method' => \payment\Method::getValidator('id')], function(\ApiData $data) {
 
-			$eMethod = $this->getMethod($data);
+			$eMethod = $this->getMethod($data, $data->get('method'));
 
-			// La cagnotte ne se règle pas par l'API : elle reste un geste de la caisse, à l'appareil ou en ligne, devant le client
+			// La cagnotte se règle avec la vente entière qu'un appareil envoie (`POST marketSale`), jamais sur une vente en cours
 			if($eMethod['fqn'] === \payment\MethodLib::WALLET) {
 				throw new \ApiException('Unknown payment method', 'unknown_method', 404);
 			}
@@ -264,7 +294,8 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 
 			if(array_key_exists('amount', $data->body) === FALSE) {
 
-				\payment\PaymentMarketLib::fillMethod($data->e, $eMethod);
+				// Les gardes de la route se sont jugées avant la transaction : la vente se rejuge sous son verrou
+				\payment\PaymentMarketLib::fillMethod($data->e, $eMethod, checkMarketStatus: TRUE);
 
 			} else {
 
@@ -299,10 +330,12 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 					// besoin). Celle de getAll() n'est que partiellement sélectionnée.
 					$ePayment['sale'] = $data->e;
 
-					\payment\PaymentLib::update($ePayment, ['amountIncludingVat']);
+					// Une clôture, un « Vente payée » ou un import au cahier validé depuis les gardes ci-dessus se lit
+					// sous verrou, comme pour le crayon du web
+					\payment\PaymentLib::updateForMarketSale($ePayment, ['amountIncludingVat'], 'updateLockedApi');
 
 				} else {
-					\payment\PaymentTransactionLib::createForTransaction($data->e, $ePayment);
+					\payment\PaymentLib::createForMarketSale($data->e, $ePayment, 'updateLockedApi');
 				}
 
 			}
@@ -320,7 +353,7 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 
 			$fw = new \FailWatch();
 
-			\payment\PaymentMarketLib::deleteMethod($data->e, \payment\PaymentMarketLib::getByMethod(\payment\PaymentTransactionLib::getAll($data->e), $this->getMethod($data, $data->get('method'))));
+			\payment\PaymentMarketLib::deleteMethod($data->e, \payment\PaymentMarketLib::getByMethod(\payment\PaymentTransactionLib::getAll($data->e), $this->getMethod($data, $data->get('method'))), checkMarketStatus: TRUE);
 
 			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
@@ -342,26 +375,35 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 		 */
 		$this->requestPatch('marketSale/{id}/discount', [], function(\ApiData $data) {
 
-			if($data->e->acceptMarketDiscount() === FALSE) {
-				throw new \ApiException('Can not discount this sale', 'accept_market_discount', 412);
-			}
+			$this->writeInTransaction(function() use($data): void {
 
-			$fw = new \FailWatch();
+				// La vente s'est lue avant la garde, hors de toute transaction : elle se rejuge sous son verrou, tenu
+				// jusqu'à l'écriture, sans quoi une vente réglée ou clôturée entre-temps recevrait encore la remise
+				if(
+					Sale::model()->reloadForUpdate($data->e, ['profile', 'paymentStatus', 'closed']) === FALSE or
+					$data->e->acceptMarketDiscount() === FALSE
+				) {
+					throw new \ApiException('Can not discount this sale', 'accept_market_discount', 412);
+				}
 
-			$properties = ['discountValue', 'discountPercent'];
+				$fw = new \FailWatch();
 
-			$data->e->build($properties, $data->body, new \PropertyList('update', 'api'));
+				$properties = ['discountValue', 'discountPercent'];
 
-			if($fw->ko()) {
-				throw new \ResourceApiException($fw);
-			}
+				$data->e->build($properties, $data->body, new \PropertyList('update', 'api'));
 
-			// Seul SaleLib::update() sait que ces deux propriétés commandent un recalcul de la vente.
-			SaleLib::update($data->e, $properties);
+				if($fw->ko()) {
+					throw new \ResourceApiException($fw);
+				}
 
-			if($fw->ko()) {
-				throw new \ResourceApiException($fw);
-			}
+				// Seul SaleLib::update() sait que ces deux propriétés commandent un recalcul de la vente.
+				SaleLib::update($data->e, $properties);
+
+				if($fw->ko()) {
+					throw new \ResourceApiException($fw);
+				}
+
+			});
 
 			$data->pushObject(NULL, $this->getById($data));
 
@@ -374,21 +416,29 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 		 */
 		$this->requestPatch('marketSale/{id}/round', [], function(\ApiData $data) {
 
-			if($data->e->isOpen() === FALSE) {
-				throw new \ApiException('This sale is not open', 'sale_not_open', 412);
-			}
+			$this->writeInTransaction(function() use($data): void {
 
-			if($data->e['structure']->conf(Configuration::class)->acceptRound() === FALSE) {
-				throw new \ApiException('Rounding is not enabled on this structure', 'market_round_disabled', 412);
-			}
+				// Comme la remise : la vente se rejuge sous son verrou, tenu jusqu'à l'écriture
+				if(
+					Sale::model()->reloadForUpdate($data->e, ['profile', 'closed', 'invoice', 'preparationStatus']) === FALSE or
+					$data->e->isOpen() === FALSE
+				) {
+					throw new \ApiException('This sale is not open', 'sale_not_open', 412);
+				}
 
-			$fw = new \FailWatch();
+				if($data->e['structure']->conf(Configuration::class)->acceptRound() === FALSE) {
+					throw new \ApiException('Rounding is not enabled on this structure', 'market_round_disabled', 412);
+				}
 
-			SaleLib::round($data->e);
+				$fw = new \FailWatch();
 
-			if($fw->ko()) {
-				throw new \ResourceApiException($fw);
-			}
+				SaleLib::round($data->e);
+
+				if($fw->ko()) {
+					throw new \ResourceApiException($fw);
+				}
+
+			});
 
 			$data->pushObject(NULL, $this->getById($data));
 
@@ -443,7 +493,9 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 				throw new \ResourceApiException($fw);
 			}
 
-			SaleLib::updateCustomer($data->e, $data->e['customer']);
+			SaleLib::updateCustomerLocked($data->e, $data->e['customer'], 'customer.lockedApi');
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
 
 			$data->pushObject(NULL, $this->getById($data));
 
@@ -464,6 +516,11 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 		 *
 		 * Aucun service n'est exigé : la route suit doSendTicket de la caisse en ligne (page/market.p.php),
 		 * où tout vendeur du marché envoie le ticket de n'importe laquelle de ses ventes.
+		 *
+		 * Les refus de l'envoi sont ceux de la caisse en ligne, posés par MarketLib::sendTicket() avant que la vente
+		 * se ferme : une structure qui n'est pas installée (Structure::notInstalled), une vente qui porte un avoir
+		 * (Sale::marketCorrected), une installation où l'e-mail est fermé (Mail::closed). Une réponse 200 dit donc
+		 * que l'e-mail est parti en file, ou que la même demande l'y avait déjà mis.
 		 */
 		$this->requestPatch('marketSale/{id}/ticket', [], function(\ApiData $data) {
 
@@ -494,13 +551,66 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 				throw new \ResourceApiException($fw);
 			}
 
-			MarketLib::sendTicketOnce($data->e, $email, MarketLib::TICKET_API, $requestedAt);
+			// Sous une clé, le compte connecté est celui de l'API : la personne du jeton signe la fermeture et l'envoi
+			MarketLib::sendTicketOnce($data->e, $email, MarketLib::TICKET_API, $requestedAt, $data->eAccessToken['user']);
+
+			// La vente a pu être annulée depuis que la garde l'a lue
+			if($fw->has('Sale::marketTicket')) {
+				throw new \ApiException('Can not send a ticket for this sale', 'accept_send_ticket', 412);
+			}
 
 			if($fw->ko()) {
 				throw new \ResourceApiException($fw);
 			}
 
 			$data->pushObject(NULL, $this->getById($data));
+
+		});
+
+		/**
+		 * Le ticket qu'un appareil va imprimer pour une vente qu'il n'a pas encaissée, d'un autre poste ou saisie à l'écran :
+		 * la vente se ferme sans e-mail, comme « Imprimer » de la caisse en ligne (`doCloseTicket`, page/market.p.php), et la
+		 * réponse dit s'il imprime l'original ou un duplicata. Une vente encaissée par l'appareil passe par l'acte scellé
+		 * de son service (`PATCH marketDevice/{id}/ticket`).
+		 *
+		 * `ticketKey`, 32 caractères hexadécimaux minuscules tirés par l'appareil pour cette impression, rend le renvoi
+		 * sûr (MarketLib::closeTicketOnce()) : la même demande de la même personne retrouve sa réponse. Aucun service n'est
+		 * exigé, comme pour le ticket par e-mail.
+		 */
+		$this->requestPatch('marketSale/{id}/closeTicket', [], function(\ApiData $data) {
+
+			$ticketKey = $data->body['ticketKey'] ?? NULL;
+
+			$fw = new \FailWatch();
+
+			if(MarketLib::checkTicketKey($ticketKey) === FALSE) {
+				Sale::fail('ticketKey.check');
+				throw new \ResourceApiException($fw);
+			}
+
+			$ticket = NULL;
+
+			MarketDevice_0_1betaApi::writeOrRetry(function() use($data, $ticketKey, &$ticket) {
+				$ticket = MarketLib::closeTicketOnce($data->e, $ticketKey, $data->eAccessToken['user']);
+			});
+
+			$fw->validate(onKo: function(\FailWatch $fw) {
+
+				if($fw->has('Sale::marketTicket')) {
+					throw new \ApiException('This sale has no ticket', 'accept_ticket', 412);
+				}
+
+				if($fw->has('Sale::marketCorrected')) {
+					throw new \ApiException('This sale has a credit note', 'ticket_corrected', 412);
+				}
+
+				throw new \ResourceApiException($fw);
+
+			});
+
+			$data->pushObject(NULL, $this->getById($data));
+			$data->push('ticket', $ticket);
+			$data->push('document', $data->e['document']);
 
 		});
 
@@ -545,13 +655,18 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 		$this->element(
 			'selling\Sale',
 			fn(\ApiData $data) => [
-				'id', 'market', 'customer', 'deliveredAt',
+				'id', 'market', 'customer', 'deliveredAt', 'createdAt',
 				'type', 'taxes', 'hasVat', 'vatApplication',
 				'priceExcludingVat', 'priceIncludingVat', 'vat',
 				'discountPercent', 'discountValue', 'discountRound',
 				'itemsCount', 'organic', 'conversion', 'nature',
 				'preparationStatus', 'paymentStatus', 'paymentAmount', 'paidAt', 'closed', 'secured', 'marketDevice',
-				...($this->isList($data) ? [] : ['items', 'payments', 'readerCheckoutSent'])
+				...($this->isList($data) ? ['correctedSale', 'correctedBy'] : ['items', 'payments', 'readerCheckoutSent']),
+				// Une correction se prépare devant le client : ce que la vente a scellé se lit au moment du geste, sur elle
+				// seule, et ne sort ni d'une liste ni de la réponse d'une écriture
+				...($this->isRead($data) ? ['correction', 'correctedSale', 'correctedBy', 'credited'] : []),
+				// Ce que le ticket imprime de plus, lu avant de l'imprimer
+				...($this->isRead($data) ? ['document', 'soldAt', 'marketSequence', 'vatByRate'] : [])
 			],
 			[
 				'itemsCount' => fn(\ApiData $data, Sale $e) => $e['items'],
@@ -560,9 +675,34 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 				'market' => fn(\ApiData $data, Sale $e) => $e['marketParent']->empty() ? NULL : $e['marketParent']['id'],
 				'payments' => fn(\ApiData $data, Sale $e) => Sale_0_1betaApi::getPayments($e['cPayment'], market: TRUE),
 				'readerCheckoutSent' => fn(\ApiData $data, Sale $e) => $e['readerCheckoutSent'],
+				'correction' => fn(\ApiData $data, Sale $e) => MarketLib::getMarketCorrect($e),
+				'correctedSale' => fn(\ApiData $data, Sale $e) => $e->isMarketDeviceCorrection() ? $e['duplicateOf']['id'] : NULL,
+				'correctedBy' => fn(\ApiData $data, Sale $e) => $e['correctedBy'],
+				// NULL quand la caisse du site ne donne pas de ticket : une vente en cours ou annulée, l'avoir d'un poste
+				'soldAt' => fn(\ApiData $data, Sale $e) => $e->acceptSendTicket() ? $e->getTicketAt() : NULL,
+				'marketSequence' => fn(\ApiData $data, Sale $e) => $e->getTicketSequence(MarketDeviceSetAsideLib::getBySale($e)),
+				'vatByRate' => fn(\ApiData $data, Sale $e) => $e['hasVat'] ? $e['vatByRate'] : [],
 			],
 			fn(Sale $e) => $e['profile'] === Sale::SALE_MARKET
 		);
+
+	}
+
+	/**
+	 * Une route `requestPatch()` s'exécute hors de toute transaction, à la différence d'`update()` et de `delete()`, et
+	 * un verrou y lève : la transaction s'ouvre ici, tenue de la garde à l'écriture, et un refus la défait.
+	 */
+	private function writeInTransaction(\Closure $write): void {
+
+		$transaction = \ApiRoute::beginTransactionOf(Sale::model());
+		$success = FALSE;
+
+		try {
+			$write();
+			$success = TRUE;
+		} finally {
+			\ApiRoute::endTransactionOf($transaction, $success);
+		}
 
 	}
 
@@ -573,14 +713,13 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 	 * La garde de la vente est ici plutôt que dans chaque route : les trois gestes sur les règlements
 	 * partagent celle du web, Sale::acceptMarketSaleUpdate().
 	 */
-	private function getMethod(\ApiData $data, mixed $method = NULL): \payment\Method {
+	private function getMethod(\ApiData $data, int $method): \payment\Method {
 
 		if($data->e->acceptMarketSaleUpdate() === FALSE) {
 			throw new \ApiException('Can not update this sale', 'accept_market_sale_update', 412);
 		}
 
 		$cMethod = \payment\MethodLib::getForMarket($data->e['structure'], $data->e['customer']);
-		$method ??= $data->body['method'] ?? NULL;
 
 		if($cMethod->offsetExists($method) === FALSE) {
 			throw new \ApiException('Unknown payment method', 'unknown_method', 404);
@@ -601,9 +740,19 @@ class MarketSale_0_1betaApi extends \ModuleApi {
 
 	}
 
+	/** La vente lue pour elle-même, par `GET marketSale/{id}` : le test est ici pour la raison que dit isList(). */
+	private function isRead(\ApiData $data): bool {
+
+		return (
+			$data->routeInfo['requestMethod'] === 'GET' and
+			$this->isList($data) === FALSE
+		);
+
+	}
+
 	public function getSelection(\ModuleModel $m): array {
 
-		return parent::getSelection($m) + self::getSaleDelegates();
+		return parent::getSelection($m) + self::getSaleDelegates() + ['correctedBy' => MarketLib::delegateCorrectedBy()];
 
 	}
 

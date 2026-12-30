@@ -25,6 +25,9 @@ class Line_0_1betaApi extends \ModuleApi {
 				'allowances', 'attributes',
 				'vatRate', 'unitVatRate', 'vatCode', 'vatDueDateCode', 'vatAmount', 'vatExemptionReason',
 				'accountNumber'
+			],
+			[
+				'identifier' => fn(\ApiData $data, Line $e) => $e->getDocumentIdentifier(),
 			]
 		);
 

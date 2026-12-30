@@ -197,6 +197,7 @@ class WaterMeterApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $again['status']);
 		$this->assertEquals('accept_update', $again['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT waterMeter/{id}']['precondition']['accept_update'], $again['body'][0]['message'] ?? NULL);
 
 		// Son nom redevient libre.
 		$response = $this->create('Compteur API à supprimer');
@@ -205,15 +206,19 @@ class WaterMeterApiTest extends \dev\ApiTest {
 
 	}
 
-	public function testUpdateActiveRefused(): void {
+	/** Un corps relu porte le statut actif, qui laisse le compteur en place. */
+	public function testTheReadWaterMeterIsRenamed(): void {
 
-		$created = $this->create('Compteur API actif');
+		$get = ['id' => $this->create('Compteur API actif')['body']['id']];
+		$read = $this->callApi('GET', 'waterMeter/{id}', get: $get)['body'];
 
-		// Le seul changement de statut est la suppression.
-		$response = $this->callApi('PUT', 'waterMeter/{id}', body: ['properties' => ['status'], 'status' => WaterMeter::ACTIVE], get: ['id' => $created['body']['id']]);
+		$response = $this->callApi('PUT', 'waterMeter/{id}', body: ['name' => 'Compteur API renommé'] + $read, get: $get);
 
-		$this->assertEquals(400, $response['status']);
-		$this->assertEquals('WaterMeter::status.deleted', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals([200, 'Compteur API renommé', WaterMeter::ACTIVE], [$response['status'], $response['body']['name'] ?? NULL, $response['body']['status'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'waterMeter/{id}', body: ['status' => WaterMeter::INACTIVE] + $read, get: $get);
+
+		$this->assertEquals([200, WaterMeter::INACTIVE], [$response['status'], $response['body']['status'] ?? NULL], 'inactive supprime le compteur : '.json_encode($response['body']));
 
 	}
 

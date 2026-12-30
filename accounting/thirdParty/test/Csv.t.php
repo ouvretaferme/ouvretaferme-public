@@ -55,6 +55,7 @@ class CsvTest extends \account\AccountingTest {
 			['TEST import SIREN faux', '', '52098765400013', '999999999', '', '', ''],
 			['TEST import mauvais préfixe', '', '', '', '', '40100045', ''],
 			['', '', '', '', 'France', '', ''],
+			['TEST import SIREN court', '', '', '12345678', '', '', ''],
 		]);
 
 		$rows = $data['import'];
@@ -70,11 +71,12 @@ class CsvTest extends \account\AccountingTest {
 		$this->assertEquals(['present', 'name'], [$rows[2]['status'], $rows[2]['present']], 'le nom reconnaît un tiers sans casse ni accents');
 
 		$this->assertEquals(['siretFormat', 'countryUnknown'], $rows[3]['errors'], 'un SIRET de 13 chiffres et un pays inconnu sont en erreur');
+		$this->assertEquals(['sirenFormat'], $rows[7]['errors'], 'un SIREN de 8 chiffres n\'est en erreur qu\'une fois');
 		$this->assertEquals(['sirenSiret'], $rows[4]['errors'], 'un SIREN qui ne commence pas le SIRET est en erreur');
 		$this->assertEquals(['customer_accountPrefix'], $rows[5]['errors'], 'un numéro client préfixé 401 est en erreur');
 		$this->assertEquals(TRUE, in_array('nameMissing', $rows[6]['errors'], TRUE), 'une ligne sans nom est en erreur');
 
-		$this->assertEquals(['create' => 1, 'present' => 2, 'error' => 4], $data['counts'], 'les trois comptes de l\'aperçu');
+		$this->assertEquals(['create' => 1, 'present' => 2, 'error' => 5], $data['counts'], 'les trois comptes de l\'aperçu');
 
 	}
 

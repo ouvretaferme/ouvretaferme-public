@@ -159,7 +159,8 @@ class Declaration extends DeclarationElement {
 			return $this->isDeclared() and $this->isPaid() === FALSE;
 		}
 
-		return $this->isAccounted() and $this->isPaid() === FALSE;
+		// Enregistrée de nouveau, la déclaration redevient brouillon et garde la date de sa comptabilisation
+		return $this->isDeclared() and $this->isAccounted() and $this->isPaid() === FALSE;
 
 	}
 
@@ -291,13 +292,6 @@ class Declaration extends DeclarationElement {
 
 		return (float)($this['data']['0705'] ?? 0);
 
-	}
-
-	public function isDeclarationOpenPeriod(): bool {
-
-		$this->expects(['limit']);
-
-		return \Clock::date() <= date('Y-m-d', strtotime($this['limit']));
 	}
 
 	/**

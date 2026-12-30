@@ -89,15 +89,18 @@ class InvitationLib extends InvitationCrud {
 	}
 
 	/**
-	 * Invite des fermes du réseau dans une collecte, une adresse par ligne, chacune avec son lien
-	 * personnel.
+	 * Invite des fermes du réseau dans une collecte, chacune avec son lien personnel.
 	 *
 	 * Tout ou rien : une seule adresse refusée et aucune invitation n'est écrite ni envoyée. Le
 	 * réseau corrige sa liste et la renvoie entière, sans avoir à trier celles qui sont parties.
+	 *
+	 * Un verrou par réseau, comme pour l'envoi du relevé (`CommunityLib::sendReport()`) : l'étape
+	 * `duplicate` lit sous le verrou les adresses déjà invitées, et deux envois de la même liste au
+	 * même moment n'écrivent pas deux fois à la même adresse.
 	 */
-	public static function inviteCommunity(\structure\Structure $eStructureCommunity, string $lines, Collect $eCollect): \Collection {
+	public static function inviteCommunity(\structure\Structure $eStructureCommunity, string $emailsPosted, Collect $eCollect): \Collection {
 
-		$emails = self::getEmails($lines);
+		$emails = \structure\InviteLib::splitEmails($emailsPosted);
 
 		$fw = new \FailWatch();
 
@@ -106,6 +109,48 @@ class InvitationLib extends InvitationCrud {
 			Invitation::fail('emails.empty');
 		} else if(count($emails) > QuotationSetting::INVITATION_COMMUNITY) {
 			Invitation::fail('emails.limit');
+		}
+
+		$fw->validate();
+
+		$lock = 'quotation-invite-'.$eStructureCommunity['id'];
+		$cInvitation = new \Collection();
+
+		\Cache::redis()->lock(
+			$lock,
+			function() use($eStructureCommunity, $emails, $eCollect, $lock, &$cInvitation) {
+
+				// Cache::lock() ne rend pas la clé quand onSuccess lève, ce que fait la validation d'une
+				// adresse refusée : sans ce finally, le réseau attendrait l'expiration du verrou pour
+				// renvoyer sa liste corrigée.
+				try {
+
+					if(ResponseLib::checkAsk($eStructureCommunity, $eCollect)) {
+						$cInvitation = self::inviteCommunityLocked($eStructureCommunity, $emails, $eCollect);
+					}
+
+				} finally {
+					\Cache::redis()->delete($lock);
+				}
+
+			},
+			fn() => Invitation::fail('emails.locked', ['eStructureCommunity' => $eStructureCommunity]),
+			60
+		);
+
+		$fw->validate();
+
+		return $cInvitation;
+
+	}
+
+	private static function inviteCommunityLocked(\structure\Structure $eStructureCommunity, array $emails, Collect $eCollect): \Collection {
+
+		$fw = new \FailWatch();
+
+		// Sous le verrou : deux envois au même moment liraient sinon le même compte.
+		if(\user\ThrottleLib::isExceeded('quotation-invite', $eStructureCommunity['id'], QuotationSetting::INVITATION_DAY_MAX)) {
+			Invitation::fail('emails.throttled', ['count' => \user\ThrottleLib::count('quotation-invite', $eStructureCommunity['id'])]);
 		}
 
 		$fw->validate();
@@ -135,32 +180,11 @@ class InvitationLib extends InvitationCrud {
 
 			self::send($eStructureCommunity, $eInvitation, $eCollect, $eCustomize);
 
+			\user\ThrottleLib::hit('quotation-invite', $eStructureCommunity['id'], QuotationSetting::INVITATION_DAY_WINDOW);
+
 		}
 
 		return $cInvitation;
-
-	}
-
-	/**
-	 * Les adresses d'une zone de texte, une par ligne, sans ligne vide ni adresse répétée.
-	 *
-	 * La casse se replie ici pour le seul dédoublonnage : c'est `build()` qui écrit l'adresse.
-	 */
-	private static function getEmails(string $lines): array {
-
-		$emails = [];
-
-		foreach(preg_split('/\R/', $lines) as $line) {
-
-			$email = trim($line);
-
-			if($email !== '') {
-				$emails[mb_strtolower($email)] = $email;
-			}
-
-		}
-
-		return array_values($emails);
 
 	}
 

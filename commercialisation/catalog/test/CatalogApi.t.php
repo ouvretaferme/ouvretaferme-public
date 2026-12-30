@@ -87,5 +87,28 @@ class CatalogApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Un catalogue sans nom, plus ancien que la règle, se renvoie tel quel. */
+	public function testTheReadCatalogWithoutName(): void {
+
+		$create = $this->callApi('POST', 'catalog', body: ['name' => 'Test API Catalog sans nom', 'type' => 'private', 'availability' => 'custom']);
+		$get = ['id' => $create['body']['id']];
+
+		Catalog::model()->update(new Catalog($get), ['name' => NULL]);
+
+		$read = $this->callApi('GET', 'catalog/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'catalog/{id}', body: ['comment' => 'Relu'] + $read, get: $get);
+
+		$this->assertEquals([200, NULL, 'Relu'], [$response['status'], $response['body']['name'] ?? NULL, $response['body']['comment'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'catalog/{id}', body: ['name' => 'Fruits'] + $read, get: $get);
+
+		$this->assertEquals([200, 'Fruits'], [$response['status'], $response['body']['name'] ?? NULL], json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'catalog/{id}', body: $read, get: $get);
+
+		$this->assertEquals([400, ['Catalog::name.check']], [$response['status'], array_column($response['body'], 'code')], 'le nom enregistré ne se retire pas');
+
+	}
+
 }
 ?>

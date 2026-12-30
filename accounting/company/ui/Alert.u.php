@@ -13,7 +13,7 @@ class AlertUi {
 			'Onboarding::legalCategory.check' => s("Choisissez la forme juridique de votre structure."),
 			'Onboarding::legalName.empty' => s("Indiquez la raison sociale de votre structure."),
 			'Onboarding::notInstalled' => new OnboardingUi()->getNotInstalled($options['producerType']),
-			'Onboarding::accountingTables' => s("Le module de gestion ne peut pas être activé sur cette structure, dont la base porte déjà des tables de comptabilité."),
+			'Onboarding::accountingTables' => s("Le module de gestion ne peut pas être activé sur cette structure. Contactez l'équipe de Ouvretaferme."),
 			'Onboarding::legalCategory.missing' => s("Renseignez d'abord la forme juridique de votre structure à la première étape."),
 			'Onboarding::hasVat.missing' => s("Indiquez d'abord à la première étape si votre structure est redevable de la TVA."),
 
@@ -21,7 +21,7 @@ class AlertUi {
 
 			'AccountingHelp::realService' => AccountingHelpUi::getRealServiceRefusal(),
 			'AccountingHelp::alreadyPending' => s("Une demande est déjà en cours pour votre structure."),
-			'AccountingHelp::alreadyDone' => s("Cette demande a été traitée. Pour nous écrire à nouveau, faites une nouvelle demande."),
+			'AccountingHelp::alreadyDone' => s("Cette demande est traitée. Pour écrire à l'équipe, faites une nouvelle demande."),
 			'AccountingHelp::notSubscribed' => s("Cette aide personnalisée est disponible avec un abonnement à une offre Gestion ou Pilotage."),
 			'AccountingHelp::tooMany' => s("Vous pouvez envoyer {value} fichiers au plus à la fois.", \help\FileLib::MAX_FILES),
 			'AccountingHelp::tooBig', 'AccountingHelp::requestTooBig' => s("Vos fichiers dépassent {value} Mo au total. Envoyez les plus lourds dans un second temps, depuis la page de votre demande.", (int)(\help\FileLib::MAX_TOTAL_SIZE / 1024 / 1024)),
@@ -49,9 +49,7 @@ class AlertUi {
 
 		return match($fqn) {
 
-			'Company::created' => s("Votre structure a bien été configurée, à vous de jouer !"),
-
-			'AccountingHelp::created' => s("Votre demande nous est bien parvenue, nous revenons vers vous rapidement !"),
+			'AccountingHelp::created' => s("Votre demande est envoyée à l'équipe de Ouvretaferme."),
 
 			'ProofAddress::accepted' => s("Vous pouvez utiliser l'adresse de dépôt."),
 

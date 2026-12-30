@@ -83,7 +83,7 @@ class PreparationLib {
 				fn() => $this->where('m1.id', $eSaleSelected),
 				fn() => $this->wherePreparationStatus(Sale::CONFIRMED)
 			)
-			->sort(new \Sql('FIELD(m1.id, '.implode(', ', $ids).')'))
+			->sort(new \Sql('FIELD(m1.id, '.implode(', ', array_map(intval(...), $ids)).')'))
 			->getCollection(NULL, NULL, 'id');
 
 	}

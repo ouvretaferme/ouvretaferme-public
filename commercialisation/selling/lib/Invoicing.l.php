@@ -4,6 +4,31 @@ namespace selling;
 class InvoicingLib {
 
 	/**
+	 * Refuse l'envoi des factures dont le client porte un numéro de TVA français à clé fausse
+	 * (`\structure\Structure::hasWrongVatKey()`) : la plateforme agréée les rejette sur le numéro de TVA
+	 * de l'acheteur (BT-48). Le refus vient avant tout appel à la plateforme, une fois par client.
+	 */
+	public static function checkCustomerVatNumbers(\Collection $cInvoice): void {
+
+		$customers = [];
+
+		foreach($cInvoice as $eInvoice) {
+
+			$eCustomer = $eInvoice['customer'];
+
+			if(
+				$eCustomer->hasWrongVatKey() and
+				in_array($eCustomer['id'], $customers, TRUE) === FALSE
+			) {
+				$customers[] = $eCustomer['id'];
+				\Fail::log('selling\Invoice::customerVatNumberKey', [$eCustomer]);
+			}
+
+		}
+
+	}
+
+	/**
 	 * Prépare les adresses pour le téléchargement du fichier.
 	 *
 	 * @param Invoice $eInvoice
@@ -71,7 +96,9 @@ class InvoicingLib {
 	 * la facture, l'UBL dit la facture émise : client, structure, mentions, cadre de facturation, échéance,
 	 * déjà payé et net à payer, moyen de paiement, catégories de TVA et périodes sont ceux de son CII, et un
 	 * règlement arrivé depuis part par la donnée de paiement (`pdp\InvoiceLib::afterSend()`). L'intégrité du
-	 * contenu d'une facture se garde de son émission à la fin de sa conservation (CGI, art. 289).
+	 * contenu d'une facture se garde de son émission à la fin de sa conservation (CGI, art. 289, V ; repris
+	 * au 1er janvier 2027 par CIBS, art. L216-38).
+	 * Cet article renvoie au livre des procédures fiscales.
 	 *
 	 * Sans Factur-X lisible (PDF édité avant le 2026-10-06, acheteur public servi en PDF simple, CII incomplet
 	 * à l'édition, PDF absent ou d'une autre facture), l'UBL part avec les données du jour : c'est le seul cas
@@ -248,6 +275,10 @@ class InvoicingLib {
 	 * Les adresses électroniques (BT-34, BT-49) se configurent encore après l'édition, sans réécrire le PDF :
 	 * il ne part que si celles de son XML sont celles que la facture porte au moment de l'envoi, une fois
 	 * figées par `generate()`. Sinon, l'UBL part seul.
+	 *
+	 * Exception choisie à cette règle : il ne part pas non plus quand son XML compte une ligne en colis (BT-149 différent
+	 * de 1). La norme y lit 5 kg là où le PDF imprime 60 kg, et l'UBL dit la quantité que le PDF émis imprime déjà. Le
+	 * numéro, les prix, les montants et les totaux ne changent pas, et ce PDF n'est ni refait ni remplacé.
 	 */
 	public static function getFacturx(Invoice $eInvoice, array $issued): ?string {
 
@@ -264,6 +295,10 @@ class InvoicingLib {
 			$issued['reading']['seller']['electronicAddress'] !== $eInvoice->getDocumentStructureElectronicAddress() or
 			$issued['reading']['buyer']['electronicAddress'] !== $eInvoice->getDocumentCustomerElectronicAddress()
 		) {
+			return NULL;
+		}
+
+		if(array_any($issued['reading']['lines'], fn(array $line) => $line['priceBase'] !== 1.0)) {
 			return NULL;
 		}
 
@@ -304,6 +339,28 @@ class InvoicingLib {
 		}
 
 		return [$eStructure, $eInvoice];
+
+	}
+
+	/**
+	 * Pose sur les factures d'une liste leur facture électronique, telle que `invoicing?` la charge
+	 * (`\invoicing\InvoicingLib::delegate()`) : lue ligne par ligne, chacune referait aussi la lecture de ses règlements.
+	 */
+	public static function fillByInvoices(\structure\Structure $eStructure, \Collection $cInvoice): void {
+
+		$cInvoiceSent = $cInvoice->find(fn(Invoice $eInvoice) => ($eInvoice->notEmpty() and $eInvoice['invoicing']->notEmpty()), clone: FALSE);
+
+		if($cInvoiceSent->empty()) {
+			return;
+		}
+
+		\structure\StructureLib::connectDatabase($eStructure);
+
+		$cInvoicing = \invoicing\InvoicingLib::getByIds($cInvoiceSent->getColumnCollection('invoicing')->getIds(), \invoicing\Invoicing::getMinimumSelection(), index: 'id');
+
+		foreach($cInvoiceSent as $eInvoice) {
+			$eInvoice['invoicing'] = $cInvoicing[$eInvoice['invoicing']['id']] ?? $eInvoice['invoicing'];
+		}
 
 	}
 

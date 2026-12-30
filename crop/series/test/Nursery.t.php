@@ -215,26 +215,110 @@ class NurseryTest extends SeriesFixtureTest {
 	}
 
 	/**
-	 * Un second semis de la même culture ne la date pas et n'apporte pas son matériel : le premier compte.
+	 * Un second semis en pépinière de la culture la repique (décidé le 2026-12-17) : la plaque du premier compte de son
+	 * semis au second, celle du second jusqu'à la plantation. Une plaque de 35 mottes porte 22,9 plateaux des 800
+	 * plants, 23 arrondis. La liste montre l'étape de la semaine choisie.
 	 */
-	public function testSecondSowing(): void {
+	public function testRepotting(): void {
 
 		if($this->requireNursery() === FALSE) {
 			return;
 		}
 
 		$eToolTray = $this->createTray(104);
-		$eToolTrayOther = $this->createTray(112);
+		$eToolTrayRepotting = $this->createTray(35);
 
 		$eCultivation = $this->createNursery($this->week(10), [$eToolTray], $this->week(14));
-		$this->createTaskSeedling($eCultivation, [$eToolTrayOther], $this->week(12));
+		$this->createTaskSeedling($eCultivation, [$eToolTrayRepotting], $this->week(12));
 
 		$nursery = NurseryLib::getWeeks($this->eStructure, $this->getSeason());
 		$eCultivationRead = $nursery['cCultivation'][$eCultivation['id']];
 
-		$this->assertEquals($this->week(10), $eCultivationRead['nurseryStart'], 'le premier semis date l\'entrée');
-		$this->assertTrue($eCultivationRead['eToolTray']->is($eToolTray), 'la plaque du premier semis');
-		$this->assertEquals(1, $nursery['weeks'][$this->week(12)]['cultivations'], 'la culture n\'est comptée qu\'une fois');
+		$this->assertEquals([$this->week(10), $this->week(14)], [$eCultivationRead['nurseryStart'], $eCultivationRead['nurseryEnd']], 'le premier semis date l\'entrée, la plantation la sortie');
+		$this->assertEquals([$this->week(10), $this->week(12)], array_column($eCultivationRead['nurseryStages'], 'week'), 'deux étapes');
+
+		foreach([10 => [$eToolTray['id'] => 8], 11 => [$eToolTray['id'] => 8], 12 => [$eToolTrayRepotting['id'] => 23], 13 => [$eToolTrayRepotting['id'] => 23]] as $number => $trays) {
+			$this->assertEquals(['trays' => $trays, 'cultivations' => 1, 'without' => 0], $nursery['weeks'][$this->week($number)], 'semaine '.$number.' : une seule plaque comptée');
+		}
+
+		$this->assertFalse(isset($nursery['weeks'][$this->week(14)]), 'la plantation sort la culture');
+		$this->assertEquals([$eToolTrayRepotting['id'] => 23, $eToolTray['id'] => 8], $nursery['cTool']->makeArray(fn(\work\Tool $eTool) => $eTool['peak'], preserveKeys: TRUE), 'les deux plaques employées, à leur plus fort');
+
+		NurseryLib::getPlace($nursery, NULL);
+
+		NurseryLib::setWeek($nursery['cCultivation'], $this->week(11));
+		$this->assertEquals([TRUE, 8, 1.92, NULL, $this->week(12)], [$eCultivationRead['eToolTray']->is($eToolTray), $eCultivationRead['trays'], $eCultivationRead['area'], $eCultivationRead['nurseryRepotted'], $eCultivationRead['nurseryRepotting']], 'avant le repiquage, la plaque de semis');
+
+		NurseryLib::setWeek($nursery['cCultivation'], $this->week(13));
+		$this->assertEquals([TRUE, 23, 5.52, $this->week(12), NULL], [$eCultivationRead['eToolTray']->is($eToolTrayRepotting), $eCultivationRead['trays'], $eCultivationRead['area'], $eCultivationRead['nurseryRepotted'], $eCultivationRead['nurseryRepotting']], 'après le repiquage, la plaque de mottes');
+		$this->assertEquals($this->week(12), $eCultivationRead['eTaskSeedling']['plannedWeek'], 'le semis lu est celui du repiquage');
+
+	}
+
+	/**
+	 * Chaque semis suivant remplace le contenant du précédent, dans l'ordre des semaines et non de la saisie. Deux
+	 * semis de la même semaine n'ouvrent qu'une étape, la dernière saisie, et un semis à la plantation ou après n'en
+	 * ouvre aucune.
+	 */
+	public function testRepottingOrder(): void {
+
+		if($this->requireNursery() === FALSE) {
+			return;
+		}
+
+		$eToolTrayFirst = $this->createTray(104);
+		$eToolTraySecond = $this->createTray(35);
+		$eToolTrayThird = $this->createTray(112);
+		$eToolTrayLate = $this->createTray(50);
+
+		// Saisi en premier, le semis de la semaine 12 n'en est pas moins le deuxième
+		$eCultivation = $this->createNursery($this->week(12), [$eToolTraySecond], $this->week(16));
+		$this->createTaskSeedling($eCultivation, [$eToolTrayThird], $this->week(14));
+		$this->createTaskSeedling($eCultivation, [$eToolTrayLate], $this->week(10));
+		$this->createTaskSeedling($eCultivation, [$eToolTrayFirst], $this->week(10));
+		$this->createTaskSeedling($eCultivation, [$eToolTrayLate], $this->week(16));
+		$this->createTaskSeedling($eCultivation, [$eToolTrayLate], $this->week(18));
+
+		$nursery = NurseryLib::getWeeks($this->eStructure, $this->getSeason());
+		$eCultivationRead = $nursery['cCultivation'][$eCultivation['id']];
+
+		$this->assertEquals([$this->week(10), $this->week(16)], [$eCultivationRead['nurseryStart'], $eCultivationRead['nurseryEnd']], 'le semis le plus tôt date l\'entrée');
+		$this->assertEquals([$this->week(10), $this->week(12), $this->week(14)], array_column($eCultivationRead['nurseryStages'], 'week'), 'trois étapes, une par semaine de semis avant la plantation');
+
+		$this->assertEquals([$eToolTrayFirst['id'] => 8], $nursery['weeks'][$this->week(10)]['trays'], 'à la même semaine, le dernier semis saisi');
+		$this->assertEquals([$eToolTraySecond['id'] => 23], $nursery['weeks'][$this->week(13)]['trays'], 'le deuxième remplace le premier');
+		$this->assertEquals([$eToolTrayThird['id'] => 8], $nursery['weeks'][$this->week(15)]['trays'], 'le troisième remplace le deuxième');
+		$this->assertFalse($nursery['cTool']->offsetExists($eToolTrayLate['id']), 'les semis à la plantation ou après ne comptent pas');
+
+	}
+
+	/**
+	 * Un repiquage sans plaque change aussi le contenant : la culture est comptée sans plateau à partir de lui, et c'est
+	 * sur lui que la liste propose de choisir un plateau.
+	 */
+	public function testRepottingWithoutTray(): void {
+
+		if($this->requireNursery() === FALSE) {
+			return;
+		}
+
+		$eToolTray = $this->createTray(104);
+
+		$eCultivation = $this->createNursery($this->week(10), [$eToolTray], $this->week(14));
+		$eTaskRepotting = $this->createTaskSeedling($eCultivation, [], $this->week(12));
+
+		$nursery = NurseryLib::getWeeks($this->eStructure, $this->getSeason());
+
+		$this->assertEquals(['trays' => [$eToolTray['id'] => 8], 'cultivations' => 1, 'without' => 0], $nursery['weeks'][$this->week(11)], 'la plaque de semis');
+		$this->assertEquals(['trays' => [], 'cultivations' => 1, 'without' => 1], $nursery['weeks'][$this->week(12)], 'repiquée sans plaque');
+
+		$data = $this->runPage($this->getSeason(), ['week' => $this->week(12)]);
+		$eCultivationRead = $data->nursery['cCultivation'][$eCultivation['id']];
+
+		$this->assertEquals([TRUE, NULL, NULL], [$eCultivationRead['eToolTray']->empty(), $eCultivationRead['trays'], $eCultivationRead['area']], 'la liste montre l\'étape sans plateau');
+		$this->assertTrue($eCultivationRead['eTaskSeedling']->is($eTaskRepotting), 'le plateau se choisit sur le repiquage');
+		$this->assertTrue($eCultivationRead['eTaskSeedling']['canTray'], 'par qui gère la structure');
+		$this->assertTrue(str_contains($this->render($data), 'post-id="'.$eTaskRepotting['id'].'" post-structure="'.$this->eStructure['id'].'" post-tool="'.$eToolTray['id'].'"'), 'le choix rendu écrit le repiquage');
 
 	}
 
@@ -439,14 +523,12 @@ class NurseryTest extends SeriesFixtureTest {
 		$data = $this->runPage($this->getSeason(), ['week' => '<b>']);
 		$this->assertEquals($default, $data->week, 'une semaine mal écrite, comme sans semaine');
 
+		$this->openSeason($this->getSeason() + 1);
+
 		$data = $this->runPage($this->getSeason() + 1, ['week' => ($this->getSeason() + 1).'-W12']);
 		$this->assertEquals([0, FALSE], [$data->nSeries, property_exists($data, 'week')], 'une saison sans série attend ses séries, sans lire la semaine demandée');
 
 		// Une saison qui a ses séries et une année sans rien en pépinière : la page garde le bloc et ses flèches, sans semaine
-		if($this->assertDecorPresent($this->eStructure->conf(\map\Configuration::class)->checkSeason($this->getSeason() + 1), 'la saison qui suit ouverte par la structure') === FALSE) {
-			return;
-		}
-
 		$data = $this->runPage($this->getSeason(), ['year' => (string)($this->getSeason() + 1)]);
 		$this->assertEquals([$this->getSeason() + 1, NULL, []], [$data->year, $data->week, $data->groups], 'une année vide n\'a ni semaine ni liste');
 
@@ -501,9 +583,7 @@ class NurseryTest extends SeriesFixtureTest {
 		$season = $this->getSeason();
 		$next = $season + 1;
 
-		if($this->assertDecorPresent($this->eStructure->conf(\map\Configuration::class)->checkSeason($next), 'la saison qui suit ouverte par la structure') === FALSE) {
-			return;
-		}
+		$this->openSeason($next);
 
 		$eToolTray = $this->createTray(104);
 		$this->createNursery($this->week(10), [$eToolTray], $this->week(14));
@@ -562,11 +642,9 @@ class NurseryTest extends SeriesFixtureTest {
 		}
 
 		$season = $this->getSeason();
-		$configuration = $this->eStructure->conf(\map\Configuration::class);
+		$this->openSeason($season + 1);
 
-		if($this->assertDecorPresent($configuration->checkSeason($season + 1), 'la saison qui suit ouverte par la structure') === FALSE) {
-			return;
-		}
+		$configuration = $this->eStructure->conf(\map\Configuration::class);
 
 		$this->createNursery($this->week(10), [$this->createTray(104)], $this->week(14));
 
@@ -689,6 +767,15 @@ class NurseryTest extends SeriesFixtureTest {
 		Task::model()->update($eTask, ['tools' => [$eToolTray['id'], $eToolOther['id']]]);
 		$this->assertEquals(\ReloadAction::class, $this->executeUpdateTray($eTask['id'], $eToolOther['id']), 'le plateau en place choisi de nouveau');
 		$this->assertEquals([$eToolOther['id']], $read($eTask), 'le plateau retiré remplacé');
+
+		// Sans `build()` : le cas veut un plateau déjà compté sur le semis, à côté d'un autre matériel
+		\work\Tool::model()->update($eToolTray, ['status' => \work\Tool::ACTIVE]);
+		$this->resetToolCache();
+		Task::model()->update($eTask, ['tools' => [$eToolOther['id'], $eToolNotTray['id']], 'toolsQuantity' => [$eToolOther['id'] => 4, $eToolNotTray['id'] => 2]]);
+
+		$this->executeUpdateTray($eTask['id'], $eToolTray['id']);
+		$this->executeUpdateTray($eTask['id'], $eToolOther['id']);
+		$this->assertEquals([$eToolNotTray['id'] => 2], Task::model()->select('toolsQuantity')->whereId($eTask['id'])->getValue('toolsQuantity'), 'le plateau remplacé puis remis n\'a plus de nombre, le reste du matériel garde le sien');
 
 	}
 
@@ -818,6 +905,45 @@ class NurseryTest extends SeriesFixtureTest {
 		Task::model()->update($eTaskPlantation, ['status' => Task::DONE, 'doneWeek' => $this->week(14)]);
 
 		$this->assertTrue($next()->empty(), 'plus rien à faire');
+
+	}
+
+	/**
+	 * Le repiquage à faire vient après le semis fait, et avant la plantation.
+	 */
+	public function testTaskNextRepotting(): void {
+
+		if($this->requireNursery() === FALSE) {
+			return;
+		}
+
+		$eToolTray = $this->createTray(104);
+		$eCultivation = $this->createNursery($this->week(10), [$eToolTray], $this->week(14));
+		$eTaskRepotting = $this->createTaskSeedling($eCultivation, [$eToolTray], $this->week(12));
+
+		$next = fn() => NurseryLib::getWeeks($this->eStructure, $this->getSeason())['cCultivation'][$eCultivation['id']]['eTaskNext'];
+
+		Task::model()->update($next(), ['status' => Task::DONE, 'doneWeek' => $this->week(10)]);
+		$this->assertTrue($next()->is($eTaskRepotting), 'le semis fait, le repiquage à faire');
+
+		Task::model()->update($eTaskRepotting, ['status' => Task::DONE, 'doneWeek' => $this->week(12)]);
+		$this->assertEquals(ACTION_PLANTATION, $next()['action']['fqn'], 'le repiquage fait, la plantation à faire');
+
+		// Un semis que remplace un autre de la même semaine reste à cocher, et un semis à la plantation ne se coche pas d'ici
+		$eCultivationSameWeek = $this->createNursery($this->week(10), [$eToolTray], $this->week(14));
+		$eTaskReplaced = Task::model()->select(['id'])->whereCultivation($eCultivationSameWeek)->whereAction($this->getAction(ACTION_SEMIS_PEPINIERE))->get();
+		$this->createTaskSeedling($eCultivationSameWeek, [$eToolTray], $this->week(10));
+		$this->createTaskSeedling($eCultivationSameWeek, [$eToolTray], $this->week(14));
+
+		$eCultivationRead = NurseryLib::getWeeks($this->eStructure, $this->getSeason())['cCultivation'][$eCultivationSameWeek['id']];
+		$this->assertEquals(1, count($eCultivationRead['nurseryStages']), 'une seule étape');
+		$this->assertTrue($eCultivationRead['eTaskNext']->is($eTaskReplaced), 'le semis remplacé, le premier saisi, d\'abord');
+
+		// Une écriture de masse, en tableau : le décor fait d'un coup les deux semis de la semaine 10
+		Task::model()->whereCultivation($eCultivationSameWeek)->whereAction($this->getAction(ACTION_SEMIS_PEPINIERE))->wherePlannedWeek($this->week(10))->update(['status' => Task::DONE, 'doneWeek' => $this->week(10)]);
+
+		$eCultivationRead = NurseryLib::getWeeks($this->eStructure, $this->getSeason())['cCultivation'][$eCultivationSameWeek['id']];
+		$this->assertEquals(ACTION_PLANTATION, $eCultivationRead['eTaskNext']['action']['fqn'], 'le semis de la semaine de plantation ne passe pas avant elle');
 
 	}
 

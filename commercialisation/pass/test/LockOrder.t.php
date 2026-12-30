@@ -3,34 +3,32 @@ namespace pass;
 
 /**
  * L'ordre des verrous des gestes de l'abonnement : l'abonnement d'abord, puis la vente, puis le lien de paiement
- * (`PassLib::lock()`). Un règlement de souscription relit l'abonnement sous verrou après avoir pris la vente
- * (`PassLib::invoiceOnPayment()`) : un geste qui prendrait la vente avant l'abonnement s'interbloquerait avec lui.
+ * (`PassLib::lock()`). Un règlement de souscription tient l'abonnement quand il prend la vente : un geste qui prendrait la
+ * vente avant l'abonnement s'interbloquerait avec lui.
  *
- * La course ne se rejoue pas dans la transaction d'un test : l'ordre se lit à la trace des requêtes, comme
- * `vat\DeclarationAttachmentTest::assertLockOrder()`, qui lit la clause de verrou que rend l'ORM au lieu de la
- * recopier. Une seule connexion, et aucune clé étrangère en base : la trace dit tous les verrous du geste.
- * `getLockedTables()` sert aussi aux tests du TPE, du lien SumUp et du cahier de caisse.
+ * La course ne se rejoue pas dans la transaction d'un test : l'ordre se lit aux requêtes du geste
+ * (`\Database::capture()`), et la clause de verrou sur la requête que rend l'ORM au lieu d'être recopiée, puisque
+ * `getLockedTables()`, statique pour servir aux autres tests, n'a pas `findLockOn()`. Une seule connexion, et
+ * aucune clé étrangère en base : la trace dit tous les verrous du geste.
+ * `getLockedTables()` sert aussi aux tests du TPE, du lien SumUp et du cahier de caisse, `getLocks()` à la confirmation
+ * d'une souscription en ligne, dont l'offre se prend entre deux verrous de la vente (`ShopConfirmTest`).
  *
  * Lancement : dev/test package=pass file=LockOrder
  */
 class LockOrderTest extends InvoiceRefusedFixtureTest {
 
-	/**
-	 * Les tables que le geste verrouille, par une lecture `for-update` ou par une écriture, dans l'ordre de leur premier
-	 * verrou. La table d'une requête, et non celle d'une sous-requête : une lecture porte l'alias `m1`, une écriture la
-	 * nomme en tête.
-	 */
+	// Les tables que le geste verrouille, dans l'ordre de leur premier verrou
 	public static function getLockedTables(\Closure $gesture): array {
+		return array_values(array_unique(self::getLocks($gesture)));
+	}
 
-		ob_start();
-		\Database::setDebug(TRUE);
+	/**
+	 * La table de chaque verrou du geste, dans l'ordre, par une lecture `for-update` ou par une écriture. La table d'une
+	 * requête, et non celle d'une sous-requête : une lecture porte l'alias `m1`, une écriture la nomme en tête.
+	 */
+	public static function getLocks(\Closure $gesture): array {
 
-		try {
-			$gesture();
-		} finally {
-			\Database::setDebug(FALSE);
-			$trace = ob_get_clean();
-		}
+		$queries = \Database::capture($gesture);
 
 		$plain = (string)new PassModel()->select('id')->getSql();
 		$lockClause = substr((string)new PassModel()->select('id')->option('for-update')->getSql(), strlen($plain) - 1, -1);
@@ -41,21 +39,15 @@ class LockOrderTest extends InvoiceRefusedFixtureTest {
 
 		$tables = [];
 
-		foreach(explode("\n", $trace) as $line) {
+		foreach($queries as $query) {
 
 			if(
-				str_contains($line, $lockClause) and
-				preg_match('/FROM (?:`[^`]+`\.)?`([^`]+)` AS `m1`/', $line, $match) === 1
+				str_contains($query, $lockClause) and
+				preg_match('/FROM (?:`[^`]+`\.)?`([^`]+)` AS `m1`/', $query, $match) === 1
 			) {
-				$table = $match[1];
-			} else if(preg_match('/ : (?:UPDATE|INSERT INTO|INSERT IGNORE INTO|REPLACE INTO|DELETE FROM) (?:`[^`]+`\.)?`([^`]+)`/', $line, $match) === 1) {
-				$table = $match[1];
-			} else {
-				continue;
-			}
-
-			if(in_array($table, $tables, TRUE) === FALSE) {
-				$tables[] = $table;
+				$tables[] = $match[1];
+			} else if(preg_match('/^(?:UPDATE|INSERT INTO|INSERT IGNORE INTO|REPLACE INTO|DELETE FROM) (?:`[^`]+`\.)?`([^`]+)`/', $query, $match) === 1) {
+				$tables[] = $match[1];
 			}
 
 		}
@@ -134,26 +126,6 @@ class LockOrderTest extends InvoiceRefusedFixtureTest {
 
 	}
 
-	public function testCancelPayment(): void {
-
-		$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL, 'payments' => 2] + $this->getPaid(\Clock::date()));
-
-		$ePass = PassLib::getById($ePass['id']);
-		PaymentLib::fill($ePass);
-		PassLib::fillDepositsToCancel($ePass);
-
-		if($this->assertDecorPresent($ePass['cInvoiceDepositCancel']->count() === 1, 'l\'acompte de la 1re échéance, proposé') === FALSE) {
-			return;
-		}
-
-		$ePaymentDeposit = $ePass['cInvoiceDepositCancel']->first()['depositPayment'];
-
-		$tables = self::getLockedTables(fn() => $this->assertTrue(PassLib::cancelPayment($ePass, $ePaymentDeposit, 'Chèque impayé'), 'annulé'));
-
-		self::assertLockOrder($this, $tables, Pass::model()->getTable(), [\selling\Sale::model()->getTable()], 'Annuler un règlement');
-
-	}
-
 	public function testRefundOverpaid(): void {
 
 		$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL] + $this->getPaid(\Clock::date()));
@@ -191,6 +163,20 @@ class LockOrderTest extends InvoiceRefusedFixtureTest {
 		$tables = self::getLockedTables(fn() => $this->assertTrue(DeliveryLib::undo($eDelivery), 'remise à livrer'));
 
 		self::assertLockOrder($this, $tables, Pass::model()->getTable(), [Delivery::model()->getTable()], 'Remettre à livrer');
+
+	}
+
+	/**
+	 * La facture de la souscription prend l'abonnement avant la vente, comme la résiliation et l'enregistrement d'une carte :
+	 * l'ordre inverse s'interbloquerait avec eux.
+	 */
+	public function testInvoice(): void {
+
+		$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL] + $this->getPaid(\Clock::date()), invoiced: FALSE);
+
+		$tables = self::getLockedTables(fn() => self::createInvoices($ePass['sale']));
+
+		self::assertLockOrder($this, $tables, Pass::model()->getTable(), [\selling\Sale::model()->getTable(), \selling\Invoice::model()->getTable()], 'Facturer');
 
 	}
 

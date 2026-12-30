@@ -38,7 +38,7 @@ class LegalCategoryFinancialYearTest extends ProofFixtureTest {
 			$eFinancialYear = $this->getFinancialYearFresh();
 			$owner = (string)\account\AccountSetting::OWNER_S_ACCOUNT_CLASS;
 
-			$withoutProof = WithoutProofLib::prepare(\structure\Structure::getConnected(), $eFinancialYear, 10.0);
+			$withoutProof = WithoutProofLib::prepare(\structure\Structure::getConnected(), $eFinancialYear);
 
 			$this->assertEquals($isIndividual ? WithoutProofLib::INDIVIDUAL : WithoutProofLib::COMPANY, $withoutProof['kind'], $label.' : la forme de l\'exercice');
 			$this->assertEquals($isIndividual, $withoutProof['cAccount']->offsetExists($owner), $label.' : le 108 proposé hors des charges pour une entreprise individuelle seulement');
@@ -84,10 +84,15 @@ class LegalCategoryFinancialYearTest extends ProofFixtureTest {
 			$fw = new \FailWatch();
 			$refused = FALSE;
 
+			// La transaction de doCreate, où checkJournal() pose ses verrous
+			\journal\Operation::model()->beginTransaction();
+
 			try {
-				WritingLib::checkJournal($eStructure, $eProof['id'], WritingLib::ASSOCIATE, []);
+				WritingLib::checkJournal($eStructure, $eProof['id'], WritingLib::ASSOCIATE, [], forUpdate: TRUE);
 			} catch(\NotExpectedAction) {
 				$refused = TRUE;
+			} finally {
+				\journal\Operation::model()->commit();
 			}
 
 			// Au livre des recettes, la pièce ne s'écrit pas depuis la fiche : le refus vient avant le payeur

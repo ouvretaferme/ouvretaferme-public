@@ -64,7 +64,8 @@ class EquipmentReading_0_1betaApi extends \ModuleApi {
 	 * lisent dans l'entrée de `build()` sous le nom que pose le formulaire de l'écran
 	 * (`EquipmentReadingLib::isConfirmed()`), et l'entrée de l'API est le corps de la requête : sans ce
 	 * filtre, un corps qui porterait ce nom passerait la règle sans l'avoir demandé. Seul
-	 * `confirmed` à `true`, booléen, la pose.
+	 * `confirmed` à `true`, booléen, la pose, `null` vaut absent, et toute autre valeur que
+	 * `false` est refusée.
 	 */
 	public function convertProperties(\ApiData $data, array $properties, \PropertyList $l): array {
 
@@ -72,8 +73,15 @@ class EquipmentReading_0_1betaApi extends \ModuleApi {
 
 		unset($input['meterConfirmed']);
 
-		if(($data->body['confirmed'] ?? NULL) === TRUE) {
-			$input['meterConfirmed'] = '1';
+		// `confirmed` n'est pas une colonne, aucun cast ne juge sa valeur. À null, il vaut absent.
+		if(isset($data->body['confirmed'])) {
+
+			if(is_bool($data->body['confirmed']) === FALSE) {
+				EquipmentReading::fail('confirmed.check');
+			} else if($data->body['confirmed']) {
+				$input['meterConfirmed'] = '1';
+			}
+
 		}
 
 		return $input;

@@ -6,10 +6,11 @@ namespace preaccounting;
  *
  * La vente de la souscription naît livrée, sans facture ni règlement (`\pass\PassLib::buildPayment()`), et chaque
  * livraison faite débite sa part de la cagnotte (`\pass\PassLib::debitWallet()`). La part est le prix d'une livraison
- * faite et non un acompte, versé avant l'opération (CGI, art. 269, 2, a ; CGI, art. 289, I, 1, c) : aucune facture
- * d'acompte ne naît, et la part entre en comptabilité par l'import du règlement de la cagnotte, seul (avis du
- * 05/12/2026). La vente elle-même n'entre ni dans l'export des ventes sans facture, ni dans les
- * ventes livrées sans règlement : elle y serait comptée une seconde fois.
+ * faite et non un acompte, versé avant l'opération (CGI, art. 269, 2, a ; CGI, art. 289, I, 1, c ; repris au
+ * 1er janvier 2027 par CIBS, art. L214-2, et CIBS, art. L216-32) : aucune facture d'acompte ne naît, et la part entre
+ * en comptabilité par l'import du règlement de la cagnotte, seul (avis du 05/12/2026). La vente elle-même n'entre ni
+ * dans l'export des ventes sans facture, ni dans les ventes livrées sans règlement : elle y serait comptée une seconde
+ * fois.
  *
  * Lancement : dev/test package=preaccounting file=PassWallet
  */
@@ -167,8 +168,18 @@ class PassWalletTest extends FecFixtureTest {
 		$eProductReduced = $this->createProduct('Courgette du décor');
 		$eProductNormal = $this->createProduct('Fleurs du décor');
 
+		// La grille porte 20 en entier : une recherche stricte de 20.0 ne le trouverait pas
+		$vatRates = \product\ProductSetting::getVatRates($eStructure);
+		$vat = array_find_key($vatRates, fn(int|float|null $vatRate) => (float)$vatRate === 20.0);
+
 		// Sans build() : le décor veut un second taux, que le formulaire du produit poserait par la même colonne
-		\product\Product::model()->update($eProductNormal, ['vat' => array_search(20.0, \product\ProductSetting::getVatRates($eStructure), TRUE)]);
+		\product\Product::model()->update($eProductNormal, ['vat' => (int)$vat]);
+
+		$this->assertEquals(
+			[5.5, 20.0],
+			array_map(fn(\product\Product $eProduct) => (float)$vatRates[\product\ProductLib::getById($eProduct['id'])['vat']], [$eProductReduced, $eProductNormal]),
+			'décor : un produit à 5,5 % et un produit à 20 %'
+		);
 
 		$numbers = [
 			$eProductReduced['id'] => 2,

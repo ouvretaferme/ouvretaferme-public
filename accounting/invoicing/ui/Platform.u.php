@@ -28,48 +28,7 @@ class PlatformUi {
 	 */
 	public static function getPlatform(): array {
 
-		return self::$platform ??= self::check(self::notify('getPlatformUi'));
-
-	}
-
-	/**
-	 * Mêmes refus que PlatformLib::check(), sur OPERATIONS de cette classe.
-	 *
-	 * @return array<string, \Closure>
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one invoicing platform can be declared, '.count($declarations).' are');
-		}
-
-		$platform = first($declarations);
-
-		foreach($platform as $operation => $callback) {
-
-			if(in_array($operation, self::OPERATIONS, TRUE) === FALSE) {
-				throw new \Exception('Invoicing platform operation \''.$operation.'\' is unknown');
-			}
-
-			if($callback instanceof \Closure === FALSE) {
-				throw new \Exception('Invoicing platform operation \''.$operation.'\' is not a closure');
-			}
-
-		}
-
-		foreach(self::OPERATIONS as $operation) {
-
-			if(array_key_exists($operation, $platform) === FALSE) {
-				throw new \Exception('Invoicing platform operation \''.$operation.'\' is missing');
-			}
-
-		}
-
-		return $platform;
+		return self::$platform ??= self::notifyService('getPlatformUi', self::OPERATIONS);
 
 	}
 

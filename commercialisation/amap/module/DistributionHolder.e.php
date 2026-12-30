@@ -199,11 +199,11 @@ class DistributionHolder extends DistributionHolderElement {
 	}
 
 	/**
-	 * Le bureau retire une date tenue tant qu'aucun adhérent n'y a de panier et qu'aucune livraison du
-	 * producteur n'y est reportée (`subscribed`, posé par la lecture de
-	 * `DistributionHolderLib::synchronizeByProducer()`) : un panier signé ou reporté vers elle se doit,
-	 * seul le producteur peut l'annuler ou le reporter, et un report l'a annoncée aux adhérents. Une
-	 * date proposée ou refusée n'engage aucun panier, et l'état en admet le retrait même sur une
+	 * Le bureau retire une date tenue tant qu'aucun adhérent n'y a de panier, qu'aucun client n'y a
+	 * commandé dans la boutique et qu'aucune livraison du producteur n'y est reportée (`subscribed`,
+	 * posé par la lecture de `DistributionHolderLib::synchronizeByProducer()`) : un panier signé ou
+	 * reporté vers elle se doit, une commande aussi, seul le producteur peut les annuler ou les
+	 * reporter, et un report l'a annoncée aux adhérents. Une date proposée ou refusée n'engage aucun panier, et l'état en admet le retrait même sur une
 	 * distribution annulée, d'où l'absence de `acceptWrite()` hors de la date tenue. Une livraison
 	 * annulée ou reportée garde la trace de ce qui est arrivé à ses paniers.
 	 */
@@ -218,6 +218,25 @@ class DistributionHolder extends DistributionHolderElement {
 			DistributionHolder::PROPOSED, DistributionHolder::REFUSED => TRUE,
 			DistributionHolder::CANCELED, DistributionHolder::POSTPONED => FALSE
 		};
+
+	}
+
+	/**
+	 * Ce qui retient une date tenue que `acceptDelete()` refuse, pour la phrase du refus : la commande
+	 * d'un client, une livraison reportée vers elle, sinon l'engagement d'un adhérent. Le report passe
+	 * avant l'engagement, dont il porte aussi les paniers.
+	 */
+	public function getTakenReason(): string {
+
+		$this->expects(['ordered', 'hosting']);
+
+		if($this['ordered']) {
+			return 'ordered';
+		} else if($this['hosting']) {
+			return 'hosting';
+		} else {
+			return 'subscribed';
+		}
 
 	}
 

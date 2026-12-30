@@ -1,8 +1,8 @@
 <?php
 new JsonView('read', function($data, AjaxTemplate $t) {
 
-	$t->push('results', \entry\EntryUi::getResults($data->eStructure, $data->reading, $data->cElement, $data->intentions, $data->cAction, $data->completion, $data->receipt, $data->attach, $data->typed, $data->search, $data->cElementClose, $data->retyped));
-	$t->push('entry', \entry\EntryUi::getEntry($data->reading, $data->completion, $data->receipt, $data->pad, $data->hint, $data->search));
+	$t->push('results', \entry\EntryUi::getResults($data->eStructure, $data->reading, $data->cElement, $data->intentions, $data->cAction, $data->completion, $data->receipt, $data->attach, $data->typed, $data->search, $data->cElementClose));
+	$t->push('entry', \entry\EntryUi::getEntry($data->reading, $data->completion, $data->receipt, $data->hint, $data->search));
 
 });
 

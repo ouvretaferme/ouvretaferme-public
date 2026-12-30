@@ -56,6 +56,14 @@ class Tool extends ToolElement {
 
 	}
 
+	/** Un matériel supprimé garde sa ligne pour les interventions qui le citent : une liste restée ouverte ne le ranime pas. */
+	public function acceptUpdate(): bool {
+
+		$this->expects(['status']);
+		return ($this['status'] !== Tool::DELETED);
+
+	}
+
 	public function isStandaloneRoutine(): bool {
 
 		$this->expects(['routineName']);
@@ -99,23 +107,66 @@ class Tool extends ToolElement {
 	}
 
 	/**
+	 * Un matériel qui reste en place entre l'intervention qui le pose et celle qui le retire : ni un produit, qui est
+	 * consommé, ni un plateau, que la pépinière compte.
+	 */
+	public function isRemovable(): bool {
+
+		$this->expects(['routineName']);
+
+		return ($this['routineName'] !== 'tray' and $this->isStandaloneRoutine() === FALSE);
+
+	}
+
+	/**
 	 * Range ce matériel à la place de `$eToolFrom` dans une intervention, une répétition ou un
-	 * itinéraire : en produit s'il en est un pour l'action, en matériel sinon. L'écriture reste au
-	 * Lib de l'élément.
+	 * itinéraire : en produit s'il en est un pour l'action, en matériel sinon, avec son nombre et son
+	 * retrait, qu'un produit n'a pas. L'écriture reste au Lib de l'élément.
 	 */
 	public function applyMove(\Element $e, Tool $eToolFrom): void {
 
 		$this->expects(['id', 'routineName']);
-		$e->expects(['tools', 'products', 'action' => ['fqn']]);
+		$e->expects(['tools', 'toolsQuantity', 'toolsRemoved', 'products', 'action' => ['fqn']]);
 
-		$e['tools'] = array_values(array_diff($e['tools'], [$eToolFrom['id']]));
+		$uses = ToolLib::getUses($e);
+		$useFrom = $uses[$eToolFrom['id']] ?? ['quantity' => NULL, 'removed' => FALSE];
+
+		// Ôté avant d'être rangé : un matériel rangé à sa propre place ne s'ajoute pas à lui-même
+		unset($uses[$eToolFrom['id']]);
+
 		$e['products'] = array_values(array_diff($e['products'], [$eToolFrom['id']]));
 
 		if($this->isProductFor($e['action'])) {
 			$e['products'] = array_values(array_unique([...$e['products'], $this['id']]));
 		} else {
-			$e['tools'] = array_values(array_unique([...$e['tools'], $this['id']]));
+			$uses[$this['id']] = array_key_exists($this['id'], $uses) ? self::mergeUses($uses[$this['id']], $useFrom) : $useFrom;
 		}
+
+		ToolLib::applyUses($e, $uses);
+
+	}
+
+	/**
+	 * Deux utilisations du même matériel dans une intervention, réunies en une (`ToolLib::getUses()`) : le retrait
+	 * l'emporte sur la pose, et deux nombres s'additionnent. Un retrait sans nombre retire tout, une pose sans nombre
+	 * n'ajoute rien à un nombre connu.
+	 */
+	private static function mergeUses(array $use, array $useFrom): array {
+
+		if($use['removed'] !== $useFrom['removed']) {
+			return $use['removed'] ? $use : $useFrom;
+		}
+
+		if($use['quantity'] !== NULL and $useFrom['quantity'] !== NULL) {
+			$quantity = min($use['quantity'] + $useFrom['quantity'], Tool::model()->getPropertyRange('stock')[1]);
+		} else {
+			$quantity = $use['removed'] ? NULL : ($use['quantity'] ?? $useFrom['quantity']);
+		}
+
+		return [
+			'quantity' => $quantity,
+			'removed' => $use['removed']
+		];
 
 	}
 
@@ -173,6 +224,15 @@ class Tool extends ToolElement {
 
 	public static function properties(\PropertyList $l): void {
 
+		// Un matériel ne devient supprimé que par ToolLib::delete(), qui oublie son équipement : DELETED posté sur status
+		// sauterait ce ménage, et le même geste le rallumerait.
+		$l->property('status')
+			->replaceCheck(fn(?string $status): bool => (Tool::model()->check('status', $status) and $status !== Tool::DELETED));
+
+		// Un nom enregistré plus long que le schéma ne l'admet se renvoie tel quel
+		$l->property('name')
+			->acceptStored(['check'], []);
+
 		$l->property('action')
 			->replaceCheck(function(\work\Action $eAction): bool {
 				$this->expects(['structure']);
@@ -188,6 +248,23 @@ class Tool extends ToolElement {
 					$this->exists() === FALSE or
 					\toolbox\EquipmentLib::isFollowed($this) === FALSE
 				);
+			});
+
+		$l->property('category')
+			->addAfterCheck('owned', function(ToolCategory $eToolCategory): bool {
+
+				$this->expects(['structure']);
+
+				return (
+					$eToolCategory->empty() or
+					ToolCategory::model()
+						->whereStructure($this['structure'])
+						->exists($eToolCategory)
+				);
+
+			})
+			->addAfterCheck('product', function(ToolCategory $eToolCategory): bool {
+				return ($eToolCategory->empty() or $this->isStandaloneRoutine() === FALSE);
 			});
 
 		// Le compteur d'un matériel suivi au carnet se règle ici, à la place du stock, avec son
@@ -206,11 +283,13 @@ class Tool extends ToolElement {
 			});
 
 		$l->property('routineName')
-			->addAfterCheck('routine', function(?string $routineName): bool {
+			->addAfterCheck('routine', function(?string $routineName, \PropertyList $l): bool {
 
 				if($routineName === NULL) {
 					return TRUE;
 				}
+
+				$l->skipIfInvalid('action');
 
 				if($this['action']->empty()) {
 					return FALSE;
@@ -228,7 +307,12 @@ class Tool extends ToolElement {
 			});
 
 		$l->property('routineValue')
-			->addAfterCast('routine', function(?array &$routineValue): bool {
+			->addAfterCast('routine', function(?array &$routineValue, \PropertyList $l): bool {
+
+				// Refusé, ou laissé de côté parce que l'action l'est : le réglage ne se juge pas sans lui
+				if($l->hasProperty('routineName')) {
+					$l->skipIfNotBuilt('routineName');
+				}
 
 				$this->expects([
 					'routineName'
@@ -248,6 +332,25 @@ class Tool extends ToolElement {
 				$routineValue = RoutineLib::get($this['routineName'])['check']($routineValue);
 
 				return $fw->ok();
+
+			})
+			->acceptStored(['routine'], ['routineName'])
+			->refuseReplaced(function(?array $routineValue, \PropertyList $l): array {
+
+				$posted = array_filter((array)$l->input['routineValue'], fn(mixed $value): bool => ($value !== NULL));
+				$kept = RoutineLib::filterPosted($this['routineName'], $posted, $routineValue);
+
+				// Relu avec un autre type de matériel, le réglage enregistré se juge comme une valeur neuve, que le cadriciel
+				// laisserait passer
+				if(
+					$kept !== $posted and
+					$this->exists() and
+					ToolLib::getById($this['id'], ['routineName'])['routineName'] !== $this['routineName']
+				) {
+					throw new \FailException('work\Tool::routineValue.unavailable', [$this, $routineValue]);
+				}
+
+				return $kept;
 
 			});
 

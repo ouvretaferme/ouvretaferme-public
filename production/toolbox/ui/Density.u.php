@@ -42,9 +42,9 @@ class DensityUi {
 		return \main\DesignUi::getStartPoster(
 			title: s("Les densités de plantation"),
 			word: s("densités de plantation"),
-			content: '<p>'.s("Saisissez la largeur de vos planches, le nombre de rangs et l'espacement des plantes, et voyez la densité que cela donne en un coup d'oeil.").'</p>',
+			content: '<p>'.s("Saisissez la largeur de vos planches, le nombre de rangs et l'espacement des plantes, et voyez la densité que cela donne.").'</p>',
 			buttons: '<a href="'.self::url($eStructure).'?open" class="btn btn-primary btn-xl">'.s("Ouvrir le calculateur").'</a>',
-			friend: 'ver-rose',
+			friend: 'densite',
 			tools: [
 				['grid-3x3-gap', s("Le plan de la planche"), s("en perspective et en coupe"), 'production'],
 				['calculator', s("Le nombre de plants"), s("au m², par mètre et sur toute la longueur"), 'production'],
@@ -157,7 +157,7 @@ class DensityUi {
 		$fields = $form->dynamicField($eSeries, 'bedWidth', function(\PropertyDescriber $d) {
 			$d->unit = s("cm travaillés");
 		});
-		$fields .= '<span>&nbsp;&nbsp;+&nbsp;&nbsp;</span>';
+		$fields .= '<span>+</span>';
 		$fields .= $form->dynamicField($eSeries, 'alleyWidth', function(\PropertyDescriber $d) {
 			$d->unit = s("cm de passe-pied");
 		});

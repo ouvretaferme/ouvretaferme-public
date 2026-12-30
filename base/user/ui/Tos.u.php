@@ -82,7 +82,7 @@ class TosUi {
 			$h .= '<p class="user-tos-intro">'.match($state) {
 				TosLib::ANNOUNCED => s("Au {date}, la SAS OTF reprend le logiciel et de nouvelles offres arrivent.", ['date' => $date]),
 				TosLib::EFFECTIVE => s("Depuis le {date}, la SAS OTF porte le logiciel et de nouvelles offres sont arrivées.", ['date' => $date])
-			}.' '.s("Nous avions tout expliqué dans l'article <link>Où en sommes-nous avec Ouvretaferme&nbsp;?</link>", ['link' => '<a href="https://blog.ouvretaferme.org/#news-561" target="_blank">']).'</p>';
+			}.' '.s("Tout est expliqué dans l'article <link>Où en sommes-nous avec Ouvretaferme&nbsp;?</link>", ['link' => '<a href="https://blog.ouvretaferme.org/#news-561" target="_blank">']).'</p>';
 			$h .= '<p>'.match($state) {
 				TosLib::ANNOUNCED => s("Voici un résumé de ce qui change au {date}", ['date' => $date]),
 				TosLib::EFFECTIVE => s("Voici un résumé de ce qui a changé le {date}", ['date' => $date])

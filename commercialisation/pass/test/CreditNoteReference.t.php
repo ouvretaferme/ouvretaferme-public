@@ -98,6 +98,18 @@ class CreditNoteReferenceTest extends PassFixtureTest {
 	 */
 	public function testStoppedGenerationIsReported(): void {
 
+		// La passe reprend toute génération arrêtée de la base : celles que la dev porte déjà s'écartent dans la transaction
+		// de la méthode, qui les rend. Par leur identifiant, `generation` n'ayant pas d'index : la condition verrouillerait
+		// toutes les factures.
+		$cInvoiceOther = \selling\Invoice::model()
+			->select('id')
+			->whereGeneration(\selling\Invoice::PROCESSING)
+			->getCollection();
+
+		\selling\Invoice::model()
+			->whereId('IN', $cInvoiceOther)
+			->update(['generation' => \selling\Invoice::FAIL]);
+
 		[$eInvoice] = $this->createDeliveryCreditNote();
 
 		if($this->assertDecorPresent(\selling\Invoice::model()->whereGeneration(\selling\Invoice::PROCESSING)->count() === 0, 'aucune autre facture en cours de génération') === FALSE) {
@@ -143,7 +155,7 @@ class CreditNoteReferenceTest extends PassFixtureTest {
 			return;
 		}
 
-		$this->assertTrue(PassLib::cancelPayment($ePass, $eInvoiceDeposit['depositPayment'], NULL), 'le règlement annulé');
+		$this->cancelUndelivered($ePass);
 
 		$eInvoiceCredit = \selling\Invoice::model()
 			->select(\selling\Invoice::getSelection())

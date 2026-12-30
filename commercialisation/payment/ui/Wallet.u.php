@@ -103,22 +103,20 @@ class WalletUi {
 			return \main\DesignUi::getBlockEmpty(s("Il n'y a aucune cagnotte à afficher"));
 		}
 
-		$h = '<div class="util-overflow-lg stick-xs">';
-
-		$h .= '<table class="wallet-item-table tr-even">';
+		$h = '<table class="wallet-item-table util-table-stack util-table-stack-bands util-table-stack-md-down util-table-stack-headed util-list-cards" style="--table-stack-value-width: 6.75rem">';
 
 			$h .= '<thead>';
 
 				$h .= '<tr>';
 
-					$h .= '<th></th>';
-					$h .= '<th>'.$search->linkSort('name', s("Client")).'</th>';
-					$h .= '<th class="text-center" colspan="3">';
+					$h .= '<th class="util-table-stack-table-only"></th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.$search->linkSort('name', s("Client")).'</th>';
+					$h .= '<th class="text-center" colspan="3" style="--table-stack-value-width: 11.5rem">';
 						$h .= $search->linkSort('wallet', s("Cagnotte"));
 					$h .= '</th>';
-					$h .= '<th>'.$search->linkSort('walletLastCreditAt', s("Dernier crédit"), SORT_DESC).'</th>';
-					$h .= '<th>'.$search->linkSort('walletLastDebitAt', s("Dernier débit"), SORT_DESC).'</th>';
-					$h .= '<th></th>';
+					$h .= '<th class="util-table-stack-table-only">'.$search->linkSort('walletLastCreditAt', s("Dernier crédit"), SORT_DESC).'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.$search->linkSort('walletLastDebitAt', s("Dernier débit"), SORT_DESC).'</th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
 				$h .= '</tr>';
 
 			$h .= '</thead>';
@@ -127,25 +125,31 @@ class WalletUi {
 
 			foreach($cCustomer as $eCustomer) {
 
+				$url = \selling\CustomerUi::url($eCustomer).'?tab=wallet';
+
 				$h .= '<tr>';
 
-					$h .= '<td class="td-min-content">';
+					$h .= '<td class="td-min-content util-table-stack-table-only">';
 						$h .= \selling\CustomerUi::getBadge($eCustomer);
 					$h .= '</td>';
-					$h .= '<td class="wallet-item-name">';
-						$h .= \selling\CustomerUi::link($eCustomer);
+					$h .= '<td class="wallet-item-name util-list-subject">';
+						$h .= '<a href="'.$url.'" class="util-link-cover">'.encode($eCustomer->getName()).'</a>';
+						if($eCustomer['number'] !== NULL) {
+							// En carte, la pastille du numéro prendrait sa propre rangée et allongerait le rang
+							$h .= '<div class="util-annotation util-table-stack-card-only">'.encode($eCustomer['number']).'</div>';
+						}
 					$h .= '</td>';
 
-					$h .= '<td class="td-min-content text-center t-highlight">';
+					$h .= '<td class="td-min-content text-center t-highlight util-table-stack-action">';
 						$h .= '<a data-dropdown="bottom-center" class="wallet-item-button">'.\Asset::icon('dash-circle-fill').'</a>';
 						$h .= $this->getDeditDropdown($eCustomer);
 					$h .= '</td>';
 
-					$h .= '<td class="td-min-content wallet-item-value t-highlight">';
+					$h .= '<td class="td-min-content wallet-item-value t-highlight util-table-stack-action util-table-stack-action-text">';
 						$h .= \util\TextUi::money($eCustomer['wallet']);
 					$h .= '</td>';
 
-					$h .= '<td class="td-min-content text-center t-highlight">';
+					$h .= '<td class="td-min-content text-center t-highlight util-table-stack-action">';
 						$h .= '<a data-dropdown="bottom-center" class="wallet-item-button">'.\Asset::icon('plus-circle-fill').'</a>';
 						$h .= $this->getCreditDropdown($eCustomer);
 					$h .= '</td>';
@@ -153,12 +157,12 @@ class WalletUi {
 					$h .= $this->getLast($eCustomer, 'walletLastCredit');
 					$h .= $this->getLast($eCustomer, 'walletLastDebit');
 
-					$h .= '<td class="wallet-item-actions">';
+					$h .= '<td class="wallet-item-actions util-table-stack-table-only">';
 
 						if($eCustomer->canWrite()) {
 
 							$items = '<a href="/selling/sale:create?structure='.$eCustomer['structure']['id'].'&customer='.$eCustomer['id'].'" class="dropdown-item">'.s("Saisir une vente").'</a>';
-							$items .= '<a href="'.\selling\CustomerUi::url($eCustomer).'?tab=wallet" class="dropdown-item">'.s("Voir l'évolution de la cagnotte").'</a>';
+							$items .= '<a href="'.$url.'" class="dropdown-item">'.s("Voir l'évolution de la cagnotte").'</a>';
 
 							if($eCustomer->acceptDisableWalletPass()) {
 								$items .= '<div class="dropdown-divider"></div>';
@@ -179,8 +183,6 @@ class WalletUi {
 
 		$h .= '</table>';
 
-		$h .= '</div>';
-
 		return $h;
 
 	}
@@ -189,7 +191,7 @@ class WalletUi {
 
 		$eWallet = $eCustomer[$property];
 
-		$h = '<td class="wallet-item-wallet-updated">';
+		$h = '<td class="wallet-item-wallet-updated util-table-stack-table-only">';
 
 			if($eWallet->empty()) {
 				$h .= '-';
@@ -289,6 +291,7 @@ class WalletUi {
 					date: \util\DateUi::smart($eWallet['createdAt']),
 					operation: $this->getSource($eWallet),
 					details: $this->getDetailsList($eWallet),
+					description: ($eWallet['description'] === NULL) ? '' : encode($eWallet['description']),
 					amount: $eWallet['amount'],
 					withBalance: TRUE,
 					balance: $eWallet['balance'],
@@ -311,43 +314,43 @@ class WalletUi {
 	/**
 	 * La table d'un historique de cagnotte, dont les rangs viennent de `getHistoryRow()` : celle de la fiche
 	 * client, et celle de l'historique des règlements d'un adhérent d'AMAP (`amap\PaymentHistoryUi`), qui
-	 * ne pose Solde et Par que lorsqu'un rang en a un. Resserrée (`$compact`), elle ne défile plus de côté
-	 * au téléphone : Date et Par y partent, et le rang les redit sous l'opération.
+	 * ne pose Solde et Par que lorsqu'un rang en a un. Resserrée (`$compact`), elle reste un tableau au
+	 * téléphone : Date et Par y partent, et le rang les redit sous l'opération. Sinon, elle s'y lit en cartes,
+	 * Solde et Par repliés dans chacune.
 	 */
 	public function getHistoryTable(string $rows, bool $withBalance, bool $withAuthor, bool $compact): string {
 
 		$hidden = $compact ? ' class="hide-sm-down"' : '';
 
-		$h = '<div class="stick-xs'.($compact ? '' : ' util-overflow-md').'">';
+		$h = '<table class="wallet-item-table'.($compact ? ' tr-even' : ' util-table-stack util-table-stack-bands util-list-cards" style="--table-row-detail-label: 6rem').'">';
 
-			$h .= '<table class="wallet-item-table tr-even">';
+			$h .= '<thead>';
 
-				$h .= '<thead>';
+				$h .= '<tr>';
 
-					$h .= '<tr>';
+					$h .= '<th'.$hidden.'>'.s("Date").'</th>';
+					$h .= '<th></th>';
+					$h .= '<th class="text-end">'.s("Montant").'</th>';
+					if($compact === FALSE) {
+						$h .= '<th class="util-table-stack-card-only"></th>';
+					}
+					if($withBalance) {
+						$h .= '<th class="text-end">'.s("Solde").'</th>';
+					}
+					if($withAuthor) {
+						$h .= '<th'.$hidden.'>'.s("Par").'</th>';
+					}
+				$h .= '</tr>';
 
-						$h .= '<th'.$hidden.'>'.s("Date").'</th>';
-						$h .= '<th></th>';
-						$h .= '<th class="text-end">'.s("Montant").'</th>';
-						if($withBalance) {
-							$h .= '<th class="text-end">'.s("Solde").'</th>';
-						}
-						if($withAuthor) {
-							$h .= '<th'.$hidden.'>'.s("Par").'</th>';
-						}
-					$h .= '</tr>';
+			$h .= '</thead>';
 
-				$h .= '</thead>';
+			$h .= '<tbody>';
+				$h .= $rows;
+			$h .= '</tbody>';
 
-				$h .= '<tbody>';
-					$h .= $rows;
-				$h .= '</tbody>';
+		$h .= '</table>';
 
-			$h .= '</table>';
-
-		$h .= '</div>';
-
-		return $h;
+		return $compact ? '<div class="stick-xs">'.$h.'</div>' : $h;
 
 	}
 
@@ -359,9 +362,10 @@ class WalletUi {
 	 * connectée (un avis de paiement, une tâche planifiée).
 	 *
 	 * Resserré (`$compact`), le rang redit sa date et son auteur sous l'opération, là où le téléphone
-	 * cache leurs colonnes.
+	 * cache leurs colonnes. Sinon, `$description`, rendue et échappée, suit les précisions au bureau et prend
+	 * sa ligne au téléphone.
 	 */
-	public function getHistoryRow(string $date, string $operation, array $details, float $amount, bool $withBalance, ?float $balance, bool $withAuthor, \user\User|\structure\Structure $eElementAuthor, bool $compact, string $gear = '', bool $muted = FALSE): string {
+	public function getHistoryRow(string $date, string $operation, array $details, float $amount, bool $withBalance, ?float $balance, bool $withAuthor, \user\User|\structure\Structure $eElementAuthor, bool $compact, string $gear = '', bool $muted = FALSE, string $description = ''): string {
 
 		$hidden = $compact ? ' hide-sm-down' : '';
 
@@ -378,40 +382,55 @@ class WalletUi {
 
 		$annotation = implode(' | ', $details);
 
-		if($compact and $date !== '') {
+		if($compact === FALSE) {
+
+			if($annotation !== '') {
+				$annotation = '<span><span class="util-table-stack-card-only">·&nbsp;</span>'.$annotation.'</span>';
+			}
+
+			if($description !== '') {
+				$annotation .= ($annotation === '' ? '' : '<span class="util-table-stack-table-only"> | </span>').'<span class="util-line-sm-down">'.$description.'</span>';
+			}
+
+		} else if($date !== '') {
 			// Une cellule de table ne passe pas sous une autre par le CSS : la date et l'auteur se redisent
 			// sous l'opération quand leurs colonnes partent, au téléphone (`DuplicateMarkupSentinel`).
 			$annotation .= '<span class="hide-md-up">'.($annotation === '' ? '' : ' | ').$date.($authorName === NULL ? '' : ', '.$authorName).'</span>';
 		}
 
-		$cell = $operation;
+		// En carte, l'opération et ses précisions se suivent sur la même ligne : chacune est une part du rang
+		$cell = $compact ? $operation : '<span>'.$operation.'</span>';
 
 		if($annotation !== '') {
-			$cell .= '<div class="util-annotation">'.$annotation.'</div>';
+			$cell .= '<div class="util-annotation'.($compact ? '' : ' util-table-stack-parts').'">'.$annotation.'</div>';
 		}
 
 		if($gear !== '') {
 			$cell = '<div class="flex-justify-space-between"><div>'.$cell.'</div>'.$gear.'</div>';
 		}
 
-		$h = '<tr>';
+		$h = $compact ? '<tr>' : '<tr class="util-fold util-table-row-open util-table-row-fold">';
 
-			$h .= '<td class="td-min-content'.$hidden.'">';
+			$h .= '<td class="td-min-content'.($compact ? $hidden : ' util-list-subject').'">';
 				$h .= $date;
 			$h .= '</td>';
 
-			$h .= '<td>';
+			$h .= $compact ? '<td>' : '<td class="util-table-stack-muted util-table-stack-parts">';
 				$h .= $cell;
 			$h .= '</td>';
 
-			$h .= '<td class="wallet-item-wallet-updated wallet-item-value t-highlight'.($muted ? ' color-muted' : '').'">';
+			$h .= '<td class="'.($compact ? 'wallet-item-wallet-updated wallet-item-value t-highlight' : 'wallet-item-value t-highlight util-table-stack-action util-table-stack-action-text').($muted ? ' color-muted' : '').'">';
 				if($amount !== 0.0) {
 					$h .= ($amount > 0 ? '+' : '').\util\TextUi::money($amount);
 				}
 			$h .= '</td>';
 
+			if($compact === FALSE) {
+				$h .= '<td class="util-table-stack-action util-table-stack-card-only">'.\main\DesignUi::getFoldHead('').'</td>';
+			}
+
 			if($withBalance) {
-				$h .= '<td class="td-min-content text-end color-muted t-highlight">';
+				$h .= '<td class="td-min-content text-end color-muted t-highlight'.($compact ? '' : ' util-table-row-detail" data-label="'.s("Solde après")).'">';
 					if($balance !== NULL) {
 						$h .= \util\TextUi::money($balance);
 					}
@@ -419,7 +438,7 @@ class WalletUi {
 			}
 
 			if($withAuthor) {
-				$h .= '<td class="wallet-item-name'.$hidden.'">';
+				$h .= '<td class="wallet-item-name'.($compact ? $hidden : ' util-table-row-detail" data-label="'.s("Par")).'">';
 					$h .= $authorCell;
 				$h .= '</td>';
 			}
@@ -430,7 +449,10 @@ class WalletUi {
 
 	}
 
-	/** Ce que l'annotation d'une ligne de cagnotte dit : le moyen du règlement, le compte, la description. */
+	/**
+	 * Ce que l'annotation d'une ligne de cagnotte dit avant sa description : le moyen du règlement, le compte, et ce que
+	 * devient l'argent d'un remboursement échoué.
+	 */
 	protected function getDetailsList(Wallet $eWallet): array {
 
 		$list = [];
@@ -449,8 +471,8 @@ class WalletUi {
 
 		}
 
-		if($eWallet['description'] !== NULL) {
-			$list[] = encode($eWallet['description']);
+		if($eWallet->isRefundFailed()) {
+			$list[] = s("Montant remis sur la cagnotte");
 		}
 
 		return $list;
@@ -524,7 +546,19 @@ class WalletUi {
 	}
 
 	protected function getSource(Wallet $eWallet): string {
+
+		if($eWallet->isRefundFailed()) {
+			return \Asset::icon('coin').'  '.s("Remboursement échoué");
+		}
+
+		$partner = $eWallet->getRefundPartner();
+
+		if($partner !== NULL) {
+			return \Asset::icon('coin').'  '.s("Remboursement depuis {value}", LinkUi::p('partner')->values[$partner]);
+		}
+
 		return self::getOperation($eWallet['source'], $eWallet);
+
 	}
 
 	protected function getPublicSource(Wallet $eWallet): string {
@@ -546,17 +580,31 @@ class WalletUi {
 				break;
 
 			case Wallet::IN_PAYMENT :
-				$h = s("Cagnotte créditée");
+				$h = $eWallet->isRefundFailed() ? s("Remboursement échoué") : s("Cagnotte créditée");
 				$list[] = encode($eWallet['payment']['methodName']);
+				if($eWallet->isRefundFailed()) {
+					$list[] = s("Montant remis sur la cagnotte");
+				}
 				break;
 
 			case Wallet::OUT_PAYMENT :
-				$h = s("Annulation de crédit");
+				$h = ($eWallet->getRefundPartner() === NULL) ? s("Annulation de crédit") : s("Remboursement");
 				$list[] = encode($eWallet['payment']['methodName']);
 				break;
 
-			default :
-				$h = '';
+			case Wallet::IN_GIFT_VOUCHER :
+				$h = s("Cadeau");
+				break;
+
+			case Wallet::IN_MANUAL :
+			case Wallet::IN_OVERPAID :
+				$h = s("Cagnotte créditée");
+				break;
+
+			case Wallet::OUT_MANUAL :
+			case Wallet::OUT_OVERPAID :
+				$h = s("Cagnotte débitée");
+				break;
 
 		}
 
@@ -584,7 +632,7 @@ class WalletUi {
 				$h .= '<div class="util-block-info mb-2">';
 					$h .= \Asset::icon('wallet', ['class' => 'util-block-icon']);
 					$h .= '<h3>'.s("Pourquoi utiliser les cagnottes ?").'</h3>';
-					$h .= '<p>'.s("En ouvrant la cagnotte pour un client, vous pourrez enregistrer les encaissements que vous réalisez pour ce client. Cette fonctionnalité est particulièrement adapté dans le cas où vous enregistrez des règlements à l'avance pour des ventes réalisées plus tard.").'</p>';
+					$h .= '<p>'.s("En activant la cagnotte d'un client, vous pourrez enregistrer les règlements qu'il vous fait à l'avance, pour des ventes réalisées plus tard.").'</p>';
 					$h .= '<p>'.s("Vous pourrez utiliser la cagnotte comme mode de règlement lorsque vous enregistrerez des ventes pour ce client. Si vous l'autorisez, votre client pourra aussi utiliser sa cagnotte lors de ses achats sur votre boutique en ligne et consulter son solde sur son espace client.").'</p>';
 				$h .= '</div>';
 			}
@@ -654,7 +702,7 @@ class WalletUi {
 
 			$h .= '<div class="util-block-info mb-2">';
 				$h .= \Asset::icon('wallet', ['class' => 'util-block-icon']);
-				$h .= '<p>'.s("Vous pouvez recharger votre cagnotte chez votre producteur avec un paiement sécurisé par carte bancaire.<br/>Votre cagnotte sera créditée immédiatement après le règlement.").'</p>';
+				$h .= '<p>'.s("<wide>Vous pouvez recharger votre cagnotte chez votre producteur avec un paiement sécurisé par carte bancaire.<br/></wide>Votre cagnotte sera créditée immédiatement après le règlement.", ['wide' => '<span class="hide-sm-down">']).'</p>';
 			$h .= '</div>';
 
 			$h .= $form->group(
@@ -664,7 +712,7 @@ class WalletUi {
 
 			$h .= $form->group(
 				s("Votre producteur"),
-				'<b>'.\structure\StructureUi::getRealLogo($eStructure, '1.75rem').'&nbsp;&nbsp;'.encode($eStructure['name']).'</b>'
+				\main\DesignUi::getVignette('b', \structure\StructureUi::getRealLogo($eStructure, '1.75rem'), '<span>'.encode($eStructure['name']).'</span>')
 			);
 
 			// Le solde ne se montre au client que si la structure l'a choisi, comme sur son compte (`walletPublic`)
@@ -687,17 +735,22 @@ class WalletUi {
 
 				} else {
 
-					$refill .= '<h2>'.s("Recharger ma cagnotte").'</h2>';
+					$field = $form->inputGroup(
+						$form->addon('+').
+						$form->number('amount', $eStructure->conf(\selling\Configuration::class)['walletOnlineDefault'], [
+							'min' => $eStructure->conf(\selling\Configuration::class)['walletOnlineMin'],
+							'max' => $eStructure->conf(\selling\Configuration::class)['walletOnlineMax'],
+						]).
+						$form->unit('€'),
+						['class' => 'input-group-lg']
+					);
+
+					$refill .= '<h2 class="hide-sm-down">'.s("Recharger ma cagnotte").'</h2>';
+					// Au téléphone, où le titre du bureau redirait celui du panneau, le champ prend un libellé que le CSS ne tire pas
+					// de ce titre (`DuplicateMarkupSentinel`)
+					$refill .= '<div class="form-group form-group-nested hide-md-up"><label for="'.$form->getLastFieldId().'" class="form-control-label">'.s("Montant de la recharge").'</label></div>';
 					$refill .= '<div class="wallet-refill-field">';
-						$refill .= $form->inputGroup(
-							$form->addon('+').
-							$form->number('amount', $eStructure->conf(\selling\Configuration::class)['walletOnlineDefault'], [
-								'min' => $eStructure->conf(\selling\Configuration::class)['walletOnlineMin'],
-								'max' => $eStructure->conf(\selling\Configuration::class)['walletOnlineMax'],
-							]).
-							$form->unit('€'),
-							['class' => 'input-group-lg']
-						);
+						$refill .= $field;
 						$refill .= $submit;
 					$refill .= '</div>';
 
@@ -722,7 +775,7 @@ class WalletUi {
 
 		return new \Panel(
 			id: 'panel-wallet-create',
-			title: self::getSource($eWallet),
+			title: self::getOperation($eWallet['source']),
 			subTitle: \selling\CustomerUi::getPanelHeader($eWallet['customer']),
 			body: $this->getCreateBody($eWallet),
 			close: 'reload'
@@ -790,6 +843,10 @@ class WalletUi {
 
 		$h = '';
 
+		if(in_array($eWallet['source'], WalletLib::REFUND_MANUAL_SOURCES, TRUE)) {
+			$h .= $this->getRefundPartners($eWallet);
+		}
+
 		if($eWallet->requireAccount()) {
 			$h .= $form->dynamicGroup($eWallet, 'accountNumber');
 		}
@@ -821,6 +878,30 @@ class WalletUi {
 
 	}
 
+	/**
+	 * Un débit saisi ici en plus de celui du remboursement débiterait deux fois la cagnotte.
+	 *
+	 * Le lien change le contenu du panneau sans l'empiler : ouvert par une navigation, le second aurait le même
+	 * identifiant que le premier, et sa croix rouvrirait le premier au lieu de rendre la page.
+	 */
+	protected function getRefundPartners(Wallet $eWallet): string {
+
+		if($eWallet['refundPartners'] === []) {
+			return '';
+		}
+
+		$partner = implode(s(" ou "), array_map(fn(string $partner) => LinkUi::p('partner')->values[$partner], $eWallet['refundPartners']));
+		$url = '/payment/wallet:create?customer='.$eWallet['customer']['id'].'&source='.Wallet::OUT_PAYMENT;
+
+		$sentence = match($eWallet['source']) {
+			Wallet::OUT_PAYMENT => s("Si vous avez remboursé une recharge depuis votre compte {partner}, n'enregistrez rien ici. La cagnotte est débitée automatiquement dans l'heure qui suit le remboursement. Si elle n'est toujours pas débitée une heure après, enregistrez ici un débit du même montant.", ['partner' => $partner]),
+			Wallet::OUT_MANUAL => s("Si vous avez remboursé une recharge depuis votre compte {partner}, n'enregistrez rien ici. La cagnotte est débitée automatiquement dans l'heure qui suit le remboursement. Si elle n'est toujours pas débitée une heure après, débitez le même montant en cliquant sur « <link>{operation}</link> ».", ['partner' => $partner, 'operation' => self::getText(Wallet::OUT_PAYMENT), 'link' => '<a href="'.$url.'" data-ajax="'.$url.'" data-ajax-method="get">'])
+		};
+
+		return '<div class="util-block-info mt-1">'.$sentence.'</div>';
+
+	}
+
 	public static function getOperation(string $source, \Element $e = new Wallet()): string {
 
 		return match($source) {
@@ -834,11 +915,11 @@ class WalletUi {
 			Wallet::OUT_PAYMENT => \Asset::icon('coin').'  '.self::getText($source),
 			Wallet::OUT_MANUAL => \Asset::icon('three-dots').'  '.self::getText($source),
 			Wallet::OUT_INVOICE => \Asset::icon('wallet').'  <a href="'.\selling\InvoiceUi::url($e['invoice']).'" class="btn btn-outline-primary btn-xs">'.\selling\InvoiceUi::getName($e['invoice']).'</a>',
-			Wallet::OUT_SALE => \Asset::icon('wallet').'  <a href="'.\selling\SaleUi::url($e['sale']).'" class="btn btn-outline-primary btn-xs">'.\selling\SaleUi::getName($e['sale']).'</a>',
+			Wallet::OUT_SALE => \Asset::icon('wallet').'  <a href="'.\selling\SaleUi::url($e['sale']).'" class="btn btn-outline-primary btn-xs">'.\selling\SaleUi::getTitle($e['sale']).'</a>',
 			Wallet::IN_OVERPAID, Wallet::OUT_OVERPAID => \Asset::icon('wallet').'  '.self::getText($source).' '.(
 				$e['invoice']->notEmpty() ?
 					'<a href="'.\selling\InvoiceUi::url($e['invoice']).'" class="btn btn-outline-primary btn-xs">'.\selling\InvoiceUi::getName($e['invoice']).'</a>' :
-					'<a href="'.\selling\SaleUi::url($e['sale']).'" class="btn btn-outline-primary btn-xs">'.\selling\SaleUi::getName($e['sale']).'</a>'
+					'<a href="'.\selling\SaleUi::url($e['sale']).'" class="btn btn-outline-primary btn-xs">'.\selling\SaleUi::getTitle($e['sale']).'</a>'
 			)
 
 		};
@@ -857,7 +938,7 @@ class WalletUi {
 			Wallet::IN_GIFT_VOUCHER => s("Cadeau au client"),
 			Wallet::IN_MANUAL => s("Autre opération créditrice"),
 
-			Wallet::OUT_PAYMENT => s("Annulation d'encaissement de règlement"),
+			Wallet::OUT_PAYMENT => s("Annulation d'un encaissement"),
 			Wallet::OUT_MANUAL => s("Autre opération débitrice"),
 			Wallet::OUT_SALE, Wallet::OUT_INVOICE => s("Vente au client"),
 			Wallet::IN_OVERPAID => s("Versement d'un trop-perçu"),
@@ -881,7 +962,7 @@ class WalletUi {
 			'description' => s("Commentaire"),
 			'amount' => fn($eWallet) => match($eWallet->getType()) {
 				Wallet::CREDIT => s("Montant à créditer sur la cagnotte"),
-				Wallet::DEBIT => s("Montant à annuler et à débiter de la cagnotte"),
+				Wallet::DEBIT => ($eWallet['source'] === Wallet::OUT_MANUAL) ? s("Montant à débiter de la cagnotte") : s("Montant à annuler et à débiter de la cagnotte"),
 			},
 			'accountNumber' => s("Numéro de compte")
 		]);

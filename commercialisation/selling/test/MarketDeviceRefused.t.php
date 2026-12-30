@@ -282,26 +282,42 @@ class MarketDeviceRefusedTest extends MarketDeviceNodeFixtureTest {
 
 		}
 
+
+		// Aucune autre vente ne retient plus le poste : c'est de rester ouvert qui le garde sur l'appareil
+		$result = $this->setAside(2, NULL, ['entries' => [$this->getEntry()], 'sales' => [$refused], 'answer' => ['verdict' => 'setAside']]);
+
+		$this->assertEquals([$this->getEntry()], $result['entries'], 'seule vente mise de côté : le poste ouvert reste');
+		$this->assertEquals([array_replace($refused, ['state' => 'setAside'])], $result['sales'], 'seule vente mise de côté : la vente reste sur l\'appareil');
+
 	}
 
 	/**
 	 * B1 du plan : un poste terminé ne restait sur l'appareil que pour sa vente refusée. Elle partie, mise de côté ou
-	 * reçue, il s'efface ; gardée ou refusée de nouveau, il reste.
+	 * reçue, il s'efface avec elle ; gardée ou refusée de nouveau, il reste, et la vente avec lui. Tant qu'une autre vente
+	 * refusée le retient, il reste entier.
 	 */
 	public function testEndedPosteErasesOnceItsRefusedSaleIsGone(): void {
 
+		$refused = $this->getSale(2);
+		$other = $this->getSale(3);
+
 		$cases = [
-			'mise de côté' => [['verdict' => 'setAside'], TRUE],
-			'reçue' => [['verdict' => 'received', 'sale' => 91], TRUE],
-			'refusée de nouveau' => [['verdict' => 'show'], FALSE],
-			'gardée' => [['verdict' => 'keep'], FALSE],
+			'mise de côté' => [[$refused], ['verdict' => 'setAside'], []],
+			'reçue' => [[$refused], ['verdict' => 'received', 'sale' => 91], []],
+			'refusée de nouveau' => [[$refused], ['verdict' => 'show'], [array_replace($refused, ['refusedKept' => TRUE])]],
+			'gardée' => [[$refused], ['verdict' => 'keep'], [$refused]],
+			'mise de côté, une autre refusée' => [[$refused, $other], ['verdict' => 'setAside'], [array_replace($refused, ['state' => 'setAside']), $other]],
+			'reçue, une autre refusée' => [[$refused, $other], ['verdict' => 'received', 'sale' => 91], [array_replace($refused, ['state' => 'sent', 'saleId' => 91]), $other]],
 		];
 
-		foreach($cases as $case => [$answer, $erased]) {
+		$entry = $this->getEntry(['state' => 'ended']);
 
-			$result = $this->setAside(2, NULL, ['entries' => [$this->getEntry(['state' => 'ended'])], 'sales' => [$this->getSale(2)], 'answer' => $answer]);
+		foreach($cases as $case => [$sales, $answer, $expected]) {
 
-			$this->assertEquals($erased, ($result['entries'] === [] and $result['sales'] === []), $case);
+			$result = $this->setAside(2, NULL, ['entries' => [$entry], 'sales' => $sales, 'answer' => $answer]);
+
+			$this->assertEquals(($expected === []) ? [] : [$entry], $result['entries'], $case.' : le poste');
+			$this->assertEquals($expected, $result['sales'], $case.' : ses ventes');
 
 		}
 
@@ -712,14 +728,19 @@ class MarketDeviceRefusedTest extends MarketDeviceNodeFixtureTest {
 
 		$entry = $this->getEntry(['sequence' => 5]);
 
+		// Deux règlements, pour que le montant du lien soit leur somme et pas le premier
+		$saleSplit = $this->getSale(2);
+		$saleSplit['sale']['items'] = [['product' => 5, 'number' => 5, 'unitPrice' => 150, 'price' => 750]];
+		$saleSplit['sale']['payments'] = [['method' => 1, 'amount' => 500], ['method' => 2, 'amount' => 250]];
+
 		$cases = [
 			'une à mettre de côté' => [
 				[$this->getSale(1, ['state' => 'sent', 'saleId' => 90]), $this->getSale(2), $this->getSale(3, ['state' => 'setAside']), $this->getSale(5, ['state' => 'queued'])],
 				['block' => FALSE, 'title' => ['one'], 'count' => '1', 'text' => ['one'], 'kept' => FALSE, 'links' => [[2, 'Voir la vente de 10:20 (3,00 €)']], 'received' => '2'],
 			],
-			'deux à mettre de côté' => [
-				[$this->getSale(1), $this->getSale(2)],
-				['block' => FALSE, 'title' => ['many'], 'count' => '2', 'text' => ['many'], 'kept' => FALSE, 'links' => [[1, 'Voir la vente de 10:10 (3,00 €)'], [2, 'Voir la vente de 10:20 (3,00 €)']], 'received' => '3'],
+			'deux à mettre de côté, la seconde à deux règlements' => [
+				[$this->getSale(1), $saleSplit],
+				['block' => FALSE, 'title' => ['many'], 'count' => '2', 'text' => ['many'], 'kept' => FALSE, 'links' => [[1, 'Voir la vente de 10:10 (3,00 €)'], [2, 'Voir la vente de 10:20 (7,50 €)']], 'received' => '3'],
 			],
 			'une à mettre de côté, une gardée' => [
 				[$this->getSale(1, ['state' => 'sent', 'saleId' => 90]), $this->getSale(2), $this->getSale(3, ['state' => 'setAside']), $this->getSale(4, ['refusedKept' => TRUE]), $this->getSale(5, ['state' => 'queued'])],

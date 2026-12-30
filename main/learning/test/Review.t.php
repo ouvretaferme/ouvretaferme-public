@@ -331,7 +331,7 @@ class ReviewTest extends LearningReviewFixtureTest {
 		$eDateEnrollment = $this->followDate($eCourse, $eUserWaiting);
 
 		$this->assertTrue(str_contains($this->renderFiche($eCourse, $eUserWaiting), '/learning/review:create?course='), 'qui a suivi la formation donne son avis');
-		$this->assertEquals(NULL, ReviewUi::getRefusal($eDateEnrollment, ReviewLib::getCreateElementByDateEnrollment($eDateEnrollment)), 'la page par lien ne refuse plus');
+		$this->assertEquals(NULL, ReviewUi::getRefusal($eDateEnrollment, ReviewLib::getForDateEnrollment($eDateEnrollment)), 'la page par lien ne refuse plus');
 
 		$this->actAs($eUserWaiting);
 
@@ -340,6 +340,49 @@ class ReviewTest extends LearningReviewFixtureTest {
 		$this->actAs($this->eUserAdmin);
 
 		$this->assertFalse(str_contains($create, s("Publier l'avis")), 'l\'avis s\'envoie, il ne se publie pas : '.$create);
+
+	}
+
+	/**
+	 * En émargement électronique, une demi-journée se signe encore après la date : tant que l'émargement est ouvert, qui n'a
+	 * pas signé donne son avis comme les autres. Clos, seul qui a signé le donne.
+	 */
+	public function testElectronic(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCatalog();
+
+		$this->withSigning(function() use($eCourse): void {
+
+			$eDate = $this->createDate($eCourse, 1);
+
+			[$eUserSigned, $eUserMissed, $eUserLate] = [$this->createPerson(), $this->createPerson(), $this->createPerson()];
+
+			$eDateEnrollmentSigned = $this->enrollConfirmed($eDate, $eUserSigned);
+			$this->enrollConfirmed($eDate, $eUserMissed);
+			$this->enrollConfirmed($eDate, $eUserLate);
+
+			$this->switchElectronic($eDate);
+
+			[$day, $dayNext] = [$this->day(1), $this->day(2)];
+
+			$this->setClock($day.' 09:30:00');
+			$this->signHalf($eDateEnrollmentSigned, $day, DateSignature::MORNING);
+
+			$this->setClock($dayNext.' 10:00:00');
+
+			$this->assertEquals(['ReloadAction', NULL], $this->writeReview($eCourse, $eUserMissed, 4), 'l\'émargement ouvert, qui n\'a pas signé donne son avis');
+
+			$this->closeSigning($eDate);
+
+			$this->assertEquals(['NotExpectedAction', NULL], $this->writeReview($eCourse, $eUserLate, 4), 'clos, plus');
+			$this->assertEquals(['ReloadAction', NULL], $this->writeReview($eCourse, $eUserSigned, 5), 'qui a signé le donne');
+			$this->assertEquals(2, Review::model()->whereCourse($eCourse)->count(), 'deux avis écrits');
+
+		});
 
 	}
 
@@ -505,8 +548,7 @@ class ReviewTest extends LearningReviewFixtureTest {
 		$this->assertEquals([[$published[10]], 0], [$data->cReview->getIds(), $data->more], 'la suite reprend à l\'offset, dernier lot');
 		$this->assertEquals('', new ReviewUi()->getMore($data->eCourse, $data->offset + $data->cReview->count(), $data->more), 'le dernier lot retire le bouton');
 
-		// La réponse telle que le navigateur la reçoit : le client n'insère qu'un nœud racine par
-		// instruction (`Element::renderAdjacentHTML()`), il faut donc un avis par instruction.
+		// La réponse telle que le navigateur la reçoit
 		$instructions = $this->renderMore($eCourse, ReviewLib::PER_PAGE - 1);
 
 		$this->assertEquals([
@@ -538,7 +580,7 @@ class ReviewTest extends LearningReviewFixtureTest {
 	/**
 	 * Les instructions de `review:more`, rendues par le cadriciel comme il les servirait : pour chacune,
 	 * le sélecteur, la méthode et l'id de son seul nœud racine (`NULL` sans nœud). Un contenu à
-	 * plusieurs racines rend « plusieurs racines », que le client refuserait.
+	 * plusieurs racines rend « plusieurs racines ».
 	 *
 	 * @return array<int, array{0: string, 1: string, 2: ?string}>
 	 */
@@ -672,7 +714,7 @@ class ReviewTest extends LearningReviewFixtureTest {
 
 	/**
 	 * Ce que la fiche garde et retire : un avis masqué ne paraît que pour qui écrit la formation, un
-	 * avis sans compte signe de la saisie, un compte fermé garde sa signature, et hors du catalogue
+	 * avis sans compte signe de la saisie, un compte fermé n'a plus de signature, et hors du catalogue
 	 * la fiche n'a plus de section alors que les lignes restent.
 	 */
 	public function testFicheStates(): void {
@@ -706,13 +748,17 @@ class ReviewTest extends LearningReviewFixtureTest {
 		$this->executePage('reseau/'.\structure\CommunityLib::getByStructure($this->eStructureNetwork)['fqn'].'/inscription/'.$eDateEnrollment['token'].'/avis/:doReview', ['rating' => '5', 'text' => 'zzTest sans compte']);
 		$this->actAs($this->eUserAdmin);
 
+		// Le décor crée une personne sans compte, dont la fermeture garde le nom : l'avis est celui d'un vrai compte
+		\user\User::model()->update($eUserClosed, ['visibility' => \user\User::PUBLIC]);
+		$eUserClosed['visibility'] = \user\User::PUBLIC;
+
 		\user\DropLib::closeNow($eUserClosed);
 
 		$ficheVisitor = $this->renderFiche($eCourse, $this->eUserReader);
 
 		$this->assertFalse(str_contains($ficheVisitor, 'zzTest avis masqué'), 'l\'avis masqué ne paraît pas pour un lecteur');
 		$this->assertEquals('Zztest P.', ReviewLib::getByDateEnrollment($eDateEnrollment)->getAuthorName(), 'l\'avis sans compte signe de la saisie');
-		$this->assertEquals('zzTest S.', $this->getReview($eCourse, $eUserClosed)->getAuthorName(), 'le compte fermé garde sa signature');
+		$this->assertEquals('Anonyme', $this->getReview($eCourse, $eUserClosed)->getAuthorName(), 'le compte fermé ne signe plus');
 		$this->assertTrue(str_contains($ficheVisitor, 'zzTest compte fermé'), 'et son avis paraît');
 
 		$this->assertTrue(str_contains($this->renderFiche($eCourse, $this->eUserAdmin), 'zzTest avis masqué'), 'qui écrit la formation lit l\'avis masqué');

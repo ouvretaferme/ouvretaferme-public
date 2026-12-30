@@ -18,7 +18,7 @@ class CustomerInviteUi {
 			$title = s("Renvoyer l'invitation");
 			$submit = s("Renvoyer l'invitation");
 		} else if($isAmap) {
-			$title = s("Inviter à rejoindre l'AMAP");
+			$title = s("Inviter à ouvrir son compte");
 			$submit = s("Inviter");
 		} else {
 			$title = s("Inviter un client à créer un compte");
@@ -37,13 +37,13 @@ class CustomerInviteUi {
 				if($isAmap) {
 					// Sous circuitscourts.fr, le nom du logiciel n'est pas celui du site où l'adhérent arrivera.
 					$description .= '<p>'.(\Lime::isSessionHost(\Lime::getServerName())
-						? s("En invitant cet adhérent à rejoindre l'AMAP, vous lui permettrez de retrouver depuis son accueil :")
-						: s("En invitant cet adhérent à rejoindre l'AMAP sur {siteName}, vous lui permettrez de retrouver depuis son accueil :")).'</p>';
+						? s("En invitant cet adhérent à créer son compte, vous lui permettrez de retrouver depuis son accueil :")
+						: s("En invitant cet adhérent à créer son compte sur {siteName}, vous lui permettrez de retrouver depuis son accueil :")).'</p>';
 					$description .= '<ul>';
 						$description .= '<li>'.s("Les points de retrait et les producteurs de l'AMAP").'</li>';
 						$description .= '<li>'.s("Ses coordonnées, qu'il pourra tenir à jour lui-même").'</li>';
 					$description .= '</ul>';
-					$description .= '<p>'.s("Il recevra un e-mail lui donnant les instructions à suivre, et devra les réaliser dans un délai de {value} jours.", \structure\StructureSetting::INVITE_CUSTOMER_DELAY).'</p>';
+					$description .= '<p>'.s("Il recevra un e-mail valable {value} jours pour créer son compte.", \structure\StructureSetting::INVITE_CUSTOMER_DELAY).'</p>';
 					if($resend) {
 						$description .= '<p>'.s("L'invitation envoyée le {date} ne sera plus valable.", ['date' => \util\DateUi::numeric($eInvite['eInvitePending']['createdAt'], \util\DateUi::DATE)]).'</p>';
 					}
@@ -53,7 +53,7 @@ class CustomerInviteUi {
 						$description .= '<li>'.s("Ses commandes passées et futures").'</li>';
 						$description .= '<li>'.s("Ses données personnelles (numéro de téléphone, adresse de livraison...)").'</li>';
 					$description .= '</ul>';
-					$description .= '<p>'.s("Pour permettre à ce client de créer son compte, saisissez son adresse e-mail. Il recevra un e-mail lui donnant les instructions à suivre, et devra les réaliser dans un délai de {value} jours.", \structure\StructureSetting::INVITE_CUSTOMER_DELAY).'</p>';
+					$description .= '<p>'.s("Saisissez l'adresse e-mail de ce client. Il recevra un e-mail valable {value} jours pour créer son compte.", \structure\StructureSetting::INVITE_CUSTOMER_DELAY).'</p>';
 				}
 			$description .= '</div>';
 

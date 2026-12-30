@@ -273,10 +273,19 @@
 	gap: var(--space-sm);
 }
 
-/* Deux onglets et la loupe tiennent sur une ligne jusqu'à 360 px : la colonne unique que
-   tabs-item-wrapper prend sous 768 px poserait la loupe seule sur un rang. */
-div.learning-tabs div.tabs-item-wrapper {
-	grid-template-columns: 1fr max-content;
+/* La recherche du catalogue et le bouton de ses filtres, sur une ligne jusqu'à 360 px. */
+.learning-search {
+	display: flex;
+	gap: var(--space-xs);
+	margin: var(--space-sm) 0;
+}
+
+.learning-search-field {
+	flex: 0 1 32rem;
+}
+
+.learning-search-filters {
+	flex: none;
 }
 
 .learning-card-goals {
@@ -345,7 +354,7 @@ div.learning-tabs div.tabs-item-wrapper {
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
-	gap: 0.5rem;
+	gap: var(--space-xs);
 }
 
 .learning-follow {
@@ -381,6 +390,12 @@ div.learning-tabs div.tabs-item-wrapper {
 	flex: 1 1 22rem;
 }
 
+/* Deux prix l'un sous l'autre au téléphone portent chacun leur condition : l'écart rattache chacune au sien. */
+.learning-fiche-prices {
+	row-gap: var(--space-sm);
+	margin-bottom: var(--space-sm);
+}
+
 /* La colonne des libellés est fixe : plusieurs fiches se suivent sur un écran, et leurs valeurs doivent partir
    du même bord, quel que soit le plus long libellé de chacune. Elle compte aussi le retrait de la rangée. */
 .learning-fiche > .util-record-list {
@@ -395,13 +410,15 @@ div.learning-tabs div.tabs-item-wrapper {
 
 /* Une formation soumise à abonnement n'a qu'un prix pour les structures qu'elle admet, toutes
    abonnées : le prix abonné se masque, et le serveur l'écrit vide (`Course::priceSubscribed`). */
-#panel-learning-course-price:has(select[name="reserved"] option:checked:not([value="0"])) [data-wrapper="priceSubscribed"] {
+#panel-learning-course-update:has(select[name="reserved"] option:checked:not([value="0"])) [data-wrapper="priceSubscribed"] {
 	display: none;
 }
 
-/* Une formation dont l'organisme tient les inscriptions n'a pas de clôture sur Ouvretaferme : la
-   liste se masque sur oui, et sa valeur reste en base pour un retour sur Ouvretaferme. */
-#panel-learning-course-external:has(input[name="externalOnly"][value="1"]:checked) .learning-course-enrollment-end {
+/* Une formation dont l'organisme tient les inscriptions n'a ni clôture ni questions sur Ouvretaferme :
+   la liste et les deux blocs se masquent, et leurs valeurs restent en base pour un retour sur
+   Ouvretaferme. */
+#panel-learning-course-update:has(input[name="externalOnly"][value="1"]:checked) .learning-course-enrollment-end,
+#panel-learning-course-update:has(input[name="externalOnly"][value="1"]:checked) .learning-course-questions {
 	display: none;
 }
 
@@ -426,8 +443,7 @@ div.learning-tabs div.tabs-item-wrapper {
    bord bas : le visuel abaissait alors le titre et toute la rangée. Centré, il sort de cet alignement. */
 .learning-table-courses > .util-table-row > :first-child,
 .learning-table-community > .util-table-row > :first-child,
-.learning-table-network > .util-table-row > :first-child,
-.learning-table-themes > .util-table-row > :first-child {
+.learning-table-network > .util-table-row > :first-child {
 	align-self: center;
 }
 
@@ -488,7 +504,7 @@ div.learning-tabs div.tabs-item-wrapper {
 	justify-self: end;
 }
 
-@media (max-width: 1199px) {
+@media not all and (min-width: 1200px) {
 
 	.learning-table-network {
 		grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
@@ -512,7 +528,7 @@ div.learning-tabs div.tabs-item-wrapper {
 
 }
 
-@media (max-width: 991px) {
+@media not all and (min-width: 992px) {
 
 	.learning-table-network {
 		grid-template-columns: auto minmax(0, 1fr) auto auto auto;
@@ -543,12 +559,15 @@ div.learning-tabs div.tabs-item-wrapper {
 	margin-left: var(--space-xxs);
 }
 
-.learning-table-themes {
-	grid-template-columns: auto minmax(0, 1fr) auto auto;
-}
-
+/* Les listes triables de l'administration : l'icône d'une thématique, le nom, le nombre de formations, la poignée et la
+   roue. Sous 768 px, le tableau passe en rangs (util-table-stack-compact). */
+.learning-table-themes,
 .learning-table-levels {
 	grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.learning-table-themes {
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
 }
 
 /* Les encadrants d'un réseau : le nom, l'adresse, le nombre de formations, l'interrupteur, le crayon.
@@ -564,31 +583,29 @@ div.learning-tabs div.tabs-item-wrapper {
 	overflow-wrap: anywhere;
 }
 
-/* La roue de la date regardée, au bout de la rangée Date de la page des inscrits
-   (DateUi::getEnrolledGear()). */
-.learning-date-gear {
-	margin-left: auto;
-}
-
 /* Le partage des places entre financements, dans la tête d'une date de l'éditeur : un seul nœud à
    retirer sous 768 px, qui ne change rien à la rangée des chiffres au-dessus. */
 .learning-date-figures-vivea {
 	display: contents;
 }
 
-/* Le nombre de formations ne se coupe pas de son unité, que le téléphone écrit après lui. */
-.learning-supervisor-courses {
-	white-space: nowrap;
+/* Les prochaines dates d'un réseau : chez l'équipe, le jour, la formation, ce qui attend une réponse et les places, en
+   rang qui mène aux inscrits de la date ; chez le membre, la date, la formation et son geste. Sous 768 px, ce qui attend
+   et les places passent sur la seconde rangée du rang de l'équipe (util-table-stack-compact), et le tableau du membre
+   passe à une piste à 575 px. */
+.learning-table-dates {
+	grid-template-columns: var(--learning-dates-columns);
 }
 
-/* Les prochaines dates d'un réseau : chez l'équipe, la date, la formation, quatre comptes et le
-   prix ; chez le membre, la date, la formation et son geste. Le tableau de l'équipe se replie par
-   palier, autant de pistes que de cellules visibles : la date passe sous le nom à 1199 px
-   (learning-dates-when, hide-xl-up), puis le tableau passe en rangs sous 768 px
-   (util-table-stack-compact), où la date redevient le titre. Celui du membre passe directement à
-   une piste à 575 px. */
-.learning-table-dates {
-	grid-template-columns: var(--date-column) minmax(0, 1fr) auto auto auto auto auto;
+.learning-dates-state:not(:empty) {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: var(--space-xxs);
+}
+
+.learning-dates-places {
+	text-align: right;
 }
 
 .learning-table-dates-member {
@@ -601,23 +618,6 @@ div.learning-tabs div.tabs-item-wrapper {
 	grid-template-columns: var(--date-column) minmax(0, 1fr) auto auto;
 }
 
-/* « Inscriptions » coiffe les trois comptes. Sous 768 px, la tête du tableau part avec eux
-   (util-table-stack). */
-.learning-table-dates-enrollments {
-	grid-column: span 3;
-}
-
-.learning-dates-course-name {
-	font-weight: bold;
-}
-
-/* Le type suit le nom sur sa ligne, le lieu passe dessous. Sous 768 px, le lieu suit le type.
-   En bloc atomique pour la même raison que `.learning-table-network-type`. */
-.learning-dates-course-type {
-	display: inline-block;
-	margin-left: var(--space-xxs);
-}
-
 .learning-dates-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -625,67 +625,20 @@ div.learning-tabs div.tabs-item-wrapper {
 	gap: var(--space-xs);
 }
 
-@media (max-width: 1199px) {
-
-	.learning-table-dates {
-		grid-template-columns: minmax(0, 1fr) auto auto auto auto auto;
-	}
-
-}
-
-/* De 768 à 1199 px, la date passe sous le nom (hide-xl-up) : sa colonne part. Plus bas, le rang la
-   reprend en titre. */
-@media (min-width: 768px) {
-
-	@media not all and (min-width: 1200px) {
-
-		.learning-dates-when {
-			display: none;
-		}
-
-		/* La date masquée laisse au nom la première colonne, mais pas le retrait que reboot.css pose
-		   sur la première cellule (`--table-edge`, qui vaut --space-md sous 1600 px) : sans lui, le
-		   nom commencerait avant l'intitulé du mois qui le coiffe. */
-		.learning-table-dates > :is(.util-table-head, .util-table-row) > :nth-child(2) {
-			padding-left: var(--space-md);
-		}
-
-	}
-
-}
-
-/* Sous 768 px, le rang d'une date (util-table-stack-compact) : la date et ses horaires en titre,
-   puis la formation, son type, son prix et son état, à la suite. */
 @media not all and (min-width: 768px) {
 
-	.learning-dates-when {
-		font-weight: bold;
+	/* Le chevron est centré sur le rang entier : le nom et le lieu lui laissent la place, comme la seconde rangée. */
+	.learning-table-dates > .learning-dates-row {
+		padding-right: calc(var(--space-md) + var(--util-chevron-room));
 	}
 
-	/* Le point remplace l'espace que util-annotation-inline-sm-down pose devant les horaires : il la
-	   reprend en tête, pour garder l'écart avec la date et laisser la ligne se couper avant lui, et
-	   s'attache aux horaires par une espace insécable. */
-	.learning-dates-when > .learning-dates-hours::before {
-		content: " ·\00a0";
+	.learning-dates-state:not(:empty) {
+		flex-flow: row wrap;
+		align-items: center;
 	}
 
-	/* L'unité, que le titre de la colonne porte au bureau, suit le montant quand la tête part. */
-	.learning-dates-price .learning-dates-amount::after {
-		content: " €";
-	}
-
-	.learning-dates-course-name {
-		font-weight: normal;
-	}
-
-	.learning-dates-course-place {
-		display: inline;
-		margin-left: var(--space-xxs);
-	}
-
-	/* L'état précède le prix dans le balisage, pour le bord du bureau : il le suit dans le rang. */
-	.learning-table-dates > .util-table-row > .learning-dates-state {
-		order: 5;
+	.learning-dates-places {
+		color: var(--muted);
 	}
 
 }
@@ -707,42 +660,31 @@ div.learning-tabs div.tabs-item-wrapper {
 
 }
 
-/* Le catalogue public dans l'administration (lot L14) : la formation, le réseau, la date et les
-   gestes. Sous 575 px, le réseau et la date passent sous le nom (hide-xs-down, hide-sm-up). */
-/* Les trois tableaux de l'onglet se suivent sur la même page : des colonnes à largeur fixe les
-   alignent entre eux, là où `auto` suivrait le contenu de chacun. La dernière tient les trois gestes
-   d'une demande (voir, accepter, refuser). */
+/* Le catalogue public dans l'administration : la formation, le réseau, la date et les gestes. Les
+   tableaux de l'onglet se suivent sur la même page : des colonnes à largeur fixe les alignent entre
+   eux, là où `auto` suivrait le contenu de chacun. La dernière tient les trois gestes d'une demande
+   (voir, accepter, refuser). Sous 768 px, ils passent en rangs (util-table-stack-compact). */
 .learning-table-catalog {
 	grid-template-columns: minmax(0, 1fr) 12rem 8rem 17rem;
 }
 
-@media (max-width: 575px) {
-
-	.learning-table-catalog {
-		grid-template-columns: minmax(0, 1fr) auto;
-	}
-
-}
-
 /* Les avis dans l'administration : l'avis, le signalement ou le motif, la formation, les gestes.
-   Sous 575 px, le signalement et le motif passent sous l'avis (hide-xs-down, hide-sm-up).
    La colonne des gestes a une largeur fixe et non `auto` : les tableaux Signalés et Masqués se
    suivent sur la page, et une colonne réglée sur son contenu (deux boutons dans l'un, une roue dans
-   l'autre) décalerait tous leurs bords. 14rem tient Masquer et Garder côte à côte ; sous 575 px ils
-   s'empilent pour laisser la place à l'avis, et 7rem tient le plus large des deux. */
+   l'autre) décalerait tous leurs bords. 14rem tient Masquer et Garder côte à côte. Sous 768 px, ils
+   passent en rangs (util-table-stack-compact). */
 .learning-table-reviews {
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 12rem 14rem;
 }
 
-@media (max-width: 575px) {
+/* En rangs, le signalement ou le motif et la formation partagent la rangée sous l'avis dès qu'ils y tiennent, et
+   prennent chacun la leur sur un écran étroit. */
+@media not all and (min-width: 768px) {
 
-	.learning-table-reviews {
-		grid-template-columns: minmax(0, 1fr) 7rem;
-	}
-
-	.learning-table-reviews .learning-row-actions {
-		flex-direction: column;
-		align-items: flex-end;
+	.learning-table-reviews-context {
+		flex: 1 1 16rem;
+		align-self: flex-start;
+		min-width: 0;
 	}
 
 }
@@ -801,9 +743,9 @@ div.learning-tabs div.tabs-item-wrapper {
 	grid-template-columns: auto minmax(0, 1.4fr) auto minmax(0, 1fr) auto;
 }
 
-/* Le lien du crayon couvre le rang (util-table-row-open) : la poignée passe au-dessus, à l'étage que le
-   rang donne à ses réponses, pour se saisir. Sous 768 px, le rang la tient dans sa marge
-   (util-table-stack-lead). */
+/* La poignée d'une question d'inscription ou de quiz. Le lien du crayon couvre le rang
+   (util-table-row-open) : elle passe au-dessus, à l'étage que le rang donne à ses réponses, pour se saisir.
+   Sous 768 px, le rang la tient dans sa marge (util-table-stack-lead). */
 .learning-enrollment-question-handle {
 	position: relative;
 	z-index: var(--table-row-answer-layer);
@@ -817,14 +759,6 @@ div.learning-tabs div.tabs-item-wrapper {
 .learning-table-enrollment-choice > .util-table-row > *,
 .learning-table-objective > .util-table-row > * {
 	align-self: center;
-}
-
-/* Un objectif long passe à la ligne dans son champ, qui prend la hauteur de ce qu'il porte : `field-sizing`
-   la règle, et sous Firefox le script de l'écran la tient à jour à la frappe (`LearningObjective.size()`). */
-.learning-objective-label {
-	resize: none;
-	overflow: hidden;
-	field-sizing: content;
 }
 
 /* Ce que la proposition laisse du texte, sous la liste : une phrase par ligne, son geste à la suite,
@@ -855,6 +789,7 @@ div.learning-tabs div.tabs-item-wrapper {
 .learning-course-survey-question-label {
 	flex: 1;
 	min-width: 0;
+	font-weight: normal;
 }
 
 .learning-attachments {
@@ -963,135 +898,109 @@ div.learning-tabs div.tabs-item-wrapper {
 	grid-template-columns: minmax(8rem, 1fr) auto auto auto auto;
 }
 
-/* Les tableaux d'inscrits : la personne et sa structure, puis ce que chaque tableau en suit, la roue au
-   bout. Sous 768 px, chaque rang se lit en carte (util-table-stack) : les pistes de leurs variantes
-   s'arrêtent donc à 768 px, sans quoi elles l'emporteraient sur celles de la carte. La base garde les
-   siennes à toutes les largeurs : elle pèse une classe de moins que util-table-stack. Elle sert telle
-   quelle aux demandes à confirmer d'une formation en ligne (`EnrollmentUi::getRequests()`), qui ouvrent
-   devant la roue la piste du bouton qui confirme (`.learning-table-enrolled-answer`). */
-.learning-table-enrolled {
-	grid-template-columns: minmax(10rem, 1.4fr) minmax(0, 1fr) auto var(--learning-enrolled-answer, ) 6rem;
+/* Les demandes à confirmer d'une formation en ligne (`EnrollmentUi::getRequests()`) : la personne, son
+   adresse, le jour reçu, et les deux réponses au bout. Sous 768 px, chaque rang se lit en carte
+   (util-table-stack), dont les pistes pèsent une classe de plus que celles-ci. */
+.learning-table-requested {
+	grid-template-columns: minmax(10rem, 1.4fr) minmax(0, 1fr) auto auto;
 }
 
-/* La page d'une date pose d'abord ce que le réseau recopie dans l'extranet VIVEA (nom, prénom,
-   naissance, code postal, VIVEA), puis le suivi (jour de la demande) et ses gestes. Ses tableaux
-   (places, attente, annulées) sont empilés sous des en-têtes identiques et doivent tomber les uns sous
-   les autres : chaque grille est pourtant calculée seule, d'après ses propres cellules. Seules les
-   colonnes de texte libre (nom, prénom, VIVEA, quiz) se partagent donc la place, toutes les autres
-   ont une largeur fixe, qui ne dépend pas de ce que porte la section, et une section sans réponse ni
-   pointage garde ces pistes, vides. Chaque colonne facultative ouvre sa piste par sa classe, posée par
-   la date et non par la section (`DateEnrollmentUi::getColumns()`). */
+/* La formation d'une date, sous son jour dans la tête de sa page. */
+.learning-date-course {
+	font-weight: 500;
+	color: var(--text);
+}
+
+/* Les inscrits d'une date : la personne, de quoi la joindre, puis ce que la date ouvre. Ses tableaux
+   (places, attente, annulées) sont empilés et tombent les uns sous les autres, alors que chaque grille se
+   calcule seule, d'après ses propres cellules : seules les colonnes de texte se partagent donc la place,
+   les autres ont une largeur fixe. Chaque colonne facultative ouvre sa piste par sa classe, posée par la
+   date et non par le tableau (`DateEnrollmentUi::getTable()`). Ces pistes s'arrêtent à 768 px, sans quoi
+   elles l'emporteraient sur celles de la carte. */
 @media (min-width: 768px) {
 
-	.learning-table-enrolled.learning-table-enrolled-date {
-		grid-template-columns: var(--learning-enrolled-name, minmax(9rem, 1.4fr)) minmax(6rem, 1fr) var(--learning-enrolled-birth, ) var(--learning-enrolled-postcode, ) var(--learning-enrolled-vivea, ) var(--learning-enrolled-day, 5.5rem) var(--learning-enrolled-closing, ) var(--learning-enrolled-before, ) var(--learning-enrolled-diagnostic, ) var(--learning-enrolled-quiz, ) var(--learning-enrolled-survey, ) var(--learning-enrolled-attendance, ) var(--learning-enrolled-answer, ) var(--learning-enrolled-gear, );
+	.learning-table-enrolled {
+		grid-template-columns: minmax(0, 1.5fr) var(--learning-enrolled-contact, ) var(--learning-enrolled-financing, ) var(--learning-enrolled-before, ) var(--learning-enrolled-diagnostic, ) var(--learning-enrolled-quiz, ) var(--learning-enrolled-attendance, ) var(--learning-enrolled-answer, ) var(--learning-enrolled-gear, );
 	}
 
 }
 
-/* Entre 768 et 991 px, les colonnes de la page ne tiennent plus côte à côte : le jour de la demande
-   sort, et le nom et VIVEA baissent leur plancher pour laisser au bouton
-   qui répond à une ligne sa largeur sans pousser la roue hors de la page. Au téléphone, la carte remet
-   le jour dans sa phrase. La piste de VIVEA se règle sur deux classes : sur une
-   seule, la règle qui l'ouvre, plus loin dans la feuille, l'emporterait. */
-@media (min-width: 768px) and (max-width: 991px) {
-
-	.learning-table-enrolled-date {
-		--learning-enrolled-name: minmax(6rem, 1.4fr);
-		--learning-enrolled-day: ;
-	}
-
-	.learning-table-enrolled-date.learning-table-enrolled-vivea {
-		--learning-enrolled-vivea: minmax(6rem, 1.6fr);
-	}
-
-	.learning-table-enrolled-date > * > .learning-table-enrolled-date-track {
-		display: none;
-	}
-
+.learning-table-enrolled-contact {
+	--learning-enrolled-contact: minmax(0, 1fr);
 }
 
-/* Au téléphone, une valeur de la phrase reste dans la phrase : l'annotation qu'elle porte dessous au
-   bureau (raison VIVEA, somme demandée) la suit sur la même ligne, sans quoi la valeur suivante
-   commencerait la ligne d'après par son point médian. */
-@media not all and (min-width: 768px) {
-
-	.learning-table-enrolled-date > .util-table-row > .util-table-stack-line-value > div {
-		display: inline;
-	}
-
-	.learning-table-enrolled-date > .util-table-row > .util-table-stack-line-value > div::before {
-		content: " ";
-	}
-
-	/* Le score du quiz suit sa pastille sur la même ligne, comme l'annotation d'une pastille de fiche. */
-	.learning-table-enrolled-date > .util-table-row > .util-table-stack-line-block > .learning-track > * {
-		display: inline-block;
-		margin-right: var(--space-xs);
-	}
-
+.learning-table-enrolled-financing {
+	--learning-enrolled-financing: minmax(0, 1fr);
 }
 
-/* La pastille la plus large, « Page manquante », et le padding de la cellule : 129 px et 13 px mesurés
-   à un rem de 13 px, soit un peu moins de 11 rem. Une pastille ne passe pas à la ligne : plus étroite,
-   la piste la laisserait déborder sur la présence. */
-.learning-table-enrolled-closing {
-	--learning-enrolled-closing: 11rem;
-}
-
-.learning-table-enrolled-vivea {
-	--learning-enrolled-vivea: minmax(10rem, 1.6fr);
-}
-
-/* La naissance et le code postal, toujours sur une date que VIVEA finance, ailleurs quand une ligne les porte. */
-.learning-table-enrolled-birth {
-	--learning-enrolled-birth: 6.5rem;
-}
-
-.learning-table-enrolled-postcode {
-	--learning-enrolled-postcode: 7.5rem;
-}
-
-/* Une formation aux objectifs listés gagne le repère du niveau de départ, centré sous le titre de la
-   colonne et son compte, comme le questionnaire. */
+/* Le niveau de départ et le diagnostic, centrés sous leur titre, à la largeur de la pastille « À discuter ». */
 .learning-table-enrolled-before {
 	--learning-enrolled-before: 7.5rem;
 }
 
-/* Une formation que le diagnostic de positionnement recommande gagne son résultat, centré sous le titre
-   de la colonne et son compte, à la largeur de la pastille « À discuter ». */
 .learning-table-enrolled-diagnostic {
 	--learning-enrolled-diagnostic: 7.5rem;
 }
 
-/* Le quiz prend sa part de la place libre, avec un plancher qui ne dépend pas de ses lignes. */
 .learning-table-enrolled-quiz {
-	--learning-enrolled-quiz: minmax(8rem, 1fr);
+	--learning-enrolled-quiz: minmax(0, 1fr);
 }
 
-/* Après l'envoi du questionnaire de satisfaction, son repère, centré sous le titre de la colonne. */
-.learning-table-enrolled-survey {
-	--learning-enrolled-survey: 7.5rem;
-}
-
-/* La case de présence et les heures d'une date finie (lot L8e). */
+/* La case de présence et les heures de l'appel. */
 .learning-table-enrolled-attendance {
 	--learning-enrolled-attendance: 5.5rem 5.5rem;
 }
 
-/* Une date à venir et les demandes à confirmer d'une formation en ligne gagnent, devant la roue, la piste
-   de ce qui répond à l'état d'une ligne (la confirmer, lui donner une place), au bout de la ligne, à la
-   largeur de « Confirmer l'inscription ». */
-.learning-table-enrolled-answer {
-	--learning-enrolled-answer: 12.25rem;
+/* Pendant l'appel, ce qui répond à une demande ou à une attente tient les deux pistes de la présence, que
+   ces lignes n'ont pas : la roue tombe ainsi sous celle des personnes pointées. */
+@media (min-width: 768px) {
+
+	.learning-table-enrolled-attendance .learning-enrolled-answer {
+		grid-column: span 2;
+	}
+
 }
 
-/* La roue a une largeur fixe, comme toute piste qui ne prend pas sa part de la place libre, et une annulée
-   n'a pas de roue. Au-delà de 1599 px, la marge droite de util-table passe à 1.5rem, la roue déborde tout plancher
-   de 5rem et les annulées se décalaient de 3 à 5 px. 6rem tient la roue et cette marge. Une date passée
-   n'a plus de geste : la piste ne revient qu'avec l'attestation d'une place pointée (lot L8f). */
+/* Ce qui répond à l'état d'une ligne, à la largeur de « Donner une place ». */
+.learning-table-enrolled-answer {
+	--learning-enrolled-answer: 9.5rem;
+}
+
+/* Au-delà de 1599 px, la marge droite de util-table passe à 1.5rem : 6rem tient la roue et cette marge,
+   sans quoi elle déborderait et les tableaux ne tomberaient plus les uns sous les autres. */
 .learning-table-enrolled-gear {
 	--learning-enrolled-gear: 6rem;
+}
+
+/* Le téléphone d'une personne et son adresse dessous, coupée au bord de la colonne. */
+.learning-date-contact {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.learning-date-phone {
+	color: inherit;
+	white-space: nowrap;
+}
+
+/* Au téléphone, le numéro s'appelle du doigt, et le quiz tient sur la rangée de son nom, le score derrière sa
+   pastille. */
+@media not all and (min-width: 768px) {
+
+	.learning-date-phone {
+		display: inline-flex;
+		align-items: center;
+		column-gap: var(--space-xxs);
+		min-height: var(--touch-target);
+	}
+
+	.learning-table-enrolled .learning-track {
+		display: inline-flex;
+		align-items: baseline;
+		column-gap: var(--space-xs);
+	}
+
 }
 
 /* Les fichiers de la feuille signée d'une date : le nom prend la place, le type, le jour du dépôt
@@ -1103,11 +1012,26 @@ div.learning-tabs div.tabs-item-wrapper {
 /* Les dernières inscriptions d'un réseau : la formation prend la place libre, la date et
    les places suivent leur contenu, celui des places étant la jauge. Le nom de la structure tient
    sur une ligne sous le stagiaire, coupé au bord de sa colonne quand il la dépasse (util-text-ellipsis).
-   Sous 768 px, chaque rang se lit en bloc, ses valeurs en une phrase (util-table-stack-line). */
+   Sous 768 px, chaque rang tient en trois lignes (util-table-stack-compact). */
 @media (min-width: 768px) {
 
 	.learning-table-last {
 		grid-template-columns: minmax(10rem, 1fr) minmax(0, 1.6fr) auto auto;
+	}
+
+	/* Les diagnostics d'un réseau : la personne et son résultat se partagent la place libre, le
+	   moment du diagnostic suit son contenu. */
+	.learning-table-diagnostic {
+		grid-template-columns: var(--learning-diagnostic-person-column) minmax(0, 1.6fr) auto;
+	}
+
+}
+
+/* Au téléphone, le jour d'un diagnostic suit le nom, avant le chevron, que le balisage pose devant lui. */
+@media not all and (min-width: 768px) {
+
+	.learning-table-diagnostic > .util-table-row > .learning-table-diagnostic-day {
+		order: 1;
 	}
 
 }
@@ -1123,8 +1047,8 @@ div.learning-tabs div.tabs-item-wrapper {
 	align-items: center;
 }
 
-/* La jauge d'une inscription a la même largeur à toutes les largeurs, assez pour qu'une date presque
-   pleine se distingue d'une date pleine, sans prendre au stagiaire la ligne du nom de sa structure. */
+/* La jauge est assez large pour qu'une date presque pleine se distingue d'une date pleine, sans prendre au
+   stagiaire la ligne du nom de sa structure. */
 .learning-table-last-gauge {
 	width: 4.5rem;
 }
@@ -1153,16 +1077,20 @@ div.learning-tabs div.tabs-item-wrapper {
 	margin-right: auto;
 }
 
-/* Au téléphone, la jauge se lit dans la phrase du rang, assez large pour que la
-   part au-delà des places se voie (3 inscrits de plus sur 30). Les cartes de la liste
-   vont aux bords de la tuile qui les porte, et non à ceux de l'écran comme sur une page
-   (util-list-cards, component.css) : la tuile a son propre cadre, que la liste dépasserait. */
+/* Au téléphone, le nom de la formation tient sur une ligne, coupé au bord du rang : la page que le rang ouvre
+   le donne entier. Les cartes de la liste vont aux bords de la tuile qui les porte, et non à ceux de l'écran
+   comme sur une page (util-list-cards, component.css) : la tuile a son propre cadre, que la liste dépasserait. */
 @media not all and (min-width: 768px) {
 
-	.learning-table-last-gauge {
-		display: inline-block;
-		margin-right: var(--space-xs);
-		vertical-align: middle;
+	.learning-table-last-course {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	/* « Confirmer » reste au bord droit quand un nom de structure le fait passer sous le jour. */
+	.learning-table-last-state {
+		margin-left: auto;
 	}
 
 	.util-tile > .learning-table-last {
@@ -1182,29 +1110,8 @@ div.learning-tabs div.tabs-item-wrapper {
 		display: none;
 	}
 
-	.learning-table-courses {
-		grid-template-columns: auto minmax(0, 1fr) auto auto;
-	}
-
 	.learning-table-community {
 		grid-template-columns: auto minmax(0, 1fr) auto;
-	}
-
-	.learning-table-themes {
-		grid-template-columns: auto minmax(0, 1fr) auto;
-	}
-
-	.learning-table-levels {
-		grid-template-columns: minmax(0, 1fr) auto;
-	}
-
-	.learning-table-question {
-		grid-template-columns: auto minmax(0, 1fr) auto;
-	}
-
-	.learning-table-question > * > :nth-child(3),
-	.learning-table-question > * > :nth-child(4) {
-		display: none;
 	}
 
 	/* La ligne d'un choix passe sur deux rangs : la case et le libellé sur toute la largeur, puis
@@ -1231,7 +1138,6 @@ div.learning-tabs div.tabs-item-wrapper {
 	.learning-table-choice > .util-table-row > :nth-child(4) {
 		grid-column: 2;
 		grid-row: 2;
-		justify-self: start;
 	}
 
 	.learning-table-choice > .util-table-row > :nth-child(5) {
@@ -1289,42 +1195,18 @@ div.learning-tabs div.tabs-item-wrapper {
 	scroll-margin-top: calc(var(--mainSticky) + var(--space-md));
 }
 
-/* Le numéro d'un module ou d'une leçon a sa colonne, pour que les noms partagent leur bord gauche.
-   Sur la ligne d'un module, le gras de `tr.tr-title` revient au nom seul. */
-.learning-table-program .learning-program-number {
-	font-weight: normal;
-	font-variant-numeric: tabular-nums;
-	color: var(--muted);
-}
-
-/* Sur un écran étroit, le mot « Module » élargirait la colonne de toutes les lignes aux dépens des
-   noms : la colonne ne garde que les chiffres, et celui du module reprend le poids de sa ligne de
-   titre, seul moyen de le distinguer alors de ceux des leçons. */
-@media (max-width: 449px) {
-
-	.learning-table-program tr.tr-title > .learning-program-number {
-		font-weight: inherit;
-		color: inherit;
-	}
-
-}
-
 /* Le chevron d'une leçon mène à son écran, comme son nom : il en prend la couleur, celle du texte. */
 .learning-table-program .learning-program-open {
 	color: var(--text);
 }
 
 /* Sous 768 px, les gestes d'un module passent sous son nom plutôt que de le réduire à un mot par
-   ligne, et le numéro ne se coupe pas de son mot. */
+   ligne. */
 @media not all and (min-width: 768px) {
 
 	.learning-table-program .learning-program-chapter-line {
 		flex-wrap: wrap;
 		row-gap: var(--space-xxs);
-	}
-
-	.learning-table-program tr.tr-title > .learning-program-number {
-		white-space: nowrap;
 	}
 
 }
@@ -1416,19 +1298,6 @@ body[data-template~="learning-embed"] > footer {
    `util-band` dans `.learning-public` : la règle se borne à la bande de la leçon. */
 .learning-public .learning-lesson {
 	--band-background: transparent;
-}
-
-/* Une leçon des tutoriels se lit aux couleurs qu'elle a pour un visiteur déconnecté, même connecté : la
-   documentation reste une page de marque, en exception à la règle de `reboot.css` qui réserve la marque
-   aux pages vues déconnecté. Comme les couleurs de la maquette (plus bas), la règle se borne aux leçons
-   qui portent un sommaire, la compta et l'aide gardant les leurs (décidé le 2026-11-20). :where() laisse
-   passer devant la couleur d'un univers, plus bas. --secondary, que `template-base.css` tire de
-   --primary-on-light sur <body>, se calcule là-haut et n'en hériterait pas : il prend la marque comme
-   il la prend déconnecté. */
-:where(body[data-nav][data-template~="learning-lesson"] .learning-public:has(.learning-summary)) {
-	--primary-on-light: var(--color-brand);
-	--secondary: var(--color-brand);
-	--btn-light-background: var(--color-bg-vert-amande);
 }
 
 /* Une leçon dont la phase a une couleur prend celle de son univers (`DatePublicUi::getPublic()`).
@@ -1832,22 +1701,18 @@ body[data-template~="learning-embed"] > footer {
 	width: 100%;
 }
 
-/* Les autres dates de la formation, sous le résumé de la colonne de droite : une date par ligne,
-   un filet entre deux. Une date complète ou suspendue reste un lien, sa page dit son état. */
+/* Les autres dates de la formation, sous le résumé de la colonne de droite. */
 .learning-public-others {
 	margin-top: var(--space-lg);
 }
 
+/* Une formation en ligne qui la prolonge, un lien par ligne, un filet entre deux. */
 .learning-public-other {
 	display: block;
 	padding: var(--space-xs) 0;
 	border-top: 1px solid var(--border);
 	color: inherit;
 	text-decoration: none;
-}
-
-.learning-public-other-off {
-	color: var(--muted);
 }
 
 /* La formation en ligne qui prolonge la formation, entre l'encart et les autres dates. */
@@ -1874,7 +1739,8 @@ body[data-template~="learning-embed"] #learning-public-summary {
 /* Sous 992 px, la fiche n'a plus qu'une colonne, où le panneau s'ouvre (onboarding-panel-merge-md-down).
    L'encart de la date garde le rang head que le gabarit laisse poser à la page : il se range sous le titre,
    avant le contenu, le geste en vue dès l'arrivée. Le contenu prend le rang content, puis la formation en
-   ligne et les autres dates le rang next, dans leur ordre du balisage. */
+   ligne et les autres dates le rang next, dans leur ordre du balisage. D'une date annulée ou passée, on ne
+   peut qu'en choisir une autre : ses autres dates prennent le rang note, entre l'encart et le contenu. */
 @media (max-width: 991px) {
 
 	.util-layout-aside-merge-md-down > .learning-public-steps .onboarding-step {
@@ -1882,10 +1748,116 @@ body[data-template~="learning-embed"] #learning-public-summary {
 	}
 
 	.util-layout-aside-merge-md-down .learning-public-online,
-	.util-layout-aside-merge-md-down .learning-public-others {
+	.util-layout-aside-merge-md-down .learning-public-others,
+	.util-layout-aside-merge-md-down .learning-public-send {
 		order: var(--util-layout-aside-rank-next);
 	}
 
+	/* Le formulaire enveloppe la colonne de son panneau, pour que le bouton du pied en soit : il se fond
+	   avec elle, sans quoi le rappel de la date ne pourrait pas se ranger sous le titre. */
+	.util-layout-aside-merge-md-down .learning-public-column {
+		display: contents;
+	}
+
+	.util-layout-aside-merge-md-down .learning-public-others-first {
+		order: var(--util-layout-aside-rank-note);
+	}
+
+}
+
+/* Le visiteur qui a déjà un compte, en tête du formulaire. */
+.learning-login {
+	display: flex;
+	align-items: center;
+	gap: var(--space-sm);
+}
+
+/* Le résumé des champs que le compte remplit, que ces champs remplacent une fois la pile ouverte. */
+.learning-known.util-fold-open .learning-known-closed {
+	display: none;
+}
+
+/* Les coins et le fond d'un `util-deck-fold` (component.css) : ce pli-ci est celui d'un formulaire,
+   qu'un refus sur un champ caché ouvre (`data-form-fold`, form.js). */
+.learning-known {
+	overflow: hidden;
+}
+
+.learning-known-fields {
+	border-top: 1px solid var(--border-light);
+	background-color: var(--background-surface);
+}
+
+/* Le niveau de départ : ses quatre crans se nomment une fois, en tête de leur colonne, une ligne par
+   objectif. Au téléphone, l'objectif passe au-dessus de ses crans. La tête reste en vue jusqu'au dernier
+   objectif, sous la barre de la page ou sous le titre du panneau : sans elle, plus rien ne nomme les
+   quatre colonnes. */
+.learning-levels {
+	display: grid;
+	grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr));
+	column-gap: var(--space-xs);
+}
+
+.learning-levels-head,
+.learning-levels-row {
+	display: grid;
+	grid-template-columns: subgrid;
+	grid-column: 1 / -1;
+	align-items: center;
+	padding: var(--space-xs) 0;
+}
+
+.learning-levels-head {
+	position: sticky;
+	top: var(--mainSticky);
+	background-color: var(--background-body);
+	border-bottom: 1px solid var(--border);
+}
+
+.learning-levels-row + .learning-levels-row {
+	border-top: 1px solid var(--border);
+}
+
+.learning-levels-rating {
+	align-self: end;
+	font-size: 0.9rem;
+	line-height: 1.2;
+	text-align: center;
+}
+
+.learning-levels-rating:first-child {
+	grid-column: 2;
+}
+
+.learning-levels-choice {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 2.5rem;
+	margin: 0;
+}
+
+@media not all and (min-width: 576px) {
+
+	.learning-levels {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+
+	.learning-levels-rating:first-child {
+		grid-column: 1;
+	}
+
+	.learning-levels-objective {
+		grid-column: 1 / -1;
+	}
+
+}
+
+/* Le prix d'une réponse, au bout de sa ligne. */
+.learning-price {
+	float: right;
+	margin-left: var(--space-sm);
+	white-space: nowrap;
 }
 
 /* Dépliée, la liste dépasse la fenêtre : la colonne collée en cacherait la fin tant que la page n'est
@@ -1894,19 +1866,6 @@ body[data-template~="learning-embed"] #learning-public-summary {
 @media (min-width: 992px) {
 	#learning-public-side:has(.util-fold-open) {
 		position: static;
-	}
-}
-
-/* La bannière d'une date close désigne la liste là où elle se trouve : à droite, puis dessous quand
-   la colonne de droite passe sous la colonne principale (util-layout-aside). Un seul balisage, la
-   phrase lue dans l'attribut. */
-.learning-public-where::before {
-	content: attr(data-wide);
-}
-
-@media (max-width: 991px) {
-	.learning-public-where::before {
-		content: attr(data-narrow);
 	}
 }
 
@@ -1951,8 +1910,10 @@ div.learning-highlight-course h4 {
    pas reculer la première date de la hauteur d'une image. Le bord à bord reprend les marges et les
    coins de util-card-bleed (component.css), à suivre s'ils changent : le socle n'en a pas qui
    s'arrête à un palier. La marge négative va à la tête entière et le titre reprend le retrait de la
-   carte, pour que le visuel reste dans la boite de son parent, comme util-card-bleed. */
+   carte, pour que le visuel reste dans la boite de son parent, comme util-card-bleed. Positionnée, pour
+   que learning-highlight-mark se pose sur le visuel, qui la touche en haut. */
 div.learning-highlight-head {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-md);
@@ -1963,7 +1924,7 @@ div.learning-highlight-head > .learning-cover {
 	border-radius: var(--radius) var(--radius) 0 0;
 }
 
-div.learning-highlight-head > div {
+div.learning-highlight-head > div:not(.learning-cover) {
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-xxs);
@@ -1987,22 +1948,28 @@ div.learning-highlight-head .learning-highlight-title {
 		border-radius: var(--radius);
 	}
 
-	/* La vignette porte la marque du type, et le nom de la thématique n'y tient plus à côté : l'icône
-	   reste seule sur l'aplat, centrée au bas de la vignette, sous la marque. */
+	/* Le nom de la thématique ne tient pas dans la vignette : l'icône reste seule sur l'aplat. */
 	div.learning-highlight-head > .learning-cover > span {
 		display: none;
 	}
 
-	div.learning-highlight-head > .learning-cover-badges {
-		align-items: center;
-		justify-content: flex-end;
-		padding-bottom: var(--space-xxs);
-	}
-
-	div.learning-highlight-head > div {
+	div.learning-highlight-head > div:not(.learning-cover) {
 		flex: 1 1 0;
 		min-width: 0;
 		padding-inline: 0;
+	}
+
+}
+
+/* La marque du type, écrite sous le titre : elle y reste sous 768 px, où la vignette est moins large que
+   « Présentiel et visio », et se pose sur le visuel au-dessus. */
+@media (min-width: 768px) {
+
+	.learning-highlight-mark {
+		position: absolute;
+		top: var(--space-sm);
+		left: var(--space-sm);
+		right: var(--space-sm);
 	}
 
 }
@@ -2018,14 +1985,50 @@ div.learning-highlight-date + div.learning-highlight-date {
 	border-top: 1px solid var(--border);
 }
 
-div.learning-highlight-date > span {
-	flex: 1;
+/* Une date en rang, la même sur une carte, sous l'encart d'une date et sur la fiche : le calendrier, les
+   jours, le geste, puis ses séances sous les deux derniers. */
+div.learning-highlight-date.learning-date-row {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	gap: var(--space-xxs) var(--space-sm);
 }
 
-/* Le jour au-dessus de l'horaire : en tiers de largeur, la phrase entière passerait sur trois lignes. */
-div.learning-highlight-date > span.learning-highlight-schedule {
+/* Avec ses séances dessous, le calendrier reste en haut du rang ; sans elles, tout se centre dessus. */
+.learning-date-row:has(> .learning-date-lines) > .learning-date-calendar {
+	grid-row: span 2;
+	align-self: start;
+}
+
+.learning-date-row > .learning-date-lines {
+	grid-column: 2 / -1;
+}
+
+.learning-date-lines > .flex-buttons {
+	margin-top: var(--space-xs);
+}
+
+.learning-date-day {
+	color: var(--text);
+	font-weight: 700;
+}
+
+.learning-date-off {
+	color: var(--muted);
+}
+
+.learning-date-off .learning-date-day {
+	color: inherit;
+	font-weight: 400;
+}
+
+/* Les séances que toutes les dates partagent, une fois au-dessus des rangs : l'horloge est sur la
+   première ligne, que d'autres peuvent suivre. */
+.learning-date-common {
 	display: flex;
-	flex-direction: column;
+	align-items: baseline;
+	gap: var(--space-xs);
+	padding-bottom: var(--space-xs);
+	color: var(--muted);
 }
 
 /* La tête de la page publique d'une date, visuel à côté du titre, dans une carte : ses largeurs de
@@ -2328,28 +2331,6 @@ body[data-template~="learning-lesson"] .util-page-hero {
 
 }
 
-/* Sous 992 px, la colonne des leçons devient une rangée entre la tête et le contenu : elle prend le fond
-   de la tête (décidé le 2026-11-13), qu'elle prolonge en remontant du retrait de la bande de lecture,
-   et le sommaire qui ouvre le contenu la continue sans écart. Sans lui, la bande s'arrête sous la
-   rangée. Le fond passe d'un bord de la fenêtre à l'autre par une ombre, que la découpe borne à sa
-   hauteur : une leçon sans sommaire ne coupe pas ce qui déborde (`overflow-x`, plus haut), et une
-   boîte élargie la ferait défiler. */
-@media not all and (min-width: 992px) {
-
-	.learning-lesson #learning-lesson-side {
-		margin-top: calc(-1 * var(--band-padding));
-		padding-block: var(--band-padding) var(--space-lg);
-		background-color: var(--page-hero-background, var(--color-bg-turquoise));
-		box-shadow: 0 0 0 100vmax var(--page-hero-background, var(--color-bg-turquoise));
-		clip-path: inset(0 -100vmax);
-	}
-
-	.learning-lesson .util-layout-aside-start:has(> :not(.util-layout-aside-side) > .block-list:first-child > .learning-summary:first-child) > #learning-lesson-side {
-		margin-bottom: 0;
-	}
-
-}
-
 /* Le bouton de la colonne des leçons (`LessonUi::getSideToggle()`) : ses deux libellés, empilés par
    util-btn-labels, et celui de l'autre état caché, pour que sa largeur ne change pas quand il bascule. */
 #learning-lesson-side-toggle[data-side="shown"] .learning-lesson-side-label-show,
@@ -2359,20 +2340,10 @@ body[data-template~="learning-lesson"] .util-page-hero {
 
 /* En tête du contenu, la bande prolonge la tête de la leçon (décidé le 2026-11-13) : elle remonte du
    retrait de la bande de lecture (`util-band`) et de sa propre marge, et son chapô se tient sous la ligne
-   de la tête à l'écart que la tête garde déjà, la moitié de celui de deux bandes. Sous 992 px, la colonne
-   des leçons passe entre les deux, et l'écart qui l'en sépare se réduit de moitié de même. */
+   de la tête à l'écart que la tête garde déjà, la moitié de celui de deux bandes. */
 .learning-lesson .util-layout-aside-start > :not(.util-layout-aside-side) > .block-list:first-child > .learning-summary:first-child {
-	margin-top: 0;
-	padding-top: var(--space-lg);
-}
-
-@media (min-width: 992px) {
-
-	.learning-lesson .util-layout-aside-start > :not(.util-layout-aside-side) > .block-list:first-child > .learning-summary:first-child {
-		margin-top: calc(-1 * var(--band-padding));
-		padding-top: 0;
-	}
-
+	margin-top: calc(-1 * var(--band-padding));
+	padding-top: 0;
 }
 
 
@@ -2479,4 +2450,96 @@ body[data-template~="learning-lesson"] .util-page-hero {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 
+}
+
+/* L'émargement électronique (`DateSignatureUi`). Le nom tient lieu de signature quand rien n'est tracé :
+   il s'écrit dans la cursive du système, faute de police manuscrite servie par Ouvretaferme. */
+.learning-signature-typed {
+	font-family: 'Segoe Script', 'Bradley Hand', 'Brush Script MT', cursive;
+	font-style: italic;
+	color: #1d3a6b;
+}
+
+svg.learning-signature-typed text,
+svg .learning-signature-typed {
+	font-size: 130px;
+	fill: #1d3a6b;
+}
+
+.learning-table-signing {
+	grid-template-columns: var(--learning-signing-columns);
+}
+
+.learning-table-signing .learning-signature {
+	width: 7.5rem;
+	height: 2.25rem;
+	vertical-align: middle;
+}
+
+#learning-public-signing .learning-signature-large {
+	display: block;
+	width: 100%;
+	max-width: var(--learning-signature-max-width);
+	height: auto;
+	margin: var(--space-xs) auto 0;
+}
+
+form.learning-signing-form .learning-signature-pad {
+	position: relative;
+	max-width: var(--learning-signature-pad-max-width);
+	aspect-ratio: 10 / 3;
+	background-color: white;
+	border: 1px dashed var(--border);
+	border-radius: var(--radius);
+	touch-action: none;
+}
+
+form.learning-signing-form .learning-signature-pad canvas {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	cursor: crosshair;
+}
+
+form.learning-signing-form .learning-signature-placeholder {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 2.25rem;
+	opacity: 0.45;
+	pointer-events: none;
+}
+
+form.learning-signing-form .learning-signature-pad-drawn .learning-signature-placeholder {
+	display: none;
+}
+
+.learning-signing-qr .learning-signing-qr-code {
+	display: block;
+	width: min(100%, 22rem);
+	height: auto;
+	margin-inline: auto;
+}
+
+/* La feuille signée : la signature tient dans la case. */
+body.template-pdf .pdf-sheet .pdf-sheet-signature {
+	display: block;
+	width: 2.2cm;
+	height: 0.66cm;
+	margin-inline: auto;
+}
+
+/* Les figures de la feuille d'émargement (`SheetUi::getFigures()`), libellé en tête : les horaires par
+   demi-journée et l'adresse sous le lieu tiennent sur plusieurs lignes. */
+body.template-pdf .pdf-figures.pdf-figures-compact .pdf-figure-value {
+	font-size: 1.05rem;
+	line-height: 1.3;
+}
+
+body.template-pdf .pdf-figures.pdf-figures-compact .pdf-figure-label {
+	margin-top: 0;
+	margin-bottom: 1mm;
 }

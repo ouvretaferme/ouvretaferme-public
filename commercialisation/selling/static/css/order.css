@@ -1,85 +1,117 @@
-/* List of structures */
-.order-pro-grid {
-	display: grid;
-	grid-template-columns: 1fr 1fr 1fr;
-	grid-gap: 1rem;
-	margin: 2rem 0;
-}
-
-@media (max-width: 1199px) {
-
-	.order-pro-grid {
-		grid-template-columns: 1fr 1fr;
-	}
-
-}
-
-@media (max-width: 767px) {
-
-	.order-pro-grid {
-		grid-template-columns: 1fr;
-	}
-
-}
-
-.order-pro-item {
-	display: grid;
-	grid-template: "vignette content" 1fr / 6rem 1fr;
-	grid-column-gap: 1rem;
-	align-items: center;
-}
-
-a.order-pro-item {
-	text-decoration: none;
-	color: var(--secondary);
-	background: white;
-	padding: 1rem;
-	border-radius: var(--radius);
-}
-
-@media (max-width: 767px) {
-
-	.order-pro-item {
-		grid-column-gap: 1rem;
-	}
-
-}
-
-div.order-pro-item-vignette {
-	grid-area: vignette;
-}
-
-div.order-pro-item-vignette .structure-logo-view {
-	border: 2px solid var(--secondary);
-}
-
-div.order-pro-item-content {
-	grid-area: content;
-	transition: color .5s;
-}
-
-a.order-pro-item:hover div.order-pro-item-content {
-	color: var(--primary);
-}
-
-div.order-pro-item-content h5 {
-	color: var(--text);
-	margin-bottom: 0.5rem;
-	text-transform: uppercase;
-}
-
-div.order-pro-item-content h4 {
-	font-size: 1.6rem;
-	margin-bottom: 0.5rem;
-	font-weight: lighter;
-}
-
-div.order-pro-item-infos {
-	color: var(--muted);
-	font-size: 0.9rem;
-	margin: 0.25rem 0;
-}
-
 .order-summary-total {
 	background-color: #00000005;
+}
+
+/* Les articles d'une commande, pour son client : un tableau au bureau, une liste au téléphone (`util-table-stack`). Le
+   tableau du bureau garde son fond uni et son filet plein, que `util-table-stack` remplacerait par des bandes et un
+   filet clair. */
+@media (min-width: 768px) {
+
+	.order-items {
+		--background-odd: transparent;
+		--background-even: transparent;
+		--table-row-rule-light: var(--table-row-rule);
+	}
+
+}
+
+@media not all and (min-width: 768px) {
+
+	.order-items {
+		--util-table-stack-lead: 2rem;
+	}
+
+	/* Un article se lit comme une phrase, « 12 × 4,50 € / kg · colis de 6 · TVA 20 % », et l'écart de ses cellules est celui
+	   d'une espace. L'image et le montant gardent celui du rang. */
+	.order-items > tbody > .order-items-article {
+		column-gap: var(--space-xxs);
+	}
+
+	/* Un nom passe à la ligne, ou en porte une autre dessous (« Personnalisé », le contrat) : l'image, le logo et le montant
+	   restent à la hauteur de sa première ligne. */
+	.order-items > tbody > :is(.order-items-article, .order-summary-total) {
+		align-items: baseline;
+	}
+
+	.order-items > tbody > .order-items-article > :is(.item-item-vignette, .item-item-organic:not(.order-items-conversion)) {
+		align-self: flex-start;
+	}
+
+	.order-items > tbody > .order-items-article > .item-item-vignette {
+		margin-right: calc(var(--space-sm) - var(--space-xxs));
+	}
+
+	/* L'image, plus haute que le nom, ne fait pas grandir la première rangée : la quantité se lit juste dessous. Les frais de
+	   livraison n'y ont rien, sauf un taux de TVA à eux : leur nom se lit au milieu de l'image. */
+	.order-items > tbody > .order-items-article:not(.order-items-shipping) > .item-item-vignette {
+		margin-bottom: calc(-1 * var(--space-sm));
+	}
+
+	.order-items > tbody > .order-items-shipping > .item-item-name {
+		padding-top: calc((var(--util-table-stack-lead) - 1lh) / 2);
+	}
+
+	/* Le nom ne prend que sa largeur, pour que le logo du bio le suive. */
+	.order-items > tbody > .order-items-article > .item-item-name {
+		max-width: max-content;
+	}
+
+	.order-items > tbody > .order-items-article > .item-item-name > div {
+		margin-block: var(--space-xxs);
+	}
+
+	/* Au bureau et sur la photo d'un produit, « En conversion » est une pastille ; parmi les mentions d'un article, un mot. */
+	.order-items > tbody > .order-items-article > .order-items-conversion {
+		order: 8;
+	}
+
+	.order-items .structure-organic-conversion {
+		padding: 0;
+		background-color: transparent;
+		color: inherit;
+		font-size: inherit;
+	}
+
+	.order-items > tbody > .order-items-article > .item-item-price {
+		margin-left: auto;
+		padding-left: calc(var(--space-sm) - var(--space-xxs));
+	}
+
+	/* Le prix d'avant la remise, barré, au-dessus du prix au bureau, passe devant lui. */
+	.order-items > tbody > .order-items-article > .item-item-unit-price > div {
+		display: inline;
+		margin-right: var(--space-xxs);
+	}
+
+	.order-items > tbody > .order-items-article > .item-item-packaging {
+		order: 6;
+	}
+
+	.order-items > tbody > .order-items-article > .item-item-vat {
+		order: 7;
+	}
+
+	/* Seul le total est en gras, son montant compris : il ferme la liste, et rien de ce qu'il additionne ne pèse autant. */
+	.order-items > tbody > .order-items-article > :is(.item-item-number, .item-item-price),
+	.order-items > tbody > .order-summary-total:not(:last-child) > :is(.item-item-name, .item-item-price) {
+		font-weight: normal;
+	}
+
+	.order-items > tbody > .order-summary-total:last-child > .item-item-name {
+		font-weight: bold;
+	}
+
+	/* Les produits d'un panier, sous son nom : le filet pointillé les sépare, à la place du trait plein d'un article. */
+	.order-items > tbody > .item-item-composition {
+		--border-width: 0px;
+		display: block;
+		padding-block: 0;
+		padding-left: calc(var(--space-md) + var(--util-table-stack-lead) + var(--space-sm));
+	}
+
+	.order-items > tbody > .item-item-composition .item-item-composition-name,
+	.order-items > tbody > .item-item-composition > .item-item-composition-unknown {
+		padding-block: var(--space-xs);
+	}
+
 }

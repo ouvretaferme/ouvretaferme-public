@@ -45,7 +45,7 @@ class CourseExternalTest extends LearningReviewFixtureTest {
 		$this->assertFalse($this->getCourse($eCourse['id'])['externalOnly'], 'rien d\'écrit');
 
 		$this->assertEquals([\ReloadAction::class, NULL], $this->update($eCourse, TRUE, self::COURSE_URL), 'fermer avec l\'adresse');
-		$this->assertTrue(NULL !== AlertUi::getSuccess('Course::externalUpdated'), 'le succès a son message');
+		$this->assertTrue(NULL !== AlertUi::getSuccess('Course::parametersUpdated'), 'le succès a son message');
 
 		$eCourseClosed = $this->getCourse($eCourse['id']);
 
@@ -73,20 +73,27 @@ class CourseExternalTest extends LearningReviewFixtureTest {
 
 	/**
 	 * Le panneau en une ligne oui / non (retour du 01/10) et la ligne qui le résume (retour
-	 * du 30/09, point 1), en mémoire. La question est rendue par le oui / non du cadriciel ; la page
+	 * du 30/09, point 1), sur une formation en mémoire. La question est rendue par le oui / non du cadriciel ; la page
 	 * de la formation est le seul champ que la réponse fait paraître (`field-toggle`), et son
 	 * astérisque suit `externalUrlRequired`. L'onglet Organisation dit où se font les nouvelles
 	 * inscriptions, avec la page de la formation quand c'est chez l'organisme.
 	 */
 	public function testScreens(): void {
 
-		$eCourse = new Course(['id' => 1, 'type' => Course::ONSITE, 'externalOnly' => FALSE, 'externalUrl' => NULL, 'enrollmentEndDays' => 1, 'eDateNext' => new Date()]);
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eCourse = new Course($this->getParametersInMemory() + ['id' => 1, 'type' => Course::ONSITE, 'externalOnly' => FALSE, 'externalUrl' => NULL, 'enrollmentEndDays' => 1, 'eDateNext' => new Date()]);
 
 		$eCourse['externalUrlRequired'] = TRUE;
 
-		$panel = new CourseUi()->updateExternal($eCourse)->body;
+		$panel = $this->getExternalBlock(new CourseUi()->updateParameters($eCourse));
 
-		$this->assertTrue((bool)preg_match('#^<form class="[^"]*\bfield-toggle-wrapper"[^>]* novalidate>#', $panel), 'le formulaire porte la bascule du socle, et laisse le schéma juger une adresse masquée : '.$panel);
+		$this->assertTrue(str_starts_with($panel, '<div class="util-block field-toggle-wrapper">'), 'le bloc de l\'inscription porte sa bascule : '.$panel);
+		$this->assertTrue((bool)preg_match('#^<form [^>]* novalidate>#', new CourseUi()->updateParameters($eCourse)->body), 'le formulaire laisse le schéma juger une adresse masquée');
 		$this->assertEquals(['1' => FALSE, '0' => TRUE], $this->getYesNo($panel), 'oui puis non, non retenu');
 		$this->assertTrue(str_contains($panel, 'data-type="yesNo"'), 'le oui / non du cadriciel, que lit la bascule');
 		$this->assertEquals(1, substr_count($panel, 'name="externalUrl"'), 'un seul champ d\'adresse');
@@ -99,7 +106,7 @@ class CourseExternalTest extends LearningReviewFixtureTest {
 		$eCourse['externalOnly'] = TRUE;
 		$eCourse['externalUrl'] = self::COURSE_URL;
 
-		$panel = new CourseUi()->updateExternal($eCourse)->body;
+		$panel = $this->getExternalBlock(new CourseUi()->updateParameters($eCourse));
 
 		$this->assertEquals(['1' => TRUE, '0' => FALSE], $this->getYesNo($panel), 'fermée, le panneau s\'ouvre sur oui');
 		$this->assertTrue(str_contains($panel, 'value="'.self::COURSE_URL.'"'), 'avec l\'adresse enregistrée');
@@ -112,7 +119,7 @@ class CourseExternalTest extends LearningReviewFixtureTest {
 		$eCourse['externalUrlRequired'] = FALSE;
 		$eCourse['externalUrl'] = NULL;
 
-		$panel = new CourseUi()->updateExternal($eCourse)->body;
+		$panel = $this->getExternalBlock(new CourseUi()->updateParameters($eCourse));
 
 		$this->assertFalse(str_contains($panel, 'form-asterisk'), 'aucun champ obligatoire : '.$panel);
 
@@ -129,15 +136,22 @@ class CourseExternalTest extends LearningReviewFixtureTest {
 	 */
 	public function testEnrollmentEndHiddenWhenExternal(): void {
 
-		$eCourse = new Course(['id' => 1, 'type' => Course::ONSITE, 'externalOnly' => FALSE, 'externalUrl' => NULL, 'enrollmentEndDays' => 1, 'eDateNext' => new Date(), 'externalUrlRequired' => TRUE]);
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
 
-		$panel = new CourseUi()->updateExternal($eCourse);
+		$this->actAs($this->eUserAdmin);
+
+		$eCourse = new Course($this->getParametersInMemory() + ['id' => 1, 'type' => Course::ONSITE, 'externalOnly' => FALSE, 'externalUrl' => NULL, 'enrollmentEndDays' => 1, 'eDateNext' => new Date(), 'externalUrlRequired' => TRUE]);
+
+		$panel = new CourseUi()->updateParameters($eCourse);
 
 		$this->assertTrue(str_contains($panel->body, 'name="externalOnly" type="radio" value="1"'), 'le oui que lit la règle : '.$panel->body);
 		$this->assertTrue((bool)preg_match('#<div data-wrapper="enrollmentEndDays" class="[^"]*\blearning-course-enrollment-end\b#', $panel->body), 'le champ qu\'elle masque, sous la classe que la règle lit : '.$panel->body);
 
 		$css = file_get_contents(LIME_DIRECTORY.'/main/learning/static/css/learning.css');
-		$selector = '#'.$panel->id.':has(input[name="externalOnly"][value="1"]:checked) .learning-course-enrollment-end {';
+		$external = '#'.$panel->id.':has(input[name="externalOnly"][value="1"]:checked) ';
+		$selector = $external.'.learning-course-enrollment-end,'."\n".$external.'.learning-course-questions {';
 
 		$this->assertTrue((bool)preg_match('/'.preg_quote($selector, '/').'\s*display: none;/', $css), 'learning.css masque la clôture sur oui, dans ce panneau seulement');
 
@@ -155,8 +169,8 @@ class CourseExternalTest extends LearningReviewFixtureTest {
 
 		$eCourseOnline = $this->seed(Course::ONLINE);
 
-		$this->assertTrue($this->update($eCourseOnline, TRUE, self::COURSE_URL)[0] !== \ReloadAction::class, 'une formation en ligne ne se ferme pas');
-		$this->assertFalse($this->getCourse($eCourseOnline['id'])['externalOnly'], 'rien d\'écrit');
+		$this->update($eCourseOnline, TRUE, self::COURSE_URL);
+		$this->assertEquals([FALSE, NULL], array_values($this->getCourse($eCourseOnline['id'])->extracts(['externalOnly', 'externalUrl'])), 'une formation en ligne ne se ferme pas, le bloc posté quand même ne s\'écrit pas');
 
 		$eCourse = $this->createCourse($this->eStructureNetwork, Course::DRAFT, Course::PRIVATE, type: Course::ONSITE);
 
@@ -463,11 +477,11 @@ class CourseExternalTest extends LearningReviewFixtureTest {
 	}
 
 	/**
-	 * L'astérisque du panneau de l'inscription, tel que la page le pose.
+	 * L'astérisque de la page de l'organisme dans « Modifier les paramètres », tel que la page le pose.
 	 */
 	private function getExternalUrlRequired(Course $eCourse): bool {
 
-		$data = $this->executeView('learning/course:updateExternal', ['id' => (string)$eCourse['id']]);
+		$data = $this->executeView('learning/course:updateParameters', ['id' => (string)$eCourse['id']]);
 		$this->assertTrue($data instanceof \stdClass, 'le panneau s\'ouvre : '.(is_string($data) ? $data : ''));
 
 		return $data->e['externalUrlRequired'];
@@ -481,9 +495,45 @@ class CourseExternalTest extends LearningReviewFixtureTest {
 	 */
 	private function getYesNo(string $panel): array {
 
-		preg_match_all('#<input id="externalOnly[01]"( checked="checked")? name="externalOnly" type="radio" value="([01])"/>#', $panel, $matches, PREG_SET_ORDER);
+		preg_match_all('#<input id="externalOnly[01]"( checked="checked")? name="externalOnly" type="radio" value="([01])"/?>#', $panel, $matches, PREG_SET_ORDER);
 
 		return array_column(array_map(fn(array $match) => [$match[2], $match[1] !== ''], $matches), 1, 0);
+
+	}
+
+	/**
+	 * Ce que « Modifier les paramètres » attend des autres blocs d'une formation de réseau, sans prix,
+	 * sans formation en ligne et sans question.
+	 */
+	private function getParametersInMemory(): array {
+
+		return [
+			'name' => 'Formation',
+			'community' => $this->eStructureNetwork,
+			'offer' => NULL,
+			'reserved' => 0,
+			'acceptSubscriptionCheck' => FALSE,
+			'acceptPriceSubscribed' => FALSE,
+			'paid' => NULL,
+			'priceFunded' => NULL,
+			'price' => NULL,
+			'priceSubscribed' => NULL,
+			'funding' => NULL,
+			'fundingNote' => NULL,
+			'courseOnline' => new Course(),
+			'cCourseOnline' => new \Collection(),
+			'cEnrollmentQuestionCommunity' => new \Collection(),
+			'cEnrollmentQuestionSurveyCommunity' => new \Collection(),
+		];
+
+	}
+
+	/** Le bloc de l'inscription, seul. */
+	private function getExternalBlock(\Panel $panel): string {
+
+		$document = \Dom\HTMLDocument::createFromString($panel->body, LIBXML_NOERROR);
+
+		return $document->saveHtml($document->querySelector('.util-block:has([name="externalOnly"])'));
 
 	}
 
@@ -505,8 +555,8 @@ class CourseExternalTest extends LearningReviewFixtureTest {
 	}
 
 	/**
-	 * Le panneau de l'inscription, comme la page le poste. `$externalUrl` à NULL : l'adresse n'est pas
-	 * postée, ce que ne fait jamais le panneau, dont le champ masqué part avec le reste.
+	 * L'inscription, comme « Modifier les paramètres » la poste. `$externalUrl` à NULL : l'adresse n'est pas
+	 * postée, ce que ne fait jamais le formulaire, dont le champ masqué part avec le reste.
 	 */
 	private function update(Course $eCourse, bool $externalOnly, ?string $externalUrl): array {
 
@@ -519,7 +569,7 @@ class CourseExternalTest extends LearningReviewFixtureTest {
 			$input['externalUrl'] = $externalUrl;
 		}
 
-		return $this->executePage('learning/course:doUpdateExternal', $input);
+		return $this->postParameters($input);
 
 	}
 

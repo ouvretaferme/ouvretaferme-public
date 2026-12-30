@@ -4,8 +4,8 @@ namespace journal;
 /**
  * Le refus d'une ligne de saisie sans compte (`OperationLib::checkAccountNumbers()`), que la saisie au journal et la
  * ventilation d'une opération bancaire posent avant d'écrire. Le champ du compte est une autocomplétion : un numéro tapé
- * sans choisir de ligne ne poste rien. Le refus se pose sous le champ de la ligne qui n'a pas de compte et dit son
- * rang, et non plus dans un bandeau qui ne paraissait que lorsque aucune ligne n'en avait.
+ * sans choisir de ligne ne poste rien. Le refus se pose sous le champ de la ligne qui n'a pas de compte, et non plus dans
+ * un bandeau qui ne paraissait que lorsque aucune ligne n'en avait.
  *
  * Le refus ne lit que le formulaire : ni le régime ni l'assujettissement n'y entrent.
  *
@@ -23,7 +23,8 @@ class AccountNumberChosenTest extends \Test {
 			'amount' => [0 => '30', 1 => '5.70', 2 => '35.70'],
 		]);
 
-		$this->assertEquals([['journal', 'Operation::accountNumber.chosen', ['line' => 2], 'accountNumber[1]']], $fw->get(), 'seule la deuxième ligne, sans compte posté, est refusée sous son champ');
+		$this->assertEquals([['journal', 'Operation::accountNumber.chosen', [], 'accountNumber[1]']], $fw->get(), 'seule la deuxième ligne, sans compte posté, est refusée sous son champ');
+		$this->assertEquals(['Choisissez un compte dans la liste.'], array_column($fw->format(), 1), 'ce que lit la structure sous ce champ');
 
 	}
 
@@ -36,7 +37,7 @@ class AccountNumberChosenTest extends \Test {
 			'amount' => [0 => '35.70'],
 		]);
 
-		$this->assertEquals([['journal', 'Operation::accountNumber.chosen', ['line' => 1], 'accountNumber[0]']], $fw->get(), 'un compte posté vide est refusé comme un compte absent');
+		$this->assertEquals([['journal', 'Operation::accountNumber.chosen', [], 'accountNumber[0]']], $fw->get(), 'un compte posté vide est refusé comme un compte absent');
 
 	}
 
@@ -47,7 +48,7 @@ class AccountNumberChosenTest extends \Test {
 
 		OperationLib::checkAccountNumbers([]);
 
-		$this->assertEquals([['journal', 'Operation::accountNumber.chosen', ['line' => 1], 'accountNumber[0]']], $fw->get(), 'un envoi sans ligne est refusé');
+		$this->assertEquals([['journal', 'Operation::accountNumber.chosen', [], 'accountNumber[0]']], $fw->get(), 'un envoi sans ligne est refusé');
 
 	}
 
@@ -64,7 +65,7 @@ class AccountNumberChosenTest extends \Test {
 			'amount' => [0 => '30', 1 => '30', 2 => '5'],
 		], [1]);
 
-		$this->assertEquals([['journal', 'Operation::accountNumber.chosen', ['line' => 3], 'accountNumber[2]']], $fw->get(), 'la ligne de l\'associé passe, la troisième sans compte est refusée');
+		$this->assertEquals([['journal', 'Operation::accountNumber.chosen', [], 'accountNumber[2]']], $fw->get(), 'la ligne de l\'associé passe, la troisième sans compte est refusée');
 
 	}
 

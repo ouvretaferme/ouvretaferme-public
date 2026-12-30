@@ -23,7 +23,7 @@ Un bug ne passe ni par une contribution ni par une pull request. L'équipe ferme
 **Proposer**
 
 4. **Décrivez votre contribution** dans Construire, par le bouton « Proposer une contribution ». Choisissez ce que vous proposez et cochez ses critères, choisissez le sujet de la Discussion où vous avez présenté l'idée, puis répondez aux six questions, du besoin à la façon de vérifier la modification. Vous proposez une modification que vous écrirez vous-même : l'équipe ne retient pas une idée que son auteur ne compte pas coder. Vous la retrouvez dans la liste des contributions, à l'étude.
-5. **Répondez aux questions** de l'équipe, sur la fiche de votre contribution. Mettez la description à jour quand la contribution change, et dites dans une réponse ce qui a changé. Si la contribution change de sujet, décrivez-en une nouvelle et laissez sur l'ancienne un lien vers la nouvelle. Sans réponse de votre part pendant 60 jours, l'équipe ferme la contribution ; une réponse la rouvre.
+5. **Répondez aux questions** de l'équipe, sur la fiche de votre contribution. Mettez la description à jour quand la contribution change, et dites dans une réponse ce qui a changé. Si la contribution change de sujet, décrivez-en une nouvelle et laissez sur l'ancienne un lien vers la nouvelle. Sans réponse de votre part, l'équipe peut fermer la contribution.
 6. **L'équipe répond** sur la fiche, avec ses raisons, et change le statut de la contribution. Retenue, vous passez au code. À revoir, vous reprenez à l'étape précédente. Close, sa réponse dit pourquoi.
 
 **Contribuer**
@@ -83,7 +83,7 @@ Chaque type de contribution a ses critères.
 4. **Aucune fonction sensible nouvelle.** Une contribution n'appelle ni commande du système, ni accès direct au disque, au réseau ou à la session, ni fonction de chiffrement ou de mot de passe. Elle n'appelle pas non plus le résultat d'une parenthèse, d'un indice ou d'un autre appel (`('sys'.'tem')()`, `$liste[0]()`, `f()()`), et n'écrit pas `new (…)`. Pour un `new $x`, dites dans la pull request quelle classe porte la variable. Une fonction du cœur de PHP que les modules n'appellent pas encore reste possible : dites dans la pull request à quoi elle sert, l'équipe la relit. En JavaScript, une requête passe par `Ajax.Query`. La liste complète est dans `.claude/skills/revue-pr/SKILL.md`, partie « Ce qu'une contribution n'a pas le droit de faire ». Si votre besoin en demande une, dites-le dans votre contribution.
 5. **Le code est déterministe.** Il appelle chaque fonction par son nom, jamais par un nom calculé, et une même entrée rend le même résultat.
 6. **Les tests passent avant la pull request**, et une fonctionnalité nouvelle arrive avec ses tests.
-7. **Un changement de base arrive avec sa migration**, et la pull request dit ce qui change dans la base.
+7. **Décrivez un changement de base dans la pull request, sans écrire sa migration.** Modifiez le `.yml`, régénérez le modèle et essayez le changement dans votre base de dev, par les commandes de `CONTEXTE-IA.md`, partie « Changer une table ». Dites ensuite ce qui change dans la base et ce que deviennent les données existantes. L'équipe écrit la migration à la revue. Elle refuse une pull request qui touche un dossier `migration/` ou ce qui joue les migrations dans `internal/data/`, comme `internal/data/lib/Migrate.l.php`.
 
 ## Les écrans et les textes
 
@@ -112,7 +112,7 @@ Essayez votre modification. L'essai juge votre arbre de travail, ce qui n'est pa
 docker compose -f docker/compose.yml exec -w /var/www/otf php-fpm-otf php framework/lime.php -e dev dev/try
 ```
 
-La dernière ligne dit `ESSAI VERT` ou `ESSAI ROUGE : <n> refus`, et chaque refus nomme ce qui l'a refusé. Une pull request ne s'ouvre pas rouge. Un test rouge marqué « amont » échoue déjà sans votre modification : il ne compte pas, et se signale dans la pull request. Le skill `.claude/skills/essayer/SKILL.md` dit comment lire chaque ligne.
+La dernière ligne dit `ESSAI VERT` ou `ESSAI ROUGE : <n> refus`, et chaque refus nomme ce qui l'a refusé. Une pull request ne s'ouvre pas rouge, sauf quand elle change le décor des tests (`base/structure/CLAUDE.md`) : dites alors ce qui change dans le décor, et le rouge de `FixtureSentinel` est attendu jusqu'à ce que l'équipe écrive le fichier de `migration/` qui le lève. Un test rouge marqué « amont » échoue déjà sans votre modification : il ne compte pas, et se signale dans la pull request. Le skill `.claude/skills/essayer/SKILL.md` dit comment lire chaque ligne.
 
 L'essai exécute votre code et celui de l'amont. N'essayez que votre propre code, et ne passez à `base=` qu'un amont de confiance, le dépôt public ou votre fork.
 

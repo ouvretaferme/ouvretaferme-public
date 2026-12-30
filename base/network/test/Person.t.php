@@ -3,7 +3,7 @@ namespace network;
 
 /**
  * La fiche d'une personne suit son adhésion au réseau, son compte à la connexion et à la fermeture, et l'adresse que
- * le réseau lui corrige (`PersonLib`).
+ * le réseau lui corrige (`PersonLib`). La fiche d'une personne partie propose de l'inviter, même sans adresse.
  *
  * Décor : le réseau G3 et le groupe de formation G2 (`\structure\FixtureLib`). Les comptes sont semés en
  * `example.org`, et tout se joue dans la transaction de `TransactionTest`.
@@ -220,11 +220,12 @@ class PersonTest extends \dev\TransactionTest {
 		// Le nom du compte change pendant l'adhésion : la sortie le recopie.
 		\user\User::model()->update($eUser, ['lastName' => 'Partant renommé']);
 
+		$this->setClock('2030-06-15 10:00:00');
 		$this->remove($eUser, $this->eStructureNetwork);
 
 		$ePerson = $this->getPerson($ePersonEntered['id']);
 
-		$this->assertEquals(Person::INACTIVE, $ePerson['status'], 'la sortie passe la fiche à INACTIVE');
+		$this->assertEquals([Person::INACTIVE, '2030-06-15 10:00:00'], [$ePerson['status'], $ePerson['leftAt']], 'la sortie passe la fiche à INACTIVE et la date');
 		$this->assertTrue($ePerson['user']->is($eUser), 'elle garde le compte');
 		$this->assertEquals('Partant renommé', $ePerson['lastName'], 'et recopie son nom');
 
@@ -233,7 +234,7 @@ class PersonTest extends \dev\TransactionTest {
 		$ePerson = $this->getByUser($eUser);
 
 		$this->assertEquals($ePersonEntered['id'], $ePerson['id'], 'le retour reprend la même fiche');
-		$this->assertEquals(Person::ACTIVE, $ePerson['status'], 'remise ACTIVE');
+		$this->assertEquals([Person::ACTIVE, NULL], [$ePerson['status'], $ePerson['leftAt']], 'remise ACTIVE, sans date de départ');
 
 	}
 
@@ -471,6 +472,54 @@ class PersonTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * La fiche d'une personne partie porte le geste qui la fait revenir, à l'adresse de la fiche ou, sans adresse, dans
+	 * un formulaire vide. Une fiche du réseau sans adresse n'en porte pas : elle se corrige d'abord. Un conseiller
+	 * n'invite pas.
+	 */
+	public function testInviteAgain(): void {
+
+		$eUserInitial = \user\ConnectionLib::getOnline();
+
+		$cPerson = new \Collection([
+			$this->createPerson('Partie sans adresse', NULL),
+			$this->createPerson('Partie', 'zztest.network.partie.'.uniqid().'@example.org'),
+			$this->createPerson('Présente sans adresse', NULL),
+		]);
+
+		foreach([$cPerson[0], $cPerson[1]] as $ePerson) {
+			$ePerson['status'] = Person::INACTIVE;
+			PersonLib::update($ePerson, ['status']);
+		}
+
+		PersonLib::fillInvited($cPerson, new \Collection());
+
+		$url = '/structure/invite:createMember?structure='.$this->eStructureNetwork['id'];
+
+		$eUserAdmin = $this->createUser('Administratrice', TRUE);
+		$this->join($eUserAdmin, $this->eStructureNetwork, role: 'admin');
+
+		\user\ConnectionLib::setOnline($eUserAdmin);
+
+		$this->assertTrue($this->eStructureNetwork->canManage(), 'le cas : le compte administre le réseau');
+		$this->assertEquals([$url, $url.'&person='.$cPerson[1]['id'], NULL], array_map($this->getInviteUrl(...), [$cPerson[0], $cPerson[1], $cPerson[2]]), 'chaque fiche partie s\'invite, une fiche du réseau attend son adresse');
+
+		\user\ConnectionLib::setOnline($this->getUserByEmail('decor.g3.conseiller@example.org'));
+
+		$this->assertEquals([NULL, NULL], array_map($this->getInviteUrl(...), [$cPerson[0], $cPerson[1]]), 'un conseiller n\'invite pas');
+
+		\user\ConnectionLib::setOnline($eUserInitial);
+
+	}
+
+	/** L'adresse du geste d'invitation d'une fiche, `NULL` sans geste. */
+	private function getInviteUrl(Person $ePerson): ?string {
+
+		return \Dom\HTMLDocument::createFromString('<!doctype html><html><body>'.new PersonUi()->getTitle($ePerson).'</body></html>', LIBXML_NOERROR)
+			->querySelector('a[href^="/structure/invite:createMember"]')?->getAttribute('href');
+
+	}
+
+	/**
 	 * Un réseau fermé ne suit plus personne : aucune fiche ne s'y crée, ne s'y écrit, ne s'y invite ni n'en sort.
 	 */
 	public function testClosedNetwork(): void {
@@ -623,7 +672,8 @@ class PersonTest extends \dev\TransactionTest {
 		$this->assertTrue($fw->has('Person::email.duplicate'), 'l\'adresse d\'une personne active, en capitales, est refusée');
 
 		$ePerson['status'] = Person::INACTIVE;
-		PersonLib::update($ePerson, ['status']);
+		$ePerson['leftAt'] = '2030-06-15 10:00:00';
+		PersonLib::update($ePerson, ['status', 'leftAt']);
 
 		[$ePersonNew, $fw] = $build();
 		$this->assertTrue($fw->ok(), 'celle d\'une personne partie passe');
@@ -634,7 +684,7 @@ class PersonTest extends \dev\TransactionTest {
 
 		$this->assertTrue($ePersonNew['restored'], 'la fiche revient');
 		$this->assertEquals($ePerson['id'], $ePersonNew['id'], 'la même fiche');
-		$this->assertEquals(Person::ACTIVE, $ePersonWritten['status'], 'active');
+		$this->assertEquals([Person::ACTIVE, NULL], [$ePersonWritten['status'], $ePersonWritten['leftAt']], 'active, sans date de départ');
 		$this->assertEquals('Partie', $ePersonWritten['lastName'], 'avec son nom, que la saisie ne réécrit pas');
 
 	}
@@ -649,7 +699,8 @@ class PersonTest extends \dev\TransactionTest {
 
 		$ePerson = $this->createPerson('Invitée', $email);
 		$ePerson['status'] = Person::INACTIVE;
-		PersonLib::update($ePerson, ['status']);
+		$ePerson['leftAt'] = '2030-06-15 10:00:00';
+		PersonLib::update($ePerson, ['status', 'leftAt']);
 
 		PersonLib::restoreByInvite(new \structure\Invite([
 			'type' => \structure\Invite::MEMBER,
@@ -665,32 +716,39 @@ class PersonTest extends \dev\TransactionTest {
 			'email' => $email
 		]));
 
-		$this->assertEquals(Person::ACTIVE, $this->getPerson($ePerson['id'])['status'], 'l\'adresse fait revenir la fiche');
+		$ePersonWritten = $this->getPerson($ePerson['id']);
+
+		$this->assertEquals([Person::ACTIVE, NULL], [$ePersonWritten['status'], $ePersonWritten['leftAt']], 'l\'adresse fait revenir la fiche, sans date de départ');
 
 	}
 
 	/**
-	 * Une invitation échue attend toujours : la fiche reste « Invitation envoyée », une seconde invitation à la même
-	 * adresse étant refusée.
+	 * Une invitation échue n'attend plus personne : la fiche ne reste pas « Invitation envoyée », et la personne peut
+	 * être invitée de nouveau.
 	 */
 	public function testInvitedExpired(): void {
 
 		$cPerson = new \Collection([
-			new Person(['email' => 'Zztest.Echue@example.org']),
+			new Person(['email' => 'Zztest.Encours@example.org']),
+			new Person(['email' => 'zztest.echue@example.org']),
 			new Person(['email' => 'zztest.autre@example.org']),
 			new Person(['email' => NULL])
 		]);
 
+		$pending = ['status' => \structure\Invite::PENDING, 'limit' => 1, 'used' => 0];
+
 		$cInvite = new \Collection([
-			new \structure\Invite(['email' => 'zztest.echue@example.org', 'expiresAt' => '2000-01-01']),
-			new \structure\Invite(['email' => NULL, 'expiresAt' => NULL])
+			new \structure\Invite(['email' => 'zztest.encours@example.org', 'expiresAt' => NULL] + $pending),
+			new \structure\Invite(['email' => 'zztest.echue@example.org', 'expiresAt' => '2000-01-01'] + $pending),
+			new \structure\Invite(['email' => NULL, 'expiresAt' => NULL] + $pending)
 		]);
 
 		PersonLib::fillInvited($cPerson, $cInvite);
 
-		$this->assertTrue($cPerson[0]['invited'], 'le cas : l\'invitation échue marque la fiche, sans la casse');
-		$this->assertFalse($cPerson[1]['invited'], 'pas une autre adresse');
-		$this->assertFalse($cPerson[2]['invited'], 'ni une fiche sans adresse');
+		$this->assertTrue($cPerson[0]['invited'], 'témoin : l\'invitation en cours marque la fiche, sans la casse');
+		$this->assertFalse($cPerson[1]['invited'], 'le cas : l\'invitation échue ne la marque plus');
+		$this->assertFalse($cPerson[2]['invited'], 'pas une autre adresse');
+		$this->assertFalse($cPerson[3]['invited'], 'ni une fiche sans adresse');
 
 	}
 
@@ -898,62 +956,6 @@ class PersonTest extends \dev\TransactionTest {
 	}
 
 	/**
-	 * Le logo suit le nom d'un membre, lu sur son adhésion, et jamais celui d'une fiche, même rattachée à un compte :
-	 * il ne dit pas à l'équipe qu'une adresse saisie a un compte.
-	 */
-	public function testDirectoryLogo(): void {
-
-		$eUserInitial = \user\ConnectionLib::getOnline();
-
-		$eUserMember = $this->createUser('Logo', TRUE);
-		$this->join($eUserMember, $this->eStructureNetwork);
-
-		$email = 'zztest.network.logo.'.uniqid().'@example.org';
-
-		$ePersonAttached = $this->createPerson('Rattachée', $email);
-
-		$eUserAttached = $this->createUser('Rattachée', TRUE, $email);
-		PersonLib::attachByUser($eUserAttached);
-
-		$ePersonAttached = $this->getPerson($ePersonAttached['id']);
-
-		$this->assertTrue($ePersonAttached['user']->is($eUserAttached) and $ePersonAttached->isMember() === FALSE, 'le cas : une fiche rattachée à un compte, sans adhésion');
-
-		$eProducer = new Producer([
-			'community' => $this->eStructureNetwork,
-			'name' => 'zzTest Ferme au logo '.uniqid()
-		]);
-
-		// Hors build(), comme `ProducerLib::synchronizeAffiliation()` : le formulaire est éprouvé dans ProducerTest.
-		ProducerLib::create($eProducer);
-		ProducerPersonLib::create(new ProducerPerson(['person' => $ePersonAttached, 'producer' => $eProducer]));
-
-		\user\ConnectionLib::setOnline($this->getUserByEmail('decor.g3.conseiller@example.org'));
-
-		$document = $this->renderDirectory([Person::ACTIVE => 1, Person::INACTIVE => 0]);
-
-		$eMember = \structure\MemberLib::getByUserAndStructure($eUserMember, $this->eStructureNetwork);
-		$memberLink = $this->getDirectoryRow($document, '/structure/member:show?id='.$eMember['id'])?->querySelector('a.util-button');
-		$attachedRow = $this->getDirectoryRow($document, PersonUi::url($ePersonAttached));
-
-		$this->assertTrue($memberLink !== NULL and $attachedRow !== NULL, 'le cas : l\'annuaire liste le membre et la fiche');
-		$this->assertTrue($memberLink !== NULL and self::hasLogo($memberLink->innerHTML), 'le nom d\'un membre porte le logo, joint à son dernier mot');
-		$this->assertFalse($attachedRow !== NULL and self::hasLogo($attachedRow->innerHTML), 'pas celui d\'une fiche rattachée à un compte');
-
-		$ePersonAttached['invited'] = FALSE;
-
-		$this->assertFalse(self::hasLogo(new PersonUi()->getTitle($ePersonAttached)), 'ni sur sa fiche');
-
-		$cProducer = ProducerLib::getForAutocomplete($this->eStructureNetwork, $eProducer['name'])['cProducer'];
-
-		$this->assertEquals([$eProducer['id']], $cProducer->getIds(), 'le cas : l\'autocomplétion propose la ferme de la fiche');
-		$this->assertFalse(self::hasLogo(ProducerUi::getAutocomplete($cProducer->first())['itemHtml']), 'dont l\'annotation nomme la fiche sans logo');
-
-		\user\ConnectionLib::setOnline($eUserInitial);
-
-	}
-
-	/**
 	 * L'annuaire de G3 tel que `structure/community.p.php` le prépare sur « Dans le réseau », sous la personne en ligne,
 	 * avec des comptes donnés : le filtre n'en lit que le nombre d'anciens.
 	 */
@@ -971,15 +973,6 @@ class PersonTest extends \dev\TransactionTest {
 		$html = new PersonUi()->getDirectory($this->eStructureNetwork, $ccMember, $cPerson, new \Collection(), new \Collection(), new \Collection(), $eSection, $counts, Person::ACTIVE);
 
 		return \Dom\HTMLDocument::createFromString('<!doctype html><html><body>'.$html.'</body></html>', LIBXML_NOERROR);
-
-	}
-
-	/**
-	 * Le logo tel que le pose `\main\DesignUi::getOtfName()`, et non une icône du sprite, que porte aussi une ligne.
-	 */
-	public static function hasLogo(string $html): bool {
-
-		return \Dom\HTMLDocument::createFromString('<!doctype html><html><body>'.$html.'</body></html>', LIBXML_NOERROR)->querySelector('.util-unit > .util-circle-inline > svg') !== NULL;
 
 	}
 

@@ -31,6 +31,10 @@ class CashReceiptsCivilYearApiTest extends \dev\ApiTest {
 	/** La création refuse au-delà de deux exercices ouverts : le cas libère une place. */
 	private function closeOpenFinancialYears(): void {
 
+		// create() verrouille la structure puis tous ses exercices : le décor suit le même ordre, sans quoi il croise un autre test
+		\structure\Structure::model()->select('id')->whereId($this->eStructure)->option('for-update')->get();
+		FinancialYear::model()->select('id')->option('for-update')->getCollection();
+
 		// Sans ClosingLib::closeFinancialYear(), qui joue écritures, reports et documents quand le cas ne veut que libérer une place d'exercice ouvert
 		foreach(FinancialYearLib::getOpenFinancialYears() as $eFinancialYear) {
 			FinancialYear::model()->update($eFinancialYear, ['status' => FinancialYear::CLOSE]);

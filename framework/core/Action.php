@@ -9,11 +9,6 @@ abstract class Action extends \Exception {
 	const CSV = 'application/csv; charset=utf-8';
 
 	/**
-	 * Enable/disable Gzip compression
-	 */
-	protected bool $gzip = FALSE;
-
-	/**
 	 * Content type
 	 */
 	protected ?string $contentType = NULL;
@@ -50,15 +45,6 @@ abstract class Action extends \Exception {
 	 */
 	public static function ran(): int {
 		return self::$count;
-	}
-
-	/**
-	 * Enable/disable gzip compression
-	 *
-	 * @param bool $gzip
-	 */
-	public function setGzip($gzip): void {
-		$this->gzip = (bool)$gzip;
 	}
 
 	/**
@@ -541,6 +527,9 @@ class NotAllowedAction extends NotAction {
  */
 class FailAction extends Action {
 
+	/** Un refus est en train de se rendre en page */
+	private static bool $rendering = FALSE;
+
 	/**
 	 * Create the action with some data
 	 *
@@ -550,6 +539,9 @@ class FailAction extends Action {
 		protected FailWatch|string $fail,
 		protected array $arguments = []
 	) {
+
+		// Un refus que rien ne rend en page finit dans un journal ou un rapport de test, qui ne lit pas son FailWatch
+		parent::__construct(is_string($fail) ? $fail : implode(', ', $fail->getNames()));
 
 	}
 
@@ -575,8 +567,33 @@ class FailAction extends Action {
 		switch(Route::getRequestedWith()) {
 
 			case 'cli' :
-			case 'http' :
 				(new DataAction((string)$fw."\n"))->run();
+				break;
+
+			case 'http' :
+
+				// Un constructeur de page refuse parfois à son tour, et il refuserait la page du refus sans fin
+				if(self::$rendering) {
+					new DataAction((string)$fw)->run();
+					break;
+				}
+
+				// Les fichiers d'une demande refusée ne seront lus par personne, et un constructeur qui les refuse
+				// refuserait aussi la page du refus
+				Upload::reset();
+
+				// La page a été ouverte par son adresse : le refus n'a aucun écran où s'afficher, il prend le sien
+				$data = new stdClass();
+				$data->fw = $fw;
+
+				self::$rendering = TRUE;
+
+				try {
+					Page::run('error:refused', data: $data);
+				} finally {
+					self::$rendering = FALSE;
+				}
+
 				break;
 
 			default :
@@ -654,7 +671,7 @@ class ReloadAction extends Action {
 			case 'cli' :
 			case 'http' :
 
-				$url = $_SERVER['REQUEST_URI'];
+				$url = HttpRoute::getRequestUri();
 
 				if($success !== '') {
 					$url .= strpos($url, '?') === FALSE ? '?' : '&';
@@ -1128,11 +1145,7 @@ class ViewAction extends Action {
 
 			}
 
-			if($this->gzip) {
-				ob_start('ob_gzhandler');
-			} else {
-				ob_start();
-			}
+			ob_start();
 
 			$view = View::get($this->viewName, $this);
 

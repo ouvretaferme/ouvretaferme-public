@@ -1,9 +1,11 @@
 <?php
 namespace queue;
 
+require_once __DIR__.'/QueueFixture.php';
+
 /**
  * Pushing, reserving, retrying, postponing and purging, on eight fake actions the file declares
- * itself.
+ * itself, and the event that opens each task (`taskStarted`).
  *
  * Run: dev/test package=queue file=Queue
  */
@@ -35,6 +37,8 @@ class QueueTest extends \Test {
 	protected array $order = [];
 
 	protected bool $postponing = TRUE;
+
+	private array $observersInitial = [];
 
 	public function init(): void {
 
@@ -86,11 +90,25 @@ class QueueTest extends \Test {
 
 	public function setUp(): void {
 
+		// Before the parent: tearDown() runs even when setUp() is stopped halfway, and would put back an empty list.
+		$this->observersInitial = \Package::getObservers();
+
+		parent::setUp();
+
 		$this->calls = array_fill_keys(self::ACTIONS, 0);
 		$this->order = [];
 		$this->postponing = TRUE;
 
 		$this->clean();
+
+	}
+
+	public function tearDown(): void {
+
+		\Package::setObservers($this->observersInitial);
+		\queueObserver\QueueObserverLib::$listener = NULL;
+
+		parent::tearDown();
 
 	}
 
@@ -104,6 +122,18 @@ class QueueTest extends \Test {
 
 		$this->calls[$action]++;
 		$this->order[] = $action;
+
+	}
+
+	/** Has every start of a task heard by this case alone, in the place of the packages. */
+	private function listen(\Closure $listener): void {
+
+		\queueObserver\QueueObserverLib::$listener = $listener;
+
+		$observers = $this->observersInitial;
+		$observers['lib']['queue']['taskStarted'] = ['queueObserver'];
+
+		\Package::setObservers($observers);
 
 	}
 
@@ -208,7 +238,20 @@ class QueueTest extends \Test {
 	/** The same for the push of a new object, rolled back either way. */
 	protected function pushConcurrently(int $element): ?int {
 
-		return $this->writeConcurrently('INSERT INTO '.$this->getTableConcurrently().' (reference, action, element, payload, status, tries, runAt, createdAt) VALUES ('.self::REFERENCE.', \''.self::ACTION_COUNT.'\', '.$element.', \'[]\', \''.Task::PENDING.'\', 0, NOW(), NOW())');
+		return $this->writeConcurrently($this->getInsertConcurrently($element));
+
+	}
+
+	protected function getInsertConcurrently(int $element): string {
+
+		return 'INSERT INTO '.$this->getTableConcurrently().' (reference, action, element, payload, status, tries, runAt, createdAt) VALUES ('.self::REFERENCE.', \''.self::ACTION_COUNT.'\', '.$element.', \'[]\', \''.Task::PENDING.'\', 0, NOW(), NOW())';
+
+	}
+
+	/** What another connection writes for good, unseen by a transaction whose first read came before. */
+	protected function commitConcurrently(string $sql): void {
+
+		new \Database('queue')->exec($sql);
 
 	}
 
@@ -272,6 +315,69 @@ class QueueTest extends \Test {
 
 	}
 
+	/**
+	 * One runner serves both tasks: what a package memoized for the first is to be forgotten before
+	 * the consumer of the second, and not once for the whole pass.
+	 */
+	public function testEachTaskIsAnnouncedBeforeItsConsumer() {
+
+		QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 201);
+		QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 202);
+
+		$this->listen(function(Task $eTask) {
+			$this->order[] = $eTask['action'].' '.$eTask['reference'].' '.$eTask['element'];
+		});
+
+		$this->assertEquals(2, QueueLib::run(self::ACTION_COUNT), 'les deux tâches sont prises par le même passage');
+
+		$this->assertEquals([
+			self::ACTION_COUNT.' '.self::REFERENCE.' 201',
+			self::ACTION_COUNT,
+			self::ACTION_COUNT.' '.self::REFERENCE.' 202',
+			self::ACTION_COUNT,
+		], $this->order, 'chaque tâche est annoncée, avec ce qu\'elle porte, juste avant son consommateur');
+
+	}
+
+	public function testARaisingObserverFailsItsTaskAlone() {
+
+		QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 203);
+		QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 204);
+
+		$this->listen(function(Task $eTask) {
+			if($eTask['element'] === 203) {
+				throw new \Exception('failure of an observer');
+			}
+		});
+
+		$this->assertEquals(2, QueueLib::run(self::ACTION_COUNT), 'les deux tâches sont prises');
+
+		$eTask = $this->getTask(self::ACTION_COUNT, 203);
+
+		$this->assertTrue($eTask->notEmpty(), 'la tâche dont l\'annonce a levé reste en file');
+		$this->assertEquals([Task::PENDING, 1], [$eTask['status'], $eTask['tries']], 'avec un essai consommé, comme un échec de son consommateur');
+		$this->assertEquals(1, $this->calls[self::ACTION_COUNT], 'son consommateur n\'a pas été appelé, celui de la suivante l\'a été');
+		$this->assertTrue($this->getTask(self::ACTION_COUNT, 204)->empty(), 'et la suivante est servie');
+
+	}
+
+	public function testATaskIsAnnouncedAfterAFailedOne() {
+
+		QueueLib::push(self::REFERENCE, self::ACTION_ONCE, 205);
+		QueueLib::push(self::REFERENCE, self::ACTION_ONCE, 206);
+
+		$this->listen(function(Task $eTask) {
+			$this->order[] = $eTask['element'];
+		});
+
+		$this->assertEquals(2, QueueLib::run(self::ACTION_ONCE), 'les deux tâches sont prises');
+
+		$this->assertEquals([205, self::ACTION_ONCE, 206, self::ACTION_ONCE], $this->order, 'l\'échec du premier consommateur ne prive pas la tâche suivante de son annonce');
+		$this->assertEquals(1, $this->getTask(self::ACTION_ONCE, 205)['tries'], 'contrôle du décor : le premier consommateur a échoué');
+		$this->assertTrue($this->getTask(self::ACTION_ONCE, 206)->empty(), 'la suivante est servie');
+
+	}
+
 	public function testPushKeepsOneTask() {
 
 		QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 103, ['tour' => 1]);
@@ -314,7 +420,7 @@ class QueueTest extends \Test {
 
 	}
 
-	public function testPushByElementsInThreeQueries() {
+	public function testPushByElementsRevivesInsertsAndLeaves() {
 
 		foreach([170, 171, 172] as $element) {
 			QueueLib::push(self::REFERENCE, self::ACTION_COUNT, $element, ['tour' => 1]);
@@ -327,7 +433,7 @@ class QueueTest extends \Test {
 
 		$queries = $this->countQueries(fn() => QueueLib::pushByElements(self::REFERENCE, self::ACTION_COUNT, [170, 171, 172, 173, 174, 173], ['tour' => 2]));
 
-		$this->assertEquals(3, $queries, 'trois requêtes pour cinq objets');
+		$this->assertEquals(4, $queries, 'quatre requêtes pour cinq objets');
 		$this->assertEquals($id, $this->getTask(self::ACTION_COUNT, 170)['id'], 'la tâche en attente est reprise sur place');
 		$this->assertEquals(['tour' => 2], $this->getTask(self::ACTION_COUNT, 170)['payload'], 'avec la charge de la dernière demande');
 		$this->assertEquals([Task::PENDING, 0], [$this->getTask(self::ACTION_COUNT, 171)['status'], $this->getTask(self::ACTION_COUNT, 171)['tries']], 'la tâche perdue repart en attente, ses essais à zéro');
@@ -337,6 +443,133 @@ class QueueTest extends \Test {
 		$this->assertEquals(4, QueueLib::run(self::ACTION_COUNT), 'les quatre tâches en attente sont servies');
 
 		$this->assertEquals(0, $this->countQueries(fn() => QueueLib::pushByElements(self::REFERENCE, self::ACTION_COUNT, [])), 'une liste vide ne lance aucune requête');
+
+	}
+
+	public function testPushCostsTwoQueriesOrThree() {
+
+		$this->assertEquals(2, $this->countQueries(fn() => QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 111, ['tour' => 1])), 'un objet neuf se lit puis s\'insère');
+		$this->assertEquals(2, $this->countQueries(fn() => QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 111, ['tour' => 2])), 'une tâche en attente se lit puis se ranime');
+
+		(void)TaskLib::reserve($this->getTask(self::ACTION_COUNT, 111));
+
+		$this->assertEquals(3, $this->countQueries(fn() => QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 111, ['tour' => 3])), 'une tâche en cours se relit sous verrou, sans rien insérer');
+		$this->assertEquals([Task::RUNNING, ['tour' => 2]], [$this->getTask(self::ACTION_COUNT, 111)['status'], $this->getTask(self::ACTION_COUNT, 111)['payload']], 'la tâche en cours est laissée');
+
+		TaskLib::complete($this->getTask(self::ACTION_COUNT, 111));
+		QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 111, ['tour' => 4]);
+
+		$this->assertEquals(['tour' => 4], $this->getTask(self::ACTION_COUNT, 111)['payload'], 'servie et effacée, la tâche renait sous la nouvelle demande');
+
+	}
+
+	/**
+	 * The runner deletes the task after the push has read it: the transaction's snapshot still shows
+	 * the row, and the write misses it.
+	 */
+	public function testPushOverATaskServedMeanwhileIsNotLost() {
+
+		QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 186, ['tour' => 1]);
+
+		Task::model()->beginTransaction();
+
+			$eTask = $this->getTask(self::ACTION_COUNT, 186);
+			$this->commitConcurrently('DELETE FROM '.$this->getTableConcurrently().' WHERE id = '.(int)$eTask['id']);
+
+			$this->assertEquals($eTask['id'], $this->getTask(self::ACTION_COUNT, 186)['id'], 'la transaction lit encore la tâche effacée');
+
+			QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 186, ['tour' => 2]);
+
+		Task::model()->commit();
+
+		$this->assertEquals(['tour' => 2], $this->getTask(self::ACTION_COUNT, 186)['payload'], 'la demande a sa tâche');
+		$this->assertEquals(1, QueueLib::run(self::ACTION_COUNT), 'et elle est servie');
+
+	}
+
+	/** The other way round: another connection pushes the object after the push has read none. */
+	public function testPushOverATaskPushedMeanwhileKeepsTheLastRequest() {
+
+		Task::model()->beginTransaction();
+
+			$this->assertTrue($this->getTask(self::ACTION_COUNT, 187)->empty(), 'l\'objet n\'a pas de tâche');
+			$this->commitConcurrently($this->getInsertConcurrently(187));
+
+			QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 187, ['tour' => 2]);
+
+		Task::model()->commit();
+
+		$this->assertEquals(1, Task::model()->whereAction(self::ACTION_COUNT)->whereElement(187)->count(), 'l\'objet n\'a qu\'une tâche');
+		$this->assertEquals(['tour' => 2], $this->getTask(self::ACTION_COUNT, 187)['payload'], 'avec la charge de la dernière demande');
+
+	}
+
+	/**
+	 * Two gestures of two structures each push a task in their transaction. If the first one's push
+	 * locked a gap of the index, the second one's would wait for it, and MySQL would kill one of them
+	 * as soon as both held the gap (« Deadlock found »).
+	 */
+	public function testPushInATransactionDoesNotHoldUpAnotherObject() {
+
+		QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 191, ['tour' => 1]);
+
+		$runAt = \Clock::datetime();
+
+		Task::model()->beginTransaction();
+
+			QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 193, ['tour' => 1], $runAt);
+			$this->assertEquals(NULL, $this->pushConcurrently(194), 'un objet neuf mis en file ne fait pas attendre un autre objet');
+
+			QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 193, ['tour' => 1], $runAt);
+			$this->assertEquals(NULL, $this->pushConcurrently(194), 'ni la même demande refaite aussitôt');
+
+			QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 191, ['tour' => 2]);
+			$this->assertEquals(NULL, $this->pushConcurrently(190), 'ni une tâche ranimée');
+			$this->assertEquals(self::LOCK_WAIT_TIMEOUT, $this->lockConcurrently($this->getTask(self::ACTION_COUNT, 191)), 'elle-même tenue jusqu\'au commit');
+
+		Task::model()->rollBack();
+
+	}
+
+	/**
+	 * The limit of the case above, and a known one: MySQL keeps the index entry of a deleted task until it
+	 * is purged, and the insert that finds it locks the gap on both sides. A snapshot left open by a
+	 * third connection holds the purge back, which any long read does in production.
+	 */
+	public function testPushOverAServedTaskHoldsItsNeighboursUntilTheCommit() {
+
+		QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 195, ['tour' => 1]);
+
+		$reader = new \Database('queue');
+		$reader->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+
+		$this->commitConcurrently('DELETE FROM '.$this->getTableConcurrently().' WHERE id = '.(int)$this->getTask(self::ACTION_COUNT, 195)['id']);
+
+		Task::model()->beginTransaction();
+
+			QueueLib::push(self::REFERENCE, self::ACTION_COUNT, 195, ['tour' => 2]);
+
+			$this->assertEquals(self::LOCK_WAIT_TIMEOUT, $this->pushConcurrently(194), 'l\'entrée effacée retient l\'objet voisin');
+
+		Task::model()->commit();
+
+		$this->assertEquals(NULL, $this->pushConcurrently(194), 'jusqu\'au commit');
+		$this->assertEquals(['tour' => 2], $this->getTask(self::ACTION_COUNT, 195)['payload'], 'la demande a sa tâche');
+
+		$reader->exec('ROLLBACK');
+
+	}
+
+	/** Two lists holding the same served objects take their gaps in the same order, whatever the caller's. */
+	public function testPushByElementsWritesInAscendingOrder() {
+
+		QueueLib::pushByElements(self::REFERENCE, self::ACTION_COUNT, [198, 196, 199, 197]);
+
+		$this->assertEquals(
+			[196, 197, 198, 199],
+			Task::model()->whereAction(self::ACTION_COUNT)->sort(['id' => SORT_ASC])->getColumn('element'),
+			'les tâches sont insérées de la plus petite à la plus grande'
+		);
 
 	}
 

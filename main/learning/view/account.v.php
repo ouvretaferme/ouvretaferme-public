@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('create', function($data, PanelTemplate $t) {
 
-	return new \learning\AccountUi()->create($data->eUser, $data->eCourse, $data->enrollFirst);
+	return new \learning\AccountUi()->create($data->eUser, $data->eCourse, $data->enrollFirst, $data->eLessonOrigin);
 
 });
 
@@ -13,7 +13,7 @@ new JsonView('logIn', function($data, AjaxTemplate $t) {
 
 new AdaptativeView('/formations/compte', function($data, BaseTemplate $t) {
 
-	$t->title = s("Créer votre compte pour vous former");
+	$t->title = s("Créez votre compte pour vous former");
 
 	echo new \learning\AccountUi()->getPage($data->eUser);
 

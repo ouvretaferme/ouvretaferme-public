@@ -22,10 +22,10 @@ Class JournalCodeUi {
 
 	public function getManage(\structure\Structure $eStructure, \Collection $cJournalCode): string {
 
-		$content = '<div>'.s("<b>Extournable</b> : Les écritures du journal sont contrepassées à l'ouverture de l'exercice suivant. À réserver à ce qui s'annule en début d'année, comme les factures non parvenues et les factures à établir").'</div>';
-		$content .= '<div>'.s("<b>Dans le journal</b> : L'onglet est affiché dans le livre journal").'</div>';
-		$content .= '<div>'.s("<b>Journal de bilan</b> : Le journal est considéré comme un journal de bilan. L'équilibre est vérifié au niveau global et non par groupe d'écritures comptables").'</div>';
-		$content .= '<div>'.s("<b>Pièce comptable automatique</b> : {siteName} propose une pièce comptable automatiquement lors de la saisie de l'écriture comptable. Le numéro s'incrémente automatiquement").'</div>';
+		$content = '<div>'.s("Les écritures d'un journal <b>extournable</b> sont contrepassées à l'ouverture de l'exercice suivant. Réservez-le aux écritures à annuler en début d'exercice, comme les factures non parvenues et les factures à établir.").'</div>';
+		$content .= '<div>'.s("Chaque journal où <b>Dans le livre-journal</b> est activé y a son onglet.").'</div>';
+		$content .= '<div>'.s("L'équilibre d'un <b>journal de bilan</b> est vérifié sur l'ensemble du journal, pas sur chaque écriture.").'</div>';
+		$content .= '<div>'.s("Avec la <b>pièce comptable automatique</b>, le numéro de pièce suivant est proposé à chaque saisie d'écriture.").'</div>';
 
 		$h = \main\DesignUi::getCallout('info', $content);
 
@@ -55,13 +55,13 @@ Class JournalCodeUi {
 							$h .= s("Extournable");
 						$h .= '</th>';
 						$h .= '<th class="text-center">';
-							$h .= s("Dans le journal");
+							$h .= s("Dans le livre-journal");
 						$h .= '</th>';
 						$h .= '<th class="text-center">';
-							$h .= s("Journal de bilan ?");
+							$h .= s("Journal de bilan");
 						$h .= '</th>';
 						$h .= '<th class="text-center">';
-							$h .= s("Pièce comptable automatique ?");
+							$h .= s("Pièce comptable automatique");
 						$h .= '</th>';
 						$h .= '<th class="text-center">';
 							$h .= s("Comptes associés");
@@ -94,7 +94,7 @@ Class JournalCodeUi {
 
 							if($eJournalCode['color'] === NULL) {
 
-								$color = '<i>'.s("Non définie").'</i>';
+								$color = '<i>'.s("Aucune").'</i>';
 
 							} else {
 
@@ -117,7 +117,7 @@ Class JournalCodeUi {
 							], $eJournalCode['isReversable']);
 						$h .= '</td>';
 
-						$h .= '<td class="text-center" data-label="'.s("Dans le journal").'">';
+						$h .= '<td class="text-center" data-label="'.s("Dans le livre-journal").'">';
 							$h .= \util\TextUi::switch([
 								'id' => 'isDisplayed-switch-'.$eJournalCode['id'],
 								'disabled' => $eJournalCode->canWrite() === FALSE,
@@ -127,7 +127,7 @@ Class JournalCodeUi {
 							], $eJournalCode['isDisplayed']);
 						$h .= '</td>';
 
-						$h .= '<td class="text-center" data-label="'.s("Journal de bilan ?").'">';
+						$h .= '<td class="text-center" data-label="'.s("Journal de bilan").'">';
 							$h .= \util\TextUi::switch([
 								'id' => 'isBilan-switch-'.$eJournalCode['id'],
 								'disabled' => $canUpdateNature === FALSE,
@@ -137,7 +137,7 @@ Class JournalCodeUi {
 							], $eJournalCode['isBilan']);
 						$h .= '</td>';
 
-						$h .= '<td class="text-center" data-label="'.s("Pièce comptable automatique ?").'">';
+						$h .= '<td class="text-center" data-label="'.s("Pièce comptable automatique").'">';
 							$h .= \util\TextUi::switch([
 								'id' => 'documentNumberAuto-switch-'.$eJournalCode['id'],
 								'disabled' => $eJournalCode->canWrite() === FALSE,
@@ -153,7 +153,7 @@ Class JournalCodeUi {
 
 						$h .= '<td class="journal-code-list-delete">';
 							if($eJournalCode->acceptDelete()) {
-								$h .= '<a data-ajax="'.\structure\StructureUi::urlJournal($eStructure).'/journalCode:doDelete" post-id="'.$eJournalCode['id'].'" data-confirm="'.s("Le journal sera supprimé et les comptes qui lui sont associés n'auront plus de journal. Voulez-vous continuer ?").'" class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('trash').'</a>';
+								$h .= '<a data-ajax="'.\structure\StructureUi::urlJournal($eStructure).'/journalCode:doDelete" post-id="'.$eJournalCode['id'].'" data-confirm="'.s("Supprimer ce journal ? Les comptes qui lui sont associés n'auront plus de journal.").'" class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('trash').'</a>';
 							}
 						$h .= '</td>';
 
@@ -175,50 +175,32 @@ Class JournalCodeUi {
 			return '';
 		}
 
-		if($eJournalCode['color'] === NULL) {
-			$color = 'var(--secondary)';
-		} else{
-			$color = $eJournalCode['color'];
+		$class = 'badge badge-reference journal-code'.($display === 'name' ? ' badge-long' : '');
+		$style = \util\ColorUi::getSolidStyle($eJournalCode['color'] ?? 'var(--secondary)');
+		$text = encode($eJournalCode[$display]);
+
+		if($link !== NULL) {
+			return '<a class="btn btn-badge btn-xs '.$class.'" style="'.$style.'" href="'.$link.'">'.$text.'</a>';
 		}
 
-		if($link) {
-			return '<a class="btn btn-xs journal-code-container"  style="background-color:'.$color.'" href="'.$link.'">'.encode($eJournalCode['code']).'</a>';
-		}
-
-		return '<span class="badge badge-reference" style="'.\util\ColorUi::getBadgeStyle($color).'">'.encode($eJournalCode[$display]).'</span>';
+		return '<span class="'.$class.'" style="'.$style.'">'.$text.'</span>';
 
 	}
 
-	public function getColoredName(JournalCode $eJournalCode, ?string $link = NULL): string {
-
-		if($eJournalCode->empty()) {
-			return '';
-		}
-
-		if($eJournalCode['color'] === NULL) {
-			$color = 'var(--secondary)';
-		} else{
-			$color = $eJournalCode['color'];
-		}
-
-		if($link) {
-			return '<a class="journal-code-container"  style="background-color:'.$color.'" href="'.$link.'">'.encode($eJournalCode['name']).'</a>';
-		}
-
-		return '<span class="journal-code-container" style="background-color:'.$color.'">'.encode($eJournalCode['name']).'</span>';
-
+	public function getColoredName(JournalCode $eJournalCode): string {
+		return $this->getColoredButton($eJournalCode, display: 'name');
 	}
 
 	public function accounts(\structure\Structure $eStructure, JournalCode $eJournalCode, \Collection $cAccount): \Panel {
 
 		$form = new \util\FormUi();
 
-		$h = \main\DesignUi::getCallout('info', s("En associant des journaux à des numéros de compte, ces journaux seront automatiquement proposés lors de l'enregistrement d'écritures au journal."));
+		$h = \main\DesignUi::getCallout('info', s("Ce journal sera proposé à la saisie d'une écriture sur l'un de ces comptes."));
 
-		$h .= '<div class="util-block-info">'.s("Ces modifications n'impacteront pas les écritures déjà saisies en comptabilité.").'</div>';
+		$h .= '<div class="util-block-info">'.s("Les écritures déjà saisies ne changent pas.").'</div>';
 
-		$h .= '<span class="hide" data-warning="journal-code-overwrite" data-singular>'.s("Un numéro de compte est déjà rattaché à un autre journal, cette modification écrasera la configuration actuelle, voulez-vous continuer ?").'</span>';
-		$h .= '<span class="hide" data-warning="journal-code-overwrite" data-plural>'.s("Certains numéro de compte sont rattachés à d'autres journaux, cette modification écrasera la configuration actuelle, voulez-vous continuer ?").'</span>';
+		$h .= '<span class="hide" data-warning="journal-code-overwrite" data-singular>'.s("Un de ces comptes est associé à un autre journal. L'associer plutôt à ce journal ?").'</span>';
+		$h .= '<span class="hide" data-warning="journal-code-overwrite" data-plural>'.s("Certains de ces comptes sont associés à d'autres journaux. Les associer plutôt à ce journal ?").'</span>';
 
 		$dialogOpen = $form->openAjax(
 			\structure\StructureUi::urlJournal($eStructure).'/journalCode:doAccounts', [
@@ -281,21 +263,12 @@ Class JournalCodeUi {
 
 		return new \Panel(
 			id: 'panel-journal-code-create',
-			title: s("Ajouter un journal personnalisé"),
+			title: s("Créer un journal personnalisé"),
 			body: $h
 		);
 
 	}
 
-	public function getInlineStyle(JournalCode $eJournalCode): string {
-
-		if($eJournalCode->empty() or $eJournalCode['color'] === NULL) {
-			return '';
-		}
-
-		return 'background-color: '.encode($eJournalCode['color']).'; color: white;';
-
-	}
 	public static function getBankName(): string {
 
 		return s("Banque");
@@ -319,9 +292,9 @@ Class JournalCodeUi {
 			'code' => s("Code"),
 			'color' => s("Couleur"),
 			'isReversable' => s("Extournable"),
-			'isDisplayed' => s("Affiché dans le journal"),
-			'isBilan' => s("Journal de bilan ?"),
-			'documentNumberAuto' => s("Suggestion automatisée du numéro de pièce comptable ?"),
+			'isDisplayed' => s("Affiché dans le livre-journal"),
+			'isBilan' => s("Journal de bilan"),
+			'documentNumberAuto' => s("Pièce comptable automatique"),
 		];
 
 	}
@@ -363,11 +336,11 @@ Class JournalCodeUi {
 					'valueOn' => TRUE,
 					'valueOff' => FALSE,
 				];
-				$d->before = fn(\util\FormUi $form, $e) => ($e->isQuick() ? \util\FormUi::info(s("Toutes les écritures d'un journal extournable pourront être extournées lors du bilan d'ouverture en année N+1.")) : '');
+				$d->before = fn(\util\FormUi $form, $e) => ($e->isQuick() ? \util\FormUi::info(s("Les écritures d'un journal extournable sont contrepassées à l'ouverture de l'exercice suivant.")) : '');
 				// Le mécanisme existe depuis longtemps et n'est utilisé par personne : 65 journaux
 				// personnalisés sur la copie de production, aucun marqué extournable. Nommer son cas
 				// d'usage vaut mieux que décrire son effet.
-				$d->after = \util\FormUi::info(s("À réserver aux écritures qui s'annulent en début d'exercice suivant, comme les factures non parvenues et les factures à établir. Un compte de bilan, lui, se reporte et n'a pas à être extourné."));
+				$d->after = \util\FormUi::info(s("Réservez ce réglage aux écritures à contrepasser en début d'exercice suivant, comme les factures non parvenues et les factures à établir. Le solde d'un compte de bilan est reporté à l'exercice suivant, il n'a pas à être extourné."));
 				break;
 
 			case 'isDisplayed' :
@@ -382,7 +355,6 @@ Class JournalCodeUi {
 					'valueOn' => TRUE,
 					'valueOff' => FALSE,
 				];
-				$d->before = fn(\util\FormUi $form, $e) => ($e->isQuick() ? \util\FormUi::info(s("Est-ce que ce journal doit être affiché dans les onglets du livre-journal ?")) : '');
 				break;
 
 			case 'isBilan' :
@@ -398,8 +370,7 @@ Class JournalCodeUi {
 					'valueOff' => FALSE,
 				];
 				$d->field = 'switch';
-				$d->before = fn(\util\FormUi $form, $e) => ($e->isQuick() ? \util\FormUi::info(s("Est-ce que ce journal est utilisé pour les bilans ?")) : '');
-				$d->after = \util\FormUi::info(s("L'équilibre d'un journal de bilan est vérifié au niveau global du journal et non par jeu d'écritures."));
+				$d->after = \util\FormUi::info(s("L'équilibre d'un journal de bilan est vérifié sur l'ensemble du journal, pas sur chaque écriture."));
 				break;
 
 			case 'code':

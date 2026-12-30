@@ -8,13 +8,15 @@ namespace quotation;
  * 1. un membre voit les collectes ouvertes, celles auxquelles une de ses fermes a répondu, et
  *    celles demandées aux fermes ou dont le relevé leur est parti, à la liste comme à la page
  *    d'une collecte ;
- * 2. la carte d'une collecte en cours dit ce qu'elle attend des fermes du lecteur, et porte un
- *    bouton de saisie par ferme attendue, sans aucun geste d'administration ;
+ * 2. une collecte en cours est à remplir tant qu'une ferme du lecteur n'y a pas répondu, et sa carte porte alors une
+ *    porte vers la page de la collecte, sans aucun geste d'administration ;
  * 3. le rang d'une collecte terminée dit la réponse de ses fermes, arrêtées à la clôture ;
  * 4. la page d'une collecte terminée dit pourquoi elle n'a pas de prix, puis les rend un circuit à
  *    la fois, avec la position et l'écart de la ferme retenue, qu'une confirmation après la
  *    clôture ne déplace plus ;
- * 5. le prix propre d'une collecte gelée ne suit pas une pause posée après son arrêté.
+ * 5. le prix propre d'une collecte gelée ne suit pas une pause posée après son arrêté ;
+ * 6. une collecte ouverte sépare la ferme qui a arrêté de transmettre, qui peut encore y répondre, de celle que le
+ *    périmètre écarte, et son périmètre ne nomme que ce qui la borne.
  *
  * Décor : `CommunityDecorTest`, un réseau où le membre a rattaché trois fermes, dont une qui ne
  * transmet pas ses prix. Par nom : « deux », « retirée », « une ».
@@ -46,7 +48,7 @@ class CollectMemberTest extends CommunityDecorTest {
 		// réseau a fait circuler, avant qu'elle ne se termine.
 		$eCollectAnswered = $this->seedCollect($this->shift('+10 days'), requested: FALSE, name: 'zzTest membre close répondue');
 
-		SubmissionLib::confirm($this->producers[self::NAME_PRODUCER_FIRST], new \Collection());
+		$this->answer($this->producers[self::NAME_PRODUCER_FIRST]);
 
 		CollectLib::close($eCollectAnswered);
 
@@ -100,21 +102,24 @@ class CollectMemberTest extends CommunityDecorTest {
 		$first = $this->producers[self::NAME_PRODUCER_FIRST];
 		$second = $this->producers[self::NAME_PRODUCER_SECOND];
 
+		$this->createQuotationBase('zzTest légume de la collecte', range(1, 12), Sector::VEGETABLE);
+
 		$eCollect = $this->seedCollect($this->shift('+10 days'), requested: TRUE, name: 'zzTest membre carte');
 
 		[$eCollectRead, $h] = $this->readOpen($eCollect);
 
-		$this->assertEquals(['scoped' => 3, 'concerned' => 2, 'answered' => 0, 'automatic' => 0, 'unquotable' => 0], $eCollectRead['userAnswers'], 'les trois fermes sont dans le périmètre, deux transmettent leurs prix, aucune n\'a répondu');
+		$this->assertEquals(['scoped' => 3, 'concerned' => 2, 'stopped' => 1, 'answered' => 0, 'automatic' => 0], $eCollectRead['userAnswers'], 'les trois fermes sont dans le périmètre, deux transmettent leurs prix, aucune n\'a répondu');
 		$this->assertEquals($this->sorted([self::NAME_PRODUCER_FIRST, self::NAME_PRODUCER_SECOND]), $this->sorted($eCollectRead['cStructureAwaited']->getColumn('name')), 'la ferme qui ne transmet pas n\'est pas attendue');
-		$this->assertTrue(str_contains($h, 'href="'.QuotationUi::url($first).'"') and str_contains($h, 'href="'.QuotationUi::url($second).'"'), 'un bouton par ferme attendue, vers la saisie de sa ferme');
+		$this->assertEquals([TRUE, TRUE], [$eCollectRead['toFill'], $this->hasDoor($h, $eCollect)], 'elle est à remplir, et sa porte mène à la page de la collecte');
+		$this->assertFalse(str_contains($h, 'href="'.QuotationUi::url($first).'"') or str_contains($h, 'href="'.QuotationUi::url($second).'"'), 'jamais à la page de prix d\'une ferme, qui se ferme à celle qui ne partage pas ses données');
 		$this->assertFalse(str_contains($h, 'openCollect') or str_contains($h, 'requestCollect'), 'sans « Ouvrir une collecte », sans demande');
 
-		SubmissionLib::confirm($first, new \Collection());
+		$this->answer($first);
 
 		[$eCollectRead, $h] = $this->readOpen($eCollect);
 
 		$this->assertEquals([self::NAME_PRODUCER_SECOND], $eCollectRead['cStructureAwaited']->getColumn('name'), 'une ferme qui a répondu n\'est plus attendue');
-		$this->assertFalse(str_contains($h, 'href="'.QuotationUi::url($first).'"'), 'son bouton part');
+		$this->assertEquals([TRUE, TRUE], [$eCollectRead['toFill'], $this->hasDoor($h, $eCollect)], 'l\'autre n\'a pas répondu : la collecte reste à remplir');
 		$this->assertEquals(1, $eCollectRead['userAnswers']['answered'], 'et la bande la compte');
 
 		\structure\AffiliationLib::setContribution($second, $this->eStructureNetwork, FALSE);
@@ -123,7 +128,7 @@ class CollectMemberTest extends CommunityDecorTest {
 
 		$this->assertEquals([1, 1], [$eCollectRead['userAnswers']['concerned'], $eCollectRead['userAnswers']['answered']], 'une seule ferme attendue');
 		$this->assertEquals([TRUE, \Clock::date()], [$eCollectRead['cStructureConcerned']->first()['answered'], substr($eCollectRead['cStructureConcerned']->first()['answeredAt'], 0, 10)], 'qui a répondu aujourd\'hui');
-		$this->assertFalse(str_contains($h, 'href="'.QuotationUi::url($first).'"'), 'et n\'a plus rien à saisir');
+		$this->assertEquals([FALSE, FALSE], [$eCollectRead['toFill'], $this->hasDoor($h, $eCollect)], 'une ferme qui a cessé de transmettre n\'est pas relancée : la collecte n\'est plus à remplir');
 
 		\structure\AffiliationLib::setContribution($second, $this->eStructureNetwork, TRUE);
 		\structure\AffiliationLib::setContribution($first, $this->eStructureNetwork, FALSE);
@@ -131,7 +136,7 @@ class CollectMemberTest extends CommunityDecorTest {
 		[$eCollectRead, $h] = $this->readOpen($eCollect);
 
 		$this->assertFalse($eCollectRead['cStructureConcerned']->first()['answered'], 'l\'autre ferme seule n\'a pas répondu');
-		$this->assertTrue(str_contains($h, 'href="'.QuotationUi::url($second).'"'), 'et garde son bouton de saisie');
+		$this->assertEquals([TRUE, TRUE], [$eCollectRead['toFill'], $this->hasDoor($h, $eCollect)], 'et la collecte est de nouveau à remplir');
 
 		\structure\AffiliationLib::setContribution($second, $this->eStructureNetwork, FALSE);
 
@@ -139,20 +144,14 @@ class CollectMemberTest extends CommunityDecorTest {
 
 		$this->assertEquals([3, 0], [$eCollectRead['userAnswers']['scoped'], $eCollectRead['userAnswers']['concerned']], 'aucune ferme ne transmet : elles sont dans le périmètre, aucune n\'est attendue');
 
-		$eCollectAlone = $this->seedCollect($this->shift('+10 days'), requested: TRUE, name: 'zzTest membre sans ferme');
-
-		CollectLib::fillAnswersUser(new \Collection([$eCollectAlone['id'] => $eCollectAlone]), new \Collection());
-
-		$h = new CollectUi()->getOpen($this->eStructureNetwork, new \Collection([$eCollectAlone['id'] => $eCollectAlone]), FALSE);
-
-		$this->assertEquals(1, substr_count($h, 'href='), 'un lecteur sans ferme dans le réseau n\'a que le lien de la collecte, aucun bouton de saisie');
+		$this->assertFalse($eCollectRead['toFill'], 'et rien n\'est à remplir');
 
 	}
 
 	/**
 	 * 2 bis. Une ferme que la saisie refuse (`Structure::acceptQuotation()`, ici sans production
-	 * cotée) n'est pas attendue : aucun bouton de saisie pour le membre, qui la déclare s'il la gère,
-	 * et le gestionnaire la liste sans la compter.
+	 * cotée) n'est pas attendue, et le gestionnaire la liste sans la compter. Elle peut pourtant répondre, ses ateliers
+	 * se déduisant des prix qu'elle envoie : la collecte reste à remplir pour qui la gère.
 	 */
 	public function testStructureWithoutProductionIsNotAwaited(): void {
 
@@ -161,6 +160,8 @@ class CollectMemberTest extends CommunityDecorTest {
 		}
 
 		$second = $this->producers[self::NAME_PRODUCER_SECOND];
+
+		$this->createQuotationBase('zzTest légume de la collecte', range(1, 12), Sector::VEGETABLE);
 
 		$eCollect = $this->seedCollect($this->shift('+10 days'), requested: TRUE, name: 'zzTest membre sans production');
 
@@ -177,10 +178,8 @@ class CollectMemberTest extends CommunityDecorTest {
 
 		[$eCollectRead] = $this->readOpen($eCollect);
 
-		$this->assertEquals(['scoped' => 3, 'concerned' => 1, 'answered' => 0, 'automatic' => 0, 'unquotable' => 1], $eCollectRead['userAnswers'], 'les trois fermes sont dans le périmètre, une seule est attendue');
+		$this->assertEquals(['scoped' => 3, 'concerned' => 1, 'stopped' => 1, 'answered' => 0, 'automatic' => 0], $eCollectRead['userAnswers'], 'les trois fermes sont dans le périmètre, une seule est attendue');
 		$this->assertEquals([self::NAME_PRODUCER_FIRST], $eCollectRead['cStructureAwaited']->getColumn('name'), 'la ferme sans production n\'est pas attendue');
-		$this->assertEquals([[$second['id']], [TRUE]], [$eCollectRead['cStructureUndeclared']->getIds(), $eCollectRead['cStructureUndeclared']->getColumn('manageable')], 'elle est à déclarer, par le membre qui la gère');
-		$this->assertTrue($eCollectRead['cStructureDeclarable']->empty(), 'une autre ferme du membre est attendue : la carte lui propose la saisie, pas la déclaration');
 
 		$cProduction = \structure\Production::model()
 			->select(['id', 'structure'])
@@ -195,12 +194,77 @@ class CollectMemberTest extends CommunityDecorTest {
 
 		[$eCollectRead] = $this->readOpen($eCollect);
 
-		$this->assertEquals(['scoped' => 3, 'concerned' => 0, 'answered' => 0, 'automatic' => 0, 'unquotable' => 3], $eCollectRead['userAnswers'], 'aucune des trois fermes n\'a de production');
-		$this->assertEquals(3, $eCollectRead['cStructureDeclarable']->count(), 'les trois sont à déclarer, le membre les gère toutes');
+		$this->assertEquals(['scoped' => 3, 'concerned' => 0, 'stopped' => 1, 'answered' => 0, 'automatic' => 0], $eCollectRead['userAnswers'], 'aucune des trois fermes n\'a de production');
+		$this->assertTrue($eCollectRead['toFill'], 'elles peuvent toutes répondre : la collecte reste à remplir');
 
 		[$cMember] = CollectLib::getPopulations($this->eStructureNetwork, $eCollect);
 
 		$this->assertEquals([FALSE, FALSE], [$cMember[$second['id']]['contributes'], $cMember[$second['id']]['quotable']], 'le gestionnaire la liste, sans contribution, marquée faute de production');
+
+	}
+
+	/**
+	 * 6. Une collecte ouverte qui n'attend aucune ferme du lecteur.
+	 */
+	public function testWhyAnOpenCollectAwaitsNoFarm(): void {
+
+		if($this->assertSeed() === FALSE) {
+			return;
+		}
+
+		$this->createQuotationBase('zzTest légume de la collecte', range(1, 12), Sector::VEGETABLE);
+
+		foreach([self::NAME_PRODUCER_FIRST, self::NAME_PRODUCER_SECOND] as $name) {
+			\structure\AffiliationLib::setContribution($this->producers[$name], $this->eStructureNetwork, FALSE);
+		}
+
+		$eCollect = $this->seedCollect($this->shift('+10 days'), requested: TRUE, name: 'zzTest membre arrêtée');
+		$eCollectScoped = $this->seedCollect($this->shift('+11 days'), requested: TRUE, name: 'zzTest membre hors périmètre');
+
+		$eCollectScoped['departments'] = ['971'];
+		$eCollectScoped['organic'] = Collect::YES;
+		CollectLib::update($eCollectScoped, ['departments', 'organic']);
+
+		$h = $this->readOpen($eCollect)[1];
+
+		$this->assertEquals([TRUE, FALSE], [str_contains($this->getRow($h, $eCollect), s("Transmission arrêtée")), str_contains($this->getRow($h, $eCollect), s("Hors collecte"))], 'ses fermes ont arrêté de transmettre leurs prix');
+		$this->assertEquals([FALSE, TRUE], [str_contains($this->getRow($h, $eCollectScoped), s("Transmission arrêtée")), str_contains($this->getRow($h, $eCollectScoped), s("Hors collecte"))], 'le périmètre de l\'autre les écarte');
+
+		$eCollectClosed = $this->seedClosed('zzTest membre arrêtée et terminée', requested: TRUE);
+
+		$h = $this->readClosed($eCollectClosed)[1];
+
+		$this->assertEquals([FALSE, TRUE], [str_contains($this->getRow($h, $eCollectClosed), s("Transmission arrêtée")), str_contains($this->getRow($h, $eCollectClosed), s("Hors collecte"))], 'terminée et arrêtée, elle les écarte');
+
+		// Finie par sa date, avant que la nuit l'arrête, elle garde encore ses fermes dans son périmètre
+		$this->setClock($this->shift('+11 days').' 10:00:00');
+
+		[$answers, $h] = $this->readClosed($eCollect);
+
+		$this->assertEquals([1, 0], [min($answers['stopped'], 1), $answers['concerned']], 'le périmètre porte encore une ferme qui a arrêté');
+		$this->assertEquals([FALSE, TRUE], [str_contains($this->getRow($h, $eCollect), s("Transmission arrêtée")), str_contains($this->getRow($h, $eCollect), s("Hors collecte"))], 'terminée, une collecte ne se reprend plus');
+
+	}
+
+	/** Borné au seul mode de production, le périmètre du membre ne dit pas « tout le réseau ». */
+	public function testTheScopeNamesOnlyWhatLimitsIt(): void {
+
+		if($this->assertSeed() === FALSE) {
+			return;
+		}
+
+		$eCollect = $this->seedCollect($this->shift('+10 days'), requested: TRUE, name: 'zzTest membre bio');
+
+		$eCollect['organic'] = Collect::YES;
+		CollectLib::update($eCollect, ['organic']);
+
+		$all = \structure\StructureUi::getText($this->eStructureNetwork, 'sectionAll');
+		$organic = s("Fermes en agriculture biologique").' · '.s("toutes filières");
+
+		$h = $this->readOpen($eCollect)[1];
+
+		$this->assertEquals([TRUE, FALSE], [str_contains($h, $organic), str_contains($h, $all)], 'le membre lit le mode de production et les filières');
+		$this->assertTrue(str_starts_with(CollectUi::getTargetLabel($this->eStructureNetwork, $eCollect), $all), 'le réseau, lui, lit à qui sa collecte s\'adresse');
 
 	}
 
@@ -218,7 +282,7 @@ class CollectMemberTest extends CommunityDecorTest {
 		$first = $this->producers[self::NAME_PRODUCER_FIRST];
 		$second = $this->producers[self::NAME_PRODUCER_SECOND];
 
-		SubmissionLib::confirm($first, new \Collection());
+		$this->answer($first);
 
 		$eCollect = $this->seedClosed('zzTest membre rang', requested: TRUE);
 
@@ -270,7 +334,7 @@ class CollectMemberTest extends CommunityDecorTest {
 		$this->assertEquals([NULL, 0], [$data->eCollect['answered'], $data->eCollect['cQuotationPublished']->count()], 'terminée et pas encore gelée, la collecte n\'a pas de prix');
 		$this->assertEquals($second['id'], $data->eCollect['eStructureOwn']['id'], 'sans réponse, la position se mesure sur la première ferme attendue par nom');
 
-		SubmissionLib::confirm($first, new \Collection());
+		$this->answer($first);
 
 		$data = $this->readPage($eCollect);
 
@@ -296,10 +360,14 @@ class CollectMemberTest extends CommunityDecorTest {
 		$this->assertEquals($first['id'], $data->eCollect['eStructureInput']['id'], 'et la carte qui l\'invite à les déclarer mène à la saisie de la ferme retenue');
 
 		// `SubmissionLib::isContributor()` demande un prix récent, que `seedOwnPrice()` vient de
-		// poser, et une déclaration validée, que marque `hasQuotation`.
+		// poser, une déclaration validée, que marque `hasQuotation`, et le consentement au partage.
 		$eFeature = \structure\FeatureLib::readByStructure($first);
 		$eFeature['hasQuotation'] = TRUE;
 		\structure\FeatureLib::update($eFeature, ['hasQuotation']);
+
+		// Sans build() : `consentData` n'a aucune étape dans `Structure::properties()`, build() n'y vérifierait que le
+		// type booléen, que le littéral TRUE porte déjà. L'écriture reste dans la transaction de la méthode.
+		\structure\Structure::model()->update($first, ['consentData' => TRUE]);
 
 		$this->forgetMemoization();
 
@@ -450,7 +518,7 @@ class CollectMemberTest extends CommunityDecorTest {
 
 		$eCollect = $this->seedCollect($this->shift('+10 days'), requested: TRUE, name: 'zzTest membre pause après arrêté');
 
-		SubmissionLib::confirm($first, new \Collection());
+		$this->answer($first);
 
 		CollectLib::close($eCollect);
 
@@ -532,13 +600,31 @@ class CollectMemberTest extends CommunityDecorTest {
 	}
 
 	/**
-	 * La collecte en cours telle que la liste du membre la prépare, et sa carte.
+	 * La carte d'une collecte à remplir porte sa porte, un rang de la liste ne porte que le lien de la collecte.
+	 */
+	private function hasDoor(string $h, Collect $eCollect): bool {
+		return (preg_match('/<a href="'.preg_quote(CollectUi::url($this->eStructureNetwork, $eCollect), '/').'" class="btn /', $h) === 1);
+	}
+
+	/** Le rang d'une collecte dans la liste du membre, qui s'ouvre sur son nom. */
+	private function getRow(string $h, Collect $eCollect): string {
+
+		$rows = array_filter(explode('<div class="util-table-row', $h), fn(string $row) => str_contains($row, 'href="'.CollectUi::url($this->eStructureNetwork, $eCollect).'"><b>'));
+
+		$this->assertEquals(1, count($rows), $eCollect['name'].' a son rang');
+
+		return (string)reset($rows);
+
+	}
+
+	/**
+	 * La collecte en cours telle que la liste du membre la prépare, et la liste.
 	 */
 	private function readOpen(Collect $eCollect): array {
 
 		$data = $this->callRoute($this->eUserMember, $this->getPath());
 
-		$h = new CollectUi()->getOpen($this->eStructureNetwork, $data->cCollectOpen, FALSE);
+		$h = new CollectUi()->getListMember($this->eStructureNetwork, $data->cCollectOpen, $data->cCollectClosed);
 
 		return [$data->cCollectOpen[$eCollect['id']], $h];
 
@@ -546,13 +632,13 @@ class CollectMemberTest extends CommunityDecorTest {
 
 	/**
 	 * La réponse des fermes du lecteur à une collecte terminée, telle que la liste du membre la
-	 * prépare, et le rang de la liste.
+	 * prépare, et la liste.
 	 */
 	private function readClosed(Collect $eCollect): array {
 
 		$data = $this->callRoute($this->eUserMember, $this->getPath());
 
-		$h = new CollectUi()->getClosed($this->eStructureNetwork, $data->cCollectClosed, FALSE);
+		$h = new CollectUi()->getListMember($this->eStructureNetwork, $data->cCollectOpen, $data->cCollectClosed);
 
 		return [$data->cCollectClosed[$eCollect['id']]['userAnswers'], $h];
 

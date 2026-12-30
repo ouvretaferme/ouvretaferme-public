@@ -41,3 +41,18 @@ Module générique pour les cultures semées dru en plein : engrais vert (phacé
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : le rang en jeu à 20 px/m, où deux rangs de touffes doivent se lire comme une seule masse.
+
+## Reprise du 2026-12-21
+- Lu avant par les juges : sauge en fleur. Cause : les épis violets dressés faisaient une sauge.
+- Trait qui lève la confusion : plus d'épi : des pousses fines à feuilles composées de folioles étroites (vesce, lentille) et quelques fleurs blanc rosé éparses, la teinte de la fiche du couvert ; plausible pour engrais vert, lentille et quinoa en végétation.
+- Hauteur et emprise du module inchangées ; triangles 102 avant, maximum 153.
+- Source : port de l'espèce tel que les fiches botaniques le décrivent, sans photo mesurée.
+- Tour 1 : folioles étroites, lu haie. Reprise : feuilles en fer de flèche, lu sarrasin et engrais vert.
+
+## Version 5.6, 2026-12-22
+- Ce que l'élément montre : la fiche le dit, une nappe semée dru et non un pied. Le sarrasin a son modèle, la vesce le sien : la feuille en fer de flèche, qui le faisait lire sarrasin, n'a plus lieu d'être ici.
+- Forme, changée : un mélange semé. Un tapis de trèfle plein jusqu'au sol, des brins de graminée arqués qui le dépassent, des têtes rondes blanc rosé dessous.
+- Trait 2, tenu : le dessus hirsute vient des brins, à des hauteurs inégales.
+- Trait 3, tenu : huit têtes de fleurs, en points et non en tapis.
+- Triangles 133 avant, 148 après, maximum 153.
+- Source : cette fiche, aucune photo mesurée.

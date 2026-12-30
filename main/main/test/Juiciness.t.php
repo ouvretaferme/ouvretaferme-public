@@ -180,6 +180,135 @@ class JuicinessTest extends \Test {
 
 	}
 
+	/**
+	 * Le sablier d'un bouton d'envoi dure autant qu'il est bloqué : il part au délai quand aucune réponse ne vient, et
+	 * reste jusqu'à la page que la réponse demande, ou jusqu'au prochain envoi du même formulaire.
+	 */
+	public function testPendingLastsAsLongAsTheLock(): void {
+
+		$script = '
+			const vm = require("vm");
+			const fs = require("fs");
+
+			class CustomEvent extends Event {
+				constructor(name, options = {}) {
+					super(name, options);
+					this.detail = options.detail;
+				}
+			}
+
+			const document = new EventTarget();
+			document.delegateEventListener = () => {};
+			document.createElement = () => ({append: () => {}});
+			document.body = {};
+
+			class Button {
+				classes = new Set();
+				classList = {
+					add: name => this.classes.add(name),
+					remove: name => this.classes.delete(name),
+					contains: name => this.classes.has(name)
+				};
+				childNodes = [];
+				isConnected = true;
+				matches(selector) { return selector.startsWith("[type="); }
+				append() {}
+				insertAdjacentHTML() {}
+				qs() { return null; }
+				dispatchEvent(event) { return document.dispatchEvent(event); }
+			}
+
+			const [button, other] = [new Button(), new Button()];
+
+			const attributes = {};
+			const form = {
+				getAttribute: name => attributes[name] ?? null,
+				hasAttribute: name => name in attributes,
+				setAttribute: (name, value) => { attributes[name] = value; },
+				qsa: () => {}
+			};
+
+			const answers = [];
+			const delays = [];
+
+			const context = vm.createContext({
+				window: {scrollY: 0, location: {origin: "http://juiciness.test", href: "http://juiciness.test/"}, addEventListener() {}},
+				document,
+				CustomEvent,
+				Element: Button,
+				HTMLFormElement: class {},
+				Headers,
+				URL,
+				URLSearchParams,
+				FormData,
+				setTimeout: callback => delays.push(callback),
+				clearTimeout: () => {},
+				Lime: {
+					Alert: {hideErrors: () => {}, hideStaticErrors: () => {}},
+					Asset: {icon: () => ""},
+					History: {push: () => {}}
+				},
+				qs: () => null,
+				fetch: () => new Promise(resolve => {
+					answers.push(json => resolve({ok: true, headers: new Headers(), text: () => Promise.resolve(JSON.stringify(json))}));
+				})
+			});
+
+			vm.runInContext(fs.readFileSync('.json_encode(LIME_DIRECTORY.'/framework/util/static/js/ajax.js').', "utf8") + ";globalThis.Ajax = Ajax;", context);
+			vm.runInContext(fs.readFileSync('.json_encode(LIME_DIRECTORY.'/main/main/static/js/juiciness.js').', "utf8"), context);
+
+			const send = (trigger = button, id = 1) => {
+				new context.Ajax.Query(form).trigger(trigger).url("/juiciness:doCreate").body({id: id}).fetch();
+				return isPending();
+			};
+
+			const answer = (index, json) => {
+				answers[index](json);
+				return new Promise(resolve => setImmediate(() => resolve(isPending())));
+			};
+
+			const isPending = (trigger = button) => trigger.classList.contains("util-pending");
+
+			(async () => {
+
+				const result = {};
+
+				result.sent = send();
+				delays.pop()();
+				result.expired = isPending();
+
+				send();
+				result.late = await answer(0, {__instructions: []});
+				result.answered = await answer(1, {__instructions: []});
+
+				send();
+				result.redirected = await answer(2, {__redirect: [["ajaxNavigation", "/clients", false]], __instructions: []});
+				result.arrived = await answer(3, {__instructions: []});
+
+				send();
+				await answer(4, {__redirect: [["ajaxNavigation", "/clients", false]], __instructions: []});
+				send(other, 2);
+				result.taken = [isPending(button), isPending(other)];
+				await answer(5, {__instructions: []});
+				result.overtaken = isPending(other);
+
+				process.stdout.write(JSON.stringify(result));
+
+			})();
+		';
+
+		$result = $this->runNode($script, ['sent', 'expired', 'late', 'answered', 'redirected', 'arrived', 'taken', 'overtaken']);
+
+		$this->assertEquals(TRUE, $result['sent'], 'le sablier se pose à l\'envoi');
+		$this->assertEquals(FALSE, $result['expired'], 'sans réponse, il part au délai du verrou');
+		$this->assertEquals(TRUE, $result['late'], 'la réponse au premier envoi laisse celui du second');
+		$this->assertEquals(FALSE, $result['answered'], 'une réponse qui ne demande pas de page le retire');
+		$this->assertEquals([TRUE, FALSE], [$result['redirected'], $result['arrived']], 'une réponse qui demande une page le laisse, et la page arrivée le retire');
+		$this->assertEquals([FALSE, TRUE], $result['taken'], 'un autre bouton envoyé pendant cette page le reprend au premier');
+		$this->assertEquals(TRUE, $result['overtaken'], 'et la page du premier laisse celui du second');
+
+	}
+
 	private function vanish(bool $hidden): array {
 
 		$response = json_encode(['__instructions' => [
@@ -773,7 +902,7 @@ class JuicinessTest extends \Test {
 			document.body = {};
 
 			const context = vm.createContext({
-				window: {scrollY: 0, location: {origin: "http://juiciness.test"}, addEventListener() {}},
+				window: {scrollY: 0, location: {origin: "http://juiciness.test", href: "http://juiciness.test/"}, addEventListener() {}},
 				document,
 				CustomEvent,
 				Event,
@@ -781,6 +910,7 @@ class JuicinessTest extends \Test {
 				Element: class {},
 				HTMLFormElement: class {submit() {}},
 				Headers,
+				URL,
 				URLSearchParams,
 				Promise,
 				setTimeout,
@@ -831,28 +961,11 @@ class JuicinessTest extends \Test {
 	}
 
 	/**
-	 * Le script part par l'entrée standard de node, la commande ne se compose que de littéraux
-	 * (`ShellCommandSentinel`).
+	 * Sur un échec de node, que `evalNode()` compte, les clés que le cas lit valent NULL.
 	 */
 	private function runNode(string $script, array $keys): array {
 
-		$process = proc_open(['node', '-'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-
-		fwrite($pipes[0], $script);
-		fclose($pipes[0]);
-
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
-
-		$result = json_decode($output, TRUE);
-
-		$this->assertTrue(is_array($result), 'node rend son résultat : '.$output.$errors);
-
-		return $result ?? array_fill_keys($keys, NULL) + ['error' => $errors];
+		return $this->evalNode($script) ?? array_fill_keys([...$keys, 'error'], NULL);
 
 	}
 

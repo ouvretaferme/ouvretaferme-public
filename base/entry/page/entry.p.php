@@ -39,16 +39,7 @@ new Page(function($data) {
 		'task' => POST('task', '?int'),
 		'addCultivation' => POST('addCultivation', '?int'),
 		'addNoSeries' => POST('addNoSeries', '?int'),
-		// Les jetons des lignes portent l'objet qu'ils désignent, que leur libellé ne départage pas toujours : deux
-		// objets peuvent porter le même nom (`IntentionUi::getLines()`).
-		'lines' => array_values(array_map(intval(...), array_filter(explode(',', POST('lines')), ctype_digit(...)))),
-		// Les premières lignes que leur jeton fige entières, validées (`EntryField.validate()`).
-		'done' => POST('done', 'int'),
-		// Les cases du pavé que la personne a changées, par position de ligne : le prix et le colisage, que la phrase
-		// ne dit pas (`SaleIntentionLib::readKeypad()`).
-		'keypad' => POST('keypad', 'array', []),
 		'status' => POST('status', '?string'),
-		'discount' => POST('discount', '?int'),
 		'category' => POST('category', '?int'),
 		// Les jours qu'un temps ajoute à celui de la phrase, un par jeton (`TimeIntentionLib::getDays()`).
 		'days' => array_values(array_filter(explode(',', POST('days')), fn(string $day) => \Filter::check('date', $day))),
@@ -127,13 +118,6 @@ new Page(function($data) {
 		// Le champ dit qu'il a la place de montrer le ticket de la phrase à côté de sa liste (`EntryCreate.choose()`).
 		$data->receipt = POST('receipt', 'bool');
 
-		// Le champ dit qu'il tient le pavé de l'article en cours (`EntryField.refresh()`).
-		$data->pad = POST('pad', 'bool');
-
-		// Le champ dit qu'un article rouvert ne s'y retire plus par sa croix, au téléphone, et lequel, par la valeur de
-		// son jeton (`EntryField.refresh()`).
-		$data->retyped = POST('retyped', '?int');
-
 		throw new ViewAction($data);
 
 	})
@@ -151,7 +135,7 @@ new Page(function($data) {
 		\entry\EntryLib::write($data->eStructure, $data->reading);
 
 		// Le jour de l'écriture reste pour la phrase suivante.
-		$data->date = $intention::keepsDate() ? $intention::getKeptDate($data->reading) : NULL;
+		$data->date = $intention::getKeptDate($data->reading);
 
 		$data->homeChange = $data->onHome ? \entry\HomeLib::getChange($data->eStructure, $data->reading['intention'], $data->homeShown) : NULL;
 

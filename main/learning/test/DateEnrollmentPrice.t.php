@@ -70,7 +70,7 @@ class DateEnrollmentPriceTest extends \Test {
 		$eDateEnrollment = $this->getDateEnrollment($this->getDate(Date::NONE, priceFunded: 0.0, price: 150.0, priceSubscribed: 0.0), DateEnrollment::PUBLIC, price: 12.0, priceCustom: TRUE, subscribedAt: $subscribedAt);
 
 		$this->assertEquals(12.0, $eDateEnrollment->getPriceChosen(), 'le prix de l\'équipe passe avant tout');
-		$this->assertEquals(12.0, $eDateEnrollment->getPriceOffline(), 'et se règle avec l\'organisme');
+		$this->assertEquals(NULL, $eDateEnrollment->getPriceOffline(), 'et ne se règle pas avec l\'organisme : la place le paie en ligne');
 
 		$eDateEnrollment = $this->getDateEnrollment($this->getDate(Date::TRAINEE, priceFunded: 0.0, price: 150.0, priceSubscribed: 0.0), DateEnrollment::PUBLIC, price: 0.0, subscribedAt: $subscribedAt);
 
@@ -88,6 +88,55 @@ class DateEnrollmentPriceTest extends \Test {
 
 		$this->assertEquals(30.0, $eDateEnrollment->getPriceChosen(), 'paiement en ligne : le prix de l\'autre public');
 		$this->assertEquals(NULL, $eDateEnrollment->getPriceOffline(), 'paiement en ligne : rien à régler avec l\'organisme');
+
+	}
+
+	/**
+	 * Une personne partie payer n'empêche pas la date de cesser de faire payer
+	 * (`DateEnrollmentLib::existsPricedByDate()`) : sa place garde son prix et son paiement en ligne, et
+	 * rien ne lui dit de régler une seconde fois avec l'organisme, avant comme après son paiement. La
+	 * place voisine, sans prix à elle, règle avec l'organisme.
+	 */
+	public function testPaidOnlineAfterOfferChanged(): void {
+
+		$eDate = $this->getDate(Date::NETWORK, priceFunded: 0.0, price: 30.0);
+
+		$eDateEnrollment = $this->getDateEnrollment($eDate, DateEnrollment::PUBLIC, status: DateEnrollment::CONFIRMED);
+
+		$this->assertEquals(30.0, $eDateEnrollment->getPriceOffline(), 'sans prix à elle, la place voisine règle avec l\'organisme');
+
+		$eDateEnrollment = $this->getDateEnrollment($eDate, DateEnrollment::PUBLIC, price: 30.0, status: DateEnrollment::PAYING);
+
+		$this->assertEquals(NULL, $eDateEnrollment->getPriceOffline(), 'partie payer : rien à régler avec l\'organisme');
+
+		$eDateEnrollment = $this->getDateEnrollment($eDate, DateEnrollment::PUBLIC, price: 30.0, status: DateEnrollment::CONFIRMED, paidAt: '2026-11-03 10:00:00');
+
+		$this->assertEquals(NULL, $eDateEnrollment->getPriceOffline(), 'payée : rien à régler avec l\'organisme');
+
+	}
+
+	/**
+	 * Le prix redit après l'envoi : le public financé à 0 € avec un financeur nommé se dit « Financé »,
+	 * avec sa réserve, que la personne se soit dite finançable ou qu'elle ne sache pas. « Gratuit »
+	 * reste pour une date sans financeur ou gratuite pour tous, pour le prix abonné à 0, et pour un prix
+	 * que l'équipe a mis à 0.
+	 */
+	public function testAmount(): void {
+
+		$vivea = new \Set(Course::VIVEA);
+
+		$amounts = fn(DateEnrollment $eDateEnrollment) => CourseUi::getChosenAmount($eDateEnrollment, $eDateEnrollment->getPriceChosen());
+
+		$eDate = $this->getDate(Date::NONE, priceFunded: 0.0, price: 30.0, funding: $vivea);
+
+		$this->assertEquals([s("Financé"), s("Sous réserve d'éligibilité")], $amounts($this->getDateEnrollment($eDate, DateEnrollment::FARMER)), 'finançable : la réserve suit');
+		$this->assertEquals([\util\TextUi::money(30.0), ''], $amounts($this->getDateEnrollment($eDate, DateEnrollment::PUBLIC)), 'autre public : le montant');
+		$this->assertEquals([s("Gratuit"), ''], $amounts($this->getDateEnrollment($eDate, DateEnrollment::FARMER, price: 0.0, priceCustom: TRUE)), 'mis à 0 par l\'équipe : sans réserve');
+		$this->assertEquals([s("Gratuit"), ''], $amounts($this->getDateEnrollment($this->getDate(Date::NONE, priceFunded: 0.0, price: 30.0), DateEnrollment::FARMER)), 'aucun financeur nommé');
+		$this->assertEquals([s("Gratuit"), ''], $amounts($this->getDateEnrollment($this->getDate(Date::NONE, priceFunded: 0.0, price: 0.0, funding: $vivea), DateEnrollment::FARMER)), 'gratuite pour tous');
+		$this->assertEquals([s("Gratuit"), ''], $amounts($this->getDateEnrollment($this->getDate(Date::NONE, priceFunded: 0.0, price: 30.0, priceSubscribed: 0.0, funding: $vivea), DateEnrollment::PUBLIC, subscribedAt: '2026-11-14')), 'prix abonné à 0');
+		$this->assertEquals([s("Gratuit"), ''], $amounts($this->getDateEnrollment($this->getDate(Date::NONE, priceFunded: NULL, price: 0.0, funding: $vivea), DateEnrollment::FARMER)), 'sans prix du public financé');
+		$this->assertEquals([\util\TextUi::money(42.0), ''], $amounts($this->getDateEnrollment($this->getDate(Date::NONE, priceFunded: 42.0, price: 210.0, funding: $vivea), DateEnrollment::FARMER)), 'un public financé payant : son montant');
 
 	}
 
@@ -111,7 +160,7 @@ class DateEnrollmentPriceTest extends \Test {
 		$eDateEnrollment = $this->getDateEnrollment($this->getDate(Date::NONE, priceFunded: 0.0, price: 30.0), DateEnrollment::PUBLIC, price: 12.0, priceCustom: TRUE);
 
 		$this->assertEquals(12.0, $eDateEnrollment->getPriceChosen(), 'prix de l\'équipe');
-		$this->assertEquals(12.0, $eDateEnrollment->getPriceOffline(), 'prix de l\'équipe, réglé avec l\'organisme');
+		$this->assertEquals(NULL, $eDateEnrollment->getPriceOffline(), 'prix de l\'équipe, payé en ligne par la place');
 
 	}
 
@@ -195,7 +244,7 @@ class DateEnrollmentPriceTest extends \Test {
 	/**
 	 * Le prix de la date vide, celui de sa formation, comme `Date::getPrice()` le lit.
 	 */
-	private function getDate(string $offer, ?float $priceFunded, ?float $price, ?string $endAt = NULL, ?float $priceSubscribed = NULL): Date {
+	private function getDate(string $offer, ?float $priceFunded, ?float $price, ?string $endAt = NULL, ?float $priceSubscribed = NULL, ?\Set $funding = NULL): Date {
 
 		return new Date([
 			'offer' => $offer,
@@ -203,7 +252,8 @@ class DateEnrollmentPriceTest extends \Test {
 			'priceCustom' => FALSE,
 			'priceFunded' => NULL,
 			'price' => NULL,
-			'course' => new Course(['priceFunded' => $priceFunded, 'price' => $price, 'priceSubscribed' => $priceSubscribed]),
+			'funding' => NULL,
+			'course' => new Course(['priceFunded' => $priceFunded, 'price' => $price, 'priceSubscribed' => $priceSubscribed, 'funding' => $funding, 'community' => new \structure\Structure(), 'type' => Course::ONSITE, 'checks' => new \Set(0)]),
 		]);
 
 	}

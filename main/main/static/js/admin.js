@@ -77,4 +77,23 @@ class MainAdmin {
 
 	}
 
+	/**
+	 * L'appareil passe du jour à la nuit, page ouverte : les jetons changent, pas le tracé d'un canvas, qui les a lus une
+	 * fois. Chaque graphique se redessine donc par l'`onrender` qui l'a créé. La requête est celle d'`admin-night.css`.
+	 */
+	static watchNight() {
+
+		window.matchMedia('screen and (prefers-color-scheme: dark)').addEventListener('change', () => {
+
+			qsa('body[data-template~="night"] canvas[onrender]', canvas => {
+				Chart.getChart(canvas)?.destroy();
+				canvas.parseRender();
+			});
+
+		});
+
+	}
+
 }
+
+MainAdmin.watchNight();

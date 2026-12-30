@@ -24,7 +24,7 @@ Camomille allemande ou matricaire, annuelle semée au potager pour ses fleurs à
 ## Couleurs (quatre au plus)
 - Clair : `#f7f5ea`, les ligules blanches.
 - Accent : `#f0b81a`, le disque bombé jaune d'or, le plus fort contraste avec le blanc qui l'entoure.
-- Moyen : `#9cc456`, les fils vert tendre du haut du nuage.
+- Moyen : `#93c046`, les fils vert tendre du haut du nuage.
 - Sombre : `#5f9234`, les rameaux et les fils du bas, dans l'ombre de la touffe.
 
 ## Sources
@@ -44,3 +44,10 @@ Recoupement : 0,4 m de haut pour 0,3 m d'emprise, avec des capitules de 2 cm, do
 
 ## Jugement à l'aveugle (lot 43, r5)
 Nommée par les trois juges, chaque fois avec hésitation (gypsophile en deuxième hypothèse). Défauts relevés : des fleurs en cornets au lieu de capitules plats, un feuillage en lames plutôt que plumeux, et un rang qui se lit comme une poussière beige et verte à taille réelle.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les ligules sont étalées à plat et le coeur ne dépasse pas : on lit de petites marguerites.
+- Trait retenu : onze petites fleurs, un cône jaune qui dépasse d'une jupe de huit ligules rabattues, sur un nuage de fils vert tendre.
+- Triangles 154 avant, 175 après, maximum 231.
+- À savoir : onze fleurs quand la fiche en dessine seize ; une fleur du bord est dans l'ombre des autres et vire au gris.
+- Source : cette fiche, aucune photo mesurée.

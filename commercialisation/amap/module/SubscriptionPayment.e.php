@@ -128,8 +128,153 @@ class SubscriptionPayment extends SubscriptionPaymentElement {
 	}
 
 	/**
-	 * Le chèque d'une échéance se note reçu tant qu'elle se note réglée : réglée, elle ne dit plus
-	 * que son règlement.
+	 * Ce que l'adhérent doit encore au producteur sur cette échéance : un montant, que le producteur n'a pas noté
+	 * réglé et dont il n'a pas reçu le chèque. L'adhérent qui a remis son chèque n'a plus rien à faire.
+	 */
+	public function isRemaining(): bool {
+
+		$this->expects(['paidAt', 'checkReceivedAt', 'amount']);
+
+		return (
+			$this['paidAt'] === NULL and
+			$this['checkReceivedAt'] === NULL and
+			$this['amount'] > 0.0
+		);
+
+	}
+
+	/** En retard à partir du lendemain de sa date, tant qu'elle reste à régler. Un chèque reçu n'est plus en retard. */
+	public function isLate(): bool {
+
+		$this->expects(['dueAt']);
+
+		return ($this->isRemaining() and $this['dueAt'] < \Clock::date());
+
+	}
+
+	/**
+	 * L'état qui range l'échéance : `paid`, `received` quand son chèque attend d'être encaissé, `late` ou `upcoming`. Un
+	 * chèque à rendre se range sous les réglées : l'échéance ne demande plus rien.
+	 */
+	public function getDueGroup(): string {
+
+		if($this['paidAt'] !== NULL or $this->isCheckToReturn()) {
+			return 'paid';
+		}
+
+		if($this['checkReceivedAt'] !== NULL) {
+			return 'received';
+		}
+
+		return $this->isLate() ? 'late' : 'upcoming';
+
+	}
+
+	/**
+	 * Le chèque reçu vaut plus que l'échéance, dont le montant a baissé depuis (`amountCalled` est celui
+	 * auquel l'adhérent a été appelé, donc celui de son chèque). Le producteur le rend contre un autre, ou le
+	 * dépose, et ce qui dépasse l'échéance reste dans la cagnotte.
+	 */
+	public function isCheckExceeding(): bool {
+
+		$this->expects(['paidAt', 'checkReceivedAt', 'amount', 'amountCalled']);
+
+		return (
+			$this['paidAt'] === NULL and
+			$this['checkReceivedAt'] !== NULL and
+			$this['amountCalled'] > $this['amount']
+		);
+
+	}
+
+	/** L'échéance attend encore son chèque (`checkExpected`, `SubscriptionPaymentLib::fillChecks()`). */
+	public function isCheckAwaited(): bool {
+
+		$this->expects(['paidAt', 'checkReceivedAt', 'checkExpected', 'amount']);
+
+		return (
+			$this['checkExpected'] and
+			$this['paidAt'] === NULL and
+			$this['checkReceivedAt'] === NULL and
+			$this['amount'] > 0.0
+		);
+
+	}
+
+	/** L'échéance ne demande plus rien, et son chèque est encore chez le producteur. */
+	public function isCheckToReturn(): bool {
+
+		return (
+			$this->isCheckExceeding() and
+			$this['amount'] <= 0.0
+		);
+
+	}
+
+	/**
+	 * L'échéance est réglée à un autre moyen, et le chèque reçu pour elle est encore chez le producteur, qui le rend.
+	 * Une échéance réglée avant que la note crédite la cagnotte n'a pas de ligne : son moyen n'est pas connu, et rien
+	 * ne dit que son chèque n'est pas déposé.
+	 */
+	public function isCheckKept(): bool {
+
+		$this->expects(['paidAt', 'checkReceivedAt']);
+
+		// Une échéance à régler n'a pas de ligne de cagnotte, et se lit souvent sans elle.
+		if($this['paidAt'] === NULL or $this['checkReceivedAt'] === NULL) {
+			return FALSE;
+		}
+
+		$this->expects(['wallet']);
+
+		return (
+			$this['wallet']->notEmpty() and
+			$this['wallet']['payment']['method']['fqn'] !== \payment\MethodLib::CHECK
+		);
+
+	}
+
+	/** Ce que le chèque reçu vaut de plus que l'échéance (`isCheckExceeding()`), et qui reste dans la cagnotte s'il est déposé. */
+	public function getCheckGap(): float {
+
+		$this->expects(['amount', 'amountCalled']);
+
+		return round($this['amountCalled'] - $this['amount'], 2);
+
+	}
+
+	/**
+	 * Ce que son règlement a crédité à la cagnotte : le montant de l'échéance, ou celui du chèque déposé qui la
+	 * dépassait (`isCheckExceeding()`). Une échéance réglée avant que la note crédite la cagnotte n'a pas de ligne.
+	 */
+	public function getCredited(): float {
+
+		$this->expects(['amount', 'wallet']);
+
+		return $this['wallet']->empty() ? $this['amount'] : $this['wallet']['amount'];
+
+	}
+
+	/**
+	 * L'échéance se montre tant qu'elle demande un montant, ou que son chèque reste à rendre, puis une fois ce chèque
+	 * déposé. À zéro sans chèque, elle reste en base, où elle reprend un montant si celui de la souscription remonte
+	 * (arbitrage du 10/10).
+	 */
+	public function isShown(): bool {
+
+		$this->expects(['amount', 'paidAt']);
+
+		return (
+			$this['amount'] > 0.0 or
+			$this['paidAt'] !== NULL or
+			$this->isCheckToReturn()
+		);
+
+	}
+
+	/**
+	 * Le chèque d'une échéance se note reçu tant qu'elle se note réglée : réglée, elle n'attend plus de
+	 * chèque.
 	 */
 	public function acceptReceiveCheck(): bool {
 
@@ -142,13 +287,14 @@ class SubscriptionPayment extends SubscriptionPaymentElement {
 
 	}
 
+	/** Le chèque se rend tant que le producteur l'a : l'échéance n'est pas réglée, ou l'est à un autre moyen. */
 	public function acceptUnreceiveCheck(): bool {
 
 		$this->expects(['paidAt', 'checkReceivedAt']);
 
 		return (
-			$this['paidAt'] === NULL and
-			$this['checkReceivedAt'] !== NULL
+			$this['checkReceivedAt'] !== NULL and
+			($this['paidAt'] === NULL or $this->isCheckKept())
 		);
 
 	}

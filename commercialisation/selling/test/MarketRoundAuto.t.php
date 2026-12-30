@@ -86,6 +86,40 @@ class MarketRoundAutoTest extends MarketDeviceFixtureTest {
 
 	}
 
+	/** Un article change après l'arrondi : le bouton annonce le total que l'appui écrit, reparti de la remise du vendeur. */
+	public function testTheButtonAnnouncesTheSecondRound(): void {
+
+		ConfigurationLib::updateProperty($this->eStructure, 'marketRound', TRUE);
+
+		[$eSale, $itemMarket] = $this->createSaleOnline();
+
+		foreach([
+			// Arrondie à 12,30 €, la vente garde ses 0,07 € d'arrondi : 14,35 € affichés pour 14,42 € d'articles
+			[14.42, 14.35, 14.40],
+			// L'arrondi gardé retire plus que le nouveau : le total remonte
+			[12.40, 12.33, 12.40],
+			[12.47, 12.40, 12.40],
+		] as [$unitPrice, $before, $announced]) {
+
+			$this->setPrice($eSale, $itemMarket, 12.37);
+			SaleLib::round(SaleLib::getById($eSale['id']), fillMethod: FALSE);
+			$this->assertTotals([12.30, 0.07, 0.07], $eSale, 'le premier arrondi');
+
+			$this->setPrice($eSale, $itemMarket, $unitPrice);
+
+			$eSaleRead = SaleLib::getById($eSale['id']);
+			$this->assertEquals($before, $eSaleRead['priceIncludingVat'], $unitPrice.' € d\'articles, le total affiché');
+
+			SaleLib::applyRound($eSaleRead);
+			$this->assertEquals($announced, $eSaleRead['priceRounded'], $unitPrice.' € d\'articles, le total annoncé');
+
+			SaleLib::round(SaleLib::getById($eSale['id']), fillMethod: FALSE);
+			$this->assertEquals($announced, SaleLib::getById($eSale['id'])['priceIncludingVat'], $unitPrice.' € d\'articles, le total écrit');
+
+		}
+
+	}
+
 	/** Une vente en cours de la caisse en ligne et l'article du marché qu'elle vend. */
 	private function createSaleOnline(): array {
 

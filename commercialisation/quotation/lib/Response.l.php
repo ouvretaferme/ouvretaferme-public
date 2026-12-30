@@ -45,27 +45,22 @@ class ResponseLib extends ResponseCrud {
 	 * Seuls les prix renseignés d'une cotation proposée entrent en session : le POST est
 	 * libre, et des clés inventées suffisaient à dépasser la taille que le cadriciel
 	 * accorde à une session (`SessionLib::write()` lève au-delà), en 500.
+	 *
+	 * Une case vidée y entre quand elle porte un prix en cours de la ferme (`$pricesOpen`), que l'envoi doit retirer.
 	 */
-	public static function setPending(\structure\Structure $eStructureCommunity, \Collection $cQuotation, array $input): void {
+	public static function setPending(\structure\Structure $eStructureCommunity, \Collection $cQuotation, array $input, array $pricesOpen = []): void {
 
-		$prices = [];
-		$input = self::getPriceInput($input);
-
-		foreach($cQuotation as $eQuotation) {
-
-			foreach([Suggestion::PRIVATE, Suggestion::PRO] as $type) {
-
-				$key = $eQuotation['id'].'_'.$type;
-
-				if(($input[$key] ?? '') !== '') {
-					$prices[$key] = $input[$key];
-				}
-
-			}
-
-		}
+		$prices = array_filter(
+			self::getGridPrices($cQuotation, $input),
+			fn(string $price, string $key) => ($price !== '' or array_key_exists($key, $pricesOpen)),
+			ARRAY_FILTER_USE_BOTH
+		);
 
 		\session\SessionLib::set(self::getSessionKey($eStructureCommunity), $prices);
+
+		// Une grille envoyée de nouveau pose d'autres prix en attente, qu'une seule réponse
+		// pourra prendre à leur tour.
+		self::releasePending($eStructureCommunity);
 
 	}
 
@@ -85,8 +80,56 @@ class ResponseLib extends ResponseCrud {
 
 	}
 
+	/**
+	 * Les cases de la grille que l'envoi porte, vidées comprises.
+	 */
+	private static function getGridPrices(\Collection $cQuotation, array $input): array {
+
+		$keys = [];
+
+		foreach($cQuotation as $eQuotation) {
+			$keys[$eQuotation['id'].'_'.Suggestion::PRIVATE] = TRUE;
+			$keys[$eQuotation['id'].'_'.Suggestion::PRO] = TRUE;
+		}
+
+		return array_intersect_key(self::getPriceInput($input), $keys);
+
+	}
+
+	/**
+	 * Les prix en attente, sans les cases vidées.
+	 */
+	public static function countPending(\structure\Structure $eStructureCommunity): int {
+		return count(array_filter(self::getPending($eStructureCommunity), fn(string $price) => $price !== ''));
+	}
+
 	public static function clearPending(\structure\Structure $eStructureCommunity): void {
 		\session\SessionLib::delete(self::getSessionKey($eStructureCommunity));
+	}
+
+	/**
+	 * Le temps pendant lequel des prix en attente, une fois pris, refusent un second envoi.
+	 * La session ne s'écrit qu'à la fin de la requête qui les a pris : une requête partie
+	 * avant elle les lit encore. Une requête dure bien moins, et `setPending()` libère avant.
+	 */
+	const PENDING_TAKEN_TIMEOUT = 600;
+
+	private static function getPendingTakenKey(\structure\Structure $eStructureCommunity): string {
+		return 'quotation-response-pending-'.session_id().'-'.$eStructureCommunity['id'];
+	}
+
+	/**
+	 * Réserve les prix en attente à une seule réponse. Ils vivent dans la session, que
+	 * personne ne verrouille : deux envois simultanés de « Votre ferme » les liraient tous
+	 * deux et créeraient deux réponses aux mêmes prix. Le premier qui les prend les garde,
+	 * le second reçoit FALSE. Rendus par `releasePending()` si l'écriture échoue.
+	 */
+	public static function takePending(\structure\Structure $eStructureCommunity): bool {
+		return \Cache::redis()->add(self::getPendingTakenKey($eStructureCommunity), 1, self::PENDING_TAKEN_TIMEOUT);
+	}
+
+	public static function releasePending(\structure\Structure $eStructureCommunity): void {
+		\Cache::redis()->delete(self::getPendingTakenKey($eStructureCommunity));
 	}
 
 	/**
@@ -253,7 +296,65 @@ class ResponseLib extends ResponseCrud {
 
 		$fw->validate();
 
+		if(self::isThrottled()) {
+			Response::fail('throttled');
+		}
+
+		$fw->validate();
+
 		self::create($eResponse);
+
+	}
+
+	/**
+	 * Chaque réponse sans compte envoie un e-mail à l'adresse saisie, au nom du réseau. Le plafond laisse répondre une
+	 * réunion entière depuis la même connexion.
+	 */
+	const THROTTLE_SCOPE = 'quotation-response-ip';
+	const THROTTLE_WINDOW = 3600;
+	const THROTTLE_LIMIT_IP = 60;
+
+	private static function isThrottled(): bool {
+		return (\user\ThrottleLib::increment(self::THROTTLE_SCOPE, getIp(), self::THROTTLE_WINDOW) > self::THROTTLE_LIMIT_IP);
+	}
+
+	/**
+	 * Enregistre la réponse d'une ferme sans compte : son identité, et les prix de la grille qui l'attendent en session.
+	 * `$eResponse` porte son réseau, et son invitation s'il en vient. Rend FALSE sans rien écrire quand un autre envoi
+	 * a déjà pris ces prix.
+	 */
+	public static function answerPending(\structure\Structure $eStructureCommunity, Response $eResponse, Collect $eCollect, \Collection $cQuotation, array $input): bool {
+
+		if(self::takePending($eStructureCommunity) === FALSE) {
+			return FALSE;
+		}
+
+		// La réponse et ses prix ensemble : une réponse restée sans ses prix se retrouverait au nouvel envoi, qui la dirait enregistrée
+		Response::model()->beginTransaction();
+
+		// Une identité refusée laisse les prix en attente, que l'envoi corrigé doit pouvoir prendre.
+		try {
+
+			self::createIdentity($eResponse, $input);
+
+			// Les prix de l'étape 1 n'avaient personne à qui appartenir : ils l'ont
+			// maintenant. La session est vidée dans la foulée, sans quoi un second passage
+			// les réécrirait par-dessus une saisie plus récente.
+			$prices = self::updatePrices($eResponse, $eCollect, $cQuotation, ['price' => self::getPending($eStructureCommunity)]);
+
+		} catch(\Throwable $e) {
+			Response::model()->rollBack();
+			self::releasePending($eStructureCommunity);
+			throw $e;
+		}
+
+		Response::model()->commit();
+
+		self::clearPending($eStructureCommunity);
+
+		self::sendConfirmation($eStructureCommunity, $eResponse, $eCollect, $prices);
+
+		return TRUE;
 
 	}
 
@@ -285,8 +386,8 @@ class ResponseLib extends ResponseCrud {
 	 * déclaré.
 	 *
 	 * Le référentiel de Ouvretaferme plus les cotations propres au réseau, moins celles
-	 * qu'il masque : c'est exactement ce que lisent ses relevés, et une ferme ne doit
-	 * pas renseigner un prix qui n'y figurera pas.
+	 * qu'il masque, que ses relevés ne lisent pas non plus : une ferme ne doit pas renseigner
+	 * un prix qui n'y figurera pas. Moins aussi celles des filières qu'il a désactivées.
 	 *
 	 * Les deux propriétés de prix sont posées sur chaque cotation, vides comprises :
 	 * l'UI les lit sans garde, et un défaut posé ici vaut mieux qu'un `??` chez elle.
@@ -294,46 +395,28 @@ class ResponseLib extends ResponseCrud {
 	 * Les bornes de l'avertissement de saisie aussi, par `SuggestionLib::addGuards()`, comme
 	 * au tunnel public : la grille est la même et les lit sur chaque cotation.
 	 *
-	 * Une collecte qui borne des filières ne demande que les leurs : la ferme qu'elle appelle
-	 * ne doit pas avoir à relire tout le catalogue pour trouver ce qu'on lui demande.
+	 * Une collecte qui borne des filières ne demande que les leurs, même désactivées depuis : la
+	 * ferme qu'elle appelle ne doit pas avoir à relire tout le catalogue pour trouver ce qu'on
+	 * lui demande.
 	 */
 	public static function getQuotations(\structure\Structure $eStructureCommunity, Response $eResponse, Collect $eCollect = new Collect()): \Collection {
-
-		$exclusions = CommunityLib::getExclusions($eStructureCommunity);
-		$sectors = $eCollect->empty() ? [] : $eCollect['cSector']->getIds();
 
 		$select = Quotation::getSelection();
 		$select['plant'] = ['id', 'name', 'fqn'];
 		$select['unit'] = ['id', 'short', 'singular'];
 		// `community` sur la filière et non seulement son nom : c'est lui que lit le tri
 		// par espèce, qui range les filières d'un groupe après celles de Ouvretaferme.
-		$select['sector'] = ['name', 'position', 'community'];
-
-		$cQuotationAll = Quotation::model()
-			->select($select)
-			->whereStatus(Quotation::ACTIVE)
-			->or(
-				fn() => $this->whereCommunity(NULL),
-				fn() => $this->whereCommunity($eStructureCommunity)
-			)
-			->whereSector('IN', $sectors, if: $sectors !== [])
-			->getCollection();
-
-		CommunityQuotationLib::applySeasons($eStructureCommunity, $cQuotationAll);
+		$select['sector'] = ['name', 'position', 'community', 'production'];
 
 		$cSuggestion = self::getSuggestions($eResponse);
 		$month = (int)\Clock::format('n');
 		$cQuotation = new \Collection();
 
-		foreach($cQuotationAll as $eQuotation) {
-
-			if(array_key_exists($eQuotation['id'], $exclusions)) {
-				continue;
-			}
+		foreach(self::getActives($eStructureCommunity, $eCollect, $select) as $eQuotation) {
 
 			// Hors saison, une cotation ne se demande pas : le prix saisi n'entrerait
 			// dans aucun arrêté, l'agrégation écartant ce qui est hors saison.
-			if(in_array($month, (array)$eQuotation['seasonMonths'], TRUE) === FALSE) {
+			if(in_array($month, $eQuotation['seasonMonths'], TRUE) === FALSE) {
 				continue;
 			}
 
@@ -352,18 +435,100 @@ class ResponseLib extends ResponseCrud {
 	}
 
 	/**
-	 * La grille d'une ferme rattachée sur la page commune d'une collecte
-	 * (`CollectLib::getStructureResponse()`) : les cotations de sa page de prix, avec ses prix en
-	 * cours, bornées à la grille de la collecte (`getQuotations()`).
-	 *
-	 * Ses cotations et non celles du réseau : son écriture (`SuggestionLib::updateFromInput()`) ignore
-	 * un prix posté hors de sa page, et une case qu'elle n'enregistrerait pas ne doit pas lui être
-	 * proposée. Un prix périmé n'est pas repris, comme sur sa page.
+	 * Une collecte demande-t-elle aujourd'hui le prix d'une de ces cotations ? Même lecture que sa grille (`getQuotations()`).
 	 */
-	public static function getQuotationsStructure(\structure\Structure $eStructureProducer, \Collection $cQuotationCollect): \Collection {
+	public static function isAsking(\structure\Structure $eStructureCommunity, Collect $eCollect, \Collection $cQuotation): bool {
 
-		return SuggestionLib::getByStructure($eStructureProducer)
-			->find(fn(Quotation $eQuotation) => $cQuotationCollect->offsetExists($eQuotation['id']));
+		$month = (int)\Clock::format('n');
+
+		return self::getActives($eStructureCommunity, $eCollect, ['id', 'community', 'seasonMonths'])
+			->contains(fn(Quotation $eQuotation) => (
+				$cQuotation->offsetExists($eQuotation['id']) and
+				in_array($month, $eQuotation['seasonMonths'], TRUE)
+			));
+
+	}
+
+	/**
+	 * Pose sur la collecte ce qui l'empêche de demander un prix aujourd'hui, `NULL` quand elle en demande
+	 * au moins un : la question lit les cotations de la grille (`getQuotations()`), pour qu'aucun e-mail
+	 * n'appelle une ferme sur une page qui n'a rien à lui demander.
+	 *
+	 * `missingUntil` porte alors le premier mois où une de ses cotations revient de saison.
+	 */
+	public static function fillMissing(\structure\Structure $eStructureCommunity, Collect $eCollect): void {
+
+		$eCollect['missing'] = NULL;
+		$eCollect['missingUntil'] = NULL;
+
+		$cQuotation = self::getActives($eStructureCommunity, $eCollect, ['id', 'community', 'seasonMonths']);
+
+		if($cQuotation->empty()) {
+
+			$eCollect['missing'] = ($eCollect['cSector']->empty() and SectorLib::getByCommunity($eStructureCommunity)->empty()) ?
+				Collect::MISSING_SECTOR :
+				Collect::MISSING_QUOTATION;
+
+			return;
+
+		}
+
+		$months = array_merge(...array_values($cQuotation->getColumn('seasonMonths')));
+		$month = (int)\Clock::format('n');
+
+		if(in_array($month, $months, TRUE)) {
+			return;
+		}
+
+		$eCollect['missing'] = Collect::MISSING_SEASON;
+		$eCollect['missingUntil'] = min(array_filter($months, fn(int $value) => $value > $month) ?: $months);
+
+	}
+
+	/**
+	 * Refuse d'écrire aux fermes pour une collecte qui n'a aucun prix à leur demander, relu sous le verrou
+	 * de l'envoi : une filière ou une cotation a pu être désactivée depuis que la page est ouverte.
+	 */
+	public static function checkAsk(\structure\Structure $eStructureCommunity, Collect $eCollect): bool {
+
+		self::fillMissing($eStructureCommunity, $eCollect);
+
+		if($eCollect->acceptAsk()) {
+			return TRUE;
+		}
+
+		Collect::fail('missing', ['eCollect' => $eCollect]);
+
+		return FALSE;
+
+	}
+
+	/**
+	 * Les cotations actives dans les filières d'une collecte, avec la saison qu'elles ont pour le réseau.
+	 */
+	private static function getActives(\structure\Structure $eStructureCommunity, Collect $eCollect, array $select): \Collection {
+
+		$exclusions = CommunityLib::getExclusions($eStructureCommunity);
+		$sectors = $eCollect->empty() ? [] : $eCollect['cSector']->getIds();
+
+		// Une collecte ouverte sur toutes les filières n'en enregistre aucune (`CollectLib::buildSectors()`) :
+		// rien n'y dit donc que le réseau en a désactivé une.
+		$sectorsDisabled = ($sectors === []) ? array_keys(SectorLib::getExclusions($eStructureCommunity)) : [];
+
+		$cQuotation = Quotation::model()
+			->select($select)
+			->whereStatus(Quotation::ACTIVE)
+			->or(
+				fn() => $this->whereCommunity(NULL),
+				fn() => $this->whereCommunity($eStructureCommunity)
+			)
+			->whereSector('IN', $sectors, if: $sectors !== [])
+			->whereSector('NOT IN', $sectorsDisabled, if: $sectorsDisabled !== [])
+			->getCollection();
+
+		CommunityQuotationLib::applySeasons($eStructureCommunity, $cQuotation);
+
+		return $cQuotation->find(fn(Quotation $eQuotation) => array_key_exists($eQuotation['id'], $exclusions) === FALSE);
 
 	}
 
@@ -380,6 +545,18 @@ class ResponseLib extends ResponseCrud {
 	 */
 	private static function getSuggestions(Response $eResponse): array {
 
+		$suggestions = array_map(fn(array $suggestionsCase) => $suggestionsCase[array_key_last($suggestionsCase)], self::getSuggestionsByCase($eResponse));
+
+		return array_filter($suggestions, fn(Suggestion $eSuggestion) => SuggestionLib::isClosedByCorrection($eSuggestion) === FALSE);
+
+	}
+
+	/**
+	 * Toutes les lignes de la réponse pour chaque cotation et circuit, de la plus ancienne
+	 * à la plus récente.
+	 */
+	private static function getSuggestionsByCase(Response $eResponse): array {
+
 		if($eResponse->empty()) {
 			return [];
 		}
@@ -393,10 +570,10 @@ class ResponseLib extends ResponseCrud {
 		$suggestions = [];
 
 		foreach($cSuggestion as $eSuggestion) {
-			$suggestions[$eSuggestion['quotation']['id'].'|'.$eSuggestion['type']] = $eSuggestion;
+			$suggestions[$eSuggestion['quotation']['id'].'|'.$eSuggestion['type']][] = $eSuggestion;
 		}
 
-		return array_filter($suggestions, fn(Suggestion $eSuggestion) => SuggestionLib::isClosedByCorrection($eSuggestion) === FALSE);
+		return $suggestions;
 
 	}
 
@@ -440,11 +617,11 @@ class ResponseLib extends ResponseCrud {
 	 * hors saison, un réseau qui demande dix prix n'a parfois que trois cotations à offrir,
 	 * et sa page ne laisserait plus personne répondre.
 	 *
-	 * Il vaut aussi pour une réponse connue, à une exception : zéro prix. Vider toute sa
-	 * grille est la façon de se retirer des relevés (`updatePrices()`), et le minimum
+	 * Il vaut aussi pour qui a déjà répondu (`$hasPrices`), à une exception : zéro prix. Vider
+	 * toute sa grille est la façon de se retirer des relevés (`updatePrices()`), et le minimum
 	 * l'interdirait.
 	 */
-	public static function checkPrices(\structure\Community $eCommunity, \Collection $cQuotation, Response $eResponse, array $input): void {
+	public static function checkPrices(\structure\Community $eCommunity, \Collection $cQuotation, bool $hasPrices, array $input): void {
 
 		$prices = 0;
 		$input = ['price' => self::getPriceInput($input)];
@@ -467,18 +644,25 @@ class ResponseLib extends ResponseCrud {
 
 		}
 
-		if($eResponse->notEmpty() and $prices === 0) {
+		if($hasPrices and $prices === 0) {
 			return;
 		}
 
 		// Jamais sous un prix, même sur une grille vide : zéro ne crée rien, et l'étape
 		// suivante enregistrerait une réponse vide.
-		$minimum = max(1, min(self::getPricesMinimum($eCommunity), $cQuotation->count() * 2));
+		$minimum = self::getPricesRequired($eCommunity, $cQuotation);
 
 		if($prices < $minimum) {
-			\Fail::log($eResponse->notEmpty() ? 'Response::prices.minimumOrEmpty' : 'Response::prices.minimum', [$minimum]);
+			\Fail::log($hasPrices ? 'Response::prices.minimumOrEmpty' : 'Response::prices.minimum', [$minimum]);
 		}
 
+	}
+
+	/**
+	 * Le nombre de prix que la grille exige (`checkPrices()`) : ce que demande le réseau, plafonné par ce qu'elle propose.
+	 */
+	public static function getPricesRequired(\structure\Community $eCommunity, \Collection $cQuotation): int {
+		return max(1, min(self::getPricesMinimum($eCommunity), $cQuotation->count() * 2));
 	}
 
 	/**
@@ -512,6 +696,10 @@ class ResponseLib extends ResponseCrud {
 	 * Tout est construit avant que rien ne s'écrive : une grille dont un seul prix est
 	 * refusé n'enregistre aucun des autres, sinon l'écran afficherait l'erreur sur une
 	 * saisie déjà à moitié en base.
+	 *
+	 * Les prix à clore se relisent sous le verrou de la réponse, et non sur la grille
+	 * lue par la page : deux envois simultanés fermeraient sinon tous deux le même
+	 * prix et en ouvriraient chacun un, laissant deux prix ouverts sur la même case.
 	 */
 	public static function updatePrices(Response $eResponse, Collect $eCollect, \Collection $cQuotation, array $input): int {
 
@@ -527,13 +715,9 @@ class ResponseLib extends ResponseCrud {
 			foreach([Suggestion::PRIVATE, Suggestion::PRO] as $type) {
 
 				$key = $eQuotation['id'].'_'.$type;
-				$eSuggestionOld = $eQuotation[match($type) {
-					Suggestion::PRIVATE => 'eQuotationSuggestionPrivate',
-					Suggestion::PRO => 'eQuotationSuggestionPro',
-				}];
 
 				if(($input['price'][$key] ?? '') === '') {
-					$writes[] = [$eSuggestionOld, new Suggestion()];
+					$writes[] = [$eQuotation, $type, new Suggestion()];
 					continue;
 				}
 
@@ -550,7 +734,7 @@ class ResponseLib extends ResponseCrud {
 				// cette paire qui pose le message sous le champ plutôt que dans le bandeau.
 				$eSuggestionNew->buildIndex(['price'], $input, $key);
 
-				$writes[] = [$eSuggestionOld, $eSuggestionNew];
+				$writes[] = [$eQuotation, $type, $eSuggestionNew];
 
 			}
 
@@ -564,10 +748,27 @@ class ResponseLib extends ResponseCrud {
 		// deux, la grille garderait des prix fermés sans leur remplaçant.
 		Response::model()->beginTransaction();
 
-		foreach($writes as [$eSuggestionOld, $eSuggestionNew]) {
+		// La ligne de la réponse sérialise ses envois, et le verrou se prend avant toute
+		// lecture : les prix relus derrière lui sont ceux qu'un envoi concurrent a validés.
+		Response::model()
+			->select('id')
+			->whereId($eResponse)
+			->getForUpdate();
 
-			if($eSuggestionOld->notEmpty()) {
-				SuggestionLib::close($eSuggestionOld, $today);
+		$suggestionsByCase = self::getSuggestionsByCase($eResponse);
+
+		foreach($writes as [$eQuotation, $type, $eSuggestionNew]) {
+
+			// Toutes les lignes encore ouvertes de la case, et non la seule dernière : des envois
+			// concurrents d'avant ce verrou ont pu en laisser deux, et la plus ancienne
+			// reviendrait dans la grille une fois la plus récente close. Elles se résorbent ainsi
+			// au premier envoi, sans reprise de données.
+			foreach($suggestionsByCase[$eQuotation['id'].'|'.$type] ?? [] as $eSuggestionOld) {
+
+				if(SuggestionLib::isClosedByCorrection($eSuggestionOld) === FALSE) {
+					SuggestionLib::close($eSuggestionOld, $today);
+				}
+
 			}
 
 			if($eSuggestionNew->notEmpty()) {
@@ -595,26 +796,462 @@ class ResponseLib extends ResponseCrud {
 	}
 
 	/**
-	 * Enregistre la grille d'une ferme rattachée par le chemin de sa page de prix
-	 * (`suggestion.p.php`, `doUpdatePrices`) : ses prix, puis sa confirmation, qui la dit
-	 * répondue à la collecte ouverte (`CollectLib::fillAnswersUser()`). Aucune réponse ne s'écrit.
-	 *
-	 * Le POST est réduit aux cases de la grille (`getQuotationsStructure()`) : la page commune
-	 * n'écrit que ce qu'elle a montré, et les autres prix de la ferme restent tels quels.
+	 * Ce que la ferme n'a pas encore dit et que l'envoi de ses prix écrit avec eux : son pays, présumé tant qu'elle ne
+	 * l'a pas confirmé, le code postal qui situe ses prix en France, et le mode de production des ateliers que l'envoi
+	 * ouvre à une ferme qui n'en a aucun de coté. Là où l'identité légale ne se règle pas sur place, elle ne se demande
+	 * pas (`SuggestionLib::getIdentity()`).
 	 */
-	public static function updatePricesStructure(\structure\Structure $eStructureProducer, \Collection $cQuotation, array $input): void {
+	public static function getMissing(\structure\Structure $eStructureProducer): array {
 
-		$keys = [];
+		$missing = [];
 
-		foreach($cQuotation as $eQuotation) {
-			foreach([Suggestion::PRIVATE, Suggestion::PRO] as $type) {
-				$keys[$eQuotation['id'].'_'.$type] = TRUE;
+		if(\structure\StructureSetting::$legalOpen) {
+
+			if($eStructureProducer->isVerifiedCountry() === FALSE) {
+				$missing[] = 'legalCountry';
 			}
+
+			if(
+				($missing !== [] or $eStructureProducer->isFrance()) and
+				QuotationSetting::getDepartment($eStructureProducer['legalPostcode']) === NULL
+			) {
+				$missing[] = 'legalPostcode';
+			}
+
 		}
 
-		SuggestionLib::updateFromInput($eStructureProducer, ['price' => array_intersect_key(self::getPriceInput($input), $keys)]);
+		if($eStructureProducer['quotable'] === FALSE) {
+			$missing[] = 'organic';
+		}
 
-		SubmissionLib::confirm($eStructureProducer, SuggestionLib::getByStructure($eStructureProducer));
+		return $missing;
+
+	}
+
+	/**
+	 * Ce qui se demande à la ferme une fois ses prix connus. Son mode de production s'écrit sur les ateliers que ses prix
+	 * ouvrent : quand ils n'en ouvrent aucun, sa réponse ne servirait à rien.
+	 */
+	public static function getMissingByPrices(\structure\Structure $eStructureProducer, \Collection $cQuotation, array $prices): array {
+
+		if(self::getSectorsOpening($cQuotation, $prices) === []) {
+			return array_values(array_diff($eStructureProducer['missing'], ['organic']));
+		}
+
+		return $eStructureProducer['missing'];
+
+	}
+
+	/**
+	 * Les ateliers du référentiel que ces prix ouvrent, sans doublon : les légumes et les plants ont le même.
+	 */
+	public static function getProductionsOpening(\Collection $cQuotation, array $prices): \Collection {
+
+		$sectors = self::getSectorsOpening($cQuotation, $prices);
+		$cProduction = new \Collection();
+
+		foreach($cQuotation as $eQuotation) {
+
+			$eSector = $eQuotation['sector'];
+
+			if(in_array($eSector['id'], $sectors, TRUE)) {
+				$cProduction[$eSector['production']['id']] = $eSector['production'];
+			}
+
+		}
+
+		return $cProduction;
+
+	}
+
+	/**
+	 * Les filières où un prix est donné et qui ouvrent un atelier. La filière propre à un réseau n'en a pas.
+	 */
+	private static function getSectorsOpening(\Collection $cQuotation, array $prices): array {
+
+		$sectors = [];
+
+		foreach($cQuotation as $eQuotation) {
+
+			$eSector = $eQuotation['sector'];
+
+			if(
+				$eSector['community']->empty() and
+				$eSector['production']->notEmpty() and
+				(($prices[$eQuotation['id'].'_'.Suggestion::PRIVATE] ?? '') !== '' or ($prices[$eQuotation['id'].'_'.Suggestion::PRO] ?? '') !== '')
+			) {
+				$sectors[$eSector['id']] = $eSector['id'];
+			}
+
+		}
+
+		return array_values($sectors);
+
+	}
+
+	/**
+	 * Construit ce qui manque à la ferme depuis l'envoi, sans rien écrire, et rend les propriétés de la ferme à
+	 * enregistrer. Le mode de production n'en est pas, il s'écrit sur les ateliers.
+	 */
+	private static function buildMissing(\structure\Structure $eStructureProducer, array $missing, array $input): array {
+
+		$properties = [];
+
+		if(in_array('legalCountry', $missing, TRUE)) {
+
+			// La ferme confirme son pays en l'envoyant, comme sur sa page de paramétrage (`doUpdateCountry`)
+			$properties = ['legalCountry', 'verifiedCountry'];
+
+			$eStructureProducer->build($properties, ['verifiedCountry' => TRUE] + $input);
+
+			$eCountry = \user\CountryLib::getAll()[$eStructureProducer['legalCountry']['id']] ?? new \user\Country();
+
+			if($eCountry->notEmpty() and QuotationSetting::getCountry($eCountry['code']) === NULL) {
+				\Fail::log('Contribute::legalCountry.covered');
+			}
+
+		}
+
+		if(in_array('legalPostcode', $missing, TRUE) and $eStructureProducer->isFrance()) {
+			$properties[] = 'legalPostcode';
+			SuggestionLib::buildPostcode($eStructureProducer, $input);
+		}
+
+		if(in_array('organic', $missing, TRUE)) {
+			$eStructureProducer->build(['organic'], $input);
+		}
+
+		return $properties;
+
+	}
+
+	/**
+	 * Contrôle les prix d'une ferme par la règle d'une réponse sans compte. Vider sa grille retire ses prix, ce que seule
+	 * une ferme qui en a donné au réseau peut vouloir dire.
+	 *
+	 * Une collecte en bio lit le mode d'une ferme sur ses ateliers : celle qui n'en a aucun en bio, et dont les prix n'en
+	 * ouvrent pas, n'a nulle part où le dire. Le refus tombe sur ses prix, avant qu'on lui demande le reste.
+	 */
+	public static function checkPricesStructure(\structure\Community $eCommunity, Collect $eCollect, \structure\Structure $eStructureProducer, \Collection $cQuotation, array $input): void {
+
+		$prices = array_filter(self::getGridPrices($cQuotation, $input), fn(string $price) => $price !== '');
+
+		if(
+			$prices !== [] and
+			$eCollect['organic'] === Collect::YES and
+			in_array('organic', $eStructureProducer['missing'], TRUE) and
+			self::getSectorsOpening($cQuotation, $prices) === [] and
+			(ReferenceLib::getOrganic([$eStructureProducer['id']])[$eStructureProducer['id']] ?? NULL) !== Reference::YES
+		) {
+			Response::fail('productionRequired', [$eStructureProducer]);
+			return;
+		}
+
+		self::checkPrices(
+			$eCommunity,
+			$cQuotation,
+			(
+				$eStructureProducer['sharing'] === CollectLib::SHARING_ACTIVE and
+				($eStructureProducer['answered'] or self::getPrices($cQuotation) !== [])
+			),
+			$input
+		);
+
+	}
+
+	/**
+	 * Ce qu'une collecte montre à un compte sur la page qui recueille ses prix, celle du public comme celle du membre :
+	 * - `cStructureResponse`, `cStructureMember`, `cStructureOutside` : ses fermes (`CollectLib::getStructuresResponse()`),
+	 *   dont celle de la page, `eStructureProducer`, que `$structure` nomme ;
+	 * - `isStructureClosed` : il n'a que des fermes pour lesquelles il ne peut pas répondre, et aucun formulaire ;
+	 * - `cQuotation`, `prices`, `pricesRequired` : la grille, ce qui la remplit et le nombre de prix qu'elle exige ;
+	 * - `pending` : les prix qui attendent en session, et `missing`, `cProductionOpening` ce qu'il reste à dire de la ferme.
+	 *
+	 * `$eCollect` est vide sur un lien personnel : il nomme déjà la réponse qu'il rouvre, `$eResponse`, et aucune ferme ne
+	 * répond à sa place. `$eCollectGrid` borne la grille.
+	 */
+	public static function getScreen(\structure\Structure $eStructureCommunity, \user\User $eUser, Collect $eCollect, Collect $eCollectGrid, Response $eResponse, ?int $structure): array {
+
+		[$cStructureResponse, $cStructureMember, $cStructureOutside] = CollectLib::getStructuresResponse($eStructureCommunity, $eUser, $eCollect);
+
+		$eStructureProducer = CollectLib::getStructureResponse($cStructureResponse, $structure);
+
+		$cQuotation = self::getQuotations($eStructureCommunity, $eResponse, $eCollectGrid);
+
+		$pending = self::getPending($eStructureCommunity);
+		$missing = [];
+
+		// La grille est celle du réseau : la ferme y lit aussi les filières qu'elle ne suit pas sur sa page de prix
+		if($eStructureProducer->notEmpty()) {
+			SuggestionLib::fillOpen($eStructureProducer, $cQuotation);
+			$missing = self::getMissingByPrices($eStructureProducer, $cQuotation, $pending);
+		}
+
+		// Les prix de la ferme se reprennent sous ceux qu'elle a tapés avant de se connecter, que l'encart du compte
+		// promet de lui rendre
+		if($eResponse->notEmpty()) {
+			$prices = self::getPrices($cQuotation);
+		} else if($eStructureProducer->notEmpty()) {
+			$prices = $pending + self::getPrices($cQuotation);
+		} else {
+			$prices = $pending;
+		}
+
+		return [
+			'cStructureResponse' => $cStructureResponse,
+			'cStructureMember' => $cStructureMember,
+			'cStructureOutside' => $cStructureOutside,
+			'eStructureProducer' => $eStructureProducer,
+			'isStructureClosed' => ($eStructureProducer->empty() and ($cStructureMember->notEmpty() or $cStructureOutside->notEmpty())),
+			'cQuotation' => $cQuotation,
+			'prices' => $prices,
+			'pricesRequired' => self::getPricesRequired($eStructureCommunity->community(), $cQuotation),
+			'pending' => self::countPending($eStructureCommunity),
+			'missing' => $missing,
+			'cProductionOpening' => in_array('organic', $missing, TRUE) ? self::getProductionsOpening($cQuotation, $pending) : new \Collection(),
+		];
+
+	}
+
+	/**
+	 * L'envoi nomme la ferme que l'écran montrait : celle que la page résout à cet instant (`getScreen()`) doit être la
+	 * même, sans quoi les prix tapés pour l'une s'écriraient sur l'autre, ou sur une réponse sans compte. Elle s'est
+	 * détachée du réseau, ou la collecte ne la demande plus : qui gère cette ferme le lit. Tout autre compte garde l'erreur,
+	 * qu'il en ait changé dans un autre onglet ou qu'il forge l'envoi, que rien ne sépare.
+	 */
+	public static function checkStructurePosted(\structure\Structure $eStructureProducer, array $input): void {
+
+		if(array_key_exists('structure', $input) === FALSE and $eStructureProducer->empty()) {
+			return;
+		}
+
+		$structure = var_filter($input['structure'] ?? NULL, '?int');
+
+		if($eStructureProducer->notEmpty() and $structure === $eStructureProducer['id']) {
+			return;
+		}
+
+		if(\structure\StructureLib::getById($structure)->canManage()) {
+			throw new \FailAction('quotation\Response::structureChanged');
+		}
+
+		throw new \NotExpectedAction('Structure is not the one of the screen');
+
+	}
+
+	/**
+	 * Un membre sans ferme répond une fois : une seconde réponse le compterait deux fois dans le réseau. Le formulaire était
+	 * à l'écran avant que la première parte.
+	 */
+	public static function checkAnsweredByEmail(Collect $eCollect): void {
+
+		if($eCollect['answeredByEmail']) {
+			Response::fail('answered');
+		}
+
+	}
+
+	/**
+	 * L'envoi de la grille d'une ferme. Rend le nombre de prix qu'elle a dans la collecte, ou NULL sans rien enregistrer
+	 * quand il lui reste quelque chose à dire : ses prix attendent alors en session l'envoi de l'étape suivante
+	 * (`answerMissing()`). Une grille vidée n'a rien à situer.
+	 */
+	public static function answerGrid(\structure\Structure $eStructureCommunity, \user\User $eUser, Collect $eCollect, \structure\Structure $eStructureProducer, \Collection $cQuotation, array $input): ?int {
+
+		if($eStructureProducer['missing'] !== []) {
+
+			$fw = new \FailWatch();
+
+			self::checkPricesStructure($eStructureCommunity->community(), $eCollect, $eStructureProducer, $cQuotation, $input);
+
+			$fw->validate();
+
+			self::setPending($eStructureCommunity, $cQuotation, $input, self::getPrices($cQuotation));
+
+			if(self::countPending($eStructureCommunity) > 0) {
+				return NULL;
+			}
+
+		}
+
+		$prices = self::answerStructure($eStructureCommunity, $eUser, $eCollect, $eStructureProducer, $cQuotation, $input);
+
+		self::clearPending($eStructureCommunity);
+
+		return $prices;
+
+	}
+
+	/**
+	 * L'envoi de ce qui manquait à la ferme, avec les prix de sa grille, qui attendent en session. Rend NULL sans rien
+	 * écrire quand un autre envoi les a déjà pris.
+	 */
+	public static function answerMissing(\structure\Structure $eStructureCommunity, \user\User $eUser, Collect $eCollect, \structure\Structure $eStructureProducer, \Collection $cQuotation, array $input): ?int {
+
+		if(self::takePending($eStructureCommunity) === FALSE) {
+			return NULL;
+		}
+
+		try {
+			$prices = self::answerStructure($eStructureCommunity, $eUser, $eCollect, $eStructureProducer, $cQuotation, ['price' => self::getPending($eStructureCommunity)] + $input);
+		} catch(\Throwable $e) {
+			self::releasePending($eStructureCommunity);
+			throw $e;
+		}
+
+		self::clearPending($eStructureCommunity);
+
+		return $prices;
+
+	}
+
+	// Ce que l'écran dit d'un envoi : la première réponse à la collecte, celle qui fait aussi entrer la ferme dans le
+	// réseau, ou la correction d'une réponse déjà donnée.
+	const SENT_NEW = 'new';
+	const SENT_SHARED = 'shared';
+	const SENT_CORRECTED = 'corrected';
+
+	/**
+	 * Quand la ferme, ou la réponse sans compte, a répondu à la collecte. NULL quand elle n'y a pas répondu, ou qu'elle en
+	 * a retiré tous ses prix (`$prices`).
+	 */
+	public static function getAnsweredAt(Collect $eCollect, \structure\Structure $eStructureProducer, Response $eResponse, array $prices): ?string {
+
+		if($eStructureProducer->notEmpty()) {
+			return $eStructureProducer['answeredAt'];
+		}
+
+		if($eCollect->empty() or $eResponse->empty() or $prices === []) {
+			return NULL;
+		}
+
+		return CollectResponseLib::getAnswers($eCollect, new \Collection([$eResponse['id'] => $eResponse]))[$eResponse['id']];
+
+	}
+
+	/**
+	 * Ce que sera l'envoi d'une ferme, lu avant lui (`CollectLib::getStructureResponse()`).
+	 */
+	public static function getSent(\structure\Structure $eStructureProducer): string {
+
+		if($eStructureProducer['answered']) {
+			return self::SENT_CORRECTED;
+		}
+
+		return ($eStructureProducer['sharing'] === CollectLib::SHARING_NONE) ? self::SENT_SHARED : self::SENT_NEW;
+
+	}
+
+	/**
+	 * Enregistre la réponse d'une ferme à une collecte (`CollectLib::getStructureResponse()`) et rend le nombre de prix
+	 * qu'elle y a : ses prix et leur confirmation, qui la dit répondue, avec ce que l'écran a annoncé, son entrée dans
+	 * le réseau ou la reprise de sa contribution, et ce qui lui manquait (`getMissing()`). Tout s'écrit ou rien.
+	 *
+	 * `$cQuotation` est la grille de la collecte, qui porte les prix en cours de la ferme (`SuggestionLib::fillOpen()`),
+	 * et l'envoi se réduit à ses cases : la page n'écrit que ce qu'elle a montré, et les autres prix de la ferme restent
+	 * tels quels. Le nombre de prix exigé est celui du réseau, compté sur cette grille comme pour une réponse sans compte.
+	 */
+	public static function answerStructure(\structure\Structure $eStructureCommunity, \user\User $eUser, Collect $eCollect, \structure\Structure $eStructureProducer, \Collection $cQuotation, array $input): int {
+
+		$fw = new \FailWatch();
+
+		$prices = self::getGridPrices($cQuotation, $input);
+		$isEmptied = (array_filter($prices, fn(string $price) => $price !== '') === []);
+		$missingAsked = $isEmptied ? [] : self::getMissingByPrices($eStructureProducer, $cQuotation, $prices);
+
+		self::checkPricesStructure($eStructureCommunity->community(), $eCollect, $eStructureProducer, $cQuotation, $input);
+
+		$properties = self::buildMissing($eStructureProducer, $missingAsked, $input);
+
+		$fw->validate();
+
+		\structure\Structure::model()->beginTransaction();
+
+		try {
+
+			// Avant toute lecture : ce qui suit relit l'état que l'écran a montré, tel qu'un envoi concurrent l'a laissé
+			SuggestionLib::lock($eStructureProducer);
+
+			$eCollectCurrent = CollectLib::getByReference($eStructureCommunity, $eCollect['hash']);
+
+			CollectLib::checkResponse($eCollectCurrent);
+
+			$fw->validate();
+
+			[$cStructureResponse] = CollectLib::getStructuresResponse($eStructureCommunity, $eUser, $eCollectCurrent);
+
+			if($cStructureResponse->offsetExists($eStructureProducer['id']) === FALSE) {
+				Response::fail('structureChanged');
+				$fw->validate();
+			}
+
+			['sharing' => $sharing, 'missing' => $missing] = $cStructureResponse[$eStructureProducer['id']];
+
+			// L'envoi ne rouvre que ce que l'écran a dit qu'il rouvrirait, et n'écrit que ce qui manque encore
+			if(
+				($sharing !== CollectLib::SHARING_ACTIVE and $sharing !== ($input['sharing'] ?? NULL)) or
+				($isEmptied === FALSE and $missing !== $eStructureProducer['missing'])
+			) {
+				Response::fail('structureChanged');
+				$fw->validate();
+			}
+
+			if($sharing === CollectLib::SHARING_NONE) {
+
+				// Aucun partage ouvert : la ferme envoie ses prix, elle n'a rien accepté d'autre
+				\structure\AffiliationLib::create(new \structure\Affiliation([
+					'user' => $eUser,
+					'structureProducer' => $eStructureProducer,
+					'structureCommunity' => $eStructureCommunity,
+				]), []);
+
+				$fw->validate();
+
+			} else if($sharing === CollectLib::SHARING_STOPPED) {
+				\structure\AffiliationLib::setContribution($eStructureProducer, $eStructureCommunity, TRUE);
+			}
+
+			if($properties !== []) {
+				\structure\StructureLib::update($eStructureProducer, $properties);
+			}
+
+			if($isEmptied === FALSE and $missing !== []) {
+
+				if(in_array('organic', $missingAsked, TRUE)) {
+					ContributeLib::createProductions($eStructureProducer, self::getSectorsOpening($cQuotation, $prices), $eStructureProducer['organic']);
+				}
+
+				[$cStructureResponse] = CollectLib::getStructuresResponse($eStructureCommunity, $eUser, $eCollectCurrent);
+
+				if(
+					$cStructureResponse->offsetExists($eStructureProducer['id']) === FALSE or
+					$cStructureResponse[$eStructureProducer['id']]['scoped'] === FALSE
+				) {
+					Response::fail('structureOutside');
+				}
+
+				$fw->validate();
+
+			}
+
+			SuggestionLib::updateGrid($eStructureProducer, $cQuotation, ['price' => $prices], minimum: 0);
+
+			SuggestionLib::fillOpen($eStructureProducer, $cQuotation);
+
+			// La confirmation du jour vaut pour tous les prix de la ferme, ceux de sa page comme ceux que seul le réseau demande
+			SubmissionLib::confirm($eStructureProducer, SuggestionLib::getByStructure($eStructureProducer)->appendCollection($cQuotation));
+
+			$fw->validate();
+
+		}
+		catch(\Exception $e) {
+			\structure\Structure::model()->rollBack();
+			throw $e;
+		}
+
+		\structure\Structure::model()->commit();
+
+		return count(self::getPrices($cQuotation));
 
 	}
 
@@ -650,6 +1287,13 @@ class ResponseLib extends ResponseCrud {
 		// les deux, le retrait laisserait une réponse encore active à qui il manque une partie
 		// de ses prix, et un prix enregistré entre la lecture et l'écriture lui survivrait.
 		Response::model()->beginTransaction();
+
+		// Le verrou des envois de la réponse (`updatePrices()`), pris avant toute lecture : un
+		// prix qu'un envoi concurrent a validé est relu et supprimé avec les autres.
+		Response::model()
+			->select('id')
+			->whereId($e)
+			->getForUpdate();
 
 		$cSuggestion = Suggestion::model()
 			->select(['id'])

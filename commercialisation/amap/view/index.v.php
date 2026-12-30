@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('/ferme/{id}/amap', function($data, StructureTemplate $t) {
 
-	$t->title = s("Les AMAP de {value}", $data->eStructure['name']);
+	$t->title = s("AMAP · {value}", $data->eStructure['name']);
 
 	$t->nav = 'selling';
 	$t->subNav = 'amap';
@@ -40,7 +40,7 @@ new AdaptativeView('/ferme/{id}/amap/{amap}', function($data, StructureTemplate 
 	echo new \amap\SubscriptionRequestUi()->getProducerDecks($data->cSubscriptionRequest);
 	echo new \amap\ContractWaitingUi()->getPlacesToOffer($data->eStructure, $data->eProducer, $data->placesToOffer);
 
-	echo new \amap\DistributionUi()->getHeld($data->eProducer, $data->eDistributionNext, $data->cDistributionCanceled, $data->months, $data->cDistributionDesignable, $data->cDistributionAdded);
+	echo new \amap\DistributionUi()->getHeld($data->eProducer, $data->eDistributionNext, $data->cDistributionCanceled, $data->months, $data->cDistributionDesignable, $data->cDistributionAdded, $data->eDistributionLast, $data->past, $data->hasPast);
 
 	if($data->membershipRequestOpen !== NULL) {
 		echo \amap\MembershipRequestUi::getProducerInvite($data->eStructure, $data->eProducer, $data->membershipRequestOpen, $data->membershipRequestCampaign);
@@ -75,7 +75,7 @@ new AdaptativeView('/ferme/{id}/amap/{amap}/reglements', function($data, Structu
 
 	echo \amap\HeaderUi::getAmapTabs($data->eStructure, $data->eProducer, 'payment');
 
-	echo new \amap\SubscriptionPaymentUi()->getForProducer($data->eStructure, $data->eProducer, $data->modes, $data->mode, $data->dates, $data->pdfDate);
+	echo new \amap\SubscriptionPaymentUi()->getForProducer($data->eStructure, $data->eProducer, $data->modes, $data->mode, $data->late, $data->dates, $data->pdfDate);
 
 });
 
@@ -108,15 +108,15 @@ new AdaptativeView('createSales', function($data, PanelTemplate $t) {
 
 new AdaptativeView('doCreateSales', function($data, AjaxTemplate $t) {
 
-	// Le bloc des souscriptions sautées précède la fiche et ne se rend qu'avec elle : celui d'un geste
-	// précédent part d'abord, pour ne jamais en empiler deux.
-	$t->qs('#'.\amap\DistributionUi::getSalesSkippedId($data->eDistribution))->remove();
-	$t->qs('#'.\amap\DistributionUi::getHeldDeckId($data->eDistribution))->outerHtml(new \amap\DistributionUi()->getSalesSkipped($data->eDistribution, $data->skipped).new \amap\DistributionUi()->getHeldDeck($data->eProducer, $data->eDistribution, $data->eContract));
+	$t->qs('#'.\amap\DistributionUi::getHeldDeckId($data->eDistribution))->outerHtml(new \amap\DistributionUi()->getHeldDeck($data->eProducer, $data->eDistribution, $data->eContract));
 	$t->js()->closePanel('#'.\amap\DistributionUi::getCreateSalesPanelId());
 
-	if($data->skipped === []) {
-		$t->js()->success('amap', 'Distribution::salesCreated');
-	}
+	$completed = $data->cSale->find(fn(\selling\Sale $eSale) => $eSale['completed'])->count();
+
+	$t->js()->success('amap', 'Distribution::salesCreated', [
+		'created' => $data->cSale->count() - $completed,
+		'completed' => $completed
+	]);
 
 });
 

@@ -18,14 +18,37 @@ Ajax.Query = class {
 	fetchTimeout = null;
 	expired = false;
 
+	lockTimer = null;
+	lockEnd = null;
+	lockNodes = [];
+
 	status = null;
+	loading = null;
+
+	failureShown = false;
+	missingShown = false;
+	panelOnRefusal = null;
 
 	triggerNode;
 
 	static elementsLocked = { };
 
+	static LOCK_MAX = 10000;
+
+	// Part de l'heure du chargement et non de zéro, sans quoi un `data-lock` gardé d'une page précédente dans le brouillon
+	// d'un éditeur (`EditorDraft`) nommerait le verrou d'un autre nœud de celle-ci
+	static lockCount = Date.now();
+
 	isWaiter = null;
 	requestedWith = 'query';
+
+	// Par clé, le rang de la dernière demande : un nombre et non la requête, qui garderait en mémoire les nœuds d'un écran
+	// fermé
+	static latestRanks = { };
+
+	latestKey = null;
+	latestRank = 0;
+	latestDelay = 0;
 
 	constructor(context) {
 
@@ -83,9 +106,59 @@ Ajax.Query = class {
 		return this;
 	};
 
+	// Un geste qui enregistre dit à l'utilisateur qu'il n'a pas eu de réponse lisible. Une requête lancée par un script
+	// ne le dit pas : elle peut être un recalcul de fond, ou traiter son échec elle-même.
+	showFailure() {
+		this.failureShown = true;
+		return this;
+	};
+
+	// Un geste de la personne, lecture comprise, dit que ce qu'il ouvre ou change est introuvable : sa page est restée
+	// ouverte pendant qu'un autre le supprimait ou le modifiait. Une panne n'en dit rien.
+	showMissing() {
+		this.missingShown = true;
+		return this;
+	};
+
 	lockAs(scope) {
 		this.lockScope = scope;
 		return this;
+	};
+
+	/**
+	 * Seule la dernière demande de `key` s'affiche, les réponses n'arrivant pas forcément dans l'ordre. Une demande
+	 * dépassée par une autre, annulée par `cancel()` ou dont l'écran s'est fermé ne montre ni sa réponse ni sa panne, et sa
+	 * promesse reste en attente : ni `then()`, ni `catch()`, ni `finally()` ne courent. `delay`, en millisecondes, attend la
+	 * fin de la frappe, et une demande dépassée pendant ce délai ne part pas. Le corps est celui de l'appel : là où une valeur
+	 * peut changer pendant le délai sans refaire la demande, l'écran garde sa minuterie et appelle `latest()` à la fin. Pour
+	 * un affichage seulement : la réponse d'un enregistrement porte un refus ou une donnée à lire.
+	 */
+	latest(key, delay = 0) {
+
+		Ajax.Query.cancel(key);
+
+		this.latestKey = key;
+		this.latestRank = Ajax.Query.latestRanks[key];
+		this.latestDelay = delay;
+
+		// Ni l'envoi du formulaire ni une autre clé du même nœud ne refusent la demande
+		return this.lockAs(key);
+
+	};
+
+	static cancel(key) {
+		Ajax.Query.latestRanks[key] = (Ajax.Query.latestRanks[key] ?? 0) + 1;
+	};
+
+	// Un écran fermé a emporté son contexte, ou à défaut le bloc que `trigger()` nomme : sa réponse s'écrirait sur celui
+	// qu'on a ouvert depuis
+	isOutdated() {
+		return (
+			this.latestKey !== null && (
+				Ajax.Query.latestRanks[this.latestKey] !== this.latestRank ||
+				(this.context ?? this.triggerNode)?.isConnected === false
+			)
+		);
 	};
 
 	/**
@@ -197,37 +270,109 @@ Ajax.Query = class {
 		}
 
 		const lockId = this.getLockId();
+		const holder = Ajax.Query.elementsLocked[lockId];
 
-		// Check for existing lock
-		if(Ajax.Query.elementsLocked[lockId] !== undefined) {
-			throw 'LOCK_FAILED';
+		if(holder !== undefined) {
+
+			// Une fois la réponse arrivée, le verrou n'attend plus que son affichage, ou la page qu'elle demande. Le même
+			// envoi enregistrerait le geste deux fois ; un autre, comme le glisser suivant sur une frise, serait perdu s'il
+			// était refusé. Une demande dépassée (`latest()`) cède le sien à celle qui la remplace
+			if(
+				holder.isOutdated() === false && (
+					holder.status === null ||
+					this.isSameQuery(holder)
+				)
+			) {
+				throw 'LOCK_FAILED';
+			}
+
+			holder.releaseLock();
+
 		}
 
 		// Lock
-		Ajax.Query.elementsLocked[lockId] = setTimeout(() => this.unlock(), 5000);
+		Ajax.Query.elementsLocked[lockId] = this;
 
-		this.context.qsa('[type="submit"]', node => node.setAttribute('disabled', 'disabled'));
+		// Seuls les boutons désactivés ici seront rendus, pas ceux que la page ou une réponse tiennent désactivés
+		this.lockNodes = [];
+
+		this.context.qsa('[type="submit"]', node => {
+
+			if(node.disabled) {
+				return;
+			}
+
+			node.setAttribute('disabled', 'disabled');
+			this.lockNodes.push(node);
+
+		});
 
 		return true;
 
 	};
 
-	unlock() {
+	// Un fichier, même absent, s'écrit ici `[object File]` : deux envois qui ne diffèrent que par lui passent pour le même
+	isSameQuery(query) {
 
-		if(this.locked === false) {
+		const getContent = ({fetchBody}) => String(new URLSearchParams(fetchBody));
+
+		return (
+			this.fetchUrl === query.fetchUrl &&
+			getContent(this) === getContent(query)
+		);
+
+	};
+
+	hasLock() {
+		return (this.locked && Ajax.Query.elementsLocked[this.getLockId()] === this);
+	};
+
+	// Une réponse qui ne vient pas ne bloque pas l'écran sans fin, le verrou se rend LOCK_MAX après l'envoi
+	limitLock() {
+
+		clearTimeout(this.lockTimer);
+
+		this.lockEnd ??= Date.now() + Ajax.Query.LOCK_MAX;
+		this.lockTimer = setTimeout(() => this.releaseLock(), this.lockEnd - Date.now());
+
+	};
+
+	// Le geste est enregistré, mais son bouton reste sous les yeux tant que la réponse n'a pas chargé ce qu'elle demande :
+	// un second clic l'enregistrerait deux fois. Un autre envoi du même nœud a pu prendre le verrou entre-temps
+	relock() {
+
+		if(this.locked === false || Ajax.Query.elementsLocked[this.getLockId()] !== undefined) {
 			return;
 		}
 
-		const lockId = this.getLockId();
+		this.lock();
+		this.limitLock();
 
-		if(typeof Ajax.Query.elementsLocked[lockId] === 'undefined') {
+	};
+
+	// Ce qui montre l'attente ne l'apprend pas d'`ajaxAfterFetch` : au délai il n'est pas parti, et pendant l'attente de
+	// la page il l'est déjà
+	releaseLock() {
+
+		if(this.unlock()) {
+			this.dispatch('ajaxUnlock');
+		}
+
+	};
+
+	unlock() {
+
+		clearTimeout(this.lockTimer);
+
+		// Au délai ou une fois la réponse arrivée, le verrou a pu passer à une autre requête du même nœud, dont les boutons
+		// restent bloqués
+		if(this.hasLock() === false) {
 			return false;
 		}
 
-		clearTimeout(Ajax.Query.elementsLocked[lockId]);
-		Ajax.Query.elementsLocked[lockId] = undefined;
+		Ajax.Query.elementsLocked[this.getLockId()] = undefined;
 
-		this.context.qsa('[type="submit"]', node => node.removeAttribute('disabled'));
+		this.lockNodes.forEach(node => node.removeAttribute('disabled'));
 
 		return true;
 
@@ -235,14 +380,40 @@ Ajax.Query = class {
 
 	fetch() {
 
+		if(this.latestDelay === 0) {
+			return this.send();
+		}
+
+		return new Promise(resolve => {
+
+			setTimeout(() => {
+
+				if(this.isOutdated() === false) {
+					resolve(this.send());
+				} else if(this.isWaiter) {
+					this.hideWaiter();
+				}
+
+			}, this.latestDelay);
+
+		});
+
+	};
+
+	send() {
+
 		const settings = {
 			method: this.fetchMethod,
 			headers: this.headers,
 		};
 
+		let hasFile = false;
+
 		// L'API fetch lève une TypeError sur une requête GET qui porte un corps : ses paramètres passent par l'URL.
 		if(this.fetchBody) {
 			settings.body = this.getFetchBody();
+			// Un champ de fichier laissé vide part comme un fichier sans contenu
+			hasFile = Array.from(settings.body.values()).some(value => value.size > 0);
 		}
 
 		if(this.fetchTimeout !== null) {
@@ -253,6 +424,19 @@ Ajax.Query = class {
 
 		this.status = null;
 		this.expired = false;
+		this.lockEnd = null;
+
+		const {waiter, waiterTimeout} = this.triggerNode?.dataset ?? {};
+
+		// Rendu avant la réponse, un bouton enverrait deux fois un fichier, dont rien ne dit ici qu'il est encore en route, ou
+		// un travail que `data-waiter` montre en cours. Un lien qui se donne un délai (`data-waiter-timeout`) se rend de
+		// lui-même, et une réponse perdue ne doit pas l'empêcher de repartir
+		if(
+			hasFile === false &&
+			(waiter === undefined || waiterTimeout !== undefined)
+		) {
+			this.limitLock();
+		}
 
 		this.dispatch('ajaxBeforeFetch', {
 			method: this.fetchMethod.toUpperCase()
@@ -262,7 +446,8 @@ Ajax.Query = class {
 
 			fetch(this.fetchUrl, settings).then(response => {
 
-				this.unlock();
+				// Un bouton qui attendait la réponse n'attend pas sans fin qu'elle se lise
+				this.limitLock();
 
 				Ajax.Tab.pull(response.headers.get('x-session-tab'));
 
@@ -277,6 +462,7 @@ Ajax.Query = class {
 
 						response
 							.blob()
+							.finally(() => this.unlock())
 							.then( blob => {
 
 								if(this.context) {
@@ -307,6 +493,7 @@ Ajax.Query = class {
 
 						response
 							.text()
+							.finally(() => this.unlock())
 							.then(text => this.ok(text, resolve, reject), () => this.ko('', reject));
 
 					}
@@ -315,14 +502,15 @@ Ajax.Query = class {
 
 					response
 						.text()
+						.finally(() => this.unlock())
 						.then(text => this.ko(text, reject), () => this.ko('', reject));
 
 				}
 
 			}, error => {
 
-				// Posé avant unlock(), qu'une classe fille peut retenir au délai. Le signal ne s'abandonne qu'au délai : il
-				// le dit aussi pour un navigateur qui rejette sans en rendre la raison
+				// Le signal ne s'abandonne qu'au délai : il le dit aussi pour un navigateur qui rejette sans en rendre la
+				// raison
 				this.expired = (error.name === 'TimeoutError' || settings.signal?.aborted === true);
 
 				this.unlock();
@@ -338,14 +526,6 @@ Ajax.Query = class {
 
 		return new Promise((resolve, reject) => {
 
-			this.lock();
-
-			this.status = null;
-
-			this.dispatch('ajaxBeforeFetch', {
-				method: this.fetchMethod.toUpperCase()
-			});
-
 			const xhr = new window.XMLHttpRequest();
 
 			xhr.open(this.fetchMethod, this.fetchUrl, true);
@@ -357,6 +537,9 @@ Ajax.Query = class {
 			if(callback) {
 				callback.call(this, xhr);
 			}
+
+			// Un gros fichier met plus de LOCK_MAX à partir, et un bouton rendu pendant ce temps l'enverrait deux fois
+			xhr.upload.addEventListener('load', () => this.limitLock());
 
 			xhr.addEventListener('readystatechange', () => {
 
@@ -395,13 +578,31 @@ Ajax.Query = class {
 				this.ko('', reject);
 			});
 
-			xhr.send(this.getFetchBody());
+			const body = this.getFetchBody();
+
+			// Le verrou se prend en dernier, quand plus rien ne peut lever, pour qu'une requête qui échoue en se préparant
+			// ne garde pas son nœud
+			this.lock();
+
+			this.status = null;
+			this.lockEnd = null;
+
+			this.dispatch('ajaxBeforeFetch', {
+				method: this.fetchMethod.toUpperCase()
+			});
+
+			xhr.send(body);
 
 		});
 
 	};
 
 	ok(text, resolve, reject) {
+
+		if(this.isOutdated()) {
+			this.ignore();
+			return;
+		}
 
 		let json;
 
@@ -420,7 +621,17 @@ Ajax.Query = class {
 
 		Promise.resolve()
 			.then(() => this.loadAssets(json))
-			.then(() => this.renderOk(json))
+			.then(() => {
+
+				// Une demande plus récente a pu partir, et répondre, pendant le chargement des ressources
+				if(this.isOutdated()) {
+					this.ignore();
+					return new Promise(() => {});
+				}
+
+				return this.renderOk(json);
+
+			})
 			.then(errors => {
 
 				this.done(json);
@@ -432,11 +643,16 @@ Ajax.Query = class {
 				resolve(json);
 
 			})
-			.catch(error => this.afterRenderError(error));
+			.catch(error => this.afterRenderError(error, reject));
 
 	};
 
 	ko(text, reject) {
+
+		if(this.isOutdated()) {
+			this.ignore();
+			return;
+		}
 
 		this.renderKo(text)
 			.then(() => {
@@ -448,11 +664,25 @@ Ajax.Query = class {
 
 				reject(text);
 			})
-			.catch(error => this.afterRenderError(error));
+			.catch(error => this.afterRenderError(error, reject));
 
 	};
 
-	afterRenderError(error) {
+	// Chaque envoi compte pour un dans les requêtes en vol (`MainJuiciness`) jusqu'à son `ajaxAfterFetch`
+	ignore() {
+
+		if(this.isWaiter) {
+			this.hideWaiter();
+		}
+
+		this.dispatch('ajaxAfterFetch', {
+			failed: false,
+			outdated: true
+		});
+
+	};
+
+	afterRenderError(error, reject) {
 
 		// Des ressources refusées font échouer la réponse avant renderOk(), qui aurait retiré le sablier
 		if(this.isWaiter) {
@@ -462,6 +692,9 @@ Ajax.Query = class {
 		this.dispatch('ajaxAfterFetch', {
 			failed: true
 		});
+
+		// L'appelant n'apprend l'échec que par ce rejet, et la console que par l'exception
+		reject(error);
 
 		throw error;
 
@@ -479,7 +712,12 @@ Ajax.Query = class {
 
 		target.dispatchEvent(new CustomEvent(name, {
 			bubbles: true,
-			detail: {...detail, trigger: this.triggerNode}
+			detail: {
+				...detail,
+				trigger: this.triggerNode,
+				// Par cette requête, ou par une autre que le même nœud a envoyée depuis
+				locked: (this.locked && Ajax.Query.elementsLocked[this.getLockId()] !== undefined)
+			}
 		}));
 
 	};
@@ -528,7 +766,13 @@ Ajax.Query = class {
 
 		}
 
-		return assets.getPromises().then(() => {
+		const loading = assets.getPromises();
+
+		this.relock();
+
+		return loading.then(() => {
+
+			this.unlock();
 
 			if(json.__assets.jsCode) {
 				evalScope(document.body, json.__assets.jsCode);
@@ -550,7 +794,15 @@ Ajax.Query = class {
 				this.hideWaiter();
 			}
 
-			const errors = new Ajax.Instruction(json, this.requestedWith, this.context).render();
+			const instruction = new Ajax.Instruction(json, this.requestedWith, this.context);
+			const errors = instruction.render();
+
+			this.loading = instruction.loading;
+
+			if(this.loading !== null) {
+				this.relock();
+				this.loading.finally(() => this.releaseLock());
+			}
 
 			if(typeof Dev !== 'undefined') {
 				Dev.hideError();
@@ -568,10 +820,18 @@ Ajax.Query = class {
 			this.hideWaiter();
 		}
 
+		if(this.closeRefusedPanel()) {
+			return Promise.resolve();
+		}
+
 		return new Promise(resolve => {
 
 			if(typeof Dev !== 'undefined') {
 				Dev.showError('<h4>AJAX query to '+ this.fetchUrl +' expected a valid JSON response</h4><hr/>'+ text);
+			} else if(this.missingShown && this.status === 404) {
+				Lime.Alert.showStaticError(document.body.dataset.ajaxMissing ?? '');
+			} else if(this.failureShown) {
+				Lime.Alert.showStaticError(document.body.dataset.ajaxFailure ?? '');
 			}
 
 			resolve();
@@ -580,10 +840,33 @@ Ajax.Query = class {
 
 	};
 
+	closeOnRefusal(panel) {
+		this.panelOnRefusal = panel;
+		return this;
+	};
+
+	// Le geste a réussi et son panneau ne s'ouvre plus sur l'élément qu'il vient de changer (archivé, supprimé) : il se
+	// ferme comme par sa croix. Une panne garde son message, et un onglet ouvert sur ce panneau n'a pas d'écran où revenir.
+	closeRefusedPanel() {
+
+		if(
+			this.panelOnRefusal === null ||
+			[403, 404].includes(this.status) === false ||
+			history.length === 1
+		) {
+			return false;
+		}
+
+		Lime.Panel.close(this.panelOnRefusal);
+
+		return true;
+
+	};
+
 	getLockId() {
 
 		if(this.context.hasAttribute('data-lock') === false) {
-			this.context.setAttribute('data-lock', Date.now());
+			this.context.setAttribute('data-lock', ++Ajax.Query.lockCount);
 		}
 
 		return this.context.getAttribute('data-lock') + this.lockScope;
@@ -650,6 +933,12 @@ Ajax.Navigation = class extends Ajax.Query {
 
 	requestedWith = 'navigation';
 
+	static lastFollowedRank = 0;
+
+	// 0 pour une page demandée sans `follow()`
+	followedRank = 0;
+	overtaken = null;
+
 	constructor(context) {
 
 		document.dispatchEvent(new CustomEvent('navigationStart'));
@@ -687,8 +976,19 @@ Ajax.Navigation = class extends Ajax.Query {
 
 		// Le préfixe ne suffit pas : https://hote%2eautre.example/ commence par l'origine et se résout
 		// sur un autre hôte, comme //autre.example/ commence par « / ». Seule l'adresse résolue le dit.
+		//
+		// Un chemin à double barre sur le site est refusé aussi : le serveur le redirige, mais la requête suit
+		// la redirection sans changer fetchUrl. L'historique le garderait, et un script de la page qui repart de
+		// location.pathname appellerait l'autre hôte. Un lien refusé ici est suivi par le navigateur.
 		try {
-			return new URL(url, window.location.href).origin === window.location.origin;
+
+			const resolved = new URL(url, window.location.href);
+
+			return (
+				resolved.origin === window.location.origin &&
+				resolved.pathname.startsWith('//') === false
+			);
+
 		} catch(e) {
 			return false;
 		}
@@ -742,7 +1042,7 @@ Ajax.Navigation = class extends Ajax.Query {
 
 						// Cas particulier : on recharge un panel précédemment chargé
 						// Dans ce cas, pas de push sur l'historique
-						if(qs('#'+ json.__panel +'.open') !== null) {
+						if(qs('#'+ json.__panel +'.open:not(.closing)') !== null) {
 
 							Lime.History.replaceState(url);
 
@@ -775,15 +1075,17 @@ Ajax.Navigation = class extends Ajax.Query {
 
 					if(this.headers.get('x-requested-history') !== null) {
 						Lime.History.restoreScroll(this.headers.get('x-requested-history'));
-					} else if(isOnlyErrors === false) {
+					} else if(isOnlyErrors === false && json.__panel !== undefined) {
 
-						qs('.panel.open .panel-dialog', node => {
+						// Le panneau rendu, et non celui sur lequel il s'ouvre, qui reste où la personne l'a laissé
+						qs('#'+ json.__panel +'.open .panel-dialog', node => {
 							node.scrollIntoView(true);
 						});
 
 					}
 
 					if(json.__context === 'new') {
+						Lime.History.returned = (this.headers.get('x-requested-history') !== null);
 						document.dispatchEvent(new CustomEvent('navigation.wakeup'));
 					}
 
@@ -795,6 +1097,37 @@ Ajax.Navigation = class extends Ajax.Query {
 
 		});
 
+	};
+
+	/**
+	 * Suit le lien d'un clic. Comme dans le navigateur, le dernier lien suivi l'emporte : les réponses n'arrivent pas forcément
+	 * dans l'ordre, et celle d'un clic précédent remplacerait l'écran que le dernier vient d'ouvrir. Écartée à son arrivée, la
+	 * réponse d'un lien dépassé résout quand même la promesse, sans quoi il resterait en attente. Un second clic sur le même
+	 * lien reste refusé par le verrou tant qu'aucun autre n'a été suivi.
+	 */
+	follow() {
+
+		const loading = this.fetch();
+
+		this.followedRank = ++Ajax.Navigation.lastFollowedRank;
+
+		return new Promise((resolve, reject) => {
+			this.overtaken = resolve;
+			loading.then(resolve, reject);
+		});
+
+	};
+
+	isOutdated() {
+		return (
+			super.isOutdated() ||
+			(this.followedRank > 0 && this.followedRank !== Ajax.Navigation.lastFollowedRank)
+		);
+	};
+
+	ignore() {
+		super.ignore();
+		this.overtaken?.();
 	};
 
 	skipHistory() {
@@ -828,6 +1161,10 @@ Ajax.Instruction = class {
 	initialScrollY = window.scrollY;
 
 	errors;
+	loading = null;
+
+	// Ce que la réponse ferme ou quitte : le verrou l'attend, la suite de la réponse s'affiche sans l'attendre
+	closings = [];
 
 	constructor(json, requestedWith, context) {
 		this.json = json;
@@ -862,16 +1199,31 @@ Ajax.Instruction = class {
 		if(this.json.__redirect) {
 			this.renderRedirect(this.json.__instructions, this.json.__redirect);
 		} else {
-			this.renderInstructions(this.json.__instructions);
+
+			const rendering = this.renderInstructions(this.json.__instructions);
+
+			if(this.isLeaving()) {
+				this.loading = rendering.finally(() => Promise.all(this.closings));
+			}
+
 		}
 
 		return this.errors;
 
 	};
 
+	// Un retour en arrière, un panneau qui se ferme ou une autre adresse se font attendre, et l'écran du geste reste
+	// cliquable jusque-là
+	isLeaving() {
+		return (this.json.__instructions ?? []).some(([type, instructions]) => (
+			type === 'js' &&
+			instructions.some(([name]) => ['moveHistory', 'closePanel', 'location', 'parentLocation'].includes(name))
+		));
+	};
+
 	renderRedirect(__instructions, __redirect) {
 
-		__redirect.forEach((redirect) => {
+		this.loading = Promise.allSettled(__redirect.map((redirect) => {
 
 			let mode, url, data;
 			[mode, url, ...data] = redirect;
@@ -883,16 +1235,17 @@ Ajax.Instruction = class {
 					let purgeLayers;
 					[purgeLayers] = data;
 
-					const query = new Ajax.Navigation();
-
-					query
+					const navigation = new Ajax.Navigation()
 						.purgeLayers(purgeLayers)
-						.url(url)
-						.fetch()
-						.then(() => this.renderInstructions(__instructions));
+						.url(url);
+
+					const loading = navigation.fetch();
+
+					loading.then(() => this.renderInstructions(__instructions));
+
+					return loading.then(() => navigation.loading);
 
 				}
-					break;
 
 				case 'ajaxReload' :
 
@@ -902,7 +1255,9 @@ Ajax.Instruction = class {
 					// Un panneau rendu seul (adresse directe, F5, lien d'e-mail) n'a pas de page dessous : purgé puis
 					// redemandé, il revenait sans son contexte, et le fermer laissait une page vide au lieu de revenir
 					// en arrière. Seul ouvert, il se recharge donc comme une couche.
-					if(qsa('.panel.open').length === 1 && qs('.panel.open[data-context="new"]') !== null) {
+					const panelAlone = qsa('.panel.open').length === 1 ? qs('.panel.open[data-context="new"]') : null;
+
+					if(panelAlone !== null) {
 						layer = true;
 						purgeLayers = false;
 					}
@@ -914,7 +1269,7 @@ Ajax.Instruction = class {
 						Lime.Alert.hideStaticErrors();
 					}
 
-					const query = new Ajax.Query().successOnUpgrade(success);
+					const query = new Ajax.Query().successOnUpgrade(success).closeOnRefusal(panelAlone);
 
 					if(layer === false && purgeLayers === false) {
 
@@ -936,17 +1291,18 @@ Ajax.Instruction = class {
 						Lime.History.purgeLayers() :
 						Promise.resolve();
 
-					promise.then(() => {
+					return promise.then(() => {
 
-						query
+						const loading = query
 							.method('get')
 							.url(layer ? location.href : document.body.dataset.context)
-							.fetch()
-							.then(() => this.renderInstructions(__instructions));
+							.fetch();
+
+						loading.then(() => this.renderInstructions(__instructions));
+
+						return loading.then(() => query.loading);
 
 					});
-
-					break;
 
 				case 'http' :
 
@@ -987,9 +1343,25 @@ Ajax.Instruction = class {
 
 					}
 
-					break;
+					return this.waitReturn();
 
 			}
+
+		}));
+
+	};
+
+	// Le navigateur quitte la page, et peut la rendre telle quelle au retour arrière. Un `pageshow` qui n'est pas
+	// `persisted` dit seulement qu'elle a fini de se charger
+	waitReturn() {
+
+		return new Promise(resolve => {
+
+			window.addEventListener('pageshow', event => {
+				if(event.persisted) {
+					resolve();
+				}
+			});
 
 		});
 
@@ -1043,18 +1415,14 @@ Ajax.Instruction = class {
 			}
 
 			if(promise instanceof Promise) {
-
-				promise.then(() => {
-					loop(key + 1);
-				});
-
+				return promise.then(() => loop(key + 1));
 			} else {
-				loop(key + 1);
+				return loop(key + 1);
 			}
 
 		}
 
-		loop(0);
+		return loop(0);
 
 	}
 
@@ -1175,7 +1543,7 @@ Ajax.Instruction = class {
 				return;
 
 			case 'closePanel' :
-				qs(data[0], node => Lime.Panel.close(node));
+				qs(data[0], node => this.closings.push(Lime.Panel.close(node)));
 				return;
 
 			case 'closeDropdown' :
@@ -1198,11 +1566,11 @@ Ajax.Instruction = class {
 
 			case 'location' :
 				window.location = data[0];
-				return;
+				return this.waitReturn();
 
 			case 'parentLocation' :
 				window.parent.location = data[0];
-				return;
+				return this.waitReturn();
 
 			case 'eval' :
 				evalScope(document.body, data[0]);
@@ -1213,6 +1581,12 @@ Ajax.Instruction = class {
 				return;
 
 			case 'moveHistory' :
+
+				// Sans panneau à fermer, le retour mène à une autre page, qui remplace celle-ci
+				if(Lime.History.layers.length === 0) {
+					this.closings.push(new Promise(() => {}));
+				}
+
 				return Lime.History.go(...data);
 
 
@@ -1904,6 +2278,108 @@ Ajax.Tab = class {
 // En capture sur window, le premier nœud traversé : un écouteur qui couperait la propagation ne fait pas partir le formulaire sans son champ
 window.addEventListener('submit', e => Ajax.Tab.pushField(e.target, e.submitter), true);
 
+/**
+ * Un formulaire qui attend une réponse ne part pas avant elle : il enregistrerait ce que l'écran ne montre pas encore.
+ * `start()` pose une attente, `settle()` la lève. L'envoi demandé entre-temps est retenu, son bouton grisé, et repart
+ * quand plus rien n'est attendu. Il tombe si une attente échoue après lui, et la personne envoie de nouveau.
+ *
+ * `reason` nomme l'attente dans son formulaire. Une demande dépassée par une plus récente (`latest()`) ne se conclut
+ * jamais : la suivante reprend sa raison, et la lève pour elle. Des envois simultanés ont chacun la leur.
+ */
+Ajax.HeldSubmit = class {
+
+	// Par formulaire en attente, ses raisons et l'envoi retenu
+	static waits = new WeakMap();
+
+	static start(form, reason) {
+
+		if(this.waits.has(form) === false) {
+			this.waits.set(form, {reasons: new Set(), held: null});
+		}
+
+		this.waits.get(form).reasons.add(reason);
+
+	}
+
+	static hold(event) {
+
+		const form = event.target;
+		const wait = this.waits.get(form);
+
+		if(wait === undefined) {
+			return;
+		}
+
+		event.preventDefault();
+		event.stopImmediatePropagation();
+
+		// Un second envoi pendant l'attente remplace le premier
+		this.release(wait.held);
+
+		// Un envoi au clavier peut venir sans bouton : c'est celui du formulaire qui se grise
+		const submitter = event.submitter ?? null;
+		const button = submitter ?? form.querySelector('[type="submit"]');
+		const marked = (button !== null && button.classList.contains('disabled') === false);
+
+		if(marked) {
+			button.classList.add('disabled');
+		}
+
+		wait.held = {submitter, button, marked, failed: false};
+
+	}
+
+	static settle(form, reason, answered) {
+
+		const wait = this.waits.get(form);
+
+		if(wait === undefined || wait.reasons.delete(reason) === false) {
+			return;
+		}
+
+		const held = wait.held;
+
+		if(held !== null && answered === false) {
+			held.failed = true;
+		}
+
+		if(wait.reasons.size > 0) {
+			return;
+		}
+
+		this.waits.delete(form);
+
+		if(held === null) {
+			return;
+		}
+
+		// Avant l'envoi : un formulaire que le serveur refuse doit pouvoir repartir
+		this.release(held);
+
+		// Un panneau fermé reste dans la page le temps de sa sortie
+		if(held.failed || form.isConnected === false || form.closest('.panel.closing') !== null) {
+			return;
+		}
+
+		// Un bouton qui a quitté le formulaire entre-temps ferait lever requestSubmit()
+		form.requestSubmit(held.submitter?.form === form ? held.submitter : null);
+
+	}
+
+	// Un bouton déjà grisé par l'écran le reste
+	static release(held) {
+
+		if(held !== null && held.marked) {
+			held.button.classList.remove('disabled');
+		}
+
+	}
+
+}
+
+// En capture sur window, avant l'envoi des formulaires ajax, que form.js écoute sur le document
+window.addEventListener('submit', e => Ajax.HeldSubmit.hold(e), true);
+
 // form.submit() ne lève pas l'événement submit. Le natif est pris dans la fermeture, pour qu'un second chargement du fichier
 // enveloppe l'enveloppe au lieu de s'appeler lui-même
 (() => {
@@ -1945,13 +2421,11 @@ document.delegateEventListener('click', '[data-ajax]', function(e) {
 		url += (url.includes('?') ? '&' : '?') + new URLSearchParams(JSON.parse(this.dataset.ajaxQueryString)).toString();
 	}
 
-	const object = new className(this);
+	const object = new className(this).showMissing();
 
 	if(this.dataset.ajaxDownload !== undefined) {
 		object.download(this.dataset.ajaxDownload);
 	}
-
-	const enable = startWaiter(this);
 
 	switch(this.dataset.ajaxMethod) {
 
@@ -1973,7 +2447,8 @@ document.delegateEventListener('click', '[data-ajax]', function(e) {
 			object
 				.url(url)
 				.method('post')
-				.body(body);
+				.body(body)
+				.showFailure();
 
 			break;
 
@@ -1983,6 +2458,11 @@ document.delegateEventListener('click', '[data-ajax]', function(e) {
 	// réponse, quelle qu'elle soit
 	const toast = this.closest('.util-toast');
 
+	const promise = object.fetch();
+
+	// Posée avant l'envoi, l'attente d'un clic que le verrou refuse ne serait retirée par aucune réponse
+	const enable = startWaiter(this);
+
 	const settle = () => {
 		enable();
 		if(toast !== null) {
@@ -1990,9 +2470,7 @@ document.delegateEventListener('click', '[data-ajax]', function(e) {
 		}
 	};
 
-	return object
-		.fetch()
-		.then(settle, settle);
+	return promise.then(settle, settle);
 
 });
 
@@ -2022,6 +2500,7 @@ document.delegateEventListener('click', '[data-get]', function(e) {
 	new object()
 		.method('get')
 		.url(this.getAttribute('data-get'))
+		.showMissing()
 		.fetch();
 
 });
@@ -2101,8 +2580,7 @@ document.delegateEventListener('click', 'a[href]', function(e) {
 
 	e.preventDefault();
 
-	const object = new Ajax.Navigation(this);
-	const enable = startWaiter(node);
+	const object = new Ajax.Navigation(this).showMissing();
 
 	if(this.dataset.ajaxDownload !== undefined) {
 		object.download(this.dataset.ajaxDownload);
@@ -2112,10 +2590,17 @@ document.delegateEventListener('click', 'a[href]', function(e) {
 		object.keepScroll();
 	}
 
-	object
-		.url(href)
-		.fetch()
-		.then(() => enable(), () => enable());
+	object.url(href);
+
+	// Un téléchargement laisse l'écran où il est : il ne dépasse pas la page demandée avant lui
+	const promise = (this.dataset.ajaxDownload === undefined) ?
+		object.follow() :
+		object.fetch();
+
+	// Après l'envoi, comme pour `[data-ajax]`
+	const enable = startWaiter(node);
+
+	promise.then(() => enable(), () => enable());
 
 });
 

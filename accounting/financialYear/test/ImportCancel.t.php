@@ -119,8 +119,7 @@ class ImportCancelTest extends \account\AccountingTest {
 
 	/**
 	 * La remise en état qui suit une exception de treatImport() dans la file (treatByTask()). Elle se joue
-	 * hors de treatByTask(), dont le rollBack() défairait la transaction du test et le décor avec : seuls
-	 * comptent ici les statuts que l'import peut porter après ce rollBack().
+	 * hors de treatByTask() : seuls comptent ici les statuts que l'import peut porter après son rollBack().
 	 */
 	public function testFailureRestoresOnlyWhatTheQueueWrote(): void {
 

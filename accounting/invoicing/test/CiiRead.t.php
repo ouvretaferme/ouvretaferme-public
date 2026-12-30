@@ -116,6 +116,7 @@ class CiiReadTest extends \Test {
 
 	public function testAnythingElseIsNotRead(): void {
 
+		$this->assertEquals(NULL, CiiReadLib::read(''), 'un Factur-X vide');
 		$this->assertEquals(NULL, CiiReadLib::read('<rsm:CrossIndustryInvoice'), 'un XML mal formé');
 		$this->assertEquals(NULL, CiiReadLib::read('<?xml version="1.0"?><Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>'), 'un XML qui n\'est pas du CII');
 		$this->assertEquals(NULL, CiiReadLib::read($this->getXml(number: FALSE, total: FALSE)), 'ni numéro ni total');

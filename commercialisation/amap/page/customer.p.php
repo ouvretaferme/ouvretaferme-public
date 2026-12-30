@@ -66,26 +66,24 @@ new \structure\StructurePage()
 			\amap\MembershipLib::fillForCustomers($data->eStructure, $data->cCustomer);
 		}
 
-		// Le règlement, ce qui reste à encaisser dans la tête et les gestes de règlement de la roue et de
-		// la barre ne servent qu'aux adhérents de l'AMAP : l'onglet des retirés ne montre que leur nom.
-		$payment = ($membership and $active);
+		// Le règlement se lit des deux côtés : la sortie de l'AMAP n'efface pas une cotisation due.
+		$data->eConfiguration = $membership ? \amap\MembershipLib::getPayConfiguration($data->eStructure) : new \amap\Configuration();
+		$data->membershipAmount = ($membership and array_sum($data->counts) > 0) ? \amap\MembershipLib::getDueAmountByAmap($data->eStructure) : NULL;
+		$data->membershipAmountRetired = ($data->membershipAmount > 0.0 and $data->counts[\selling\Customer::INACTIVE] > 0) ? \amap\MembershipLib::getDueAmountByAmap($data->eStructure, retired: TRUE) : 0.0;
 
-		$data->eConfiguration = $payment ? \amap\MembershipLib::getPayConfiguration($data->eStructure) : new \amap\Configuration();
-		$data->membershipAmount = ($payment and $data->counts[\selling\Customer::ACTIVE] > 0) ? \amap\MembershipLib::getDueAmountByAmap($data->eStructure) : NULL;
+		if($membership) {
+			\amap\MembershipLib::fillPaymentForCustomers($data->eStructure, $data->cCustomer, $data->eConfiguration);
+		}
 
 		if($active) {
-
-			if($payment) {
-				\amap\MembershipLib::fillPaymentForCustomers($data->eStructure, $data->cCustomer, $data->eConfiguration);
-			}
 
 			\amap\CustomerLib::fillForList($data->eStructure, $data->cCustomer);
 			\amap\CampaignLib::fillLapsed($data->eStructure, $data->cCustomer);
 
-			$data->columns = \amap\CustomerLib::getColumnsFilled($data->cCustomer, $membership, $data->eStructure->conf(\amap\Configuration::class)->hasFeature('duties'), $payment);
+			$data->columns = \amap\CustomerLib::getColumnsFilled($data->cCustomer, $membership, $data->eStructure->conf(\amap\Configuration::class)->hasFeature('duties'), $membership);
 
 		} else {
-			$data->columns = [];
+			$data->columns = $membership ? \amap\CustomerLib::getColumnsPayment($data->cCustomer) : [];
 		}
 
 		// Les livraisons du mois s'exportent sous la garde de leur route (`page/csv.p.php`).
@@ -230,6 +228,7 @@ new \selling\CustomerPage()
 
 		\amap\SubscriptionDistributionLib::fillAmountsBySubscriptions($cSubscription);
 		\amap\SubscriptionDistributionLib::fillDeliveredBySubscriptions($cSubscription);
+		\amap\PaymentDueLib::fillLate($cSubscription, $data->e);
 
 		// Une souscription sans clé n'a aucun panier non retiré (`countNotCollectedBySubscriptions()`).
 		$notCollected = \amap\SubscriptionDistributionLib::countNotCollectedBySubscriptions($cSubscription);
@@ -437,13 +436,41 @@ new \selling\CustomerPage()
 		throw new RedirectAction($getUrlByOrigin(POST('origin'), $data->e, 'amap\Customer::retired'), httpStatus: 'HTTP/1.1 302 Found');
 
 	}, validate: ['canUpdate', 'acceptUpdate'], addValidate: ['canManage', 'acceptAmap', 'acceptAmapRetire'])
-	->write('doRestore', function($data) {
+	// Rouvert sur un adhérent déjà réintégré, le panneau mène à l'écran d'origine, comme celui de la sortie.
+	->read('restore', function($data) use ($getUrlByOrigin) {
+
+		if($data->e->acceptAmapRetire()) {
+			throw new RedirectAction($getUrlByOrigin(GET('origin'), $data->e), httpStatus: 'HTTP/1.1 302 Found');
+		}
+
+		$data->e->validate('acceptAmapRestore');
 
 		$data->eStructure = \structure\StructureLib::getById($data->e['structure']);
 
-		$canceled = \amap\CustomerLib::restore($data->eStructure, $data->e);
+		\amap\CustomerLib::prepareRestore($data->eStructure, $data->e);
+
+		$data->origin = match(GET('origin')) {
+			'list' => 'list',
+			default => 'customer'
+		};
+
+		// Le panneau recharge l'écran qu'il recouvre, la page entière n'en recouvre aucun
+		$data->alone = (Route::getRequestedWith() !== 'ajax');
+
+		throw new ViewAction($data);
+
+	}, validate: ['canUpdate', 'acceptUpdate'], addValidate: ['canManage', 'acceptAmap'])
+	->write('doRestore', function($data) use ($getUrlByOrigin) {
+
+		$data->eStructure = \structure\StructureLib::getById($data->e['structure']);
+
+		$canceled = \amap\CustomerLib::restore($data->eStructure, $data->e, POST('notify', 'bool'));
 
 		$success = ($canceled > 0) ? 'Customer::restoredCanceled' : 'Customer::restored';
+
+		if(POST('alone', 'bool')) {
+			throw new RedirectAction($getUrlByOrigin(POST('origin'), $data->e, 'amap\\'.$success), httpStatus: 'HTTP/1.1 302 Found');
+		}
 
 		// ⚠️ Le dernier retiré réintégré depuis l'onglet des retirés, cet onglet n'existe plus. En ajax, le
 		// message ne voyage pas dans l'adresse rechargée : c'est l'action qui mène à la liste active,
@@ -514,7 +541,8 @@ new \selling\CustomerPage()
 	}, addValidate: ['canManage', 'acceptAmap'])
 	// « Marquer réglées », de la barre et de la roue : toutes les cotisations dues de chaque adhérent,
 	// l'adhésion en cours et son renouvellement ensemble, comme la colonne Reste dû les additionne. Elles
-	// se règlent aujourd'hui, sous le moyen que la ligne montre (`Membership::getPayMethod()`). Un adhérent
+	// se règlent aujourd'hui, sous le moyen que la ligne montre (`Membership::getPayMethod()`), et celles qui
+	// n'en ont pas sous le moyen choisi dans le geste (`Membership::acceptPayMethod()`). Un adhérent
 	// qui n'en doit plus aucune, ou une cotisation qui ne se marque plus réglée d'ici, refuse le lot avant
 	// toute écriture.
 	->writeCollection('doPayMembershipCollection', function($data) {
@@ -525,9 +553,19 @@ new \selling\CustomerPage()
 
 		\amap\MembershipLib::validateDueByCustomers($data->c, $cMembership, 'amap\Membership::payCollection');
 		\amap\MembershipLib::fillCollection($cMembership);
-		\amap\MembershipLib::validatePay($cMembership);
 
-		\amap\MembershipLib::payCollection($cMembership);
+		// La roue d'un adhérent envoie `replace`, la barre jamais
+		$replace = POST('replace', 'bool');
+
+		$fw = new FailWatch();
+
+		\amap\MembershipLib::buildPayMethod($cMembership, $replace, $_POST);
+
+		$fw->validate();
+
+		\amap\MembershipLib::validatePay($cMembership, $replace);
+
+		\amap\MembershipLib::payCollection($cMembership, $replace);
 
 		throw new ReloadAction('amap', 'Membership::paidCollection', ['count' => $cMembership->count()]);
 

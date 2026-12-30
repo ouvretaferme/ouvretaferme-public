@@ -83,9 +83,10 @@ class ItemUi {
 					$d->autocompleteDispatch = '#item-create-'.$eSale['id'];
 					$d->placeholder = s("Ajouter un produit");
 					$d->autocompleteBody = function(\util\FormUi $form, Item $e) {
-						$e->expects(['structure']);
+						$e->expects(['structure', 'sale' => ['type']]);
 						return [
 							'structure' => $e['structure']['id'],
+							'type' => $e['sale']['type'],
 							'new' => TRUE
 						];
 					};
@@ -120,7 +121,7 @@ class ItemUi {
 
 		if($eSale->isComposition() === FALSE) {
 			if($eSale->isMarketPreparing()) {
-				$itemsTitle = s("Articles disponibles à la vente");
+				$itemsTitle = s("Articles proposés à la vente");
 				$articles = $cItem->count();
 			} else if($isPreparing) {
 				$itemsTitle = s("Articles à préparer");
@@ -161,9 +162,9 @@ class ItemUi {
 				$h .= '<p class="util-empty">';
 
 					if($eSale->isMarket()) {
-						$h .= s("Il n'y a pas encore d'article à vendre !");
+						$h .= s("Aucun article sur ce marché.");
 					} else {
-						$h .= s("Il n'y a pas encore d'article dans cette vente !");
+						$h .= s("Aucun article dans cette vente.");
 					}
 
 				$h .= '</p>';
@@ -578,7 +579,7 @@ class ItemUi {
 					if($withVat) {
 
 						$h .= '<td class="item-item-vat text-center hide-xs-down">';
-							$label = s('{value} %', $eItem['vatRate']);
+							$label = s('{value} %', \util\TextUi::number($eItem['vatRate'], NULL));
 							if($eItem->acceptUpdate()) {
 								$h .= $eItem->quick('vatRate', $label);
 							} else {
@@ -720,7 +721,7 @@ class ItemUi {
 
 				$h .= '<tr class="item-item-composition">';
 					$h .= '<td'.($withBatch ? ' colspan="2"' : '').'></td>';
-					$h .= '<td colspan="'.$columns.'" class="color-muted">'.s("Pas de composition connue au {value}", \util\DateUi::numeric($eSale['deliveredAt'])).'</td>';
+					$h .= '<td colspan="'.$columns.'" class="item-item-composition-unknown color-muted">'.s("Pas de composition connue au {value}", \util\DateUi::numeric($eSale['deliveredAt'])).'</td>';
 				$h .= '</tr>';
 
 			} else {
@@ -806,7 +807,7 @@ class ItemUi {
 			]), 'product', function($d) use($eItem, $id) {
 				$d->name = 'product-'.$eItem['id'];
 				$d->autocompleteDispatch = '#'.$id;
-				$d->placeholder = s("Ajouter au {value}", $eItem['name']);
+				$d->placeholder = s("Ajouter un produit");
 				// Un produit déjà dans le panier se change par sa quantité, il n'est pas proposé
 				$d->autocompleteBody = function(\util\FormUi $form, Item $e) use($eItem) {
 					$e->expects(['structure', 'sale' => ['type']]);
@@ -834,7 +835,7 @@ class ItemUi {
 
 		$h .= $form->group(
 			self::p('product')->label,
-			\product\ProductUi::getVignette($eProduct, '3rem').'  '.encode($eProduct->getName(withPrincipal: TRUE))
+			\main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eProduct, '3rem'), '<span>'.encode($eProduct->getName(withPrincipal: TRUE)).'</span>')
 		);
 
 		$h .= $form->group(
@@ -844,7 +845,7 @@ class ItemUi {
 
 		return new \Panel(
 			id: 'panel-item-ingredient-create',
-			title: s("Ajouter au {value}", encode($eItem['name'])),
+			title: s("Ajouter un produit au panier {value}", encode($eItem['name'])),
 			dialogOpen: $form->openAjax('/selling/item:doCreateIngredient', ['class' => 'panel-dialog']),
 			dialogClose: $form->close(),
 			body: $h,
@@ -862,7 +863,7 @@ class ItemUi {
 
 		$h .= $form->group(
 			self::p('product')->label,
-			\product\ProductUi::getVignette($eItemIngredient['product'], '3rem').'  '.encode($eItemIngredient['name'])
+			\main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eItemIngredient['product'], '3rem'), '<span>'.encode($eItemIngredient['name']).'</span>')
 		);
 
 		$h .= $form->group(
@@ -943,7 +944,7 @@ class ItemUi {
 						$h .= '</td>';
 
 						$h .= '<td>';
-							$h .= '<a href="'.\selling\SaleUi::url($eItem['sale']).'" class="btn btn-outline-number btn-sm">'.\selling\SaleUi::getName($eItem['sale']).'</a>';
+							$h .= '<a href="'.\selling\SaleUi::url($eItem['sale']).'" class="btn btn-outline-number btn-sm">'.\selling\SaleUi::getTitle($eItem['sale']).'</a>';
 						$h .= '</td>';
 
 						$h .= '<td>';
@@ -1620,7 +1621,8 @@ class ItemUi {
 				if($folded === FALSE) {
 					$h .= $this->getCreateHidden($form, $eSale, $eReference, $eProduct, $eItem, $vatRate);
 				}
-				$h .= $form->inputCheckbox('product['.$eReference['id'].']', $eProduct->empty() ? NULL : $eProduct['id'], $attributes);
+				// NULL retirerait l'attribut `value`, et le navigateur enverrait « on », que la conversion refuse
+				$h .= $form->inputCheckbox('product['.$eReference['id'].']', $eProduct->empty() ? '' : $eProduct['id'], $attributes);
 			$h .= '</label>';
 			$h .= '<label for="'.$attributes['id'].'">';
 				if($eProduct->notEmpty()) {
@@ -1630,6 +1632,9 @@ class ItemUi {
 			$h .= '<label class="items-products-info text-break" for="'.$attributes['id'].'" data-wrapper="product['.$eReference['id'].']">';
 				if($eProduct->notEmpty()) {
 					$h .= \product\ProductUi::getInfos($eProduct, includeUnit: TRUE, link: FALSE, withPrincipal: TRUE);
+					if($eProduct['status'] === \product\Product::DELETED) {
+						$h .= '<div><span class="badge badge-neutral badge-dot">'.s("Produit supprimé").'</span></div>';
+					}
 					$h .= ItemUi::getGrid($eItem);
 				} else if($eItem->notEmpty()) {
 					$h .= encode($eItem['name']);
@@ -1799,7 +1804,7 @@ class ItemUi {
 
 		$unitText = \product\UnitUi::getBy($eItem['unit'], short: TRUE);
 
-		$h = '<div class="items-products-unit-price" data-unit="'.encode($unitText).'">';
+		$h = '<div class="items-products-unit-price" data-unit="'.$unitText.'">';
 			if($eItem['unitPrice'] !== NULL) {
 
 				$unit = ($unitText !== '') ? ' <span class="util-annotation">'.$unitText.'</span>' : '';
@@ -2095,7 +2100,7 @@ class ItemUi {
 
 					$h .= $form->group(
 						s("Produit"),
-						\product\ProductUi::getVignette($eProduct, '3rem').'  '.\product\ProductUi::link($eProduct, TRUE, withPrincipal: TRUE)
+						\main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eProduct, '3rem'), '<span>'.\product\ProductUi::link($eProduct, TRUE, withPrincipal: TRUE).'</span>')
 					);
 
 					$h .= new \structure\StructureUi()->getMarksFields($form, $eItem, '[0]');
@@ -2130,7 +2135,7 @@ class ItemUi {
 
 					$h .= '<div class="util-block-info">';
 						$h .= s("Les articles ajoutés sans référence de produit n'apparaissent pas dans la liste des commandes à préparer.");
-						$h .= ' '.s("Pour plus de commodité et faciliter la gestion de votre gamme, si cet article est amené à être vendu fréquemment, vous devriez l'<link>enregistrer au préalable comme un produit</link>.", ['link' => '<a href="/product/product:create?structure='.$eItem['sale']['structure']['id'].'">']);
+						$h .= ' '.s("Si vous vendez souvent cet article, <link>créez-le comme produit</link>.", ['link' => '<a href="/product/product:create?structure='.$eItem['sale']['structure']['id'].'">']);
 					$h .= '</div>';
 
 					$h .= $form->hidden('product[0]', '');
@@ -2222,7 +2227,7 @@ class ItemUi {
 			if($eItem['product']->notEmpty()) {
 				$h .= $form->group(
 					self::p('product')->label,
-					\product\ProductUi::getVignette($eItem['product'], '3rem').'  '.ItemUi::getInfos($eItem)
+					\main\DesignUi::getVignette('span', \product\ProductUi::getVignette($eItem['product'], '3rem'), '<span>'.ItemUi::getInfos($eItem).'</span>')
 				);
 			}
 

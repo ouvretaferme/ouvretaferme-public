@@ -12,12 +12,16 @@ class AlertUi {
 			'Address::alreadyInUse' => s("L'adresse est référencée dans une facture, un client, ou une facture électronique. Il n'est plus possible de la supprimer."),
 			'csvEmpty' => s("Le fichier ne contient aucun tiers."),
 			'csvName' => s("La colonne <b>name</b> manque dans votre fichier, elle porte le nom de chaque tiers. Les colonnes attendues sont décrites dans la <link>documentation</link>.", ['link' => \learning\HelpUi::getLinkOpening(\learning\HelpUi::url('ie-tiers'))]),
+			'ThirdParty::deleteUsed' => s("Ce tiers est maintenant utilisé dans votre comptabilité ou votre facturation, vous ne pouvez plus le supprimer."),
 			'ThirdParty::deletePatternUsed' => s("Ce tiers est rattaché à une trame de saisie, retirez-le de la trame avant de le supprimer."),
+			'ThirdParty::country.check' => s("Choisissez le pays."),
+			'ThirdParty::siren.check', 'ThirdParty::siren.format' => s("Un SIREN compte 9 chiffres."),
+			'ThirdParty::siret.check', 'ThirdParty::siret.format' => s("Un SIRET compte 14 chiffres."),
 			'ThirdParty::siret.duplicate' => s("Un tiers existe déjà avec ce siret"),
 			'ThirdParty::legalName.duplicate' => s("Un tiers existe déjà avec cette raison sociale"),
 			'ThirdParty::type.check', 'ThirdParty::type.empty' => s("Choisissez si ce tiers est une personne physique ou une personne morale."),
 			'ThirdParty::lastName.natural', 'ThirdParty::firstNames.natural' => s("Choisissez d'abord la nature « Personne physique » pour ce tiers."),
-			'ThirdParty::name.fec' => s("Le libellé ne peut pas contenir de barre verticale |, de tabulation ni de retour à la ligne, qui couperaient les zones du fichier des écritures comptables."),
+			'ThirdParty::name.fec' => s("Retirez du nom les barres verticales |, tabulations et retours à la ligne."),
 			'ThirdParty::name.duplicate' => s("Un tiers existe déjà avec ce nom"),
 			'ThirdParty::user.member' => s("Cette personne ne fait pas partie de l'équipe de la structure."),
 			'ThirdParty::user.duplicate' => s("Cette personne est déjà reliée à un autre tiers."),
@@ -37,7 +41,7 @@ class AlertUi {
 			'ThirdParty::supplierAccountNumber.tooLong', 'ThirdParty::customerAccountNumber.tooLong' => s("Le numéro de compte doit contenir au plus {value} caractères après son préfixe.", ThirdParty::getAccountNumberSuffixRange(self::getAccountNumberProperty($fqn))[1]),
 			'ThirdParty::supplierAccountNumber.check', 'ThirdParty::supplierAccountNumber.format', 'ThirdParty::customerAccountNumber.check', 'ThirdParty::customerAccountNumber.format' => s("Le numéro de compte se compose de {min} à {max} chiffres ou lettres après son préfixe.", array_combine(['min', 'max'], ThirdParty::getAccountNumberSuffixRange(self::getAccountNumberProperty($fqn)))),
 			'ThirdParty::supplierAccountNumber.taken', 'ThirdParty::customerAccountNumber.taken' => s("Ce numéro de compte est déjà attribué."),
-			'ThirdParty::supplierAccountNumber.extends', 'ThirdParty::customerAccountNumber.extends' => s("Ce numéro commence par celui d'un autre compte, ou en est le début, et les deux se confondraient dans la balance."),
+			'ThirdParty::supplierAccountNumber.extends', 'ThirdParty::customerAccountNumber.extends' => s("Ce numéro de compte est le début d'un numéro déjà attribué, ou l'inverse. Choisissez un autre numéro."),
 
 			default => null
 

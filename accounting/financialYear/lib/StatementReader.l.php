@@ -63,12 +63,7 @@ class StatementReaderLib {
 	}
 
 	/**
-	 * Le texte d'un PDF, par ghostscript.
-	 *
-	 * `-dSAFER` explicite bien qu'il soit le défaut depuis la version 9.50 : le fichier vient de
-	 * l'extérieur, et rien ne garantit la version installée sur le serveur qui exécutera ce code.
-	 *
-	 * Le fichier temporaire est retiré dans tous les cas, y compris quand la commande échoue.
+	 * Le texte d'un PDF, par ghostscript, sans les messages que gs écrit sur un fichier qu'il répare.
 	 */
 	public static function extractText(string $content): ?string {
 
@@ -76,32 +71,17 @@ class StatementReaderLib {
 			return NULL;
 		}
 
-		// Un PDF commence par %PDF. Le vérifier évite de lancer un processus sur une image ou un
-		// tableur qu'un utilisateur aurait déposé à la place.
-		if(str_starts_with($content, '%PDF') === FALSE) {
+		// Évite de lancer un processus sur une image ou un tableur qu'un utilisateur aurait déposé à la place.
+		if(\help\FileLib::isPdf($content) === FALSE) {
 			return NULL;
 		}
 
-		$file = tempnam(sys_get_temp_dir(), 'statement');
-
-		if($file === FALSE) {
-			return NULL;
-		}
-
-		file_put_contents($file, $content);
-
-		try {
-			$output = \media\GhostscriptLib::run(['-q', '-dNOPAUSE', '-dBATCH', '-dSAFER', '-sDEVICE=txtwrite', '-sOutputFile=-', $file], self::TEXT_TIMEOUT, self::TEXT_LENGTH);
-		} finally {
-			unlink($file);
-		}
-
-		return self::getText($output);
+		return self::getText(\media\GhostscriptLib::getText($content, self::TEXT_TIMEOUT, self::TEXT_LENGTH));
 
 	}
 
 	/**
-	 * Le texte que rend `GhostscriptLib::run()`, ou NULL quand la lecture n'est pas allée à son terme.
+	 * Le texte que rend `GhostscriptLib::getText()`, ou NULL quand la lecture n'est pas allée à son terme.
 	 *
 	 * Un texte coupé à sa borne, ou par un arrêt de gs (`code` à -1), rend NULL comme une lecture qui
 	 * échoue : la phrase cherchée pourrait être dans ce qui manque. Un autre code reste lu, comme avant

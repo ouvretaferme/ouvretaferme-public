@@ -114,6 +114,77 @@ class CommunityMenuTest extends \dev\TransactionTest {
 
 	}
 
+	/**
+	 * Une page qui n'a pas de rubrique à elle allume celle d'où elle s'ouvre : « Mes fermes » le profil, les sous-groupes
+	 * l'administration (glaçon de la vie du groupe du 23/12). Un groupe de formation réunit les deux.
+	 */
+	public function testPagesLightTheEntryTheyOpenFrom(): void {
+
+		if($this->assertDecor() === FALSE) {
+			return;
+		}
+
+		$gaps = FixtureLib::check([FixtureLib::G2]);
+
+		if($this->assertDecorPresent($gaps === [], 'le groupe de formation G2 du décor ('.implode(' ; ', $gaps).')') === FALSE) {
+			return;
+		}
+
+		FeatureLib::updateFeature($this->getStructure(FixtureLib::G4), 'hasCommunitySections', TRUE);
+		$this->forgetMemoized();
+
+		foreach([
+			[FixtureLib::G3, 'mes-fermes', self::EMAIL_MEMBER, StructureUi::urlCommunityProfile(...)],
+			[FixtureLib::G4, 'mes-fermes', self::EMAIL_ADMIN, StructureUi::urlCommunityProfile(...)],
+			[FixtureLib::G4, 'sous-groupes', self::EMAIL_ADMIN, StructureUi::urlStructureGeneral(...)],
+			[FixtureLib::G2, 'mes-fermes', 'decor.g2.eleve@example.org', StructureUi::urlCommunityProfile(...)],
+			[FixtureLib::G2, 'sous-groupes', 'decor.g2.enseignant@example.org', StructureUi::urlStructureGeneral(...)],
+		] as [$id, $page, $email, $url]) {
+
+			$path = '/groupe/'.$id.'/'.$page;
+			$data = new \stdClass();
+
+			if($this->assertEquals(\ViewAction::class, $this->execute('GET', $path, [], $email, $data), $path.' se rend') === FALSE) {
+				continue;
+			}
+
+			$class = StructureUi::getClass($data->eStructure);
+			$items = new $class()->getNavItems($data->eStructure, FALSE);
+			$tab = $this->getTab($page, $data);
+
+			if($this->assertTrue(array_key_exists($tab, $items), $path.' allume une rubrique du menu') === FALSE) {
+				continue;
+			}
+
+			$this->assertEquals($url($data->eStructure), $items[$tab]['href'], $path.' allume la rubrique d\'où elle s\'ouvre');
+
+		}
+
+	}
+
+	/** La rubrique que la vue de la page pose sur son gabarit. */
+	private function getTab(string $page, \stdClass $data): string {
+
+		$template = new class implements \CommunityCommonTemplate {
+			public string $tab = '';
+			public ?string $title = NULL;
+			public ?string $mainTitle = NULL;
+		};
+
+		$view = $this->getView('structure/community', '/groupe/{id}/'.$page);
+
+		ob_start();
+
+		try {
+			new \ReflectionProperty(\View::class, 'callback')->getValue($view)->call($view, $data, $template);
+		} finally {
+			ob_end_clean();
+		}
+
+		return $template->tab;
+
+	}
+
 	public function testRoute(): void {
 
 		if($this->assertDecor() === FALSE) {
@@ -127,13 +198,17 @@ class CommunityMenuTest extends \dev\TransactionTest {
 
 		$dataView = new \stdClass();
 		$this->assertEquals(\ViewAction::class, $this->execute('GET', 'structure/structure:update', ['id' => FixtureLib::G4], self::EMAIL_ADMIN, $dataView), 'l\'administrateur reçoit la page');
-		$this->assertTrue($dataView->e->offsetExists('shareCounts'), 'le compte des partages se prépare pour l\'administrateur');
 
 		$this->assertEquals(\NotAllowedAction::class, $this->execute('GET', 'structure/structure:update', ['id' => FixtureLib::G3], self::EMAIL_OTHER), 'qui n\'est pas membre est refusé');
 		$this->assertEquals(\NotAllowedAction::class, $this->execute('GET', 'structure/structure:update', ['id' => FixtureLib::F1], self::EMAIL_PLANNING), 'le paramétrage d\'une ferme reste refusé à son membre qui ne l\'administre pas');
 
 		$this->assertEquals(\NotAllowedAction::class, $this->execute('POST', 'structure/structure:doUpdate', ['id' => FixtureLib::G3, 'name' => 'Nom forgé'], self::EMAIL_MEMBER), 'un membre qui n\'administre pas ne modifie pas le profil');
 		$this->assertEquals(\NotAllowedAction::class, $this->execute('POST', 'structure/community:doUpdateRules', ['id' => FixtureLib::G3, 'rules' => 'Règles forgées'], self::EMAIL_MEMBER), 'ni les règles');
+
+		// Un réseau n'a plus de règles (décidé le 2026-12-17) : ni onglet, ni case à l'adhésion, qui se gardent par
+		// `acceptRules()`, et son administrateur ne les écrit plus
+		$this->assertFalse($this->getStructure(FixtureLib::G4)->acceptRules(), 'un réseau n\'a pas de règles');
+		$this->assertEquals(\NotExpectedAction::class, $this->execute('POST', 'structure/community:doUpdateRules', ['id' => FixtureLib::G4, 'rules' => 'Règles du réseau'], self::EMAIL_ADMIN), 'l\'administrateur d\'un réseau n\'écrit pas de règles');
 		$this->assertEquals(\NotAllowedAction::class, $this->execute('POST', 'structure/community:doUpdateFeature', ['id' => FixtureLib::G3, 'feature' => 'hasCommunitySections', 'value' => 1], self::EMAIL_MEMBER), 'ni les fonctionnalités');
 
 	}
@@ -161,6 +236,44 @@ class CommunityMenuTest extends \dev\TransactionTest {
 			foreach(['leave', 'leaveLastAdmin', 'leaveFarms', 'leaveMine', 'leaveAccess', 'profile', 'rules'] as $text) {
 				$this->assertTrue($class::getText($eStructure, $text) !== '', $communityType.' nomme '.$text);
 			}
+
+		}
+
+	}
+
+	/**
+	 * Le dernier administrateur qui part lit la phrase de son type, celle que son panneau lui montre déjà, et il reste.
+	 */
+	public function testTheLastAdminReadsTheRefusalOfTheType(): void {
+
+		if($this->assertDecor() === FALSE) {
+			return;
+		}
+
+		foreach([
+			FixtureLib::G4 => 'Vous êtes le dernier administrateur de ce réseau. Nommez-en un autre avant de partir, sans quoi personne ne pourrait plus l\'administrer.',
+			FixtureLib::G2 => 'Vous êtes le dernier formateur de ce groupe. Nommez-en un autre avant de partir, sans quoi personne ne pourrait plus l\'administrer.'
+		] as $structure => $message) {
+
+			$eStructure = $this->getStructure($structure);
+			$members = MemberLib::getAdminsByStructure($eStructure)->getIds();
+
+			if($this->assertTrue($members !== [], $eStructure['communityType'].' a un administrateur') === FALSE) {
+				return;
+			}
+
+			$last = array_pop($members);
+
+			foreach($members as $member) {
+				MemberLib::leave(MemberLib::getById($member));
+			}
+
+			$fw = new \FailWatch();
+
+			MemberLib::leave(MemberLib::getById($last));
+
+			$this->assertEquals(['Member::leaveLastAdmin' => $message], array_column($fw->format(), 1, 0), $eStructure['communityType'].', le refus');
+			$this->assertEquals(1, MemberLib::countAdminsByStructure($eStructure), $eStructure['communityType'].' garde son administrateur');
 
 		}
 

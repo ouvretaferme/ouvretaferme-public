@@ -3,6 +3,15 @@ namespace cash;
 
 class TransactionLib extends TransactionCrud {
 
+	// Ce qui libère un mouvement que la banque a déjà traité (`getCashflowsTaken()`)
+	const TAKEN_RECONCILIATION = 'reconciliation';
+	const TAKEN_RECONCILIATIONS = 'reconciliations';
+	const TAKEN_REGISTER = 'register';
+	const TAKEN_ALLOCATION = 'allocation';
+	const TAKEN_ALLOCATION_RECONCILIATION = 'allocation-reconciliation';
+	const TAKEN_TRANSFER = 'transfer';
+	const TAKEN_LOCKED = 'locked';
+
 	/**
 	 * L'import d'un cahier relié à un prestataire du registre (`PartnerLib`) : la fenêtre part de la fin du dernier
 	 * import réussi, ou d'un an en arrière, jamais avant ce que le cahier peut recevoir. `$fromDate` force le point de
@@ -125,16 +134,41 @@ class TransactionLib extends TransactionCrud {
 
 		// L'ordre compte : rapprocher d'abord ce qui peut l'être, rattacher ensuite le brouillard
 		// existant, écrire enfin ce qui manque encore. Les remboursements viennent après les charges,
-		// dont ils tirent la vente d'origine sur laquelle chercher l'avoir. Les versements passent
-		// avant le brouillard : ils y cherchent un mouvement bancaire encore libre, là où
-		// `attachExistingCash()` reprend ceux dont une ligne de caisse a déjà consommé le mouvement.
+		// dont ils tirent la vente d'origine sur laquelle chercher l'avoir.
 		$result['reconciled'] = self::reconciliateWaitingByPayment($eRegister, $result['imported']) + self::reconciliateWaitingBySameDay($eRegister) + self::reconciliateWaitingBySum($eRegister);
 		$result['refunded'] = self::reconciliateWaitingRefunds($eRegister);
-		$result['payoutReconciled'] = self::reconciliateWaitingPayouts($eRegister) + self::reconciliateManualPayouts($eRegister);
-		$result['attached'] = self::attachExistingCash($eRegister);
-		$result['cashed'] = self::importReconciledInCash($eRegister);
 
-		return $result;
+		return $result + self::reconciliatePayouts($eRegister);
+
+	}
+
+	/**
+	 * Les passes qui rapprochent les versements puis écrivent au cahier, à la fin d'un import du cahier et après un import
+	 * bancaire (`BankObserverLib::cashflowImported()`).
+	 *
+	 * Les versements passent avant le brouillard : ils y cherchent un mouvement bancaire encore libre, là où
+	 * `attachExistingCash()` reprend ceux dont une ligne de caisse a déjà consommé le mouvement.
+	 *
+	 * Avec `$onlyNamed`, un versement ne prend que le mouvement dont le libellé nomme le partenaire
+	 * (`getCashflowAutomatic()`).
+	 *
+	 * Avec `$onlyPayouts`, seuls les versements se rattachent et s'écrivent : un import bancaire n'apporte rien aux
+	 * encaissements ni aux remboursements, que chaque import du cahier reprend.
+	 *
+	 * Un versement que `attachExistingCash()` rapproche compte parmi les versements rapprochés comme parmi les lignes rattachées.
+	 *
+	 * @return array{payoutReconciled: int, attached: int, cashed: int}
+	 */
+	public static function reconciliatePayouts(Register $eRegister, bool $onlyNamed = FALSE, bool $onlyPayouts = FALSE): array {
+
+		$payoutReconciled = self::reconciliateWaitingPayouts($eRegister, $onlyNamed) + self::reconciliateManualPayouts($eRegister, $onlyNamed);
+		$attached = self::attachExistingCash($eRegister, $payoutReconciled, $onlyPayouts);
+
+		return [
+			'payoutReconciled' => $payoutReconciled,
+			'attached' => $attached,
+			'cashed' => self::importReconciledInCash($eRegister, $onlyPayouts),
+		];
 
 	}
 
@@ -230,6 +264,11 @@ class TransactionLib extends TransactionCrud {
 			}
 
 			$ePayment = $cPayment[$eTransaction['paymentExternalId']];
+
+			// Constaté payé sans son montant, le règlement ne compterait rien, et l'avis de Stripe ne trouverait plus rien à payer
+			if($ePayment['amountIncludingVat'] === NULL) {
+				continue;
+			}
 
 			// Passé le délai, seule se reprend la charge d'une souscription que l'import Stripe vient d'écrire en attente
 			// (`createFromCharge()`) : toute autre transaction garde sa borne, celles d'un premier import comprises
@@ -1016,23 +1055,27 @@ class TransactionLib extends TransactionCrud {
 
 		Transaction::model()->beginTransaction();
 
-			// Relu dans la transaction : une validation du brouillard depuis l'affichage fige le rapprochement,
-			// et `CashLib::delete()` ne supprimerait alors qu'une partie des lignes
-			Transaction::model()
-				->select('status', 'reconciliation', 'payment', 'register')
-				->get($e);
+			// Relu sous verrou : une validation du brouillard depuis l'affichage fige le rapprochement, et `CashLib::delete()`
+			// ne supprimerait alors qu'une partie des lignes. La transaction se verrouille d'abord, en première lecture, puis
+			// ses lignes, que la validation verrouille aussi avant de les passer validées (`CashLib::validateUntilDate()`)
+			if(Transaction::model()->reloadForUpdate($e, ['status', 'reconciliation', 'payment', 'register']) === FALSE) {
+				Transaction::model()->commit();
+				throw new \NotExistsAction('Transaction #'.$e['id']);
+			}
 
 			$cCash = Cash::model()
 				->select(Cash::getSelection())
 				->whereRegister($e['register'])
 				->whereTransaction($e)
 				->whereStatus('!=', Cash::DELETED)
+				->option('for-update')
 				->getCollection();
 
 			$e['cCash'] = $cCash;
 
+			// Rien n'est écrit : `commit()` ferme ce niveau, quand `rollBack()` déferait aussi la transaction d'un appelant
 			if($e->acceptCancelReconciliation() === FALSE) {
-				Transaction::model()->rollBack();
+				Transaction::model()->commit();
 				throw new \NotExpectedAction('Transaction #'.$e['id'].' reconciliation cannot be canceled');
 			}
 
@@ -1470,7 +1513,8 @@ class TransactionLib extends TransactionCrud {
 	 *
 	 * `reconciliateRefundByCreditNote()` couvre déjà l'avoir créé depuis l'écran de la vente ; cette
 	 * passe reprend tous les autres chemins, dont l'avoir importé ou saisi ailleurs. Elle reprend de même le
-	 * remboursement d'une recharge de cagnotte, dont le débit s'écrit à la relecture des remboursements SumUp.
+	 * remboursement d'une recharge de cagnotte, dont le débit s'écrit à la relecture des remboursements par le prestataire,
+	 * ou ici quand la recharge a été payée par un lien (`debitRefundWallet()`).
 	 *
 	 * Un remboursement sans parent n'a pas de charge d'origine, donc aucune vente sur laquelle
 	 * chercher : il n'y a rien à rejouer pour lui.
@@ -1494,6 +1538,9 @@ class TransactionLib extends TransactionCrud {
 
 			$eTransactionOrigin = self::getById($eTransaction['parent']['id']);
 
+			// Avant la transaction du rapprochement : le débit a la sienne, qui prend la fiche du client avant ses mouvements
+			self::debitRefundWallet($eTransactionOrigin);
+
 			$reconciliated = FALSE;
 
 			// La ligne de caisse suit dans la passe d'après, comme pour tout rapprochement
@@ -1516,18 +1563,67 @@ class TransactionLib extends TransactionCrud {
 	}
 
 	/**
+	 * Débite la cagnotte des remboursements d'une recharge payée par un lien, quand ni l'avis du prestataire ni sa reprise
+	 * horaire ne les ont lus. `\payment\WalletLib::refundPayment()` juge la recharge et ce qui est déjà débité.
+	 */
+	private static function debitRefundWallet(Transaction $eTransactionOrigin): void {
+
+		if($eTransactionOrigin['source'] !== Transaction::WALLET) {
+			return;
+		}
+
+		$cTransactionRefund = Transaction::model()
+			->select(['id', 'externalId', 'amount', 'date'])
+			->whereParent($eTransactionOrigin)
+			->whereType(Transaction::DEBIT)
+			->or(
+				fn() => $this->whereSource(NULL),
+				fn() => $this->whereSource(Transaction::WALLET)
+			)
+			->getCollection();
+
+		$transactionsFailed = self::getRefundsFailed($cTransactionRefund);
+
+		\payment\WalletLib::refundPayment(\structure\Structure::getConnected(), $eTransactionOrigin['payment'], $cTransactionRefund->makeArray(fn(Transaction $e) => [
+			'id' => $e['externalId'],
+			'amount' => (float)$e['amount'],
+			'datetime' => $e['date'],
+			'isFailed' => in_array($e['id'], $transactionsFailed, TRUE),
+		]));
+
+	}
+
+	/**
+	 * Ceux de ces remboursements que Stripe n'a pas pu mener au bout : ils gardent leur mouvement, et leur retour s'y
+	 * rattache (`prepareRefundFailure()`). Chez SumUp, le crédit rattaché à un remboursement dit l'inverse, un client
+	 * remboursé par le Compte pro (`Transaction::isPaidByAccount()`).
+	 *
+	 * @return int[]
+	 */
+	private static function getRefundsFailed(\Collection $cTransactionRefund): array {
+
+		return Transaction::model()
+			->wherePartner(Transaction::STRIPE)
+			->whereParent('IN', $cTransactionRefund)
+			->whereType(Transaction::CREDIT)
+			->getColumn('parent')
+			->getIds();
+
+	}
+
+	/**
 	 * Les versements restés en attente dont le mouvement bancaire existe désormais.
 	 *
 	 * Symétrique de `reconciliateWaitingByPayment()` pour les versements : leur rapprochement ne joue
 	 * qu'une fois, à leur import (`createFromPayout()`), et un versement déjà connu n'est jamais
-	 * rejoué — les imports suivants le voient en déjà importé. Or le mouvement bancaire arrive souvent
-	 * après : la banque met quelques jours à le publier, et l'import qui l'apporte ne touche pas au
-	 * cahier de caisse. Sans cette passe, le versement attendrait un rapprochement manuel.
+	 * rejoué, les imports suivants le voyant en déjà importé. Or le mouvement bancaire arrive souvent
+	 * après, la banque mettant quelques jours à le publier : cette passe se joue à l'import bancaire qui
+	 * l'apporte (`BankObserverLib::cashflowImported()`), et à chaque import du cahier.
 	 *
 	 * Même prudence qu'à l'import : on ne rapproche que lorsqu'un seul mouvement bancaire convient,
 	 * sinon on laisse l'utilisateur trancher depuis le cahier.
 	 */
-	public static function reconciliateWaitingPayouts(Register $eRegister): int {
+	public static function reconciliateWaitingPayouts(Register $eRegister, bool $onlyNamed = FALSE): int {
 
 		$cTransaction = Transaction::model()
 			->select(Transaction::getSelection())
@@ -1542,14 +1638,21 @@ class TransactionLib extends TransactionCrud {
 
 		foreach($cTransaction as $eTransaction) {
 
+			// Lu avant la transaction, dont les verrous doivent être la première lecture
+			$eCashflow = self::getCashflowAutomatic(self::getCashflowsToReconciliate($eTransaction), $onlyNamed ? $eRegister : new Register());
+
+			if($eCashflow->empty()) {
+				continue;
+			}
+
 			$reconciliated = FALSE;
 
 			// La ligne de caisse suit dans la passe d'après, comme pour tout rapprochement
 			$written = self::runIsolated(
 				'cash\Transaction::reconciliateWaitingPayouts',
 				['transaction' => $eTransaction['id']],
-				function() use ($eTransaction, &$reconciliated) {
-					$reconciliated = self::reconciliatePayoutByCashflow($eTransaction);
+				function() use ($eTransaction, $eCashflow, &$reconciliated) {
+					$reconciliated = self::reconciliatePayoutLocked($eTransaction, $eCashflow);
 				}
 			);
 
@@ -1560,6 +1663,62 @@ class TransactionLib extends TransactionCrud {
 		}
 
 		return $reconciled;
+
+	}
+
+	/**
+	 * L'import de la banque, celui du cahier et une saisie à la main peuvent traiter le même versement au même moment. Le
+	 * mouvement puis le versement se verrouillent, dans l'ordre de `reconciliateWithCashflowOffered()`, et le candidat se
+	 * cherche de nouveau : un versement soldé ou un mouvement pris depuis sa lecture est laissé, sans que ce soit une erreur.
+	 */
+	private static function reconciliatePayoutLocked(Transaction $e, \bank\Cashflow $eCashflow): bool {
+
+		if(
+			\bank\Cashflow::model()->lockForUpdate($eCashflow) === FALSE or
+			self::lockWaiting($e) === FALSE
+		) {
+			return FALSE;
+		}
+
+		$eCashflowLocked = self::getCashflowAutomatic(self::getCashflowsToReconciliate($e));
+
+		if($eCashflowLocked->empty() or $eCashflowLocked->is($eCashflow) === FALSE) {
+			return FALSE;
+		}
+
+		self::reconciliateWithCashflow($e, $eCashflowLocked);
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Le mouvement que le rapprochement automatique prend parmi ceux qui répondent à un versement, vide s'il s'abstient.
+	 *
+	 * Le mouvement se juge une fois seul : un autre du même montant laisse le doute, même écarté du cahier ou au libellé
+	 * d'un tiers. Écarté du cahier (`SuggestionLib::ignore()`), il ne se prend plus que depuis le panneau « Rattacher le
+	 * mouvement bancaire ».
+	 *
+	 * Avec un cahier, le libellé doit aussi nommer son partenaire. L'import bancaire le demande, parce que le cahier y passe
+	 * avant l'abonnement qu'un virement du même montant paie (`\subscription\BankObserverLib`) : un libellé muet attend
+	 * l'import du cahier.
+	 */
+	private static function getCashflowAutomatic(\Collection $cCashflow, Register $eRegisterNamed = new Register()): \bank\Cashflow {
+
+		if($cCashflow->count() !== 1) {
+			return new \bank\Cashflow();
+		}
+
+		$eCashflow = $cCashflow->first();
+
+		if(
+			$eCashflow['cashStatus'] === \bank\Cashflow::IGNORED or
+			($eRegisterNamed->notEmpty() and SuggestionLib::acceptCashflow($eRegisterNamed, $eCashflow) === FALSE)
+		) {
+			return new \bank\Cashflow();
+		}
+
+		return $eCashflow;
 
 	}
 
@@ -1575,11 +1734,11 @@ class TransactionLib extends TransactionCrud {
 	 *
 	 * Même prudence qu'à l'import : on ne rattache que lorsqu'un seul mouvement convient.
 	 */
-	public static function reconciliateManualPayouts(Register $eRegister): int {
+	public static function reconciliateManualPayouts(Register $eRegister, bool $onlyNamed = FALSE): int {
 
 		$reconciled = 0;
 
-		foreach(self::getManualPayoutsReconciliable($eRegister) as $eCash) {
+		foreach(self::getManualPayoutsReconciliable($eRegister, $onlyNamed) as $eCash) {
 
 			$written = self::runIsolated(
 				'cash\Transaction::reconciliateManualPayouts',
@@ -1601,7 +1760,7 @@ class TransactionLib extends TransactionCrud {
 	 * Les lignes saisies à la main pour solder un versement auxquelles un seul mouvement bancaire
 	 * correspond, posé sous `eCashflowCandidate`.
 	 */
-	public static function getManualPayoutsReconciliable(Register $eRegister): \Collection {
+	public static function getManualPayoutsReconciliable(Register $eRegister, bool $onlyNamed = FALSE): \Collection {
 
 		$select = Cash::getSelection();
 		$select['transaction'] = ['type', 'amount', 'date'];
@@ -1619,9 +1778,7 @@ class TransactionLib extends TransactionCrud {
 
 		foreach($cCash as $eCash) {
 
-			$cCashflow = self::getCashflowsForPayout($eCash['transaction']);
-
-			$eCash['eCashflowCandidate'] = ($cCashflow->count() === 1) ? $cCashflow->first() : new \bank\Cashflow();
+			$eCash['eCashflowCandidate'] = self::getCashflowAutomatic(self::getCashflowsForPayout($eCash['transaction'])['free'], $onlyNamed ? $eRegister : new Register());
 
 		}
 
@@ -1799,6 +1956,65 @@ class TransactionLib extends TransactionCrud {
 	}
 
 	/**
+	 * Les transactions rapprochées d'une facture électronique qui attend le règlement de son acompte (`eDepositAwaited`), de la
+	 * plus ancienne à la plus récente : le compte les a reçues, le cahier n'a pas encore leur ligne (`importInCash()`). Celle
+	 * d'une période déjà validée reste en écart, et ne retient pas les validations suivantes : l'acompte réglé, sa ligne entre
+	 * au premier jour ouvert (`Register::getImportDate()`).
+	 *
+	 * Avec le dernier import du cahier, celles dont l'acompte a été réglé depuis lui en sont aussi, `eDepositAwaited` vide :
+	 * l'import suivant écrit leur ligne, et la page ne la propose pas à la saisie. Un import qui ne l'a pas écrite les laisse en
+	 * écart. Une validation et une saisie à la main ne le donnent pas : elles jouent l'import avant de lire ce qui manque.
+	 */
+	public static function getDepositAwaited(Register $eRegister, Import $eImport = new Import()): \Collection {
+
+		$cTransaction = Transaction::model()
+			->select(['id', 'date', 'type', 'amount', 'fee', 'payment' => ['status', 'cashStatus', 'invoice'], 'invoicing'])
+			->whereRegister($eRegister)
+			->whereStatus(Transaction::RECONCILED)
+			->whereSource(Transaction::INVOICING)
+			->whereDate('>=', fn() => date('Y-m-d', strtotime($eRegister['closedAt'].' + 1 DAY')), if: $eRegister['closedAt'] !== NULL)
+			->sort(['date' => SORT_ASC])
+			->getCollection()
+			->filter(fn($eTransaction) => ($eTransaction['payment']['cashStatus'] ?? NULL) === \payment\Payment::WAITING and $eTransaction['payment']['status'] === \payment\Payment::PAID);
+
+		SuggestionLib::fillDepositAwaited($cTransaction);
+
+		$paid = $eImport->empty() ? [] : self::getDepositPaidSince($cTransaction, $eImport);
+
+		return $cTransaction->filter(fn($eTransaction) => $eTransaction['eDepositAwaited']->notEmpty() or in_array($eTransaction['payment']['invoice']['id'] ?? NULL, $paid));
+
+	}
+
+	/**
+	 * Les factures de ces transactions dont un acompte a été réglé depuis le début de cet import, par l'heure où ce règlement a
+	 * été enregistré. Un règlement ajouté « à payer » avant l'import garde cette première heure une fois payé.
+	 *
+	 * @return int[]
+	 */
+	private static function getDepositPaidSince(\Collection $cTransaction, Import $eImport): array {
+
+		$invoiceIds = $cTransaction->getColumnCollection('payment')->getColumnCollection('invoice')->getIds();
+
+		return ($invoiceIds === []) ? [] : \payment\Payment::model()
+			->join(\selling\Invoice::model(), 'm1.invoice = m2.id')
+			->where('m1.structure', \structure\Structure::getConnected())
+			->where('m2.depositOf', 'IN', $invoiceIds)
+			->where('m1.status', \payment\Payment::PAID)
+			->where('m1.createdAt', '>=', $eImport['createdAt'])
+			->getColumn(new \Sql('m2.depositOf', 'int'));
+
+	}
+
+	/** L'acompte à régler avant une validation au $date, vide quand aucune de ces transactions (`getDepositAwaited()`) n'y est datée. */
+	public static function getDepositAwaitedUntil(\Collection $cTransaction, string $date): \selling\Invoice {
+
+		$eTransaction = $cTransaction->find(fn($eTransaction) => $eTransaction['eDepositAwaited']->notEmpty() and substr($eTransaction['date'], 0, 10) <= $date, limit: 1);
+
+		return $eTransaction->empty() ? new \selling\Invoice() : $eTransaction['eDepositAwaited'];
+
+	}
+
+	/**
 	 * Sous quel angle cette transaction a-t-elle quelque chose à se voir proposer : NULL s'il n'y a
 	 * rien, FALSE pour un document du montant exact, TRUE pour un règlement partiel. Sans candidat,
 	 * le rapprochement manuel n'ouvrirait qu'un écran vide, et l'entrée est masquée dans le cahier.
@@ -1884,8 +2100,8 @@ class TransactionLib extends TransactionCrud {
 	 *
 	 * Il est volontairement plus large que ce qu'il évite, et doit le rester : sa fenêtre couvre
 	 * celles de toutes les transactions, l'exclusion des documents déjà portés par un règlement
-	 * candidat n'y est pas reprise, et un document y entre sous ses deux signes, une facture
-	 * électronique étant stockée en positif, avoir compris.
+	 * candidat n'y est pas reprise, et un document y entre sous ses deux signes, que l'arbitre
+	 * départage par le type de la facture.
 	 */
 	private static function getReconciliableDocumentAmounts(\Collection $cTransaction): array {
 
@@ -1911,24 +2127,26 @@ class TransactionLib extends TransactionCrud {
 		$eStructure = \structure\Structure::getConnected();
 
 		// Une requête est consommée par sa lecture et le modèle est un singleton : chaque famille se
-		// redemande plutôt que de se garder pour ses deux lectures
+		// redemande plutôt que de se garder pour ses deux lectures. Chacune se lit sur ce que le document doit,
+		// comme l'arbitre : une facture, ses acomptes déduits
 		$models = [
 			// `invoice IS NULL` n'est pas repris : son index, croisé avec celui du profil, fait choisir
 			// à MySQL une intersection qui lit 4 478 lignes là où la seule fenêtre de dates en lit
 			// 4 005 (48 ms contre 7 le 20/09/2026). L'arbitre le pose, lui
-			fn() => \selling\Sale::model()
+			'priceIncludingVat' => fn() => \selling\Sale::model()
 				->whereStructure($eStructure)
 				->whereProfile(\selling\Sale::SALE)
 				->wherePreparationStatus('IN', CashSetting::SALE_STATUSES)
 				->whereDeliveredAt('>=', $dateMin)
 				->whereDeliveredAt('<=', $dateMax),
-			fn() => \selling\Invoice::model()
+			'netPriceIncludingVat' => fn() => \selling\Invoice::model()
 				->whereStructure($eStructure)
 				->whereStatus(\selling\Invoice::GENERATED)
 				->whereInvoicing(NULL)
 				->whereDate('>=', $dateMin)
 				->whereDate('<=', $dateMax),
-			fn() => \invoicing\Invoicing::model()
+			'('.\invoicing\InvoicingLib::getRequiredAmountSql().')' => fn() => \invoicing\Invoicing::model()
+				->where(\invoicing\InvoicingLib::getDirectionCondition(\invoicing\Invoicing::OUT))
 				->whereStatus(\invoicing\Invoicing::SYNCHRONIZED)
 				->whereVisible(TRUE)
 				->whereDate('>=', $dateMin)
@@ -1937,17 +2155,17 @@ class TransactionLib extends TransactionCrud {
 
 		$acceptPartial = $cTransaction->find(fn($eTransaction) => $eTransaction->acceptPartial())->notEmpty();
 
-		foreach($models as $model) {
+		foreach($models as $required => $model) {
 
 			$cDocument = $model()
-				->select(['id', 'priceIncludingVat'])
+				->select(['id', 'required' => new \Sql($required, 'float')])
 				->wherePaymentAmount(NULL)
-				->wherePriceIncludingVat('IN', $amounts)
+				->where($required.' IN ('.implode(', ', $amounts).')')
 				->getCollection();
 
 			foreach($cDocument as $eDocument) {
 
-				$price = (float)$eDocument['priceIncludingVat'];
+				$price = $eDocument['required'];
 
 				$documents['amounts'][self::getAmountKey($price)] = TRUE;
 				$documents['amounts'][self::getAmountKey(-$price)] = TRUE;
@@ -1960,8 +2178,8 @@ class TransactionLib extends TransactionCrud {
 
 			$eDocumentMax = $model()
 				->select([
-					'priceMax' => new \Sql('MAX(priceIncludingVat)', 'float'),
-					'remainingMax' => new \Sql('MAX(priceIncludingVat - COALESCE(paymentAmount, 0))', 'float'),
+					'priceMax' => new \Sql('MAX('.$required.')', 'float'),
+					'remainingMax' => new \Sql('MAX('.$required.' - COALESCE(paymentAmount, 0))', 'float'),
 				])
 				->get();
 
@@ -2029,11 +2247,12 @@ class TransactionLib extends TransactionCrud {
 	}
 
 	/**
-	 * Ce que « Confirmer les propositions » rapproche : les propositions exclusives dont l'écart ne dépasse
+	 * Ce que « Confirmer les N » rapproche : les propositions exclusives dont l'écart ne dépasse
 	 * pas le seuil de la structure, jugées sur toute la file. `getWaiting()` cherche les candidats de chaque
 	 * transaction une à une : il ne reçoit que celles que `getProposableIds()` retient, sans requête par transaction.
+	 * `$until` ne rend que celles datées jusqu'à ce jour, jugées elles aussi sur toute la file.
 	 */
-	public static function getConfirmable(Register $eRegister): \Collection {
+	public static function getConfirmable(Register $eRegister, ?string $until = NULL): \Collection {
 
 		$transactions = self::getProposableIds($eRegister);
 
@@ -2042,7 +2261,18 @@ class TransactionLib extends TransactionCrud {
 			return new \Collection();
 		}
 
-		return self::getProposedExclusive($eRegister, self::getWaiting($eRegister, $transactions))
+		return self::getConfirmableAmong($eRegister, self::getWaiting($eRegister, $transactions))
+			->find(fn($eTransaction) => ($until === NULL or substr($eTransaction['date'], 0, 10) <= $until));
+
+	}
+
+	/**
+	 * `getConfirmable()` parmi des transactions que `getWaiting()` a déjà lues, et qui comprennent toutes celles de
+	 * `getProposableIds()` : l'exclusivité d'une proposition se juge sur toute la file.
+	 */
+	public static function getConfirmableAmong(Register $eRegister, \Collection $cTransaction): \Collection {
+
+		return self::getProposedExclusive($eRegister, $cTransaction)
 			->find(fn($eTransaction) => $eTransaction['ePaymentProposed']['gapBeyond'] === FALSE);
 
 	}
@@ -2183,35 +2413,29 @@ class TransactionLib extends TransactionCrud {
 	}
 
 	/**
-	 * « Confirmer les propositions » : chaque proposition de `getConfirmable()` est prise comme le ferait son bouton, relue
+	 * « Confirmer les N » : chaque proposition de `getConfirmable()` est prise comme le ferait son bouton, relue
 	 * en base au moment du geste plutôt que reçue de l'écran, qui a pu vieillir entre-temps. Chaque
 	 * rapprochement s'écrit isolément, puis sa ligne de caisse à part, comme le bouton l'écrit après
 	 * lui : une ligne ratée ne défait pas le rapprochement, `importReconciledInCash()` la rattrape.
 	 *
-	 * @param int $waiting Le nombre de propositions laissées proposées faute de connexion à la plateforme agréée
-	 * (`getHeldWithoutConnection()`), que le message dit à côté des rapprochements faits.
+	 * @param ?\Collection $cPaymentReconciled Les règlements rapprochés, dont le message dit si la déclaration attend.
+	 * @param ?string $until La borne du panneau d'où part le geste, qui ne confirme que ce que le panneau montre.
 	 */
-	public static function reconciliateProposed(Register $eRegister, ?int &$waiting = NULL): int {
+	public static function reconciliateProposed(Register $eRegister, ?\Collection &$cPaymentReconciled = NULL, ?string $until = NULL): int {
 
-		$cTransaction = self::getConfirmable($eRegister);
+		$cTransaction = self::getConfirmable($eRegister, $until);
 
-		$transactionsWaiting = self::getHeldWithoutConnection($cTransaction);
-		$waiting = count($transactionsWaiting);
-
+		$cPaymentReconciled = new \Collection();
 		$reconciled = 0;
 
 		foreach($cTransaction as $eTransaction) {
-
-			if(in_array($eTransaction['id'], $transactionsWaiting, TRUE)) {
-				continue;
-			}
 
 			$ePass = self::getPassByPayment($eTransaction['ePaymentProposed']);
 
 			$written = self::runIsolated(
 				'cash\Transaction::reconciliateProposed',
 				['transaction' => $eTransaction['id']],
-				fn() => self::reconciliate($eTransaction, $eTransaction['ePaymentProposed'], ePass: $ePass, manual: TRUE)
+				fn() => self::reconciliate($eTransaction, $eTransaction['ePaymentProposed'], ePass: $ePass)
 			);
 
 			if($written === FALSE) {
@@ -2219,6 +2443,7 @@ class TransactionLib extends TransactionCrud {
 			}
 
 			$reconciled++;
+			$cPaymentReconciled[] = $eTransaction['ePaymentProposed'];
 
 			self::runIsolated(
 				'cash\Transaction::importInCash',
@@ -2231,64 +2456,6 @@ class TransactionLib extends TransactionCrud {
 		}
 
 		return $reconciled;
-
-	}
-
-	/**
-	 * Confirmer les propositions est un geste fait à la main, comme le bouton d'une seule (`reconciliate()`, `$manual`) :
-	 * une proposition qui constate payé le règlement d'une facture électronique s'y déclare encaissée, ce qui demande une
-	 * connexion valide à la plateforme agréée. Sans elle, ces propositions restent proposées et les autres se rapprochent :
-	 * la personne se reconnecte, puis confirme celles qui restent (décidé le 2026-12-10).
-	 *
-	 * `acceptCashed()` se juge sur ses seules colonnes, lues en une requête pour toutes les propositions : la relecture
-	 * entière de chaque facture électronique revient à `reconciliate()`, qui la recalcule.
-	 *
-	 * @return int[] Les transactions laissées proposées, aucune quand la connexion est valide.
-	 */
-	private static function getHeldWithoutConnection(\Collection $cTransaction): array {
-
-		$invoicings = [];
-
-		foreach($cTransaction as $eTransaction) {
-
-			$ePayment = $eTransaction['ePaymentProposed'];
-
-			if(
-				$ePayment['source'] === \payment\Payment::INVOICING and
-				$ePayment['status'] !== \payment\Payment::PAID
-			) {
-				$invoicings[$eTransaction['id']] = $ePayment['invoicing']['id'];
-			}
-
-		}
-
-		if($invoicings === []) {
-			return [];
-		}
-
-		$cInvoicing = \invoicing\Invoicing::model()
-			->select(['id', 'direction', 'pdpStatus', 'status', 'partner'])
-			->whereId('IN', array_values(array_unique($invoicings)))
-			->getCollection(index: 'id');
-
-		// Une facture électronique introuvable ne se déclare pas : son rapprochement échoue seul dans la boucle, sans
-		// retenir les autres propositions
-		$transactions = array_keys(array_filter($invoicings, fn(int $invoicing): bool => (
-			$cInvoicing->offsetExists($invoicing) and
-			$cInvoicing[$invoicing]->acceptCashed()
-		)));
-
-		if($transactions === []) {
-			return [];
-		}
-
-		try {
-			$connected = \invoicing\PlatformLib::isConnected();
-		} catch(\invoicing\PlatformUnreachableException) {
-			$connected = FALSE;
-		}
-
-		return $connected ? [] : $transactions;
 
 	}
 
@@ -2662,13 +2829,15 @@ class TransactionLib extends TransactionCrud {
 			->getCollection()
 		);
 
+		// Une facture se compare à ce qu'elle doit, acomptes déduits, et non à son total : c'est ce net que son
+		// règlement solde (`\payment\PaymentTransactionLib::recalculate()`)
 		$cElement->mergeCollection(\selling\Invoice::model()
 			->select(\selling\Invoice::getSelection())
 			->whereStructure($eStructure)
 			->wherePaymentAmount(NULL, if: $partial === FALSE)
-			->wherePriceIncludingVat($amount, if: $partial === FALSE)
-			->where('priceIncludingVat > '.$amount, if: $partial)
-			->where('(priceIncludingVat - COALESCE(paymentAmount, 0)) >= '.$amount, if: $partial)
+			->whereNetPriceIncludingVat($amount, if: $partial === FALSE)
+			->where('netPriceIncludingVat > '.$amount, if: $partial)
+			->where('(netPriceIncludingVat - COALESCE(paymentAmount, 0)) >= '.$amount, if: $partial)
 			->whereStatus(\selling\Invoice::GENERATED)
 			->whereInvoicing(NULL)
 			->whereId('NOT IN', $excluded['invoice'], if: $excluded['invoice'] !== [])
@@ -2678,20 +2847,29 @@ class TransactionLib extends TransactionCrud {
 			->getCollection()
 		);
 
-		// Une facture électronique est stockée en positif, avoir compris : c'est le type qui
-		// porte le sens, pas le montant
+		// Le cahier relié n'encaisse que des ventes, une facture d'achat n'y est jamais candidate. Un encaissement se
+		// compare au montant dû avec son signe, qu'une facture négative ne trouve pas. Un remboursement ne cherche que
+		// des avoirs, que leur émetteur envoie en négatif ou en positif : c'est le type qui en porte le sens
 		if($withDead === FALSE) {
 			\invoicing\InvoicingLib::whereAlive(\invoicing\Invoicing::model());
 		}
 
+		$requiredInvoicing = '('.\invoicing\InvoicingLib::getRequiredAmountSql('m1').')';
+
 		$cElement->mergeCollection(\invoicing\Invoicing::model()
 			->select(\invoicing\Invoicing::getSelection())
+			->where(\invoicing\InvoicingLib::getDirectionCondition(\invoicing\Invoicing::OUT, 'm1'))
 			->wherePaymentAmount(NULL, if: $partial === FALSE)
-			->wherePriceIncludingVat(abs($amount), if: $partial === FALSE)
-			->where('priceIncludingVat > '.$amount, if: $partial)
-			->where('(priceIncludingVat - COALESCE(paymentAmount, 0)) >= '.$amount, if: $partial)
+			->where($requiredInvoicing.' = '.$amount, if: $partial === FALSE and $amount > 0)
+			->where('ABS('.$requiredInvoicing.') = '.abs($amount), if: $partial === FALSE and $amount < 0)
+			->where($requiredInvoicing.' > '.$amount, if: $partial)
+			->where('('.$requiredInvoicing.' - COALESCE(paymentAmount, 0)) >= '.$amount, if: $partial)
 			->whereType('IN', \invoicing\InvoicingSetting::CREDIT_NOTE_TYPE_CODES, if: $amount < 0)
-			->whereType('NOT IN', \invoicing\InvoicingSetting::CREDIT_NOTE_TYPE_CODES, if: $amount > 0)
+			->or(
+				fn() => $this->whereType(NULL),
+				fn() => $this->whereType('NOT IN', \invoicing\InvoicingSetting::CREDIT_NOTE_TYPE_CODES),
+				if: $amount > 0
+			)
 			->whereStatus(\invoicing\Invoicing::SYNCHRONIZED)
 			->whereVisible(TRUE)
 			->whereId('NOT IN', $excluded['invoicing'], if: $excluded['invoicing'] !== [])
@@ -2701,9 +2879,10 @@ class TransactionLib extends TransactionCrud {
 			->getCollection()
 		);
 
-		// La demande de remboursement d'un avoir n'est pas candidate, donc n'a pas exclu plus haut l'avoir ni sa facture
+		// La demande de remboursement d'un avoir n'est pas candidate, donc n'a pas exclu plus haut l'avoir ni sa facture. Un
+		// avoir déduit de ce que doit un abonnement ne rend pas d'argent
 		if($amount < 0) {
-			$cElement = \payment\OnlineRefundLib::excludeRequested($cElement, pendingOnly: FALSE);
+			$cElement = \payment\OnlineRefundLib::excludeDeducted(\payment\OnlineRefundLib::excludeRequested($cElement, pendingOnly: FALSE));
 		}
 
 		// Les trois familles arrivent triées chacune de son côté : sans ce tri commun, l'ordre de la
@@ -2739,9 +2918,9 @@ class TransactionLib extends TransactionCrud {
 	 * aucun montant ne correspond, et le marché clos ne laisse plus découper son règlement (`acceptSum()`).
 	 *
 	 * Les transactions sont les crédits en attente du même jour et du même cahier, `$e` comprise, hors de celles qu'un
-	 * règlement s'est promises (`excludeMemorized()`). Les règlements sont ceux des ventes de caisse d'un marché clos
-	 * du même jour, du mode du cahier ou de la carte de repli, qu'aucune transaction ne porte encore, et dont le montant
-	 * couvre `$e` et au moins une autre transaction, à l'écart admis d'une vente de caisse près.
+	 * règlement s'est promises (`excludeMemorized()`). Les règlements sont ceux des ventes livrées du même jour, ventes
+	 * simples ou ventes de caisse d'un marché clos, du mode du cahier ou de la carte de repli, qu'aucune transaction ne
+	 * porte encore, et dont le montant couvre `$e` et au moins une autre transaction, à l'écart admis près.
 	 *
 	 * @return array{0: \Collection, 1: \Collection} les règlements puis les transactions, vides tous deux s'il n'y a rien
 	 * à rapprocher
@@ -2779,7 +2958,7 @@ class TransactionLib extends TransactionCrud {
 	}
 
 	/**
-	 * Les règlements de vente de caisse que des transactions en attente des jours donnés peuvent payer ensemble, par la
+	 * Les règlements de vente que des transactions en attente des jours donnés peuvent payer ensemble, par la
 	 * règle de `getGroupCandidates()` lue pour tous les jours à la fois : la file « À traiter » en fait une ligne chacun.
 	 * Chaque règlement porte le jour du groupe (`groupDay`), les transactions de ce jour dont `getGroupCandidates()`
 	 * retient ce règlement (`groupTransactions`, leurs identifiants, `getGroupCovered()`) et la première d'entre elles,
@@ -2791,9 +2970,13 @@ class TransactionLib extends TransactionCrud {
 	 * règlements). Les règlements, leur vente, son client et son marché, ceux qu'une transaction porte déjà, puis les
 	 * transactions des jours et leurs règlements mémorisés.
 	 *
+	 * `$transactionsExcluded` retire des transactions du compte sans les retirer du panneau : la file y met celles qui ont
+	 * déjà leur vente en face, dont la ligne dit autre chose.
+	 *
 	 * @param string[] $days
+	 * @param int[] $transactionsExcluded
 	 */
-	public static function getGroupPaymentsByDays(Register $eRegister, array $days): \Collection {
+	public static function getGroupPaymentsByDays(Register $eRegister, array $days, array $transactionsExcluded = []): \Collection {
 
 		$days = array_values(array_unique($days));
 
@@ -2810,7 +2993,9 @@ class TransactionLib extends TransactionCrud {
 		$byDay = [];
 
 		foreach(self::excludeMemorized(self::getGroupTransactions($eRegister, $days)) as $eTransaction) {
-			$byDay[substr($eTransaction['date'], 0, 10)][] = $eTransaction;
+			if(in_array($eTransaction['id'], $transactionsExcluded, TRUE) === FALSE) {
+				$byDay[substr($eTransaction['date'], 0, 10)][] = $eTransaction;
+			}
 		}
 
 		$cPaymentGroup = new \Collection();
@@ -2894,7 +3079,12 @@ class TransactionLib extends TransactionCrud {
 
 		$partner = $eRegister->getPartner();
 
-		return self::excludeReconciliated(self::getMarketSalePaymentModel($partner, self::getReconciliableMethods($eRegister['paymentMethod'], $partner))
+		// Une vente simple saisie pour la journée d'un marché porte, comme une vente de caisse, un seul règlement que le
+		// terminal a encaissé en une transaction par client
+		return self::excludeReconciliated(self::getReconciliablePaymentModel($partner, self::getReconciliableMethods($eRegister['paymentMethod'], $partner))
+			->where('m2.profile', 'IN', [\selling\Sale::SALE, \selling\Sale::SALE_MARKET])
+			->where('m2.preparationStatus', \selling\Sale::DELIVERED)
+			->where('m1.status', \payment\Payment::PAID)
 			->where(self::getPaymentDaysCondition($days))
 			->sort(['m1.id' => SORT_ASC])
 			->getCollection());
@@ -2902,8 +3092,8 @@ class TransactionLib extends TransactionCrud {
 	}
 
 	/**
-	 * La somme que les transactions d'un groupe peuvent atteindre : le règlement et l'écart admis d'une vente de caisse,
-	 * comme pour une seule transaction (`getManualGapMax()`). En deçà, l'écart va au compte que son montant désigne
+	 * La somme que les transactions d'un groupe peuvent atteindre : le règlement et l'écart admis d'un paiement par
+	 * carte, comme pour une seule transaction (`getManualGapMax()`). En deçà, l'écart va au compte que son montant désigne
 	 * (`SuggestionLib::importCreateGap()`).
 	 */
 	private static function getGroupAmountMax(\payment\Payment $ePayment): float {
@@ -2952,7 +3142,7 @@ class TransactionLib extends TransactionCrud {
 	/**
 	 * Rapproche du règlement choisi les transactions cochées, qui le paient ensemble : chacune porte le règlement et la
 	 * marque `GROUP`, et la première importée portera au cahier la ligne de la vente, l'écart et ses frais, les autres
-	 * leurs frais (`SuggestionLib::import()`). La vente et le règlement restent tels que la clôture du marché les a figés.
+	 * leurs frais (`SuggestionLib::import()`). Le règlement n'est pas découpé : la vente et lui restent tels quels.
 	 *
 	 * Le règlement et les transactions postés se cherchent parmi les candidats du panneau (`getGroupCandidates()`), la
 	 * transaction du panneau comprise, puis se relisent sous verrou dans la transaction qui écrit, comme le découpage par
@@ -3041,7 +3231,7 @@ class TransactionLib extends TransactionCrud {
 
 			foreach($cTransactionLocked as $eTransaction) {
 
-				self::reconciliate($eTransaction, $ePayment, manual: TRUE);
+				self::reconciliate($eTransaction, $ePayment);
 
 				$eTransaction['reconciliation'] = Transaction::GROUP;
 
@@ -3126,6 +3316,13 @@ class TransactionLib extends TransactionCrud {
 				throw new \NotExpectedAction(get_class($eElement).' #'.$eElement['id'].' carries a refund request');
 			}
 
+			// La transaction se relit sous verrou avant que le règlement ne se crée : deux envois du même rapprochement,
+			// que la page a tous deux trouvée en attente, créeraient sinon chacun le sien
+			if(self::lockWaiting($e) === FALSE) {
+				Transaction::model()->commit();
+				throw new \NotExpectedAction('Transaction #'.$e['id'].' is not waiting');
+			}
+
 			$ePayment = new \payment\Payment([
 				'structure' => \structure\Structure::getConnected(),
 				'method' => $e['register']['paymentMethod'],
@@ -3153,15 +3350,10 @@ class TransactionLib extends TransactionCrud {
 
 					\payment\PaymentTransactionLib::addCollection($eElement, new \Collection([$ePayment]));
 
-					self::declareManually(function() use($ePayment, $eElement) {
-
-						if($eElement->acceptCashed()) {
-							\invoicing\EventLib::addCashEventByPayment($ePayment, $eElement);
-						}
-
-						\invoicing\EventLib::addPaymentSentEventByPayment($ePayment, $eElement);
-
-					});
+					// Les déclarations ne partent qu'au commit de la transaction la plus externe, que `reconciliate()` peut
+					// encore défaire après elles
+					\invoicing\EventLib::addCashEventByPaymentWithoutFail($ePayment, $eElement);
+					\invoicing\EventLib::addPaymentSentEventByPayment($ePayment, $eElement, afterCommit: TRUE);
 
 					break;
 
@@ -3181,11 +3373,10 @@ class TransactionLib extends TransactionCrud {
 	 * refuser un fait que Stripe ne redonnera pas — l'argent a bougé — parce que sa contrepartie
 	 * comptable a échoué.
 	 *
-	 * @param bool $manual Rapproché depuis la page, par une personne qui peut se reconnecter à la plateforme agréée.
 	 * @param bool $alone Le règlement ne paie que cette transaction : relu sous verrou, il est refusé si une autre le porte
 	 * déjà, un groupe validé entre la lecture du panneau et l'envoi (`reconciliateGroup()`) ou un autre rapprochement.
 	 */
-	public static function reconciliate(Transaction $e, \payment\Payment $ePayment, ?string $source = NULL, ?\Element $eElement = NULL, \pass\Pass $ePass = new \pass\Pass(), bool $manual = FALSE, bool $alone = FALSE): void {
+	public static function reconciliate(Transaction $e, \payment\Payment $ePayment, ?string $source = NULL, ?\Element $eElement = NULL, \pass\Pass $ePass = new \pass\Pass(), bool $alone = FALSE): void {
 
 		$e->expects(['status', 'date']);
 
@@ -3215,10 +3406,10 @@ class TransactionLib extends TransactionCrud {
 
 		}
 
-		// Un règlement passé à PAID écrit sa vente, puis demande son abonnement (`\pass\PassLib::invoiceOnPayment()`), qu'une
-		// résiliation verrouille avant la vente (`\pass\PassLib::cancel()`). L'abonnement, que l'appelant lit avant d'ouvrir
-		// une transaction (`getPassByPayment()`), se verrouille donc ici en première lecture : sous REPEATABLE READ, la
-		// première lecture simple fixe l'instantané que liront les règlements
+		// Un règlement passé à PAID est écrit avant sa vente, quand une résiliation verrouille l'abonnement, puis la vente, avant
+		// de lire ce qui est réglé (`\pass\PassLib::cancel()`). L'abonnement, que l'appelant lit avant d'ouvrir une transaction
+		// (`getPassByPayment()`), se verrouille donc ici en première lecture : sous REPEATABLE READ, la première lecture simple
+		// fixe l'instantané que liront les règlements
 		Transaction::model()->beginTransaction();
 
 		if($ePass->notEmpty()) {
@@ -3255,6 +3446,13 @@ class TransactionLib extends TransactionCrud {
 
 		}
 
+		// L'attente lue par l'appelant se relit sous verrou, après le règlement : deux rapprochements de la même transaction
+		// avec deux règlements différents la passeraient tous deux, et le dernier écraserait le premier
+		if(self::lockWaiting($e) === FALSE) {
+			Transaction::model()->commit();
+			throw new \NotExpectedAction('Transaction #'.$e['id'].' is not waiting anymore');
+		}
+
 		// Une demande de remboursement n'est payée que par le remboursement que Stripe lui a donné
 		if(
 			self::isRefundRequest($ePayment) and
@@ -3281,25 +3479,23 @@ class TransactionLib extends TransactionCrud {
 					$ePayment['invoicing'] = $eElement;
 				}
 
+				// Celle d'un règlement choisi à la main n'a que son identifiant, et `PaymentLib::update()` la recalcule
+				if($source === Transaction::SELL_INVOICE) {
+					$eElement = \selling\InvoiceLib::getById($ePayment['invoice']);
+					$ePayment['invoice'] = $eElement;
+				}
+
 				$ePayment['status'] = \payment\Payment::PAID;
 				$ePayment['paidAt'] = substr($e['date'], 0, 10);
 				$ePayment['updatable'] = FALSE;
 
 				\payment\PaymentLib::update($ePayment, ['status', 'paidAt', 'updatable']);
 
-				// Payé ici, il se déclare encaissé ici, comme le règlement que le cahier crée (`reconciliateWithElement()`). Rapproché
-				// à la main, il attend une connexion valide : la personne qui rapproche peut se reconnecter, et le refus
-				// (`invoicing\Event::expired`) garde le règlement en attente plutôt que de le dire payé sans déclaration. Les passes
-				// de l'import rapprochent sans personne pour se reconnecter : l'argent reçu y est un fait, que la connexion
-				// manquante n'arrête pas (décidé le 2026-12-10)
+				// Payé ici, il se déclare encaissé ici, comme le règlement que le cahier crée (`reconciliateWithElement()`). L'argent reçu
+				// est un fait qu'une connexion manquante à la plateforme n'arrête pas, à la main comme à l'import (décidé le
+				// 2026-12-22)
 				if($source === Transaction::INVOICING) {
-
-					if($manual === FALSE) {
-						\invoicing\EventLib::addCashEventByPaymentWithoutFail($ePayment, $eElement);
-					} else if($eElement->acceptCashed()) {
-						self::declareManually(fn() => \invoicing\EventLib::addCashEventByPayment($ePayment, $eElement, afterCommit: TRUE));
-					}
-
+					\invoicing\EventLib::addCashEventByPaymentWithoutFail($ePayment, $eElement);
 				}
 
 			}
@@ -3325,17 +3521,15 @@ class TransactionLib extends TransactionCrud {
 	}
 
 	/**
-	 * Une déclaration faite à la main refuse le geste quand la plateforme agréée ne répond pas, avec le message d'une
-	 * connexion expirée : la personne ne peut que réessayer ou se reconnecter. Sans quoi la panne lui arriverait en erreur
-	 * non traduite.
+	 * Le statut de la transaction relu sous verrou, dans la transaction qui rapproche : l'appelant l'a jugé en attente
+	 * avant de l'ouvrir. Rend FALSE quand elle ne l'est plus, ou n'existe plus.
 	 */
-	private static function declareManually(\Closure $declare): void {
+	private static function lockWaiting(Transaction $e): bool {
 
-		try {
-			$declare();
-		} catch(\invoicing\PlatformUnreachableException) {
-			throw new \FailAction('invoicing\Event::expired');
-		}
+		return (
+			Transaction::model()->reloadForUpdate($e, ['status']) and
+			$e['status'] === Transaction::WAITING
+		);
 
 	}
 
@@ -3370,7 +3564,8 @@ class TransactionLib extends TransactionCrud {
 	 *
 	 * Rend un élément vide quand la source n'est plus disponible — déjà consommée par une ligne de
 	 * caisse, ignorée, document annulé : `SuggestionLib::import()` s'abstient alors, exactement
-	 * comme le bouton d'import manuel.
+	 * comme le bouton d'import manuel. De même tant que la facture attend le règlement de son acompte : la transaction reste
+	 * rapprochée sans ligne (`getDepositAwaited()`), et `importReconciledInCash()` l'écrit après ce règlement.
 	 */
 	public static function importInCash(Transaction $e): Cash {
 
@@ -3394,6 +3589,16 @@ class TransactionLib extends TransactionCrud {
 			Transaction::WALLET => Cash::WALLET,
 			Transaction::BANK_CASHFLOW => Cash::BANK_CASHFLOW,
 		};
+
+		if($source === Cash::INVOICING) {
+
+			SuggestionLib::fillDepositAwaited(new \Collection([$e]));
+
+			if($e['eDepositAwaited']->notEmpty()) {
+				return new Cash();
+			}
+
+		}
 
 		// Un versement est porté par son mouvement bancaire, tout le reste par son règlement
 		$eReference = ($source === Cash::BANK_CASHFLOW) ? $e['cashflow'] : $e['payment'];
@@ -3520,8 +3725,13 @@ class TransactionLib extends TransactionCrud {
 	 * transactions rapprochées du temps où l'écriture attendait un clic dans le bloc de suggestions.
 	 *
 	 * Un échec ne remonte donc pas jusqu'au statut de l'import : il n'y a rien à rejouer.
+	 *
+	 * Une validation (`register:doClose`) et la saisie qui régularise un écart (`CashLib::create()`) la jouent aussi, sans
+	 * appeler le partenaire : une facture dont l'acompte vient d'être réglé y a sa ligne avant l'import suivant.
+	 *
+	 * Avec `$onlyPayouts`, seuls les versements s'écrivent (`reconciliatePayouts()`).
 	 */
-	public static function importReconciledInCash(Register $eRegister): int {
+	public static function importReconciledInCash(Register $eRegister, bool $onlyPayouts = FALSE): int {
 
 		// Une ligne née d'un import porte toujours sa transaction : son absence signe le retard
 		$transactionsInCash = Cash::model()
@@ -3537,6 +3747,7 @@ class TransactionLib extends TransactionCrud {
 			->select(Transaction::getSelection())
 			->whereRegister($eRegister)
 			->whereStatus(Transaction::RECONCILED)
+			->whereSource(Transaction::BANK_CASHFLOW, if: $onlyPayouts)
 			->whereId('NOT IN', $transactionsInCash, if: $transactionsInCash !== [])
 			->sort(['date' => SORT_ASC])
 			->getCollection(), $transactionsInCash);
@@ -3656,15 +3867,16 @@ class TransactionLib extends TransactionCrud {
 	 */
 	public static function reconciliateWithCash(Transaction $e, Cash $eCash): void {
 
-		Transaction::model()
-			->select('status', 'fee', 'register', 'partner', 'date')
-			->get($e);
-
-		if($e->empty() or $e['status'] !== Transaction::WAITING) {
-			return;
-		}
-
 		Transaction::model()->beginTransaction();
+
+			// Relue sous verrou : deux lignes écrites en même temps sur la même transaction la soldent une fois
+			if(
+				Transaction::model()->reloadForUpdate($e, ['status', 'fee', 'register', 'partner', 'date']) === FALSE or
+				$e['status'] !== Transaction::WAITING
+			) {
+				Transaction::model()->commit();
+				return;
+			}
 
 			$e['status'] = Transaction::RECONCILED;
 
@@ -3853,9 +4065,10 @@ class TransactionLib extends TransactionCrud {
 		// Celui d'une souscription attend la passe qui suit l'écriture des mouvements (`reconciliateWaitingByPayment()`,
 		// dans `importFamilies()`) : l'abonnement se verrouille avant toute lecture de la vente et de ses règlements
 		// (`reconciliate()`), et la transaction de ce mouvement, déjà ouverte (`runIsolated()`), a fixé son instantané à
-		// la lecture du règlement
+		// la lecture du règlement. Celui qui n'a pas encore son montant attend la même passe
 		if(
 			$ePayment->notEmpty() and
+			$ePayment['amountIncludingVat'] !== NULL and
 			self::getPassByPayment($ePayment)->empty()
 		) {
 			self::reconciliate($e, $ePayment);
@@ -3946,7 +4159,15 @@ class TransactionLib extends TransactionCrud {
 		if($eElement instanceof \payment\Payment) {
 			self::reconciliate($e, $eElement);
 		} else {
-			self::reconciliateWithElement($e, Cash::SELL_SALE, $eElement);
+
+			$eDocument = self::getCreditNoteDocument($eElement);
+
+			self::reconciliateWithElement($e, match(get_class($eDocument)) {
+				\selling\Sale::class => Cash::SELL_SALE,
+				\selling\Invoice::class => Cash::SELL_INVOICE,
+				\invoicing\Invoicing::class => Cash::INVOICING,
+			}, $eDocument);
+
 		}
 
 		return TRUE;
@@ -4014,7 +4235,8 @@ class TransactionLib extends TransactionCrud {
 	 * Le débit de cagnotte qu'un remboursement rapproche : le règlement qui porte son identifiant, comme une demande de
 	 * remboursement porte celui que Stripe lui a donné, pris sur la cagnotte que la recharge d'origine a créditée.
 	 * Élément vide quand il n'existe pas encore, le débit s'écrivant à la relecture des remboursements
-	 * (`\sumup\ReaderCheckoutLib::refund()`) : la transaction attend, et `reconciliateWaitingRefunds()` la reprend.
+	 * (`\sumup\ReaderCheckoutLib::refund()`, `\payment\WalletLib::refundPayment()`) : la transaction attend, et
+	 * `reconciliateWaitingRefunds()` la reprend.
 	 *
 	 * Le débit ne rend jamais plus que la recharge n'a crédité, ni plus que la transaction n'a remboursé : le
 	 * pourboire remboursé avec la carte reste à la ligne d'écart de la transaction.
@@ -4056,18 +4278,21 @@ class TransactionLib extends TransactionCrud {
 		$ePayment = $cPayment->first();
 		$debit = round(-1 * $ePayment['amountIncludingVat'], 2);
 
-		// Les remboursements déjà rapprochés de la même recharge ont rendu leur part de la cagnotte
-		$payments = Transaction::model()
+		// Les remboursements déjà rapprochés de la même recharge ont rendu leur part de la cagnotte, sauf ceux qui ont
+		// échoué ensuite, qu'un recrédit y a remise
+		$cTransactionRefund = Transaction::model()
+			->select(['id', 'payment' => ['amountIncludingVat']])
 			->whereParent($eTransactionOrigin)
 			->whereSource(Transaction::WALLET)
 			->whereStatus(Transaction::RECONCILED)
 			->whereId('!=', $e['id'])
-			->getColumn('payment')
-			->getIds();
+			->getCollection();
 
-		$debited = ($payments === []) ? 0.0 : round(-1 * \payment\Payment::model()
-			->whereId('IN', $payments)
-			->getValue(new \Sql('SUM(amountIncludingVat)', 'float')), 2);
+		$transactionsFailed = self::getRefundsFailed($cTransactionRefund);
+
+		$debited = round(-1 * $cTransactionRefund
+			->find(fn(Transaction $eTransaction) => in_array($eTransaction['id'], $transactionsFailed, TRUE) === FALSE)
+			->sum(fn(Transaction $eTransaction) => $eTransaction['payment']['amountIncludingVat']), 2);
 
 		if(
 			$debit <= 0.0 or
@@ -4390,9 +4615,10 @@ class TransactionLib extends TransactionCrud {
 	 * L'avoir qu'attend un remboursement : celui, parmi les avoirs des ventes d'origine, du montant remboursé,
 	 * qu'aucune autre transaction ne revendique déjà.
 	 *
-	 * Le rapprochement se fait toujours au niveau de la vente, même quand la charge d'origine était
-	 * réglée par facture : le règlement suit ensuite tout seul si l'avoir est facturé
-	 * (`PaymentTransactionLib::associateFinalInvoice()`/`associateInvoicing()` repointent la ligne).
+	 * L'avoir se cherche au niveau de la vente, même quand la charge d'origine était réglée par facture. Le règlement
+	 * s'écrit sur la pièce qui porte les siens (`getCreditNoteDocument()`) : une facture créée ensuite le reprend
+	 * (`PaymentTransactionLib::associateFinalInvoice()`/`associateInvoicing()`), une facture qui existe déjà ne le verrait
+	 * pas, et le cahier n'écrit pas le règlement d'une vente facturée.
 	 */
 	private static function getCreditNoteToReconciliate(Transaction $e, \Collection $cSaleCreditNote): \selling\Sale {
 
@@ -4424,6 +4650,13 @@ class TransactionLib extends TransactionCrud {
 				continue;
 			}
 
+			if(
+				$eSaleCreditNote['invoice']->notEmpty() and
+				self::acceptRefundInvoiced(self::getCreditNoteDocument($eSaleCreditNote), $e['amount']) === FALSE
+			) {
+				continue;
+			}
+
 			// Un règlement non payé laisse `paymentAmount` nul : sans ce saut, l'avoir remboursé depuis Ouvretaferme
 			// paraîtrait non réglé et recevrait un second règlement, en plus de celui de sa demande.
 			if($eSaleCreditNote->isOnlineRefundSent()) {
@@ -4435,6 +4668,73 @@ class TransactionLib extends TransactionCrud {
 		}
 
 		return new \selling\Sale();
+
+	}
+
+	/**
+	 * La pièce qui porte les règlements d'un avoir, comme le panneau « Rapprocher » la propose (`getElementCandidates()`) :
+	 * la vente tant qu'elle n'est pas facturée, puis sa facture, puis la facture électronique de celle-ci.
+	 */
+	private static function getCreditNoteDocument(\selling\Sale $eSaleCreditNote): \Element {
+
+		if($eSaleCreditNote['invoice']->empty()) {
+			return $eSaleCreditNote;
+		}
+
+		$eInvoice = \selling\InvoiceLib::getById($eSaleCreditNote['invoice']['id']);
+
+		return $eInvoice['invoicing']->empty() ? $eInvoice : \invoicing\InvoicingLib::getById($eInvoice['invoicing']['id']);
+
+	}
+
+	/**
+	 * La facture d'un avoir reçoit le remboursement importé tant qu'elle le doit encore. La transaction reste sinon en
+	 * attente : une facture pas encore générée ou annulée, une facture qui reprend d'autres ventes et n'est pas à
+	 * rembourser, une facture électronique masquée, rejetée ou refusée, ou un règlement de ce montant déjà noté, qui est
+	 * peut-être ce remboursement. Le règlement qu'une autre transaction ou une opération bancaire porte n'est pas
+	 * celui-ci : une facture de deux avoirs du même montant reçoit les deux.
+	 *
+	 * Le règlement noté sur une facture de plusieurs avoirs ne nomme aucune vente (`createForTransaction()`), et
+	 * `getRefundPayments()` ne le trouve pas : la transaction attend. Elle est rapprochée à l'import qui suit la
+	 * suppression de ce règlement, quand il peut encore être supprimé, sinon elle est à saisir à la main.
+	 */
+	private static function acceptRefundInvoiced(\selling\Invoice|\invoicing\Invoicing $eDocument, float $amount): bool {
+
+		if($eDocument instanceof \invoicing\Invoicing) {
+
+			if(
+				$eDocument['visible'] === FALSE or
+				$eDocument->isDead() or
+				$eDocument->isCreditNote() === FALSE
+			) {
+				return FALSE;
+			}
+
+			// Son émetteur envoie un avoir en négatif ou en positif : c'est le type qui en porte le sens
+			$required = -1 * abs($eDocument->getRequiredAmount());
+
+		} else {
+
+			// Le cahier ne prend que les règlements d'une facture générée (`SuggestionLib::getWaiting()`) : un brouillon attend de l'être
+			if($eDocument['status'] !== \selling\Invoice::GENERATED) {
+				return FALSE;
+			}
+
+			$required = $eDocument['netPriceIncludingVat'];
+
+		}
+
+		$isNoted = self::excludeReconciliated(\payment\PaymentTransactionLib::getAll($eDocument))
+			->contains(fn(\payment\Payment $ePayment) => (
+				$ePayment['status'] === \payment\Payment::PAID and
+				$ePayment['cashflow']->empty() and
+				self::getAmountKey($ePayment['amountIncludingVat']) === self::getAmountKey(-1 * $amount)
+			));
+
+		return (
+			$isNoted === FALSE and
+			round(($eDocument['paymentAmount'] ?? 0.0) - $amount, 2) >= round($required, 2)
+		);
 
 	}
 
@@ -4546,13 +4846,69 @@ class TransactionLib extends TransactionCrud {
 	 * (`CashLib::getSignatureData()`), et la ligne de frais prend le premier jour encore ouvert.
 	 *
 	 * Une opération par transaction : les lignes sont indépendantes, celle qui échoue est défaite
-	 * seule et laisse les autres se rattacher.
+	 * seule et laisse les autres se rattacher. Chacune se relit sous verrou (`lockCashToAttach()`).
+	 *
+	 * `$payoutReconciled` augmente des versements qui attendaient encore et que leur ligne a fait rapprocher.
+	 *
+	 * Avec `$onlyPayouts`, seuls les versements se rattachent (`reconciliatePayouts()`).
 	 */
-	public static function attachExistingCash(Register $eRegister): int {
+	public static function attachExistingCash(Register $eRegister, int &$payoutReconciled = 0, bool $onlyPayouts = FALSE): int {
+
+		$attached = $onlyPayouts ? 0 : self::attachExistingCashPayment($eRegister);
+
+		// Versements : la ligne de caisse porte déjà le mouvement bancaire, on remonte au versement.
+		// Une ligne validée ne se relit que si un versement attend son mouvement : sans quoi chaque import
+		// relirait toutes les lignes bancaires validées du cahier, qui ne se rattacheront jamais
+		$cTransactionWaiting = Transaction::model()
+			->select(['id', 'amount'])
+			->whereRegister($eRegister)
+			->whereSource(Transaction::BANK_CASHFLOW)
+			->whereStatus(Transaction::WAITING)
+			->whereCashflow(NULL)
+			->getCollection(index: 'id');
+
+		$cCashCashflow = Cash::model()
+			->select(Cash::getSelection())
+			->whereRegister($eRegister)
+			->whereStatus('IN', $cTransactionWaiting->notEmpty() ? [Cash::DRAFT, Cash::VALID] : [Cash::DRAFT])
+			->whereTransaction(NULL)
+			->whereSource(Cash::BANK_CASHFLOW)
+			->whereCashflow('!=', NULL)
+			->getCollection();
+
+		foreach(self::getCashWithPayout($eRegister, $cCashCashflow, $cTransactionWaiting) as $eCash) {
+
+			$eCashflow = \bank\CashflowLib::getById($eCash['cashflow']);
+
+			$linked = FALSE;
+
+			$written = self::runIsolated('cash\Transaction::attachExistingCash', ['cash' => $eCash['id']], function() use ($eRegister, $eCash, $eCashflow, &$linked) {
+				$linked = self::attachCashPayout($eRegister, $eCash, $eCashflow);
+			});
+
+			if($written and $linked) {
+
+				$attached++;
+
+				if($cTransactionWaiting->offsetExists($eCash['transaction']['id'])) {
+					$payoutReconciled++;
+				}
+
+			}
+
+		}
+
+		return $attached;
+
+	}
+
+	/**
+	 * Les encaissements et les remboursements : le règlement fait le lien, la ligne de frais suit.
+	 */
+	private static function attachExistingCashPayment(Register $eRegister): int {
 
 		$attached = 0;
 
-		// Encaissements : le règlement fait le lien, la ligne de frais suit
 		$cCashPayment = Cash::model()
 			->select(Cash::getSelection())
 			->whereRegister($eRegister)
@@ -4569,69 +4925,10 @@ class TransactionLib extends TransactionCrud {
 				continue;
 			}
 
-			$attached += (int)self::runIsolated('cash\Transaction::attachExistingCash', ['cash' => $eCash['id']], function() use ($eCash, $eTransaction) {
-
-				$eCash['transaction'] = $eTransaction;
-				CashLib::update($eCash, ['transaction']);
-
-				self::createFee($eTransaction, $eCash);
-
-			});
-
-		}
-
-		// Versements : la ligne de caisse porte déjà le mouvement bancaire, on remonte au versement.
-		// Une ligne validée ne se relit que si un versement attend son mouvement : sans quoi chaque import
-		// relirait toutes les lignes bancaires validées du cahier, qui ne se rattacheront jamais
-		$hasPayoutWaiting = Transaction::model()
-			->whereRegister($eRegister)
-			->whereSource(Transaction::BANK_CASHFLOW)
-			->whereStatus(Transaction::WAITING)
-			->whereCashflow(NULL)
-			->exists();
-
-		$cCashCashflow = Cash::model()
-			->select(Cash::getSelection())
-			->whereRegister($eRegister)
-			->whereStatus('IN', $hasPayoutWaiting ? [Cash::DRAFT, Cash::VALID] : [Cash::DRAFT])
-			->whereTransaction(NULL)
-			->whereSource(Cash::BANK_CASHFLOW)
-			->whereCashflow('!=', NULL)
-			->getCollection();
-
-		foreach($cCashCashflow as $eCash) {
-
-			$eCashflow = \bank\CashflowLib::getById($eCash['cashflow']);
-
 			$linked = FALSE;
 
-			$written = self::runIsolated('cash\Transaction::attachExistingCash', ['cash' => $eCash['id']], function() use ($eRegister, $eCash, $eCashflow, &$linked) {
-
-				$eTransaction = self::reconciliateCashflowWithPayout($eRegister, $eCashflow);
-
-				if($eTransaction->empty()) {
-					return;
-				}
-
-				$eCash['transaction'] = $eTransaction;
-
-				if($eCash['status'] === Cash::DRAFT) {
-
-					// Le même tiers que celui dont `SuggestionLib::import()` dote la ligne qu'il écrit
-					// lui-même : un versement rattaché après coup doit donner la même écriture
-					$eCash['thirdParty'] = \thirdParty\ThirdPartyLib::getOrCreateByName(CashSetting::getThirdPartyName($eTransaction['partner']));
-
-					CashLib::update($eCash, ['transaction', 'thirdParty']);
-
-				} else {
-					CashLib::update($eCash, ['transaction']);
-				}
-
-				// La clôture se relit dans l'écriture : la ligne validée peut porter un jour clos depuis
-				self::createFee($eTransaction, $eCash, RegisterLib::getById($eRegister['id'])->getImportDate($eCash['date']));
-
-				$linked = TRUE;
-
+			$written = self::runIsolated('cash\Transaction::attachExistingCash', ['cash' => $eCash['id']], function() use ($eRegister, $eCash, $eTransaction, &$linked) {
+				$linked = self::attachCashPayment($eRegister, $eCash, $eTransaction);
 			});
 
 			if($written and $linked) {
@@ -4644,18 +4941,127 @@ class TransactionLib extends TransactionCrud {
 
 	}
 
+	private static function attachCashPayment(Register $eRegister, Cash $eCash, Transaction $eTransaction): bool {
+
+		if(self::lockCashToAttach($eRegister, $eCash) === FALSE) {
+			return FALSE;
+		}
+
+		$eCash['transaction'] = $eTransaction;
+		CashLib::update($eCash, ['transaction']);
+
+		self::createFee($eTransaction, $eCash);
+
+		return TRUE;
+
+	}
+
+	private static function attachCashPayout(Register $eRegister, Cash $eCash, \bank\Cashflow $eCashflow): bool {
+
+		if(self::lockCashToAttach($eRegister, $eCash, $eCashflow) === FALSE) {
+			return FALSE;
+		}
+
+		$eTransaction = self::reconciliateCashflowWithPayout($eRegister, $eCashflow);
+
+		if($eTransaction->empty()) {
+			return FALSE;
+		}
+
+		$eCash['transaction'] = $eTransaction;
+
+		if($eCash['status'] === Cash::DRAFT) {
+
+			// Le même tiers que celui dont `SuggestionLib::import()` dote la ligne qu'il écrit
+			// lui-même : un versement rattaché après coup doit donner la même écriture
+			$eCash['thirdParty'] = \thirdParty\ThirdPartyLib::getOrCreateByName(CashSetting::getThirdPartyName($eTransaction['partner']));
+
+			CashLib::update($eCash, ['transaction', 'thirdParty']);
+
+		} else {
+			CashLib::update($eCash, ['transaction']);
+		}
+
+		// La clôture se relit dans l'écriture : la ligne validée peut porter un jour clos depuis
+		self::createFee($eTransaction, $eCash, RegisterLib::getById($eRegister['id'])->getImportDate($eCash['date']));
+
+		return TRUE;
+
+	}
+
+	/**
+	 * L'import de la banque et celui du cahier peuvent rattacher la même ligne au même moment, et chacun écrirait ses
+	 * frais. Le cahier, puis le mouvement, se verrouillent en première lecture, dans l'ordre de `SuggestionLib::import()`,
+	 * et la ligne se relit derrière eux. Rend FALSE quand elle porte déjà sa transaction ou n'existe plus.
+	 */
+	private static function lockCashToAttach(Register $eRegister, Cash $eCash, \bank\Cashflow $eCashflow = new \bank\Cashflow()): bool {
+
+		SuggestionLib::lockRegister($eRegister);
+
+		return (
+			($eCashflow->empty() or \bank\Cashflow::model()->lockForUpdate($eCashflow)) and
+			Cash::model()->reloadForUpdate($eCash, ['transaction', 'status', 'date']) and
+			$eCash['status'] !== Cash::DELETED and
+			$eCash['transaction']->empty()
+		);
+
+	}
+
+	/**
+	 * Les lignes dont le mouvement peut répondre à un versement : déjà rapproché de lui, ou du montant d'un versement en
+	 * attente. Les autres se rejoueraient une par une à chaque import, pour ne rien trouver.
+	 */
+	private static function getCashWithPayout(Register $eRegister, \Collection $cCash, \Collection $cTransactionWaiting): \Collection {
+
+		if($cCash->empty()) {
+			return $cCash;
+		}
+
+		$cCashflow = $cCash->getColumnCollection('cashflow');
+
+		$cashflows = Transaction::model()
+			->select(['cashflow'])
+			->whereRegister($eRegister)
+			->whereCashflow('IN', $cCashflow)
+			->whereStatus(Transaction::RECONCILED)
+			->getCollection()
+			->getColumnCollection('cashflow')
+			->getIds();
+
+		if($cTransactionWaiting->notEmpty()) {
+
+			// Le signe d'un mouvement dit son sens, que `getPayoutByCashflow()` contrôle avec sa date
+			$amounts = $cTransactionWaiting->makeArray(fn(Transaction $eTransaction) => abs((float)$eTransaction['amount']));
+
+			$cashflows = array_merge($cashflows, \bank\Cashflow::model()
+				->select(['id', 'amount'])
+				->whereId('IN', $cCashflow)
+				->getCollection()
+				->find(fn(\bank\Cashflow $eCashflow) => in_array(abs((float)$eCashflow['amount']), $amounts, TRUE))
+				->getIds());
+
+		}
+
+		return $cCash->find(fn(Cash $eCash) => in_array($eCash['cashflow']['id'], $cashflows, TRUE));
+
+	}
+
 	/**
 	 * Exécute une écriture isolément : si elle échoue, elle est défaite en entier et l'échec est
 	 * journalisé, sans interrompre la boucle qui l'appelle.
 	 *
 	 * Le retour arrière est aussi ce qui referme les niveaux de transaction restés ouverts sur le
 	 * chemin de l'exception. Sans lui, tout ce que l'import écrirait ensuite resterait suspendu à un
-	 * commit qui ne viendrait jamais, et disparaîtrait à la fin de la requête.
+	 * commit qui ne viendrait jamais, et disparaîtrait à la fin de la requête. Une erreur de PHP les laisse
+	 * ouverts comme une exception, et l'import bancaire continue après elle (`BankObserverLib::cashflowImported()`).
 	 *
 	 * Sous la transaction d'un appelant, l'écriture ne s'isole pas : le cadriciel n'a pas de point de
 	 * sauvegarde, et le retour arrière emporterait aussi tout ce que l'appelant a écrit, puis laisserait
 	 * ses écritures suivantes partir hors transaction (`rollBack()`, `framework/core/Module.php`).
-	 * L'exception lui remonte alors, et la décision avec.
+	 * L'exception lui remonte alors, et la décision avec. Un étage que l'écriture a ouvert elle-même sans le
+	 * refermer reste alors ouvert : l'appelant doit laisser remonter l'exception ou tout défaire, l'attraper et
+	 * valider n'atteindrait plus la base. `BankObserverLib::cashflowImported()` l'attrape, et ne s'appelle donc
+	 * que hors de toute transaction.
 	 */
 	public static function runIsolated(string $context, array $log, \Closure $write): bool {
 
@@ -4671,7 +5077,7 @@ class TransactionLib extends TransactionCrud {
 
 			return TRUE;
 
-		} catch(\Exception $e) {
+		} catch(\Throwable $e) {
 
 			if($isolated === FALSE) {
 
@@ -4770,7 +5176,180 @@ class TransactionLib extends TransactionCrud {
 			return new \Collection();
 		}
 
-		return self::getCashflowsForPayout($e);
+		return self::getCashflowsForPayout($e)['free'];
+
+	}
+
+	/**
+	 * Les mouvements bancaires du montant d'un versement en attente, dans le délai du rapprochement automatique, que la
+	 * banque a déjà traités : attribués à la main ou rapprochés d'un document. Le versement ne peut plus les prendre, et le
+	 * saisir au cahier compterait le même argent deux fois. Chacun reçoit `taken` (`fillTaken()`).
+	 */
+	public static function getCashflowsTaken(Transaction $e): \Collection {
+
+		if($e->acceptReconciliateCashflow() === FALSE) {
+			return new \Collection();
+		}
+
+		return self::getCashflowsByPayouts(new \Collection([$e]))[$e['id']]['taken'];
+
+	}
+
+	/**
+	 * Ce que l'écran dit d'un mouvement bancaire déjà traité, posé sous `taken` :
+	 * - `cOperation`, les écritures de ses groupes, vide quand il n'est que rapproché ;
+	 * - `cOperationAccount`, une écriture par compte où elles l'ont porté, celui de la banque exclu ;
+	 * - `accountLabels`, les numéros de ces comptes ;
+	 * - `eReconciliation`, le rapprochement qui le prend, vide sinon, le premier quand ils sont `reconciliations` à le faire ;
+	 * - `eCash` et `eRegister`, la ligne d'un cahier de caisse qui le prend et son cahier, vides sinon ;
+	 * - `isCashReceipts`, si l'année du versement est tenue au livre des recettes ;
+	 * - `isAccounted`, s'il est en comptabilité, et non seulement rapproché ;
+	 * - `gesture`, ce qui le libère : TAKEN_RECONCILIATION, un rapprochement à annuler ;
+	 *   TAKEN_RECONCILIATIONS, plusieurs, dont un seul annulé ne le libère pas ; TAKEN_REGISTER, la ligne du
+	 *   cahier `eRegister` à supprimer, seul endroit où ce rapprochement se défait ; TAKEN_ALLOCATION, des écritures à
+	 *   supprimer ; TAKEN_ALLOCATION_RECONCILIATION, les écritures puis le rapprochement, que leur suppression garde ;
+	 *   TAKEN_TRANSFER, rien, son argent attend aux virements internes que le cahier l'y solde ; TAKEN_LOCKED, rien, ses
+	 *   écritures ou son rapprochement ne se défont plus ;
+	 * - `refusal`, pour TAKEN_LOCKED, ce qui fige la première écriture figée (`Operation::getWriteRefusal()`), NULL quand
+	 *   le verrou vient d'ailleurs.
+	 *
+	 * Une seule lecture des écritures pour tous les versements de la liste.
+	 *
+	 * @param array<int, array{e: Transaction, cCashflow: \Collection}> $payouts les mouvements déjà traités de chaque versement
+	 */
+	private static function fillTaken(array $payouts): void {
+
+		$hashesByCashflow = [];
+
+		foreach($payouts as ['cCashflow' => $cCashflow]) {
+			foreach($cCashflow as $eCashflow) {
+				$hashesByCashflow[$eCashflow['id']] = array_values(array_unique(array_map(fn(\journal\Operation $eOperation) => $eOperation['hash'], $eCashflow['cOperationCashflow']->getColumn('operation'))));
+			}
+		}
+
+		$hashes = array_values(array_unique(array_merge(...array_values($hashesByCashflow))));
+		$cOperationAll = ($hashes === []) ? new \Collection() : \journal\OperationLib::getByHashes($hashes);
+
+		foreach($payouts as ['e' => $e, 'cCashflow' => $cCashflow]) {
+
+			$isCashReceipts = RegisterLib::isCashReceiptsByDate($e['register'], substr($e['date'], 0, 10));
+
+			foreach($cCashflow as $eCashflow) {
+
+				$cReconciliation = $eCashflow['cReconciliation'];
+				$cReconciliationRegister = $cReconciliation->find(fn($eReconciliation) => $eReconciliation['source'] === \bank\Reconciliation::CASH);
+				$cOperation = $cOperationAll->find(fn($eOperation) => in_array($eOperation['hash'], $hashesByCashflow[$eCashflow['id']], TRUE));
+
+				$cOperationAccount = new \Collection();
+
+				foreach($cOperation as $eOperation) {
+					if(
+						\account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::BANK_ACCOUNT_CLASS) === FALSE and
+						$cOperationAccount->offsetExists($eOperation['accountLabel']) === FALSE
+					) {
+						$cOperationAccount[$eOperation['accountLabel']] = $eOperation;
+					}
+				}
+
+				$accountLabels = array_values($cOperationAccount->getColumn('accountLabel'));
+
+				$cOperationLocked = $cOperation->find(fn($eOperation) => $eOperation->acceptWrite() === FALSE);
+
+				// La saisie ne solde le 58 que s'il est seul et que la ligne porte un compte : ni au livre des recettes, où son
+				// import prend toujours celui de la banque, ni dans un cahier tenu sans compte
+				if(
+					$isCashReceipts === FALSE and
+					$e['register']['hasAccounts'] and
+					$cReconciliation->empty() and
+					count($accountLabels) === 1 and
+					\account\AccountLabelLib::isFromClass($accountLabels[0], \account\AccountSetting::FINANCIAL_INTERNAL_TRANSFER_CLASS)
+				) {
+					$gesture = self::TAKEN_TRANSFER;
+				} else if(
+					$cOperationLocked->notEmpty() or
+					($cReconciliation->empty() and $eCashflow->acceptDeallocate() === FALSE) or
+					$cReconciliation->contains(fn($eReconciliation) => $eReconciliation->acceptDelete() === FALSE and $eReconciliation->acceptDeleteOperations() === FALSE)
+				) {
+					$gesture = self::TAKEN_LOCKED;
+				} else if($cOperation->empty() and $cReconciliation->count() > 1) {
+					$gesture = self::TAKEN_RECONCILIATIONS;
+				} else if($cOperation->empty()) {
+					$gesture = $cReconciliationRegister->empty() ? self::TAKEN_RECONCILIATION : self::TAKEN_REGISTER;
+				} else {
+					$gesture = $cReconciliation->empty() ? self::TAKEN_ALLOCATION : self::TAKEN_ALLOCATION_RECONCILIATION;
+				}
+
+				$eCashflow['taken'] = [
+					'cOperation' => $cOperation,
+					'cOperationAccount' => $cOperationAccount,
+					'accountLabels' => $accountLabels,
+					'eReconciliation' => $cReconciliation->empty() ? new \bank\Reconciliation() : $cReconciliation->first(),
+					'reconciliations' => $cReconciliation->count(),
+					'eCash' => $cReconciliationRegister->empty() ? new Cash() : $cReconciliationRegister->first()['cash'],
+					'eRegister' => $cReconciliationRegister->empty() ? new Register() : $cReconciliationRegister->first()['cash']['register'],
+					'isCashReceipts' => $isCashReceipts,
+					'isAccounted' => ($cOperation->notEmpty() or $cReconciliation->empty()),
+					'gesture' => $gesture,
+					'refusal' => $cOperationLocked->empty() ? NULL : $cOperationLocked->first()->getWriteRefusal(),
+				];
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * La saisie d'un versement propose le compte où son virement attend : au compte de la banque, le même argent entrerait
+	 * deux fois. Des virements qui attendent à plusieurs comptes laissent ce choix à la personne.
+	 */
+	public static function fillAccountTransfer(Cash $eCash, \Collection $cCashflowTransfer): void {
+
+		if($cCashflowTransfer->empty()) {
+			return;
+		}
+
+		$accountNumbers = [];
+
+		foreach($cCashflowTransfer as $eCashflow) {
+			$accountNumbers[] = $eCashflow['taken']['cOperationAccount']->first()['accountNumber'];
+		}
+
+		if(count(array_unique($accountNumbers)) === 1) {
+			$eCash['accountNumber'] = $accountNumbers[0];
+			$eCash['eAccount'] = \account\AccountLib::askByClass($accountNumbers[0]);
+		} else {
+			$eCash['accountNumber'] = NULL;
+			$eCash['eAccount'] = new \account\Account();
+		}
+
+	}
+
+	/**
+	 * `getCashflowsToReconciliateLate()` et `getCashflowsTaken()` pour toute une liste, en une lecture : la file « À traiter »
+	 * dit d'un versement les mouvements que sa fenêtre propose, et ceux que la banque a déjà traités.
+	 *
+	 * @param \Collection $cTransaction des transactions quelconques, dont seuls les versements en attente sont cherchés
+	 * @return array<int, array{free: \Collection, taken: \Collection}> les mouvements de chaque versement en attente, vides compris, par son identifiant
+	 */
+	public static function getCashflowsByPayouts(\Collection $cTransaction): array {
+
+		$cashflows = [];
+		$payouts = [];
+		$cTransactionPayout = $cTransaction->find(fn($eTransaction) => $eTransaction->acceptReconciliateCashflow());
+
+		foreach(self::getCashflowsForPayouts($cTransactionPayout, late: TRUE) as $key => $cashflowsPayout) {
+			$cashflows[$cTransactionPayout[$key]['id']] = $cashflowsPayout;
+			if($cashflowsPayout['taken']->notEmpty()) {
+				$payouts[] = ['e' => $cTransactionPayout[$key], 'cCashflow' => $cashflowsPayout['taken']];
+			}
+		}
+
+		if($payouts !== []) {
+			self::fillTaken($payouts);
+		}
+
+		return $cashflows;
 
 	}
 
@@ -4785,7 +5364,14 @@ class TransactionLib extends TransactionCrud {
 			return new \Collection();
 		}
 
-		return self::getCashflowsForPayout($e, late: TRUE);
+		return self::getCashflowsForPayout($e, late: TRUE)['free'];
+
+	}
+
+	/** @return array{free: \Collection, taken: \Collection} */
+	private static function getCashflowsForPayout(Transaction $e, bool $late = FALSE): array {
+
+		return self::getCashflowsForPayouts(new \Collection([$e]), $late)[0];
 
 	}
 
@@ -4793,26 +5379,70 @@ class TransactionLib extends TransactionCrud {
 	 * Un versement arrive en crédit sur le compte bancaire, un remboursement payé par le Compte pro en part en débit
 	 * (`Transaction::isPaidByAccount()`). Le mouvement bancaire porte le montant signé du point de vue du compte,
 	 * l'inverse de celui du cahier.
+	 *
+	 * Une seule lecture pour tous les versements : les critères de chacun servent à la fois à chercher les mouvements et à
+	 * les lui rendre. Un mouvement qui répond à plusieurs versements est rendu à chacun.
+	 *
+	 * Un mouvement déjà traité en banque est rendu à part, jamais pour un rapprochement. Il ne se cherche que dans le délai
+	 * du rapprochement automatique : plus tard, un même montant ne dit plus que c'est le même argent.
+	 *
+	 * @return array<int, array{free: \Collection, taken: \Collection}> les mouvements de chaque versement, aux clés de `$cTransaction`
 	 */
-	private static function getCashflowsForPayout(Transaction $e, bool $late = FALSE): \Collection {
+	private static function getCashflowsForPayouts(\Collection $cTransaction, bool $late = FALSE): array {
 
-		$e->expects(['type', 'amount', 'date']);
+		if($cTransaction->empty()) {
+			return [];
+		}
 
-		$date = substr($e['date'], 0, 10);
-		$days = CashSetting::PAYOUT_BANK_DAYS;
+		$criteria = [];
 
-		return \bank\Cashflow::model()
+		foreach($cTransaction as $key => $eTransaction) {
+
+			$eTransaction->expects(['type', 'amount', 'date']);
+
+			$criteria[$key] = [
+				'type' => self::getPayoutCashflowType($eTransaction),
+				'amount' => -1 * $eTransaction->getSignedAmount(),
+				'from' => $eTransaction->getPayoutBankFrom(),
+				'to' => $late ? NULL : $eTransaction->getPayoutBankTo(),
+				'toTaken' => $eTransaction->getPayoutBankTo(),
+			];
+
+		}
+
+		$cCashflow = \bank\Cashflow::model()
 			->select(\bank\Cashflow::getSelection())
 			->join(Transaction::model(), 'm1.id = m2.cashflow', 'LEFT')
 			->where('m2.id IS NULL')
-			->where('m1.type', self::getPayoutCashflowType($e))
-			->where('m1.status', \bank\Cashflow::WAITING)
-			->where('m1.reconciliationStatus', NULL)
-			->where('m1.amount', -1 * $e->getSignedAmount())
-			->where('m1.date BETWEEN SUBDATE("'.$date.'", INTERVAL '.$days.' DAY) AND ADDDATE("'.$date.'", INTERVAL '.$days.' DAY)', if: $late === FALSE)
-			->where('m1.date', '>=', $e->getPayoutBankFrom(), if: $late)
+			// Tant que son relevé attend un compte, une opération ne se rapproche pas (`bank\Cashflow::acceptReconciliate()`)
+			->where('m1.account', '!=', NULL)
+			->where('m1.status', '!=', \bank\Cashflow::DELETED)
+			// Lu sans index : aucun de ceux de `bank\Cashflow` ne commence par le type, le montant ou la date, et tous les comptes sont cherchés
+			->or(...array_map(fn(array $payout) => fn() => $this
+				->where('m1.type', $payout['type'])
+				->where('m1.amount', $payout['amount'])
+				->where('m1.date', '>=', $payout['from'])
+				->where('m1.date', '<=', $payout['to'], if: $payout['to'] !== NULL), array_values($criteria)))
 			->sort(['m1.date' => SORT_ASC])
 			->getCollection();
+
+		$isFree = fn(\bank\Cashflow $eCashflow): bool => (
+			$eCashflow['status'] === \bank\Cashflow::WAITING and
+			$eCashflow['reconciliationStatus'] === NULL
+		);
+
+		$find = fn(array $payout, ?string $to, bool $free): \Collection => $cCashflow->find(fn($eCashflow) => (
+			$isFree($eCashflow) === $free and
+			$eCashflow['type'] === $payout['type'] and
+			$eCashflow['amount'] === $payout['amount'] and
+			$eCashflow['date'] >= $payout['from'] and
+			($to === NULL or $eCashflow['date'] <= $to)
+		));
+
+		return array_map(fn(array $payout) => [
+			'free' => $find($payout, $payout['to'], TRUE),
+			'taken' => $find($payout, $payout['toTaken'], FALSE),
+		], $criteria);
 
 	}
 
@@ -4822,6 +5452,49 @@ class TransactionLib extends TransactionCrud {
 			Transaction::DEBIT => \bank\Cashflow::CREDIT,
 			Transaction::CREDIT => \bank\Cashflow::DEBIT,
 		};
+
+	}
+
+	/**
+	 * Le rattachement demandé depuis la fenêtre « Rattacher le virement ». Le mouvement vient du POST : il doit
+	 * être l'un de ceux que le panneau propose (`getCashflowsToReconciliateLate()`), libre et du montant du versement,
+	 * au moment d'écrire. Le mouvement puis le versement se verrouillent avant cette lecture, dans l'ordre de l'import
+	 * d'un mouvement au cahier relié (`SuggestionLib::import()`), qui tient le mouvement avant d'écrire le versement : deux
+	 * rattachements du même mouvement se rangent l'un derrière l'autre, et le second ne le trouve plus libre.
+	 */
+	public static function reconciliateWithCashflowOffered(Transaction $e, \bank\Cashflow $eCashflow): void {
+
+		$e->expects(['type', 'amount', 'date']);
+
+		Transaction::model()->beginTransaction();
+
+			// Rien n'est écrit avant les refus : `commit()` ferme ce niveau, quand `rollBack()` déferait aussi la transaction
+			// d'un appelant
+			if(\bank\Cashflow::model()->reloadForUpdate($eCashflow, ['status']) === FALSE) {
+				Transaction::model()->commit();
+				throw new \NotExpectedAction('Cashflow #'.$eCashflow['id'].' does not exist');
+			}
+
+			if(
+				Transaction::model()->reloadForUpdate($e, ['status']) === FALSE or
+				$e->acceptReconciliateCashflow() === FALSE
+			) {
+				Transaction::model()->commit();
+				throw new \NotExpectedAction('Transaction #'.$e['id'].' is not a waiting payout');
+			}
+
+			if(
+				self::getCashflowsToReconciliateLate($e)
+					->find(fn($eCashflowOffered) => $eCashflowOffered->is($eCashflow), limit: 1, default: new \bank\Cashflow())
+					->empty()
+			) {
+				Transaction::model()->commit();
+				throw new \NotExpectedAction('Cashflow #'.$eCashflow['id'].' is not offered to payout #'.$e['id']);
+			}
+
+			self::reconciliateWithCashflow($e, $eCashflow);
+
+		Transaction::model()->commit();
 
 	}
 
@@ -4856,13 +5529,13 @@ class TransactionLib extends TransactionCrud {
 	 */
 	public static function reconciliatePayoutByCashflow(Transaction $e): bool {
 
-		$cCashflow = self::getCashflowsToReconciliate($e);
+		$eCashflow = self::getCashflowAutomatic(self::getCashflowsToReconciliate($e));
 
-		if($cCashflow->count() !== 1) {
+		if($eCashflow->empty()) {
 			return FALSE;
 		}
 
-		self::reconciliateWithCashflow($e, $cCashflow->first());
+		self::reconciliateWithCashflow($e, $eCashflow);
 
 		return TRUE;
 
@@ -4906,7 +5579,8 @@ class TransactionLib extends TransactionCrud {
 	}
 
 	/**
-	 * Le règlement que le pointage d'un marché a promis à une transaction SumUp en attente, vide s'il n'y en a pas.
+	 * Le règlement promis à une transaction en attente, vide s'il n'y en a pas : celui que le pointage d'un marché a donné
+	 * à une transaction SumUp, ou celui d'un paiement Stripe qui n'a pas encore son montant.
 	 *
 	 * Un couple posé par le pointage ne se défait pas depuis le cahier (décidé le 21/09/2026) : sa transaction ne
 	 * se voit proposer que lui, une fois son marché clos, et ne se solde pas par une écriture à la main. Seule
@@ -4921,14 +5595,26 @@ class TransactionLib extends TransactionCrud {
 	}
 
 	/**
-	 * Réservé à SumUp : l'identifiant d'un remboursement Stripe est celui de sa charge, dont le règlement ne
-	 * le paie pas.
+	 * Un paiement Stripe n'est promis que tant que son règlement attend son montant, que l'avis de Stripe apporte : saisi
+	 * à la main d'ici là, il serait compté une seconde fois. Un remboursement ne l'est jamais, son identifiant est celui
+	 * de sa charge, dont le règlement ne le paie pas.
 	 */
 	private static function getPaymentsMemorized(\Collection $cTransaction): \Collection {
 
-		$cTransaction->expects(['partner', 'paymentExternalId']);
+		$cTransaction->expects(['partner', 'type', 'date', 'paymentExternalId']);
 
-		$externalIds = $cTransaction
+		$dateAmountMin = date('Y-m-d H:i:s', \Clock::shift('- '.CashSetting::PARTNER_AMOUNT_DELAY));
+
+		$externalIdsStripe = $cTransaction
+			->find(fn($eTransaction) => (
+				$eTransaction['partner'] === Transaction::STRIPE and
+				$eTransaction['type'] === Transaction::CREDIT and
+				$eTransaction['date'] > $dateAmountMin and
+				$eTransaction['paymentExternalId'] !== NULL
+			))
+			->getColumn('paymentExternalId');
+
+		$externalIdsSumup = $cTransaction
 			->find(fn($eTransaction) => (
 				$eTransaction['partner'] === Transaction::SUMUP and
 				$eTransaction['paymentExternalId'] !== NULL
@@ -4938,10 +5624,20 @@ class TransactionLib extends TransactionCrud {
 		$selectionSale = \selling\Sale::getSelection();
 		$selectionSale['marketParent'][] = 'closed';
 
-		$cPayment = self::excludeReconciliated(self::getPaymentsByExternalId($externalIds, ['sale' => $selectionSale]));
+		$cPayment = self::excludeReconciliated(self::getPaymentsByExternalId(array_merge($externalIdsSumup, $externalIdsStripe), [
+			'sale' => $selectionSale,
+			'invoice' => \selling\Invoice::getSelection(),
+			'invoicing' => \invoicing\Invoicing::getSelection(),
+		]));
+
+		$cPayment = $cPayment->find(fn($ePayment) => (
+			$ePayment['amountIncludingVat'] === NULL or
+			in_array($ePayment['externalId'], $externalIdsStripe, TRUE) === FALSE
+		));
 
 		foreach($cPayment as $ePayment) {
 			$ePayment['isMarketOpen'] = self::isOpenMarketSale($ePayment['sale']);
+			$ePayment['isAmountAwaited'] = in_array($ePayment['externalId'], $externalIdsStripe, TRUE);
 		}
 
 		return $cPayment;
@@ -4950,11 +5646,11 @@ class TransactionLib extends TransactionCrud {
 
 	/**
 	 * Ce que le cahier propose pour une transaction promise : son règlement seul, et rien tant que son marché
-	 * est ouvert, `reconciliate()` refusant un règlement que la clôture n'a pas figé.
+	 * est ouvert, `reconciliate()` refusant un règlement que la clôture n'a pas figé, ni tant qu'il n'a pas son montant.
 	 */
 	private static function getMemorizedCandidates(Transaction $e, \payment\Payment $ePaymentMemorized): \Collection {
 
-		if($ePaymentMemorized['isMarketOpen']) {
+		if($ePaymentMemorized['isMarketOpen'] or $ePaymentMemorized['isAmountAwaited']) {
 			return new \Collection();
 		}
 

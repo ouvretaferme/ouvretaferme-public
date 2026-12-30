@@ -313,7 +313,15 @@ class DashboardWeekTest extends SeriesFixtureTest {
 		}
 
 		$plantation = $this->getAction(ACTION_PLANTATION)['id'];
-		$foreign = \work\ActionLib::getByStructure($this->getStructureForeign(), index: 'id')->first();
+
+		// Sans build() : la page ne crée une action que pour la structure connectée, le cas en veut une d'une autre
+		$eActionForeign = new \work\Action([
+			'structure' => $this->getStructureForeign(),
+			'name' => 'Action d\'une autre structure',
+			'categories' => [1],
+		]);
+
+		\work\ActionLib::create($eActionForeign);
 
 		$build = function(array $actions): \FailWatch {
 
@@ -332,7 +340,7 @@ class DashboardWeekTest extends SeriesFixtureTest {
 		$this->assertFalse($build([$plantation])->ko(), 'une action de la structure');
 		$this->assertFalse($build([])->ko(), 'rien de suivi');
 		$this->assertTrue($build([$plantation, $plantation])->has('Member::viewDashboardActions.actions'), 'un doublon');
-		$this->assertTrue($build([$foreign['id']])->has('Member::viewDashboardActions.actions'), "une action d'une autre structure");
+		$this->assertTrue($build([$eActionForeign['id']])->has('Member::viewDashboardActions.actions'), "une action d'une autre structure");
 		$this->assertTrue($build([$this->getAction(ACTION_RECOLTE)['id']])->has('Member::viewDashboardActions.actions'), 'la récolte');
 
 	}

@@ -2,14 +2,14 @@
 namespace main;
 
 /**
- * Le plafond des Chrome sans écran d'une instance coupée (`ChromeLib`), et la durée bornée d'un rendu.
+ * Le plafond des Chrome sans écran d'une instance coupée (`ChromeLib`), et la durée bornée d'un rendu, partout.
  *
  * Sur la démo, chacun est connecté d'office et demande autant de PDF qu'il veut : sans plafond, quelques dizaines
  * de requêtes couchent le serveur, et une page qui ne finit pas tient son Chrome sans fin.
  *
  * Le verrou de l'instance ne se pose pas en dev : `ChromeLib::run()` n'y plafonne rien. Les cas appellent donc les
  * deux chemins qu'il choisit, `runVisitor()` et `runWaiting()`, avec leur plafond et leur durée en arguments. Un
- * rendu « en cours » est une fonction de lancement qui, depuis l'intérieur, en demande un autre. Les deux derniers
+ * rendu « en cours » est une fonction de lancement qui, depuis l'intérieur, en demande un autre. Les trois derniers
  * cas lancent vraiment `pdf.js` dans Chrome par `PdfLib::execute()`, le premier sous le verrou de l'instance posé
  * le temps du cas : il dure le temps d'un rendu borné, une minute.
  *
@@ -311,6 +311,29 @@ class ChromeCapTest extends \Test {
 	}
 
 	/**
+	 * Hors instance coupée aussi, un rendu a une durée : une page qui ne finit pas tenait son Chrome sans fin, et le
+	 * verrou du PDF, en expirant, laissait un nouveau clic en lancer un second. La durée donnée au script et celle
+	 * que `timeout` lui laisse, signal d'arrêt compris, tiennent sous ce verrou.
+	 */
+	public function testOpenRenderEndsBeforeThePdfLock(): void {
+
+		$durations = [];
+
+		$code = ChromeLib::runOpen(function(int $timeout, int $limit) use(&$durations): int {
+			$durations = [$timeout, $limit];
+			return 0;
+		}, MainSetting::PDF_LOCK_TIMEOUT);
+
+		[$timeout, $limit] = $durations + [0, 0];
+
+		$this->assertEquals(0, $code, 'le code du lancement est rendu');
+		$this->assertTrue($timeout > 0, 'le script reçoit une durée, 0 ne bornerait rien : '.$timeout);
+		$this->assertTrue($limit > $timeout, 'timeout lui laisse de quoi fermer Chrome : '.$limit);
+		$this->assertTrue($limit + ChromeLib::KILL * 2 <= MainSetting::PDF_LOCK_TIMEOUT, 'le rendu est tué avant que le verrou du PDF expire : '.$limit);
+
+	}
+
+	/**
 	 * Sur une instance coupée, une page que le serveur refuse (un plafond atteint, une page absente) ne s'imprime
 	 * pas : son PDF passerait pour le document demandé.
 	 */
@@ -341,6 +364,38 @@ class ChromeCapTest extends \Test {
 		$this->assertEquals(1, $code, 'pdf.js sort en erreur : '.implode(' ', array_slice($output, 0, 3)));
 		$this->assertTrue(str_contains(implode(' ', $output), 'status 404'), 'en nommant le statut reçu');
 		$this->assertFalse(is_file($file), 'aucun PDF n\'est écrit');
+
+	}
+
+	/**
+	 * Hors instance coupée aussi, une page que le serveur refuse ne s'imprime pas : une facture générée pendant une
+	 * erreur passagère de sa route garderait la page d'erreur pour contenu.
+	 */
+	public function testRefusedPageIsNotPrinted(): void {
+
+		if($this->assertDecorPresent(is_file('/usr/bin/google-chrome'), 'Chrome installé, que pdf.js lance') === FALSE) {
+			return;
+		}
+
+		$address = \Lime::getUrl().'/zz-chrome-cap-page-absente';
+
+		$headers = @get_headers($address);
+
+		if($this->assertDecorPresent(is_array($headers) and str_contains($headers[0], '404'), 'le site de dev qui répond 404 à '.$address) === FALSE) {
+			return;
+		}
+
+		$file = $this->getDestination();
+
+		$code = PdfLib::execute(['url' => $address, 'destination' => $file], $output);
+
+		$this->assertEquals(1, $code, 'pdf.js sort en erreur : '.implode(' ', array_slice($output, 0, 3)));
+		$this->assertTrue(str_contains(implode(' ', $output), 'status 404'), 'en nommant le statut reçu');
+		$this->assertFalse(is_file($file), 'aucun PDF n\'est écrit');
+
+		if(is_file($file)) {
+			unlink($file);
+		}
 
 	}
 

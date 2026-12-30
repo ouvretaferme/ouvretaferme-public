@@ -279,6 +279,12 @@ class CompositionFormulaLib extends CompositionFormulaCrud {
 	 * écrites et recomposées par cet envoi ne doivent pas rester, donc la transaction s'annule et le
 	 * refus se lève, `rollBack()` vidant toute la pile.
 	 *
+	 * La règle de la base (`CompositionFormula::base.chain`, une base n'a pas de base) se juge taille par taille
+	 * contre la base, avant l'envoi : deux tailles qui se prennent l'une l'autre pour base dans le même envoi, ou
+	 * un second envoi simultané, la passeraient chacune. Le plan se tient donc sous verrou dès la première lecture,
+	 * l'état d'avant se lit après lui, et la chaîne se rejuge sur l'état écrit avant de valider, avec le même
+	 * refus que le nom pris (décidé le 2026-12-18).
+	 *
 	 * ⚠️ Aucun `return` entre `beginTransaction()` et `commit()` : le compteur de transactions
 	 * resterait à 1 et le COMMIT ne partirait jamais.
 	 */
@@ -286,12 +292,18 @@ class CompositionFormulaLib extends CompositionFormulaCrud {
 
 		$eCompositionPlan->expects(['id', 'structure', 'season', 'reference', 'weeks']);
 
-		$cCompositionFormulaBefore = self::getByPlan($eCompositionPlan);
-
 		$source = NULL;
 		$recomposePlan = FALSE;
 
 		CompositionFormula::model()->beginTransaction();
+
+			CompositionPlan::model()
+				->select('id')
+				->whereId($eCompositionPlan)
+				->option('for-update')
+				->get();
+
+			$cCompositionFormulaBefore = self::getByPlan($eCompositionPlan);
 
 			foreach(self::sortForCompose($cCompositionFormula) as $eCompositionFormula) {
 
@@ -322,12 +334,46 @@ class CompositionFormulaLib extends CompositionFormulaCrud {
 
 			}
 
+			if(self::hasChain($eCompositionPlan)) {
+
+				CompositionFormula::model()->rollBack();
+
+				throw new \FailAction('toolbox\CompositionFormula::base.chain');
+
+			}
+
 			if($recomposePlan) {
 				$source ??= CompositionLib::getSourceByPlan($eCompositionPlan);
 				CompositionLib::recomposePlan($eCompositionPlan, $source, $source['pricesPlan']);
 			}
 
 		CompositionFormula::model()->commit();
+
+	}
+
+	/**
+	 * Une taille du plan dont la base a elle-même une base, lue sur l'état écrit de la transaction.
+	 */
+	private static function hasChain(CompositionPlan $eCompositionPlan): bool {
+
+		$cCompositionFormula = CompositionFormula::model()
+			->select(['id', 'base'])
+			->wherePlan($eCompositionPlan)
+			->getCollection(index: 'id');
+
+		foreach($cCompositionFormula as $eCompositionFormula) {
+
+			if(
+				$eCompositionFormula['base']->notEmpty() and
+				$cCompositionFormula->offsetExists($eCompositionFormula['base']['id']) and
+				$cCompositionFormula[$eCompositionFormula['base']['id']]['base']->notEmpty()
+			) {
+				return TRUE;
+			}
+
+		}
+
+		return FALSE;
 
 	}
 

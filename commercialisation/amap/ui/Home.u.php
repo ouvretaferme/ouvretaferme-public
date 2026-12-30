@@ -57,8 +57,8 @@ class HomeUi {
 	 * L'onglet Distributions, ouvert sur la prochaine distribution du foyer ou sur celle d'une date
 	 * (`?date=AAAA-MM-JJ`), où mènent les flèches des voisines et le bouton des e-mails d'une date.
 	 */
-	public static function urlDistribution(\structure\Structure $eStructure, ?string $date = NULL): string {
-		return self::url($eStructure).'/distribution'.($date === NULL ? '' : '?date='.urlencode($date));
+	public static function urlDistribution(\structure\Structure $eStructure, ?string $date = NULL, bool $retired = FALSE): string {
+		return self::url($eStructure).($retired ? '' : '/distribution').($date === NULL ? '' : '?date='.urlencode($date));
 	}
 
 	/**
@@ -151,23 +151,43 @@ class HomeUi {
 			foreach($cMembershipRequest as $eMembershipRequest) {
 
 				$eStructureAmap = $eMembershipRequest['amap'];
-				$accepted = ($eMembershipRequest['status'] === MembershipRequest::ACCEPTED);
+				$open = $eStructureAmap->active();
 
-				$h .= $accepted ?
-					'<a href="'.self::urlEnter($eStructureAmap).'" class="util-deck util-deck-accent-todo">' :
-					'<div class="util-deck">';
+				// Fermée, l'AMAP ne répond plus à une demande, et n'ouvre plus son espace à qui n'y est pas entré
+				$accepted = ($open and $eMembershipRequest['status'] === MembershipRequest::ACCEPTED);
+				$refused = ($eMembershipRequest['status'] === MembershipRequest::REFUSED);
 
-					$text = $accepted ?
-						s("Le bureau a accepté votre demande.") :
-						s("Demande envoyée le {value}, le bureau ne l'a pas encore acceptée.", \util\DateUi::numeric($eMembershipRequest['createdAt'], \util\DateUi::DATE));
+				$link = ($accepted or ($refused and $eMembershipRequest->acceptCreate()));
 
-					$h .= \main\DesignUi::getDeckHeadVisual(ListUi::getRealLogo($eStructureAmap), encode($eStructureAmap['name']), $text, $accepted ? 'chevron-right' : '');
+				if($accepted) {
+					$h .= '<a href="'.self::urlEnter($eStructureAmap).'" class="util-deck util-deck-accent-todo">';
+				} else if($link) {
+					$h .= '<a href="'.MembershipRequestUi::urlPublic($eStructureAmap).'" class="util-deck">';
+				} else {
+					$h .= '<div class="util-deck">';
+				}
 
-					if($accepted) {
-						$h .= '<div class="util-deck-band util-deck-band-state">'.s("Entrer dans l'AMAP").'</div>';
+					if($refused) {
+						$text = MembershipRequestUi::getRefusedAnswer($eMembershipRequest);
+					} else if($open === FALSE) {
+						$text = s("L'AMAP est fermée et ne prend plus d'adhésion.");
+					} else if($accepted) {
+						$text = s("Le bureau a accepté votre demande.");
+					} else {
+						$text = s("Demande envoyée le {value}, le bureau ne l'a pas encore acceptée.", \util\DateUi::numeric($eMembershipRequest['createdAt'], \util\DateUi::DATE));
 					}
 
-				$h .= $accepted ? '</a>' : '</div>';
+					$h .= \main\DesignUi::getDeckHeadVisual(ListUi::getRealLogo($eStructureAmap), encode($eStructureAmap['name']), $text, $link ? 'chevron-right' : '');
+
+					if($refused and $eMembershipRequest['refusedReason'] !== NULL) {
+						$h .= '<div class="util-deck-content">'.MembershipRequestUi::getRefusedMessage($eMembershipRequest).'</div>';
+					}
+
+					if($link) {
+						$h .= '<div class="util-deck-band util-deck-band-state">'.($accepted ? s("Entrer dans l'AMAP") : s("Demander à adhérer")).'</div>';
+					}
+
+				$h .= $link ? '</a>' : '</div>';
 
 			}
 
@@ -254,14 +274,14 @@ class HomeUi {
 	 * Une absence reste dans la liste, en bande d'état, avec sa date de report quand le contrat en
 	 * donne une : la quantité laisse sa place à l'état, puisque rien n'est retiré ce jour-là.
 	 */
-	public function getDistribution(\structure\Structure $eStructure, Distribution $eDistribution, \Collection $cVolunteer): string {
+	public function getDistribution(\structure\Structure $eStructure, Distribution $eDistribution, \Collection $cVolunteer, bool $retired = FALSE): string {
 
 		if($eDistribution->empty()) {
 			return '';
 		}
 
 		$h = '<div id="'.self::getDistributionId().'">';
-			$h .= $this->getDistributionDeck($eStructure, $eDistribution, $cVolunteer);
+			$h .= $this->getDistributionDeck($eStructure, $eDistribution, $cVolunteer, $retired);
 		$h .= '</div>';
 
 		return $h;
@@ -272,6 +292,8 @@ class HomeUi {
 	 * L'onglet Distributions : la distribution d'une date, la prochaine sans date, sous les flèches de ses
 	 * deux voisines. Seul sur la page, le deck se borne à la largeur de lecture (`util-reading`) au lieu de
 	 * s'étendre sur tout le contenu ; la réponse d'une flèche remplace le deck à l'intérieur de ce cadre.
+	 *
+	 * Quand plus aucune n'est à venir, l'onglet le dit et montre la dernière, d'où les flèches mènent aux autres.
 	 */
 	public function getSpaceDistribution(\structure\Structure $eStructure, Distribution $eDistribution, \Collection $cVolunteer): string {
 
@@ -279,7 +301,13 @@ class HomeUi {
 			return \main\DesignUi::getBlockEmpty(s("Aucune distribution"));
 		}
 
-		return $this->getDistributionNeighbours($eStructure, $eDistribution).'<div class="util-reading">'.$this->getDistribution($eStructure, $eDistribution, $cVolunteer).'</div>';
+		$h = '';
+
+		if($eDistribution['hasUpcoming'] === FALSE) {
+			$h .= \main\DesignUi::getBlockEmpty(s("Aucune distribution à venir"));
+		}
+
+		return $h.$this->getDistributionNeighbours($eStructure, $eDistribution).'<div class="util-reading">'.$this->getDistribution($eStructure, $eDistribution, $cVolunteer).'</div>';
 
 	}
 
@@ -287,7 +315,7 @@ class HomeUi {
 	 * Les deux distributions voisines de celle du deck. Le nœud se rend même vide dès qu'il y a une
 	 * distribution, pour que la réponse d'une flèche trouve où poser les boutons de la date suivante.
 	 */
-	public function getDistributionNeighbours(\structure\Structure $eStructure, Distribution $eDistribution): string {
+	public function getDistributionNeighbours(\structure\Structure $eStructure, Distribution $eDistribution, bool $retired = FALSE): string {
 
 		if($eDistribution->empty()) {
 			return '';
@@ -299,10 +327,10 @@ class HomeUi {
 
 				$h .= '<div class="flex-buttons mb-1">';
 					if($eDistribution['eDistributionPrevious']->notEmpty()) {
-						$h .= self::getDistributionNeighbour($eStructure, $eDistribution['eDistributionPrevious'], \Asset::icon('chevron-left').' '.self::getDistributionDay($eDistribution['eDistributionPrevious']));
+						$h .= self::getDistributionNeighbour($eStructure, $eDistribution['eDistributionPrevious'], \Asset::icon('chevron-left').' '.self::getDistributionDay($eDistribution['eDistributionPrevious']), $retired);
 					}
 					if($eDistribution['eDistributionNext']->notEmpty()) {
-						$h .= self::getDistributionNeighbour($eStructure, $eDistribution['eDistributionNext'], self::getDistributionDay($eDistribution['eDistributionNext']).' '.\Asset::icon('chevron-right'));
+						$h .= self::getDistributionNeighbour($eStructure, $eDistribution['eDistributionNext'], self::getDistributionDay($eDistribution['eDistributionNext']).' '.\Asset::icon('chevron-right'), $retired);
 					}
 				$h .= '</div>';
 
@@ -318,7 +346,7 @@ class HomeUi {
 	 * La carte de la distribution, son dépli et ses portes, que Mon espace pose au tableau de bord et dans l'onglet
 	 * Distributions, et que l'espace client de circuitscourts.fr pose parmi ce qui vient.
 	 */
-	public function getDistributionDeck(\structure\Structure $eStructure, Distribution $eDistribution, \Collection $cVolunteer): string {
+	public function getDistributionDeck(\structure\Structure $eStructure, Distribution $eDistribution, \Collection $cVolunteer, bool $retired = FALSE): string {
 
 		$date = $eDistribution['shopDate']['deliveryDate'];
 
@@ -377,8 +405,8 @@ class HomeUi {
 						$h .= '<div class="util-deck-band"><span><b>'.encode($ePoint['name']).'</b>'.(($pointSlot($ePoint) === NULL) ? '' : ' · '.$pointSlot($ePoint)).'</span></div>';
 					}
 
-					$h .= self::getDistributionRows($eStructure, $ePoint['cSubscriptionDistribution'], $eDistribution['severalContracts']);
-					$h .= self::getDistributionOrders($eStructure, $ePoint['cSubscriptionOrder']);
+					$h .= self::getDistributionRows($eStructure, $ePoint['cSubscriptionDistribution'], $eDistribution['severalContracts'], $retired === FALSE);
+					$h .= self::getDistributionOrders($eStructure, $ePoint['cSubscriptionOrder'], $retired === FALSE);
 
 				}
 
@@ -399,7 +427,7 @@ class HomeUi {
 	 *
 	 * Un produit sans image n'a pas de vignette : le disque gris de `getVignette()` n'en dit rien.
 	 */
-	protected static function getDistributionRows(\structure\Structure $eStructure, \Collection $cSubscriptionDistribution, bool $severalContracts): string {
+	protected static function getDistributionRows(\structure\Structure $eStructure, \Collection $cSubscriptionDistribution, bool $severalContracts, bool $link): string {
 
 		$h = '';
 
@@ -407,12 +435,14 @@ class HomeUi {
 
 			$eSubscription = $eSubscriptionDistribution['subscription'];
 
+			[$open, $close] = self::getDistributionRowTags($eStructure, $eSubscription, $link);
+
 			// Un panier que la date annulée a sorti du contrat : une ligne par souscription, qui
 			// dit ce qu'elle retire du montant, quelle que soit la forme du contrat. Le titre de
 			// la carte a déjà dit qui l'annule.
 			if($eSubscriptionDistribution['withdrawn']) {
 
-				$h .= '<a href="'.SubscriptionUi::urlSubscription($eStructure, $eSubscription).'" class="util-deck-row util-deck-row-state">';
+				$h .= $open.' class="util-deck-row util-deck-row-state">';
 					// Une commande par date n'a pas de formule, donc pas de vignette à elle.
 					if($eSubscription['contract']['profile'] === Contract::SEASON_BASKET and $eSubscription['product']['vignette'] !== NULL) {
 						$h .= \product\ProductUi::getVignette($eSubscription['product'], '2.5rem', public: TRUE);
@@ -427,8 +457,7 @@ class HomeUi {
 						$h .= self::getDistributionHolder($eSubscription);
 					$h .= '</span>';
 					$h .= '<span class="color-muted">'.s("déduit, {value} de moins", \util\TextUi::money($eSubscriptionDistribution['amountWithdrawn'])).'</span>';
-					$h .= '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span>';
-				$h .= '</a>';
+				$h .= $close;
 
 				continue;
 
@@ -438,9 +467,13 @@ class HomeUi {
 			// connaît pas l'absence.
 			if($eSubscription['contract']['profile'] === Contract::ORDER_BY_DATE) {
 
+				$productsLeft = $eSubscriptionDistribution['cSubscriptionDistributionProduct']->count();
+
 				foreach($eSubscriptionDistribution['cSubscriptionDistributionProduct'] as $eSubscriptionDistributionProduct) {
 
-					$h .= '<a href="'.SubscriptionUi::urlSubscription($eStructure, $eSubscription).'" class="util-deck-row">';
+					$productsLeft--;
+
+					$h .= $open.' class="util-deck-row">';
 						if($eSubscriptionDistributionProduct['product']['vignette'] !== NULL) {
 							$h .= \product\ProductUi::getVignette($eSubscriptionDistributionProduct['product'], '2.5rem', public: TRUE);
 						}
@@ -448,10 +481,14 @@ class HomeUi {
 							$h .= encode($eSubscriptionDistributionProduct['product']['name']).'<br/>';
 							$h .= self::getDistributionProducer($eSubscription, $severalContracts);
 							$h .= self::getDistributionHolder($eSubscription);
+							// La somme est celle de la commande entière, elle se lit donc après son dernier produit.
+							if($productsLeft === 0) {
+								$h .= self::getDistributionDue($eSubscriptionDistribution);
+								$h .= self::getDistributionDone($eSubscriptionDistribution);
+							}
 						$h .= '</span>';
-						$h .= '<span>×&nbsp;'.\util\TextUi::number($eSubscriptionDistributionProduct['number'], NULL).'</span>';
-						$h .= '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span>';
-					$h .= '</a>';
+						$h .= '<span>'.ContractProductUi::getQuantity($eSubscriptionDistributionProduct['product'], $eSubscriptionDistributionProduct['number'], times: TRUE).'</span>';
+					$h .= $close;
 
 				}
 
@@ -467,7 +504,7 @@ class HomeUi {
 				$eSubscriptionDistribution['postponedTo']->notEmpty()
 			);
 
-			$h .= '<a href="'.SubscriptionUi::urlSubscription($eStructure, $eSubscription).'" class="util-deck-row'.($absent ? ' util-deck-row-state' : '').'">';
+			$h .= $open.' class="util-deck-row'.($absent ? ' util-deck-row-state' : '').'">';
 				if($eSubscription['product']['vignette'] !== NULL) {
 					$h .= \product\ProductUi::getVignette($eSubscription['product'], '2.5rem', public: TRUE);
 				}
@@ -476,7 +513,7 @@ class HomeUi {
 					$h .= self::getDistributionProducer($eSubscription, $severalContracts);
 					$h .= self::getDistributionHolder($eSubscription);
 					foreach($eSubscriptionDistribution['cSubscriptionDistributionHosted'] as $eSubscriptionDistributionHosted) {
-						$arguments = ['value' => \util\TextUi::number($eSubscriptionDistributionHosted['quantity'], NULL), 'date' => lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistributionHosted['distribution']))];
+						$arguments = ['value' => ContractProductUi::getQuantity($eSubscription['product'], $eSubscriptionDistributionHosted['quantity']), 'date' => lcfirst(DistributionUi::getDistributionTitle($eSubscriptionDistributionHosted['distribution']))];
 						$h .= '<br/><span class="util-annotation">'.($eSubscriptionDistributionHosted['advanced']
 							? p("dont {value} avancé du {date}", "dont {value} avancés du {date}", $eSubscriptionDistributionHosted['quantity'], $arguments)
 							: p("dont {value} reporté du {date}", "dont {value} reportés du {date}", $eSubscriptionDistributionHosted['quantity'], $arguments)
@@ -486,13 +523,11 @@ class HomeUi {
 					if($content !== NULL) {
 						$h .= '<br/><span class="font-sm">'.\util\TextUi::multiline($content).'</span>';
 					}
-					if($eSubscriptionDistribution['eSaleDue']->notEmpty()) {
-						$h .= '<br/><span class="font-sm"><b>'.s("{value} à régler ce jour", \util\TextUi::money($eSubscriptionDistribution['eSaleDue']['priceIncludingVat'])).'</b> '.s("à {value}", encode($eSubscription['contract']['producer']['producer']['name'])).'</span>';
-					}
+					$h .= self::getDistributionDue($eSubscriptionDistribution);
+					$h .= $absent ? '' : self::getDistributionDone($eSubscriptionDistribution);
 				$h .= '</span>';
-				$h .= $absent ? '<span class="color-muted">'.self::getDistributionAbsence($eSubscriptionDistribution).'</span>' : '<span>×&nbsp;'.\util\TextUi::number($eSubscriptionDistribution['quantity'], NULL).'</span>';
-				$h .= '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span>';
-			$h .= '</a>';
+				$h .= $absent ? '<span class="color-muted">'.self::getDistributionAbsence($eSubscriptionDistribution).'</span>' : '<span>'.ContractProductUi::getQuantity($eSubscription['product'], $eSubscriptionDistribution['quantity'], times: TRUE).'</span>';
+			$h .= $close;
 
 		}
 
@@ -506,13 +541,15 @@ class HomeUi {
 	 * chevron est la seule forme du geste et le verbe se lit dans la phrase (décidé le 2026-11-12),
 	 * un mot en gras seul sur sa ligne se lisant comme un bouton.
 	 */
-	protected static function getDistributionOrders(\structure\Structure $eStructure, \Collection $cSubscriptionOrder): string {
+	protected static function getDistributionOrders(\structure\Structure $eStructure, \Collection $cSubscriptionOrder, bool $link): string {
 
 		$h = '';
 
 		foreach($cSubscriptionOrder as $eSubscription) {
 
-			$h .= '<a href="'.SubscriptionUi::urlSubscription($eStructure, $eSubscription).'" class="util-deck-row">';
+			[$open, $close] = self::getDistributionRowTags($eStructure, $eSubscription, $link);
+
+			$h .= $open.' class="util-deck-row">';
 				// Rien n'est commandé, donc aucun produit à montrer : l'icône du contrat tient la place de la
 				// vignette, et le texte s'aligne sur celui des paniers.
 				$h .= '<div class="util-icon util-icon-round util-icon-commercialisation">'.\Asset::icon('file-earmark-text').'</div>';
@@ -525,12 +562,20 @@ class HomeUi {
 						'hour' => substr($eSubscription['orderUntil'], 11, 5)
 					]).'</span>';
 				$h .= '</span>';
-				$h .= '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span>';
-			$h .= '</a>';
+			$h .= $close;
 
 		}
 
 		return $h;
+
+	}
+
+	/** Un rang de la carte ouvre la fiche de sa souscription, qu'un adhérent sorti de l'AMAP n'ouvre plus (`$link`). */
+	private static function getDistributionRowTags(\structure\Structure $eStructure, Subscription $eSubscription, bool $link): array {
+
+		return $link
+			? ['<a href="'.SubscriptionUi::urlSubscription($eStructure, $eSubscription).'"', '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span></a>']
+			: ['<div', '</div>'];
 
 	}
 
@@ -548,19 +593,55 @@ class HomeUi {
 			return '';
 		}
 
-		return '<br/><span class="util-annotation">'.s("Souscription de {value}", encode($eSubscription['eCustomerHolder']->getName())).'</span>';
+		return '<br/><span class="util-annotation">'.s("Souscription partagée avec {value}", encode($eSubscription['eCustomerHolder']->getName())).'</span>';
 
 	}
 
-	protected static function getDistributionNeighbour(\structure\Structure $eStructure, Distribution $eDistribution, string $label): string {
+	/** Ce qui se règle au producteur ce jour-là (`SaleLib::fillHomeDue()`), sous la ligne qui le porte. */
+	protected static function getDistributionDue(SubscriptionDistribution $eSubscriptionDistribution): string {
+
+		if($eSubscriptionDistribution['amountDue'] === NULL) {
+			return '';
+		}
+
+		$producer = encode($eSubscriptionDistribution['subscription']['contract']['producer']['producer']['name']);
+
+		return '<br/><span class="font-sm"><b>'.s("{value} à régler ce jour", \util\TextUi::money($eSubscriptionDistribution['amountDue'])).'</b> '.s("à {value}", $producer).'</span>';
+
+	}
+
+	/**
+	 * Le panier que la feuille a noté retiré (`collected`), et sa vente réglée une fois la date passée
+	 * (`SaleLib::fillHomeSettled()`). Un panier que personne n'a noté retiré ne se dit pas manqué : la feuille a pu
+	 * rester vierge.
+	 */
+	protected static function getDistributionDone(SubscriptionDistribution $eSubscriptionDistribution): string {
+
+		if($eSubscriptionDistribution['collected'] === FALSE and $eSubscriptionDistribution['settled'] === FALSE) {
+			return '';
+		}
+
+		if($eSubscriptionDistribution['collected']) {
+			$done = $eSubscriptionDistribution['settled'] ? s("Panier retiré et réglé") : s("Panier retiré");
+		} else {
+			$done = s("Panier réglé");
+		}
+
+		return '<br/><span class="font-sm color-success">'.\Asset::icon('check-lg').' '.$done.'</span>';
+
+	}
+
+	protected static function getDistributionNeighbour(\structure\Structure $eStructure, Distribution $eDistribution, string $label, bool $retired): string {
 
 		$date = $eDistribution['shopDate']['deliveryDate'];
 
 		// Une flèche change la date sans recharger l'onglet (`NEIGHBOUR`, vue `home.v.php`) ; ouverte dans un nouvel
-		// onglet, son adresse rend l'onglet Distributions entier sur cette date.
-		$url = self::urlDistribution($eStructure, $date);
+		// onglet, son adresse rend l'onglet Distributions entier sur cette date. La page d'un adhérent sorti, qui
+		// n'a pas d'onglet, se recharge en entier.
+		$url = self::urlDistribution($eStructure, $date, $retired);
+		$ajax = $retired ? '' : ' data-ajax="'.$url.'" data-ajax-method="get" data-ajax-origin="'.self::NEIGHBOUR.'"';
 
-		return '<a href="'.$url.'" data-ajax="'.$url.'" data-ajax-method="get" data-ajax-origin="'.self::NEIGHBOUR.'" class="btn btn-outline-primary btn-sm">'.$label.'</a>';
+		return '<a href="'.$url.'"'.$ajax.' class="btn btn-outline-primary btn-sm">'.$label.'</a>';
 
 	}
 
@@ -582,46 +663,97 @@ class HomeUi {
 	/**
 	 * « Je ne viendrai pas » ouvre le panneau d'absence de la ligne, une porte par souscription qui
 	 * l'accepte : une absence se pose sur un engagement, et deux contrats du même jour en ont chacun
-	 * une. Un jour à plusieurs contrats, chaque porte, même seule, nomme le contrat qu'elle quitte, le nom
-	 * que la ligne grise du rang lui donne (décidé le 2026-11-11) : à côté de rangs qui nomment leur contrat,
-	 * une porte muette ne dit pas lequel elle quitte. Deux portes qui quittent le même contrat le nomment
+	 * une. L'absence posée, la même porte l'annule. Un jour à plusieurs contrats, chaque porte, même seule,
+	 * nomme le contrat qu'elle quitte, le nom que la ligne grise du rang lui donne (décidé le 2026-11-11) : à
+	 * côté de rangs qui nomment leur contrat, une porte muette ne dit pas lequel elle quitte. Deux portes qui quittent le même contrat le nomment
 	 * aussi, suivi du produit, que le jour porte un autre contrat ou non. Les portes s'empilent sur toute
 	 * la largeur (décidé le 2026-10-26) : leurs libellés ne diffèrent que par la fin, qui tombait au bas
 	 * d'un bouton étroit dans la carte de l'espace client.
+	 *
+	 * Une porte fermée laisse sa raison à sa place (`SubscriptionDistributionLib::closeHomeDoors()`).
 	 */
 	protected static function getDistributionDoors(\Collection $cSubscriptionDistribution, bool $severalContracts): string {
 
-		$cSubscriptionDistributionDoor = $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['absentDoor']);
+		$cSubscriptionDistributionDoor = $cSubscriptionDistribution->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution['absentDoor'] or $eSubscriptionDistribution['keepDoor']);
 
-		if($cSubscriptionDistributionDoor->empty()) {
-			return '';
-		}
+		$h = '';
 
-		$h = '<div class="util-deck-band util-deck-band-doors util-deck-band-doors-1">';
+		if($cSubscriptionDistributionDoor->notEmpty()) {
 
-			foreach($cSubscriptionDistributionDoor as $eSubscriptionDistribution) {
+			$h .= '<div class="util-deck-band util-deck-band-doors util-deck-band-doors-1">';
 
-				$label = s("Je ne viendrai pas");
+				foreach($cSubscriptionDistributionDoor as $eSubscriptionDistribution) {
 
-				if($severalContracts or $eSubscriptionDistribution['absentDoorShared']) {
-					$label .= ' · '.encode($eSubscriptionDistribution['subscription']['contract']['name']);
+					[$url, $icon, $label] = $eSubscriptionDistribution['absentDoor']
+						? [SubscriptionDistributionUi::urlAbsent($eSubscriptionDistribution), 'calendar-x', s("Je ne viendrai pas")]
+						: [SubscriptionDistributionUi::urlKeep($eSubscriptionDistribution), 'calendar-check', s("Annuler l'absence")];
 
-					if($eSubscriptionDistribution['absentDoorShared']) {
-						$label .= ' · '.encode($eSubscriptionDistribution['subscription']['product']['name']);
+					if($severalContracts or $eSubscriptionDistribution['doorShared']) {
+						$label .= ' · '.encode($eSubscriptionDistribution['subscription']['contract']['name']);
+
+						if($eSubscriptionDistribution['doorShared']) {
+							$label .= ' · '.encode($eSubscriptionDistribution['subscription']['product']['name']);
+						}
 					}
+
+					$h .= '<a href="'.$url.'" class="btn btn-sm btn-commercialisation-light">'.\Asset::icon($icon).' '.$label.'</a>';
+
 				}
 
-				$h .= '<a href="'.SubscriptionDistributionUi::urlAbsent($eSubscriptionDistribution).'" class="btn btn-sm btn-commercialisation-light">'.\Asset::icon('calendar-x').' '.$label.'</a>';
+			$h .= '</div>';
+
+		}
+
+		$refusals = [];
+		$closed = [];
+
+		foreach($cSubscriptionDistribution as $eSubscriptionDistribution) {
+
+			$eSubscription = $eSubscriptionDistribution['subscription'];
+
+			// La vente du jour ferme d'un coup tous les contrats qu'elle porte : une phrase les nomme ensemble.
+			if($eSubscriptionDistribution['doorRefusal'] === 'sales') {
+
+				$reason = SubscriptionDistributionUi::getDateBlocking($eSubscriptionDistribution['cSaleBlocking']);
+
+				$closed[$reason] ??= ['cSale' => $eSubscriptionDistribution['cSaleBlocking'], 'contracts' => []];
+				$closed[$reason]['contracts'][$eSubscription['contract']['id']] = encode($eSubscription['contract']['name']);
+
+				continue;
 
 			}
 
-		$h .= '</div>';
+			$refusal = match($eSubscriptionDistribution['doorRefusal']) {
+				'exhausted' => SubscriptionDistributionUi::getExhausted($eSubscription['contract'], $eSubscription['absencesAllowed']),
+				'hosted' => SubscriptionDistributionUi::getHosted($eSubscriptionDistribution['cSubscriptionDistributionHosted']),
+				'keepSales' => SubscriptionDistributionUi::getKeepBlocking($eSubscriptionDistribution['cSaleBlocking'], FALSE),
+				NULL => NULL
+			};
+
+			if($refusal !== NULL) {
+				$refusals[] = ($severalContracts ? '<b>'.encode($eSubscription['contract']['name']).'</b> · ' : '').$refusal;
+			}
+
+		}
+
+		foreach($closed as ['cSale' => $cSale, 'contracts' => $contracts]) {
+			$refusals[] = ($severalContracts ? '<b>'.SubscriptionPaymentUi::getList(array_values($contracts)).'</b> · ' : '').SubscriptionDistributionUi::getDateBlocking($cSale, count($contracts));
+		}
+
+		// Deux souscriptions d'un même contrat se ferment souvent pour la même raison.
+		foreach(array_unique($refusals) as $refusal) {
+			$h .= '<div class="util-deck-band"><span class="color-muted">'.$refusal.'</span></div>';
+		}
 
 		return $h;
 
 	}
 
-	public static function getDistributionAbsence(SubscriptionDistribution $eSubscriptionDistribution): string {
+	/**
+	 * Où va un panier qui ne se retire pas à sa date. `$named` se pose quand le nom du panier précède la
+	 * phrase, qui ne dit alors pas une seconde fois « panier ».
+	 */
+	public static function getDistributionAbsence(SubscriptionDistribution $eSubscriptionDistribution, bool $named = FALSE): string {
 
 		if($eSubscriptionDistribution['postponedTo']->empty()) {
 			return s("absence posée");
@@ -655,6 +787,10 @@ class HomeUi {
 				return $advanced
 					? s("distribution annulée, avancée au {value} puis déduite", $day)
 					: s("distribution annulée, reportée au {value} puis déduite", $day);
+			} else if($named) {
+				return $advanced
+					? s("avancé au {value} puis déduit", $day)
+					: s("reporté au {value} puis déduit", $day);
 			} else {
 				return $advanced
 					? s("panier avancé au {value} puis déduit", $day)
@@ -666,6 +802,8 @@ class HomeUi {
 			return $advanced
 				? s("distribution annulée, avancée au {value}", $day)
 				: s("distribution annulée, reportée au {value}", $day);
+		} else if($named) {
+			return $advanced ? s("avancé au {value}", $day) : s("reporté au {value}", $day);
 		} else {
 			return $advanced
 				? s("panier avancé au {value}", $day)
@@ -714,7 +852,7 @@ class HomeUi {
 			return '';
 		}
 
-		$lead = $left ? s("Vous avez quitté cette AMAP.") : s("L'AMAP est fermée.");
+		$lead = $left ? s("Vous ne faites plus partie de cette AMAP.") : s("L'AMAP est fermée.");
 
 		if(
 			$eProducer['deliveringUntil'] !== NULL and
@@ -735,12 +873,19 @@ class HomeUi {
 
 	}
 
-	public function getClosed(): string {
+	public function getClosed(\structure\Structure $eStructureAmap): string {
 
-		return \main\DesignUi::getBlockEmpty(
-			s("L'AMAP est fermée"),
-			s("Elle ne prend plus d'adhésion ni de souscription. Les souscriptions déjà signées sont servies jusqu'au terme de leur contrat.")
-		);
+		$text = s("Elle ne prend plus d'adhésion ni de souscription.");
+
+		if($eStructureAmap['amapServing']['subscriptions'] > 0) {
+			$text .= ' '.s("Les producteurs livrent les souscriptions déjà signées jusqu'au terme de leur contrat.");
+		}
+
+		if($eStructureAmap['amapServing']['orders'] > 0) {
+			$text .= ' '.s("Les producteurs livrent les commandes déjà passées dans la boutique.");
+		}
+
+		return \main\DesignUi::getBlockEmpty(s("L'AMAP est fermée"), $text);
 
 	}
 
@@ -783,9 +928,10 @@ class HomeUi {
 	/**
 	 * Les dates du foyer qui suivent celle de la carte (`cDistributionFollowing`), chacune avec ce qu'il y
 	 * retire, et chacune ouvrant l'onglet Distributions à sa date. Une absence s'y lit comme sur la carte de
-	 * son jour, avec son report, et une date annulée par son état.
+	 * son jour, avec son report, et une date annulée par son état. Le lieu se dit quand ce n'est pas celui de la
+	 * souscription.
 	 */
-	public function getFollowing(\structure\Structure $eStructure, Distribution $eDistributionHome): string {
+	public function getFollowing(\structure\Structure $eStructure, Distribution $eDistributionHome, bool $retired = FALSE): string {
 
 		if($eDistributionHome['cDistributionFollowing']->empty()) {
 			return '';
@@ -793,7 +939,7 @@ class HomeUi {
 
 		$h = '<div class="util-card">';
 
-			$h .= '<div class="util-card-title">'.s("Les semaines suivantes").'</div>';
+			$h .= '<div class="util-card-title">'.s("Les distributions suivantes").'</div>';
 
 			$rows = '';
 
@@ -801,17 +947,23 @@ class HomeUi {
 
 				$cells = '<div>';
 					$cells .= '<b>'.ucfirst(self::getDistributionDay($eDistribution)).'</b>';
+					foreach($eDistribution['cPointOther'] as $ePoint) {
+						$cells .= ' · '.encode($ePoint['name']);
+					}
 					$cells .= '<div class="util-annotation">'.$this->getFollowingContent($eDistribution).'</div>';
 				$cells .= '</div>';
 				$cells .= '<span>'.\Asset::icon('chevron-right').'</span>';
 
-				$rows .= \main\DesignUi::getRow('a', $cells, attributes: ['href' => self::urlDistribution($eStructure, $eDistribution['shopDate']['deliveryDate'])]);
+				$rows .= \main\DesignUi::getRow('a', $cells, attributes: ['href' => self::urlDistribution($eStructure, $eDistribution['shopDate']['deliveryDate'], $retired)]);
 
 			}
 
 			$h .= \main\DesignUi::getRows($rows, 'flush');
 
-			$h .= '<div class="util-mores"><a href="'.self::urlDistribution($eStructure).'" class="util-more">'.s("Toutes mes distributions").'</a></div>';
+			// La page d'un adhérent sorti les liste déjà toutes.
+			if($retired === FALSE) {
+				$h .= '<div class="util-mores"><a href="'.self::urlDistribution($eStructure).'" class="util-more">'.s("Toutes mes distributions").'</a></div>';
+			}
 
 		$h .= '</div>';
 
@@ -821,7 +973,8 @@ class HomeUi {
 
 	/**
 	 * Ce que le foyer retire à une date suivante, un panier par souscription, ou les produits commandés pour une
-	 * commande par date. Une absence nomme son panier quand la date en porte plusieurs.
+	 * commande par date. Un panier reporté se nomme toujours, une absence sans report seulement quand la date
+	 * en porte plusieurs.
 	 */
 	protected function getFollowingContent(Distribution $eDistribution): string {
 
@@ -832,7 +985,7 @@ class HomeUi {
 		$cSubscriptionDistribution = $eDistribution['cSubscriptionDistribution'];
 		$several = ($cSubscriptionDistribution->count() > 1);
 
-		$quantity = fn(string $name, float $number) => encode($name).(($number > 1) ? ' ×&nbsp;'.\util\TextUi::number($number, NULL) : '');
+		$quantity = fn(\product\Product $eProduct, float $number) => encode($eProduct['name']).(ContractProductUi::hasQuantityToName($eProduct, $number) ? ' '.ContractProductUi::getQuantity($eProduct, $number, times: TRUE) : '');
 
 		$contents = [];
 
@@ -843,7 +996,7 @@ class HomeUi {
 			if($eSubscription['contract']['profile'] === Contract::ORDER_BY_DATE) {
 
 				foreach($eSubscriptionDistribution['cSubscriptionDistributionProduct'] as $eSubscriptionDistributionProduct) {
-					$contents[] = $quantity($eSubscriptionDistributionProduct['product']['name'], (float)$eSubscriptionDistributionProduct['number']);
+					$contents[] = $quantity($eSubscriptionDistributionProduct['product'], (float)$eSubscriptionDistributionProduct['number']);
 				}
 
 				continue;
@@ -852,20 +1005,16 @@ class HomeUi {
 
 			$name = $eSubscription['product']['name'];
 
-			if($eSubscriptionDistribution['status'] === SubscriptionDistribution::ABSENT) {
+			if($eSubscriptionDistribution['postponedTo']->notEmpty()) {
+				$contents[] = encode($name).' · '.self::getDistributionAbsence($eSubscriptionDistribution, named: TRUE);
+			} else if($eSubscriptionDistribution['status'] === SubscriptionDistribution::ABSENT) {
 
-				$absence = '<span class="badge badge-text-sm-down">'.s("Absent").'</span>';
-
-				if($eSubscriptionDistribution['postponedTo']->notEmpty()) {
-					$absence .= ' '.self::getDistributionAbsence($eSubscriptionDistribution);
-				}
+				$absence = '<span class="badge badge-text-sm-down">'.s("Absence").'</span>';
 
 				$contents[] = $several ? encode($name).' '.$absence : $absence;
 
-			} else if($eSubscriptionDistribution['postponedTo']->notEmpty()) {
-				$contents[] = encode($name).' '.self::getDistributionAbsence($eSubscriptionDistribution);
 			} else {
-				$contents[] = $quantity($name, (float)$eSubscriptionDistribution['quantity']);
+				$contents[] = $quantity($eSubscription['product'], (float)$eSubscriptionDistribution['quantity']);
 			}
 
 		}
@@ -972,7 +1121,7 @@ class HomeUi {
 			return '';
 		}
 
-		$h = ($contractsContinued > 0) ? self::getTileFigure((string)$contractsContinued, p("contrat repart", "contrats repartent", $contractsContinued), 'todo') : '';
+		$h = ($contractsContinued > 0) ? self::getTileFigure((string)$contractsContinued, p("contrat à reconduire", "contrats à reconduire", $contractsContinued), 'todo') : '';
 
 		$rows = [];
 
@@ -980,7 +1129,7 @@ class HomeUi {
 			$rows[] = [
 				encode($eSubscription['contract']['name']),
 				match($eSubscription['contract']['profile']) {
-					Contract::SEASON_BASKET => encode($eSubscription['product']['name']),
+					Contract::SEASON_BASKET => SubscriptionUi::getFormula($eSubscription),
 					Contract::ORDER_BY_DATE => s("À la commande")
 				}
 			];
@@ -1001,26 +1150,42 @@ class HomeUi {
 	}
 
 	/**
-	 * La tuile Règlements, pour qui tient un contrat : le retard en premier, sinon la prochaine échéance, puis les
-	 * deux suivantes (`SubscriptionPaymentLib::getHome()`), ou « Rien à régler ».
+	 * La tuile Règlements, pour qui tient un contrat ou doit encore un reste sur un contrat terminé : le retard en
+	 * premier, sinon la prochaine date et sa somme, puis les deux dates suivantes (`PaymentDueLib::getHome()`).
+	 * « Rien à régler » ne se lit que si rien n'est dû par aucun mode : une cagnotte à recharger et une cotisation,
+	 * qui disent leur montant ailleurs sur le tableau de bord, prennent sinon sa place.
 	 */
-	public function getTilePayments(\structure\Structure $eStructure, \Collection $cSubscriptionRunning, array $payments): string {
+	public function getTilePayments(\structure\Structure $eStructure, \Collection $cSubscriptionRunning, array $payments, \Collection $cCustomerWallet, \Collection $cMembershipDue): string {
 
-		if($cSubscriptionRunning->empty()) {
+		if($cSubscriptionRunning->empty() and $payments['state'] === 'none') {
 			return '';
 		}
 
-		$h = match($payments['state']) {
-			'late' => self::getTileFigure(\util\TextUi::money($payments['amount']), s("en retard depuis le {value}", \util\DateUi::numeric($payments['date'], \util\DateUi::DAY_MONTH)), 'warning'),
-			'next' => self::getTileFigure(\util\TextUi::money($payments['amount']), s("à régler le {value}", \util\DateUi::numeric($payments['date'], \util\DateUi::DAY_MONTH))),
-			'none' => self::getTileFigure(s("Rien à régler"), '', 'success')
-		};
-
 		$rows = [];
 
-		foreach($payments['cSubscriptionPaymentAfter'] as $eSubscriptionPayment) {
-			$rows[] = [\util\DateUi::numeric($eSubscriptionPayment['dueAt'], \util\DateUi::DAY_MONTH), \util\TextUi::money($eSubscriptionPayment['amount'])];
+		foreach($payments['amountsAfter'] as $date => $amount) {
+			$rows[] = [\util\DateUi::numeric($date, in_array($date, $payments['datesWithYear'], TRUE) ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH), \util\TextUi::money($amount)];
 		}
+
+		if($payments['state'] === 'none') {
+
+			foreach($cCustomerWallet as $eCustomerWallet) {
+				if($eCustomerWallet['due']) {
+					$rows[] = [s("Cagnotte chez {value}", encode($eCustomerWallet['structure']['name'])), s("à recharger"), self::urlSpace($eStructure, 'payment')];
+				}
+			}
+
+			if($cMembershipDue->notEmpty()) {
+				$rows[] = [s("Cotisation"), s("à régler"), self::urlSpace($eStructure, 'membership')];
+			}
+
+		}
+
+		$h = match($payments['state']) {
+			'late' => self::getTileFigure(\util\TextUi::money($payments['amount']), s("en retard depuis le {value}", \util\DateUi::numeric($payments['date'], $payments['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH)), 'warning'),
+			'next' => self::getTileFigure(\util\TextUi::money($payments['amount']), s("à régler le {value}", \util\DateUi::numeric($payments['date'], $payments['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH))),
+			'none' => ($rows === []) ? self::getTileFigure(s("Rien à régler"), '', 'success') : ''
+		};
 
 		$h .= self::getTileRows($rows);
 
@@ -1057,7 +1222,7 @@ class HomeUi {
 
 		if($eDutyOpen->notEmpty() and $counts['reached'] === FALSE) {
 			$eDistribution = $eDutyOpen['distribution'];
-			$rows[] = [\util\DateUi::numeric($eDistribution['shopDate']['deliveryDate'], $eDistribution['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH), '<a href="'.VolunteerUi::url($eStructure).'" class="btn btn-outline-primary btn-sm">'.s("Je m'inscris").'</a>'];
+			$rows[] = [\util\DateUi::numeric($eDistribution['shopDate']['deliveryDate'], $eDistribution['withYear'] ? \util\DateUi::DATE : \util\DateUi::DAY_MONTH), encode($eDutyOpen['name']).' <a href="'.VolunteerUi::url($eStructure).'" class="btn btn-outline-primary btn-sm">'.s("Je m'inscris").'</a>'];
 		}
 
 		$h .= self::getTileRows($rows);
@@ -1069,15 +1234,18 @@ class HomeUi {
 	/**
 	 * Le compte de la tuile Permanences, en valeur, libellé et teinte de `getTileFigure()` : les postes pris sur
 	 * le total demandé tant qu'il en manque, à traiter ; le total atteint, en vert, et au-delà le nombre de postes
-	 * pris seul, un compte supérieur à son total ne se lisant pas.
+	 * pris seul, un compte supérieur à son total ne se lisant pas. Les permanences à venir se disent à part, comme
+	 * au bureau (`VolunteerUi::getDutiesShare()`).
 	 */
 	public static function getTileDutiesFigure(array $counts, int $dutiesRequired): array {
 
+		$upcoming = ($counts['upcoming'] > 0) ? ', '.p("dont {value} à venir", "dont {value} à venir", $counts['upcoming']) : '';
+
 		if($counts['kept'] > $dutiesRequired) {
-			return [(string)$counts['kept'], p("poste pris cette année", "postes pris cette année", $counts['kept']), 'success'];
+			return [(string)$counts['kept'], p("poste pris cette année", "postes pris cette année", $counts['kept']).$upcoming, 'success'];
 		}
 
-		return [s("{value} sur {required}", ['value' => $counts['kept'], 'required' => $dutiesRequired]), s("cette année"), $counts['reached'] ? 'success' : 'todo'];
+		return [s("{value} sur {required}", ['value' => $counts['kept'], 'required' => $dutiesRequired]), s("cette année").$upcoming, $counts['reached'] ? 'success' : 'todo'];
 
 	}
 
@@ -1085,10 +1253,11 @@ class HomeUi {
 	 * La tuile Adhésion. Une AMAP qui demande une cotisation dit le reste à régler, sinon l'état de l'adhésion que la
 	 * liste des adhérents retient (`MembershipUi::getStatus()`) et sa période, ou « Sans adhésion » ; une adhésion
 	 * expirée ou absente attend un geste, et le pied de la tuile y mène : le formulaire d'adhésion quand l'AMAP l'a
-	 * ouvert (`membershipRequestOpen`, posé par la page), sinon un e-mail au bureau. Une AMAP sans cotisation ne dit
+	 * ouvert, sinon un e-mail au bureau. La demande que le bureau n'a pas encore tranchée prend la place de ce geste,
+	 * avec le lien qui la modifie (`MembershipRequestLib::fillAsk()`, posé par la page). Une AMAP sans cotisation ne dit
 	 * rien d'une adhésion : la tuile ne garde que la charte, et en prend le nom.
 	 */
-	public function getTileMembership(\structure\Structure $eStructure, Configuration $eConfiguration, Membership $eMembershipDue, Membership $eMembershipRetained, bool $charterAccepted): string {
+	public function getTileMembership(\structure\Structure $eStructure, Configuration $eConfiguration, \Collection $cMembershipDue, Membership $eMembershipRetained, bool $charterAccepted): string {
 
 		$membership = $eConfiguration->hasFeature('membership');
 		$charter = $eConfiguration->hasCharter();
@@ -1104,9 +1273,13 @@ class HomeUi {
 			return self::getTile('person-vcard', self::getSpaceLabel('membership', FALSE), $rows, $url, s("Lire la charte"));
 		}
 
-		[$value, $label, $tone] = self::getTileMembershipFigure($eMembershipDue, $eMembershipRetained);
+		[$value, $label, $tone] = self::getTileMembershipFigure($cMembershipDue, $eMembershipRetained);
 
-		if($tone === 'todo' and $eMembershipDue->empty()) {
+		if($tone === 'todo') {
+
+			if($eConfiguration['eMembershipRequestWaiting']->notEmpty()) {
+				[$value, $label, $tone] = [s("Demande envoyée"), MembershipUi::getAskFigure($eConfiguration['eMembershipRequestWaiting'])[1], ''];
+			}
 
 			[$url, $more] = MembershipUi::getAsk($eStructure, $eConfiguration);
 
@@ -1123,12 +1296,12 @@ class HomeUi {
 	 * `getTileFigure()` : le reste à régler est orangé, une adhésion expirée ou l'absence d'adhésion sont à traiter,
 	 * une adhésion valide ou à venir ne demande rien.
 	 */
-	public static function getTileMembershipFigure(Membership $eMembershipDue, Membership $eMembershipRetained): array {
+	public static function getTileMembershipFigure(\Collection $cMembershipDue, Membership $eMembershipRetained): array {
 
 		// Une cotisation à régler est orangée, comme dans l'onglet Adhésion et sur le badge du bureau (décidé le
 		// 2026-12-08) : les autres gestes qui attendent gardent la teinte « à traiter ».
-		if($eMembershipDue->notEmpty()) {
-			return [\util\TextUi::money($eMembershipDue['remaining']), s("cotisation à régler"), 'warning'];
+		if($cMembershipDue->notEmpty()) {
+			return [\util\TextUi::money($cMembershipDue->sum('remaining')), p("cotisation à régler", "{value} cotisations à régler", $cMembershipDue->count()), 'warning'];
 		}
 
 		if($eMembershipRetained->empty()) {
@@ -1140,10 +1313,7 @@ class HomeUi {
 			'end' => \util\DateUi::numeric($eMembershipRetained['endAt'], \util\DateUi::DATE)
 		]);
 
-		return [MembershipUi::getStatus($eMembershipRetained), $period, match($eMembershipRetained['status']) {
-			Membership::VALID => 'success',
-			Membership::EXPIRED => 'todo'
-		}];
+		return [MembershipUi::getStatus($eMembershipRetained), $period, $eMembershipRetained->isEnded() ? 'todo' : 'success'];
 
 	}
 
@@ -1167,7 +1337,7 @@ class HomeUi {
 		}
 
 		if($cPoint->notEmpty()) {
-			$rows[] = [p("Lieu", "Lieux", $cPoint->count()).'<div class="util-annotation">'.implode(', ', $cPoint->makeArray(fn(\shop\Point $ePoint) => encode($ePoint['name']))).'</div>', ''];
+			$rows[] = [p("Point de retrait", "Points de retrait", $cPoint->count()).'<div class="util-annotation">'.implode(', ', $cPoint->makeArray(fn(\shop\Point $ePoint) => encode($ePoint['name']))).'</div>', ''];
 		}
 
 		if($rows === []) {
@@ -1181,21 +1351,61 @@ class HomeUi {
 	/**
 	 * L'accueil de l'adhérent que le bureau a retiré (`page/home.p.php`). Son départ ne règle ni sa
 	 * cotisation ni les paniers que le bureau a gardés, ou dont il a demandé l'annulation au producteur
-	 * sans réponse encore : il lit ce qu'il doit, et à qui écrire, plutôt qu'une page introuvable.
+	 * sans réponse encore : il lit à qui écrire, les distributions qui lui restent, ce qu'il doit et
+	 * comment le régler, et la demande d'adhésion qu'il a envoyée pour revenir. Les onglets lui sont fermés,
+	 * tout tient donc sur cette page, et aucun lien n'y mène à une fiche. Quand il ne reste rien, il ne lit que
+	 * son départ et l'adresse du bureau.
 	 */
-	public function getRetired(\structure\Structure $eStructure, \Collection $cSubscription, Membership $eMembershipDue, Configuration $eConfiguration): string {
+	public function getRetired(
+		\structure\Structure $eStructure, Distribution $eDistributionHome,
+		\Collection $cSubscriptionRunning, \Collection $cSubscriptionOver, \Collection $cSubscriptionSecond,
+		\Collection $cSubscriptionPayment, array $pieces, \Collection $cWalletRefund, \Collection $cCustomerWallet,
+		\Collection $cMembershipDue, Configuration $eConfiguration
+	): string {
 
 		$h = '<div class="util-block-info">';
-			$h .= '<h3>'.s("Vous ne faites plus partie de {value}", encode($eStructure['name'])).'</h3>';
+			$h .= '<h3>'.s("Vous ne faites plus partie de cette AMAP").'</h3>';
 			$h .= '<p>'.s("Le bureau vous a sorti de l'AMAP.").' <a href="mailto:'.encode($eStructure['legalEmail']).'">'.s("Écrire au bureau").'</a></p>';
+
+			if($eConfiguration['eMembershipRequestWaiting']->notEmpty()) {
+
+				$h .= '<p>'.MembershipRequestUi::getWaiting($eConfiguration['eMembershipRequestWaiting']).'</p>';
+
+				if($eConfiguration['membershipRequestOpen']) {
+					$h .= MembershipRequestUi::getRequestLink($eStructure, $eConfiguration, 'btn btn-secondary');
+				}
+
+			}
+
 		$h .= '</div>';
 
-		if($eMembershipDue->notEmpty()) {
-			$h .= new MembershipUi()->getDue($eMembershipDue, $eConfiguration);
+		foreach($cMembershipDue as $eMembership) {
+			$h .= new MembershipUi()->getDue($eMembership, $eConfiguration);
 		}
 
-		if($cSubscription->notEmpty()) {
-			$h .= new SubscriptionUi()->getContractsRetired($eStructure, $cSubscription);
+		if($eDistributionHome->notEmpty()) {
+
+			$h .= \main\DesignUi::getTitle('h2', s("Mes distributions"));
+			$h .= $this->getDistributionNeighbours($eStructure, $eDistributionHome, retired: TRUE);
+			$h .= '<div class="util-split mb-2">';
+				$h .= $this->getDistribution($eStructure, $eDistributionHome, new \Collection(), retired: TRUE);
+				$h .= '<div>'.$this->getFollowing($eStructure, $eDistributionHome, retired: TRUE).'</div>';
+			$h .= '</div>';
+
+		}
+
+		if(
+			$cSubscriptionPayment->notEmpty() or
+			$pieces !== [] or
+			$cWalletRefund->notEmpty() or
+			$cCustomerWallet->notEmpty() or
+			$cSubscriptionSecond->notEmpty()
+		) {
+			$h .= SubscriptionPaymentUi::getSpace($eStructure, $cSubscriptionPayment, $pieces, $cWalletRefund, $cCustomerWallet, new \Collection(), $cSubscriptionSecond, self::url($eStructure));
+		}
+
+		if($cSubscriptionRunning->notEmpty() or $cSubscriptionOver->notEmpty()) {
+			$h .= new SubscriptionUi()->getContractsRetired($eStructure, $cSubscriptionRunning, $cSubscriptionOver);
 		}
 
 		return $h;

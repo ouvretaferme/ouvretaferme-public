@@ -33,11 +33,20 @@ class QueueCrontabSentinelTest extends \Test {
 	const TEST_PREFIX = 'queue.test.';
 
 	/**
-	 * Les actions qui prennent une ligne `queue/cron/run` à elles seules, avec ce que leur consommateur
-	 * laisse dans le processus et qu'aucune autre famille de tâches ne doit hériter.
+	 * Les actions qui prennent leurs lignes `queue/cron/run` à elles seules, avec ce qu'une voisine de
+	 * ligne en subirait : un état que leur consommateur laisse dans le processus, ou une attente.
 	 */
 	const ALONE = [
 		'api.webhook-delivery' => 'la lecture de la ressource connecte la structure de la clé et le compte de l\'API pour tout le processus (`\ApiRoute::read()`)',
+		'proof.read' => 'chaque lecture attend le service de lecture, de quelques secondes à plusieurs minutes, et un tour en sert jusqu\'à cent avant de passer à l\'action suivante (`\queue\QueueLib::BATCH`)',
+	];
+
+	/**
+	 * Les actions que plusieurs lignes servent en même temps, une ligne valant un processus, avec le nombre
+	 * de lignes et sa raison. Toute autre action n'en a qu'une.
+	 */
+	const LINES = [
+		'proof.read' => ['count' => 3, 'reason' => 'trois justificatifs se lisent en même temps, pour qu\'un document long ne fasse pas attendre tous les autres (décidé le 2026-12-23)'],
 	];
 
 	public function testEveryActionHasItsCrontabRunner(): void {
@@ -59,9 +68,70 @@ class QueueCrontabSentinelTest extends \Test {
 			$this->assertEquals([], $missing, 'crontab '.$environment.' : actions de la file qu\'aucune ligne queue/cron/run ne sert : '.implode(', ', $missing));
 			$this->assertEquals([], $orphan, 'crontab '.$environment.' : actions servies par une ligne queue/cron/run sans consommateur : '.implode(', ', $orphan));
 
-			$twice = array_values(array_unique(array_diff_assoc($run, array_unique($run))));
+		}
 
-			$this->assertEquals([], $twice, 'crontab '.$environment.' : actions servies par deux lignes queue/cron/run, en retirer une : '.implode(', ', $twice));
+	}
+
+	/**
+	 * Une ligne de trop lance un processus de plus sur la même famille, que son consommateur ne supporte pas
+	 * toujours ; une ligne qui manque en retire un sans que rien ne le dise, les tâches étant servies quand même.
+	 */
+	public function testEveryActionHasItsNumberOfLines(): void {
+
+		foreach(self::ENVIRONMENTS as $environment) {
+
+			$counts = array_count_values($this->getRun($environment));
+
+			$wrong = [];
+
+			foreach(array_keys($counts + self::LINES) as $action) {
+
+				$count = $counts[$action] ?? 0;
+				$expected = self::LINES[$action]['count'] ?? 1;
+
+				if($count !== $expected) {
+					$wrong[] = $action.' ('.$count.' au lieu de '.$expected.(isset(self::LINES[$action]) ? ', '.self::LINES[$action]['reason'] : '').')';
+				}
+
+			}
+
+			$this->assertEquals([], $wrong, 'crontab '.$environment.' : actions dont le nombre de lignes queue/cron/run n\'est pas celui que déclare LINES, une ligne pour une action qui n\'y est pas. La déclaration fait foi : ajouter ou retirer la ligne, et ne changer LINES que si le nombre de processus a été décidé : '.implode(', ', $wrong));
+
+		}
+
+	}
+
+	/**
+	 * Une ligne sert jusqu'à l'heure suivante, ou jusqu'à la panne qui l'arrête : parties à des minutes différentes, une
+	 * autre ligne de la même action repart sans attendre l'heure pile.
+	 */
+	public function testLinesOfAnActionStartApart(): void {
+
+		foreach(self::ENVIRONMENTS as $environment) {
+
+			foreach(array_keys(self::LINES) as $action) {
+
+				$minutes = [];
+				$wrong = [];
+
+				foreach($this->getRunLines($environment) as ['time' => $time, 'actions' => $actions]) {
+
+					if(in_array($action, $actions, TRUE) === FALSE) {
+						continue;
+					}
+
+					if(preg_match('/^(\d+) \* \* \* \*$/', $time, $match) === 1) {
+						$minutes[] = (int)$match[1];
+					} else {
+						$wrong[] = $time;
+					}
+
+				}
+
+				$this->assertEquals([], $wrong, 'crontab '.$environment.' : une ligne de '.$action.' part chaque heure, à une minute écrite en clair');
+				$this->assertEquals(array_values(array_unique($minutes)), $minutes, 'crontab '.$environment.' : les lignes de '.$action.' partent à des minutes différentes');
+
+			}
 
 		}
 
@@ -125,12 +195,25 @@ class QueueCrontabSentinelTest extends \Test {
 	 * Les actions de chaque ligne `queue/cron/run` d'une crontab, une liste par ligne.
 	 */
 	protected function getRunLists(string $environment): array {
+		return array_column($this->getRunLines($environment), 'actions');
+	}
 
-		$file = \Package::getPath('main').'/conf/crontab/'.$environment;
+	/**
+	 * Le moment et les actions de chaque ligne `queue/cron/run` d'une crontab.
+	 */
+	protected function getRunLines(string $environment): array {
 
-		preg_match_all('/queue\/cron\/run action=(\S+)/', file_get_contents($file), $matches);
+		$runs = [];
 
-		return array_map(fn(string $list) => explode(',', $list), $matches[1]);
+		foreach(\data\CrontabLib::getLines(file_get_contents(\Package::getPath('main').'/conf/crontab/'.$environment)) as $line) {
+
+			if(preg_match('/^(\S+ \S+ \S+ \S+ \S+) .*queue\/cron\/run action=(\S+)/', $line, $match) === 1) {
+				$runs[] = ['time' => $match[1], 'actions' => explode(',', $match[2])];
+			}
+
+		}
+
+		return $runs;
 
 	}
 

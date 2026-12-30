@@ -36,15 +36,19 @@ class OmniboxUi {
 	 *                           et qu'une Entrée tapée par habitude ne doit pas déclencher, `notice`
 	 *                           à TRUE fait de la suggestion une ligne à lire, ni lien, ni cible des flèches, ni survolable,
 	 *                           pour ce qui manque ou qu'il n'y a rien à proposer, comme le refus du champ de saisie.
-	 *                           `action`, un libellé, pose au bout de la ligne le bouton qui dit ce que fait son choix,
-	 *                           sans ouvrir un second geste : la ligne reste la cible. `done` à TRUE y pose une coche à la
-	 *                           place, pour une ligne déjà faite, qui ne montre plus son `action`. `partial` à TRUE
-	 *                           sur les entrées d'une famille dit que le serveur l'a coupée : elle ne compte pas ses
+	 *                           `partial` à TRUE sur les entrées d'une famille dit que le serveur l'a coupée : elle ne compte pas ses
 	 *                           entrées, déplie sa réserve par « Voir plus » et finit par une ligne qui invite à taper.
 	 *                           `typed` à TRUE fait de la suggestion le modèle d'une ligne qui reprend le texte tapé :
 	 *                           `{value}` y est remplacé dans `label` et dans `url`, et elle ne se montre que devant du
-	 *                           texte qui suit `pattern`, une expression régulière, quand elle en porte une. Un
-	 *                           tableau vide laisse la page les fournir en JS, sur
+	 *                           texte qui suit `pattern`, une expression régulière, quand elle en porte une. Un groupe
+	 *                           capturant y borne ce que `{value}` reprend, « 7 » d'un « #7 » tapé. Avec `date`,
+	 *                           `['today' => jour, 'months' => les douze mois]`, elle ne se montre que devant une date
+	 *                           (`UtilOmnibox.readDate()`), que `{value}` donne en toutes lettres dans `label` et en
+	 *                           `AAAA-MM-JJ` dans `url`. `exact` à TRUE fait prendre la suggestion à Entrée avant toute
+	 *                           autre quand le texte tapé est son libellé entier. `screen`, `phone` ou `desktop`, ne
+	 *                           propose la suggestion que sous 768 px ou au-delà, pour un choix sans effet à l'autre
+	 *                           largeur ; un jeton posé se montre toujours.
+	 *                           Un tableau vide laisse la page les fournir en JS, sur
 	 *                           l'événement `omniboxsuggest`.
 	 *                           Dans une famille en puces, `selected` à TRUE garde à sa place la valeur retenue, cernée,
 	 *                           même posée en jeton, `tint` lui donne les classes de la marque que sa valeur porte dans la
@@ -59,10 +63,10 @@ class OmniboxUi {
 	 *                           (`UtilOmnibox.say()`), pour une recherche qui ne trouve rien.
 	 * @param array $suggestionsBody Ce que la page doit rappeler à chaque appel — le contexte sans lequel le serveur
 	 *                           ne saurait pas de quoi on parle.
-	 * @param array $tokens Les critères déjà posés : `['label' => …, 'group' => …, 'value' => …, 'url' => …]`. `done` à
-	 *                           TRUE pose un jeton plein (`is-done`), celui d'une ligne validée parmi les jetons de contexte.
+	 * @param array $tokens Les critères déjà posés : `['label' => …, 'group' => …, 'value' => …, 'url' => …]`.
 	 * @param ?string $count Le décompte de ce que la recherche laisse. Vide, il ne s'affiche pas.
 	 * @param ?string $countLabel Le mot que le JS accole au nombre quand c'est lui qui compte (mode local).
+	 * @param ?string $countLabelOne Ce mot au singulier, que le JS accole à 0 et à 1.
 	 * @param ?string $clear L'URL du bouton d'effacement en mode navigation. Sans elle, il efface les jetons en JS.
 	 * @param bool $fullscreen Au doigt, la boîte part en plein écran au focus (`UtilOmnibox.openFullscreen()`). Sans
 	 *                           cela (`data-inline`), elle reste à sa place, liste dessous, et le clavier du téléphone
@@ -86,7 +90,8 @@ class OmniboxUi {
 	 *                           les jetons entiers et le champ qui défile, le texte tapé toujours entier. Pour un champ
 	 *                           logé dans une piste qu'il ne doit pas élargir.
 	 * @param bool $chipsExplicit Entrée sans suggestion visée ne prend jamais une puce, qui se choisit au clic ou à la
-	 *                           flèche : là où les puces précisent une phrase au lieu de filtrer une liste.
+	 *                           flèche : là où les puces précisent une phrase au lieu de filtrer une liste. Elle y prend
+	 *                           une ligne même quand rien n'est tapé, ce qu'elle ne fait dans aucune autre boite.
 	 * @param array $chipsRail Parmi les familles en puces, par leur `group`, celles dont les choix se suivent dans un
 	 *                           ordre, des durées ou une précision : au bureau, elles se rangent en rail
 	 *                           (`util-filter-options`), qui se lit comme une échelle.
@@ -118,6 +123,7 @@ class OmniboxUi {
 		?string $placeholder = NULL,
 		?string $count = NULL,
 		?string $countLabel = NULL,
+		?string $countLabelOne = NULL,
 		?string $clear = NULL,
 		?string $id = NULL,
 		string $class = '',
@@ -268,6 +274,9 @@ class OmniboxUi {
 					if($countLabel !== NULL) {
 						$h .= ' data-label="'.encode($countLabel).'"';
 					}
+					if($countLabelOne !== NULL) {
+						$h .= ' data-label-one="'.encode($countLabelOne).'"';
+					}
 					$h .= '>'.encode($count ?? '').'</span>';
 
 					if($scroll === FALSE and $clearable) {
@@ -308,7 +317,6 @@ class OmniboxUi {
 			// Le gabarit du jeton posé en JS : son icône est celle du thème, que le JS
 			// ne sait pas fabriquer.
 			$h .= '<template class="util-omnibox-token-template"><a class="util-omnibox-token" tabindex="0">'.\Asset::icon('x-lg').'</a></template>';
-			$h .= '<template class="util-omnibox-check-template">'.\Asset::icon('check-lg').'</template>';
 			$h .= '<template class="util-omnibox-more-template"><span class="util-omnibox-item-icon">'.\Asset::icon('chevron-down').'</span></template>';
 
 		$h .= '</div>';
@@ -334,7 +342,7 @@ class OmniboxUi {
 	 * posent aussi, et la recherche les relit tels quels.
 	 *
 	 * @param array $fields Les critères, dans l'ordre de la liste. Chacun porte `name`, le paramètre de l'adresse, et
-	 *                           `group`, sa famille, puis l'une de ces deux formes :
+	 *                           `group`, sa famille, puis l'une de ces formes :
 	 *                           - `values`, `[valeur => libellé]`, les choix d'une liste. Un id s'y nomme d'après la
 	 *                             collection que la page a chargée pour sa structure, jamais d'après une lecture de
 	 *                             l'id. `tokens`, `[valeur => libellé]`, nomme le jeton d'un choix quand son libellé
@@ -348,9 +356,16 @@ class OmniboxUi {
 	 *                             TRUE range des choix qui se suivent en rail. `monthsShown`, une liste de mois `AAAA-MM`
 	 *                             parmi les valeurs, borne les pastilles à ces mois et à la valeur retenue : les autres ne
 	 *                             se montrent que devant leur nom tapé et dans le sélecteur de mois (`getMonthSelector()`).
+	 *                             `details`, `[valeur => texte]`, dit au bout d'un choix ce qui le précise, comme le
+	 *                             nombre de lignes qu'il laisse. `exact` à TRUE fait prendre à Entrée le choix dont le
+	 *                             libellé entier est tapé, avant la ligne d'un critère libre.
 	 *                           - `text`, une phrase `s()` où `{value}` reprend le texte tapé, pour un critère libre :
 	 *                             elle nomme la suggestion à chaque frappe, puis le jeton. `pattern` borne le texte que
-	 *                             le critère accepte, en expression régulière lue par le JS et par `preg_match()`.
+	 *                             le critère accepte, en expression régulière lue par le JS et par `preg_match()`, et son
+	 *                             groupe capturant, quand elle en a un, est la valeur du critère.
+	 *                           - `date`, une phrase `s()` où `{value}` reprend un jour en toutes lettres, pour un critère
+	 *                             dont la valeur est une date `AAAA-MM-JJ` : la suggestion suit une date tapée et passe
+	 *                             devant celles d'un texte. Des `values` s'y ajoutent, les jours proposés d'avance.
 	 *                           - `search`, `fn(string $query): array` `[valeur => libellé]`, pour un id qu'une liste
 	 *                             posée ne saurait porter : appelée par la route seule (`getSearchResults()`), sur une
 	 *                             Lib bornée à la structure. `values` y nomme la seule valeur que la page a chargée, et
@@ -360,7 +375,8 @@ class OmniboxUi {
 	 * @param ?string $suggestionsUrl La route qui rend les suggestions par `getSearchResults()`. Elle reçoit
 	 *                           `$suggestionsBody` et les critères posés sous leur nom dans l'adresse, pour rebâtir le
 	 *                           même `\Search` que la page, et rebâtit `$url` d'après la structure et le contexte du
-	 *                           corps qu'elle valide.
+	 *                           corps qu'elle valide. `date` et `exact` la refusent : le navigateur les lit, et il
+	 *                           n'ajoute rien à la réponse d'une route ni ne l'ordonne.
 	 * @param bool $folded La recherche repliée derrière sa loupe, ou affichée en champ quand l'écran la donne à lire
 	 *                           d'emblée, comme le filtre du plan de culture (`series\HeaderUi::getPlanFilter()`).
 	 * @param string $class Les classes de la boîte, `util-omnibox-lg` pour le champ affiché.
@@ -369,14 +385,24 @@ class OmniboxUi {
 
 		foreach($fields as $field) {
 
+			if($suggestionsUrl === NULL) {
+
+				if(isset($field['search'])) {
+					throw new \Exception('Field '.$field['name'].' expects suggestionsUrl');
+				}
+
+				continue;
+
+			}
+
 			// `query` est le texte tapé, `id` et `structure` désignent la structure que la route charge (`StructureLib::load()`) :
 			// un critère de ce nom les remplacerait dans le corps.
 			if(in_array($field['name'], ['query', 'id', 'structure'], TRUE)) {
 				throw new \Exception('Field name '.$field['name'].' is reserved');
 			}
 
-			if(isset($field['search']) and $suggestionsUrl === NULL) {
-				throw new \Exception('Field '.$field['name'].' expects suggestionsUrl');
+			if(isset($field['date']) or isset($field['exact'])) {
+				throw new \Exception('Field '.$field['name'].' excludes suggestionsUrl');
 			}
 
 		}
@@ -452,7 +478,7 @@ class OmniboxUi {
 
 	/**
 	 * Les choix de chaque liste, qui posent leur valeur dans l'adresse à la place de celle de leur champ, puis le
-	 * modèle de chaque critère libre (`typed`), que le JS remplit du texte tapé.
+	 * modèle de chaque critère libre ou de date (`typed`), que le JS remplit du texte tapé.
 	 */
 	public static function getSearchSuggestions(\Search $search, array $fields, string $url): array {
 
@@ -464,11 +490,11 @@ class OmniboxUi {
 
 			$name = $field['name'];
 
-			if(isset($field['text'])) {
+			if(isset($field['text']) or isset($field['date'])) {
 
 				$suggestion = [
 					'group' => $field['group'],
-					'label' => $field['text'],
+					'label' => $field['text'] ?? $field['date'],
 					// `{value}` en clair et en dernier, que le JS remplace par le texte tapé encodé : posé par
 					// `http_build_query()`, il serait encodé comme celui qu'une autre valeur de l'adresse porterait.
 					'url' => self::getSearchTyped(self::getSearchUrl($url, array_diff_key($current, [$name => TRUE])), $name),
@@ -479,9 +505,16 @@ class OmniboxUi {
 					$suggestion['pattern'] = $field['pattern'];
 				}
 
+				// Le jour du serveur, d'où se compte une date tapée sans année, et ses mois, que le jeton écrira.
+				if(isset($field['date'])) {
+					$suggestion['date'] = ['today' => \Clock::date(), 'months' => array_values(\util\DateUi::months())];
+				}
+
 				$suggestions[] = $suggestion;
 
-				continue;
+				if(isset($field['values']) === FALSE) {
+					continue;
+				}
 
 			}
 
@@ -530,6 +563,14 @@ class OmniboxUi {
 
 				if(isset($field['calendar'][$value])) {
 					$suggestion['calendar'] = $field['calendar'][$value];
+				}
+
+				if(isset($field['details'][$value])) {
+					$suggestion['detail'] = $field['details'][$value];
+				}
+
+				if($field['exact'] ?? FALSE) {
+					$suggestion['exact'] = TRUE;
 				}
 
 				$suggestions[] = $suggestion;
@@ -722,15 +763,23 @@ class OmniboxUi {
 
 			if(isset($field['text'])) {
 
-				// Le délimiteur `~` échappé, l'expression est celle que le JS lit par `new RegExp()`.
-				if(isset($field['pattern']) and preg_match('~'.str_replace('~', '\~', $field['pattern']).'~u', $query) !== 1) {
-					continue;
+				$value = $query;
+
+				if(isset($field['pattern'])) {
+
+					// Le délimiteur `~` échappé, l'expression est celle que le JS lit par `new RegExp()`.
+					if(preg_match('~'.str_replace('~', '\~', $field['pattern']).'~u', $query, $match) !== 1) {
+						continue;
+					}
+
+					$value = $match[1] ?? $query;
+
 				}
 
 				$suggestions[] = [
 					'group' => $field['group'],
-					'label' => str_replace('{value}', $query, $field['text']),
-					'url' => self::getSearchUrl($url, $others + [$name => $query]),
+					'label' => str_replace('{value}', $value, $field['text']),
+					'url' => self::getSearchUrl($url, $others + [$name => $value]),
 				];
 
 			} else {
@@ -789,18 +838,22 @@ class OmniboxUi {
 			return str_replace('{value}', $value, $field['text']);
 		}
 
-		foreach($field['values'] as $key => $label) {
+		foreach($field['values'] ?? [] as $key => $label) {
 			if((string)$key === $value) {
 				return $field['tokens'][$key] ?? $label;
 			}
+		}
+
+		if(isset($field['date']) and \Filter::check('date', $value)) {
+			return str_replace('{value}', \util\DateUi::textual($value, \util\DateUi::DATE), $field['date']);
 		}
 
 		return (isset($field['format']) ? $field['format']($value) : NULL) ?? s("{group} {value}", ['group' => $field['group'], 'value' => $value]);
 
 	}
 
-	// L'adresse de la liste vient de la requête (`LIME_REQUEST_PATH`) et va telle quelle dans un `href` : ce qu'un
-	// navigateur encode toujours dans un chemin y est encodé ici, pour un client qui l'enverrait en clair.
+	// L'adresse de la liste vient de la requête (`LIME_REQUEST_PATH`) : ce qu'un navigateur encode toujours dans un
+	// chemin y est encodé ici, pour un client qui l'enverrait en clair.
 	private static function getSearchUrl(string $url, array $query): string {
 
 		$url = str_replace(['"', '\'', '<', '>'], ['%22', '%27', '%3C', '%3E'], $url);
@@ -816,7 +869,7 @@ class OmniboxUi {
 	// L'adresse d'un symbole du sprite des icônes, celle que `\Asset::icon()` pose, pour une suggestion qui le porte
 	// en `icon` : le JS n'y ajoute que le `<use>`.
 	private static function getIconUrl(string $name): string {
-		return \Asset::directory('util').'/lib/bootstrap-icons-1.13.1.svg#'.$name;
+		return \Asset::getSpritePath().'#'.$name;
 	}
 
 	private static function getSearchTyped(string $url, string $name): string {
@@ -825,12 +878,12 @@ class OmniboxUi {
 
 	private static function getToken(array $token): string {
 
-		$h = '<a class="util-omnibox-token'.(($token['done'] ?? FALSE) === TRUE ? ' is-done' : '').'"';
+		$h = '<a class="util-omnibox-token"';
 		$h .= ' data-group="'.encode($token['group'] ?? '').'"';
 		$h .= ' data-value="'.encode($token['value'] ?? $token['label']).'"';
 		$h .= ' data-label="'.encode($token['label']).'"';
 		if(isset($token['url'])) {
-			$h .= ' href="'.$token['url'].'"';
+			$h .= ' '.attr('href', $token['url']);
 		} else {
 			$h .= ' tabindex="0"';
 		}
@@ -857,7 +910,7 @@ class OmniboxUi {
 
 			$h .= '<a class="util-omnibox-clear-all"';
 			if($clear !== NULL) {
-				$h .= ' href="'.$clear.'"';
+				$h .= ' '.attr('href', $clear);
 			}
 			$h .= '>'.s("Tout effacer").'</a>';
 
@@ -875,7 +928,7 @@ class OmniboxUi {
 
 		$h = '<a class="util-omnibox-clear"';
 		if($clear !== NULL) {
-			$h .= ' href="'.$clear.'"';
+			$h .= ' '.attr('href', $clear);
 		}
 		$h .= '>'.\Asset::icon('x-lg').'</a>';
 

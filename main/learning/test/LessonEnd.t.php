@@ -4,7 +4,7 @@ namespace learning;
 require_once __DIR__.'/LearningNetworkFixture.t.php';
 
 /**
- * La fin d'une formation en ligne sur la page de ses leçons (lot G199f) : quand la personne a suivi
+ * La fin d'une formation sur la page de ses leçons (lot G199f) : quand la personne a suivi
  * toutes les leçons, chaque leçon porte l'attestation et l'avis (`LessonLib::fillEnd()`). Le test
  * juge ce que la page prépare, `withEnd` et l'avis, pas le bloc, qui se juge à l'écran.
  *
@@ -89,8 +89,8 @@ class LessonEndTest extends LearningNetworkFixtureTest {
 	}
 
 	/**
-	 * Une formation à dates et un tutoriel n'ont pas de fin, même toutes leçons suivies par un inscrit,
-	 * là où l'attestation se délivre.
+	 * Une formation à dates n'a de fin, toutes leçons suivies, qu'une fois la personne venue à une de ses
+	 * dates : ni avant la date, ni quand son absence y est notée. Un tutoriel n'en a jamais.
 	 */
 	public function testDatedAndTutorial(): void {
 
@@ -116,7 +116,31 @@ class LessonEndTest extends LearningNetworkFixtureTest {
 
 		$this->assertTrue($this->getCourse($eCourseDated['id'])->merge(['lessons' => 2, 'done' => 2])->acceptAttestation($eEnrollment), 'décor : à dates, l\'attestation se délivre');
 
-		$this->assertEquals([TRUE, FALSE], [$end($eCourseOnline), $end($eCourseDated)], 'en ligne une fin, à dates aucune');
+		$this->assertEquals([TRUE, FALSE], [$end($eCourseOnline), $end($eCourseDated)], 'en ligne une fin, à dates aucune sans place');
+
+		// Écrites sans `build()` : `LearningDateFixtureTest`, qui les prend par le produit, n'est pas le décor de cette classe.
+		$eDate = new Date(['course' => $eCourseDated, 'status' => Date::PLANNED, 'startAt' => $this->day(3).' 09:00:00', 'endAt' => $this->day(3).' 17:00:00', 'signing' => Date::PAPER]);
+		Date::model()->insert($eDate);
+
+		$enroll = function(\user\User $eUser) use($eDate): DateEnrollment {
+
+			$eDateEnrollment = new DateEnrollment(['date' => $eDate, 'user' => $eUser, 'status' => DateEnrollment::CONFIRMED]);
+			DateEnrollment::model()->insert($eDateEnrollment);
+
+			return $eDateEnrollment;
+
+		};
+
+		$enroll($this->eUserReader);
+		$eDateEnrollmentOther = $enroll($this->eUserAdmin);
+
+		$this->assertFalse($end($eCourseDated), 'la date à venir, pas de fin');
+
+		$this->setClock($this->day(4).' 10:00:00');
+		$this->assertTrue($end($eCourseDated), 'la date passée, la fin vient');
+
+		DateEnrollment::model()->update($eDateEnrollmentOther, ['attendedAt' => \Clock::datetime()]);
+		$this->assertFalse($end($eCourseDated), 'une autre personne pointée et pas elle, plus de fin');
 
 		$structureTutorialInitial = LearningSetting::$structureTutorial;
 		LearningSetting::$structureTutorial = self::COMMUNITY_NETWORK;

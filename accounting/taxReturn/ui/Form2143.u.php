@@ -1193,11 +1193,11 @@ class Form2143Ui extends TaxReturnUi {
 			foreach($disposals['disposals'] as ['disposal' => $disposal, 'cases' => $cases]) {
 
 				$nature = match($disposal['type']) {
-					'asset' => $disposal['accountLabel'].' '.encode($disposal['description']),
+					'asset' => encode($disposal['accountLabel'].' '.$disposal['description']),
 					'operation', 'title' => encode($disposal['description']),
 				};
 
-				$annotations = [s("Cédée le {value}", \util\DateUi::numeric($disposal['date'], \util\DateUi::DATE))];
+				$annotations = [s("Cession du {value}", \util\DateUi::numeric($disposal['date'], \util\DateUi::DATE))];
 
 				if(
 					$disposal['type'] === 'asset' and

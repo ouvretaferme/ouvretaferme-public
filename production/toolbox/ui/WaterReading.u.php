@@ -51,7 +51,7 @@ class WaterReadingUi {
 
 		if($eStructure->canPlanning() and $waters['cWaterMeter']->notEmpty()) {
 			$menu .= WaterMeterUi::getCreate($eStructure, s("Nouveau compteur"), 'dropdown-item');
-			$menu .= '<a href="'.WaterConfigurationUi::urlCreate($eStructure).'" class="dropdown-item">'.\Asset::icon('bell').' '.s("Paramétrer la consommation d'eau").'</a>';
+			$menu .= '<a href="'.WaterConfigurationUi::urlCreate($eStructure).'" class="dropdown-item">'.\Asset::icon('bell').' '.s("Régler le rappel des relevés").'</a>';
 		}
 
 		if($eStructure->canManage() and $waters['eWaterReadingLast']->notEmpty()) {
@@ -73,9 +73,9 @@ class WaterReadingUi {
 			word: s("L'eau"),
 			content: '<p>'.s("Notez ce qu'affichent vos compteurs d'eau quand vous passez devant, et suivez votre consommation d'eau sur la ferme relevé après relevé.").'</p>',
 			buttons: $eStructure->canPlanning() ? WaterMeterUi::getCreate($eStructure, s("Ajouter un compteur"), 'btn btn-primary btn-xl') : '',
-			friend: 'libellule',
+			friend: 'compteur-eau',
 			tools: [
-				['droplet-half', s("Les m³ consommés sur la ferme"), s("entre deux relevés, par mois et depuis le 1er janvier"), 'production'],
+				['droplet-half', s("Les m³ consommés sur la ferme"), s("entre deux relevés et depuis le 1er janvier"), 'production'],
 				['graph-up', s("Comparer à l'année précédente"), s("dès la deuxième année"), 'production'],
 			],
 			toolsLayout: 'cards',
@@ -155,7 +155,7 @@ class WaterReadingUi {
 
 		if($waters['year'] === NULL) {
 
-			$h = \main\DesignUi::getBlockEmpty(s("Pas encore de consommation"), s("Elle s'affichera dès qu'un compteur aura deux relevés."));
+			$h = \main\DesignUi::getBlockEmpty(s("Pas encore de consommation"), s("La consommation est l'écart entre deux relevés d'un même compteur."));
 
 		} else {
 
@@ -185,36 +185,42 @@ class WaterReadingUi {
 	 *
 	 * La colonne de l'année porte l'année en intitulé, comme la carte de la Boîte : chaque compteur
 	 * compte depuis son propre jour la première année, qu'un seul « Depuis le… » ne dirait pas.
+	 *
+	 * Au téléphone, chaque compteur est une carte qui ouvre son onglet, où se fait le relevé : le nom et les m³ de
+	 * l'année, puis le dernier relevé et la part. La tête y garde l'année, qui vaut pour tous les rangs.
 	 */
 	protected function getMeters(\structure\Structure $eStructure, \Collection $cWaterMeter): string {
 
 		$write = $eStructure->canPlanning();
 
-		$h = '<div class="util-table util-table-bordered water-meters'.($write ? '' : ' water-meters-read').'">';
+		$h = '<div class="util-table util-table-stack util-table-stack-compact util-table-stack-headed util-list-cards water-meters'.($write ? '' : ' water-meters-read').'">';
 
 			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.s("Compteur").'</div>';
-				$h .= '<div>'.s("Dernier relevé").'</div>';
+				$h .= '<div class="util-table-stack-headed-subject">'.s("Compteur").'</div>';
+				$h .= '<div class="util-table-stack-table-only">'.s("Dernier relevé").'</div>';
 				$h .= '<div class="text-end">'.\Clock::year().'</div>';
-				$h .= '<div class="text-end water-meters-share">'.s("Part").'</div>';
+				$h .= '<div class="util-table-stack-card-only"></div>';
+				$h .= '<div class="text-end util-table-stack-table-only">'.s("Part").'</div>';
 				if($write) {
-					$h .= '<div class="water-meters-today">'.s("Relevé d'aujourd'hui").'</div>';
+					$h .= '<div class="util-table-stack-table-only">'.s("Relevé d'aujourd'hui").'</div>';
 				}
 			$h .= '</div>';
 
 			foreach($cWaterMeter as $eWaterMeter) {
 
-				$h .= '<div class="util-table-row">';
-					$h .= '<div><a href="'.self::urlMeter($eStructure, $eWaterMeter).'">'.WaterMeterUi::getName($eWaterMeter).'</a></div>';
+				$h .= '<div class="util-table-row util-table-row-open">';
+					$h .= '<div class="util-list-subject"><a href="'.self::urlMeter($eStructure, $eWaterMeter).'" class="util-table-row-name">'.WaterMeterUi::getName($eWaterMeter).'</a></div>';
 					if($eWaterMeter['eWaterReadingLast']->empty()) {
 						$h .= '<div class="color-muted">'.s("pas encore de relevé").'</div>';
 					} else {
 						$h .= '<div class="color-muted">'.s("le {value}", self::getDay($eWaterMeter['eWaterReadingLast']['date'])).'</div>';
 					}
-					$h .= '<div class="text-end">'.($eWaterMeter['year'] === NULL ? '' : self::getM3($eWaterMeter['year'])).'</div>';
-					$h .= '<div class="text-end water-meters-share">'.($eWaterMeter['share'] === NULL ? '' : \util\TextUi::pc($eWaterMeter['share'])).'</div>';
+					$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text">'.($eWaterMeter['year'] === NULL ? '' : self::getM3($eWaterMeter['year'])).'</div>';
+					// Avant la part et non au bout du rang : le bureau réserve sa marge de droite à la dernière cellule
+					$h .= '<div class="util-table-stack-action util-table-stack-card-only"><a href="'.self::urlMeter($eStructure, $eWaterMeter).'">'.\Asset::icon('chevron-right').'</a></div>';
+					$h .= '<div class="text-end util-list-state">'.($eWaterMeter['share'] === NULL ? '' : \util\TextUi::pc($eWaterMeter['share'])).'</div>';
 					if($write) {
-						$h .= '<div class="water-meters-today">'.$this->getToday($eStructure, $eWaterMeter).'</div>';
+						$h .= '<div class="util-table-stack-table-only">'.$this->getToday($eStructure, $eWaterMeter).'</div>';
 					}
 				$h .= '</div>';
 
@@ -295,7 +301,7 @@ class WaterReadingUi {
 
 			$h .= \main\DesignUi::getBlockEmpty(
 				s("Aucun relevé pour l'instant"),
-				s("La consommation se compte entre deux relevés, elle s'affichera dès le deuxième.")
+				s("La consommation est l'écart entre deux relevés.")
 			);
 
 			return $h;
@@ -306,7 +312,7 @@ class WaterReadingUi {
 
 			$h .= \main\DesignUi::getBlockEmpty(
 				s("Un seul relevé pour l'instant"),
-				s("La consommation s'affichera dès le prochain relevé.")
+				s("La consommation est l'écart entre deux relevés.")
 			);
 
 		} else {
@@ -315,7 +321,7 @@ class WaterReadingUi {
 		}
 
 		$h .= '<h3>'.s("Relevés").'</h3>';
-		$h .= \main\DesignUi::getDeckFold($this->getRows($eWaterMeter));
+		$h .= RainUi::getReadings($this->getRows($eWaterMeter));
 
 		return $h;
 
@@ -363,59 +369,69 @@ class WaterReadingUi {
 	 * Un écart au-delà du seuil d'alerte (`WaterReadingLib::isAlert()`) se signale à qui peut le corriger,
 	 * avec les deux corrections sous la ligne (retour du 02/10). L'observateur, qui ne peut
 	 * rien corriger, lit la ligne telle qu'elle est comptée.
+	 *
+	 * Au téléphone, le jour est le sujet du rang et la consommation se lit au bout ; ce que le compteur affichait
+	 * passe dessous, sans « compteur à », que le signe plus de la consommation remplace. Le premier relevé met au
+	 * bout la seule valeur qu'il a.
 	 */
 	protected function getRows(WaterMeter $eWaterMeter): string {
 
-		$h = '<div class="rain-rows water-rows">';
+		$h = '<div class="util-table util-table-stack util-table-stack-compact util-list-cards mb-0 rain-rows water-rows">';
 
 			foreach($eWaterMeter['cWaterReading']->reverse() as $eWaterReading) {
 
 				$write = $eWaterReading->assertUpdate();
 				$alert = ($write and $eWaterReading['alert']);
 
-				$h .= '<div class="util-deck-row rain-row">';
-					$h .= '<span class="rain-row-day">'.self::getDay($eWaterReading['date']).'</span>';
-					// Le premier relevé n'a pas de consommation, et pas de cellule vide non plus : sur un
-					// téléphone, où le compteur passe sous la consommation, il prend sa place.
+				$h .= '<div class="util-deck-row util-table-row rain-row'.($write ? ' util-table-row-open' : '').'">';
+					$h .= '<div class="util-list-subject rain-row-day">'.self::getDay($eWaterReading['date']).'</div>';
+					// Le premier relevé n'a pas de consommation, et pas de cellule vide non plus : au téléphone,
+					// ce que le compteur affichait prend sa place.
 					if($eWaterReading['changed']) {
 
-						$h .= '<span class="water-row-consumption">';
+						$h .= '<div class="water-row-consumption">';
 							if($eWaterReading['consumption'] !== NULL and $eWaterReading['changedValue'] !== NULL) {
-								$h .= '<span class="util-unit">'.s("+ {value} m³", self::getNumber($eWaterReading['consumption'])).'</span>';
+								$h .= '<span class="util-unit water-row-consumed">'.s("+ {value} m³", self::getNumber($eWaterReading['consumption'])).'</span>';
 							}
-							$h .= '<span class="badge badge-neutral">'.s("Changement de compteur").'</span>';
+							// Au téléphone, « ancien compteur » et « nouveau compteur » disent déjà le changement.
+							$h .= '<span class="badge badge-neutral util-table-stack-table-only">'.s("Changement de compteur").'</span>';
 							if($alert) {
 								$h .= self::getAlert($eWaterReading);
 							}
-						$h .= '</span>';
+						$h .= '</div>';
 
-						// Deux mesures insécables et non une : à 360 px la seconde passe sous la première, là
-						// où une seule élargirait la grille au-delà de l'écran.
-						$h .= '<span class="color-muted water-row-value water-row-change">';
+						// Deux mesures insécables et non une, séparées par une espace : à 360 px, la seconde passe sous la
+						// première quand les nombres sont longs, là où une seule sortirait de l'écran.
+						$h .= '<div class="util-table-stack-muted water-row-value water-row-change">';
 							if($eWaterReading['changedValue'] !== NULL) {
-								$h .= '<span class="util-unit">'.s("ancien compteur à {value}", self::getNumber($eWaterReading['changedValue'])).'</span>';
+								$h .= '<span class="util-unit water-row-change-old">'.s("ancien compteur à {value} m³", self::getNumber($eWaterReading['changedValue'])).'</span> ';
 							}
-							$h .= '<span class="util-unit">'.s("nouveau compteur à {value}", self::getNumber($eWaterReading['value'])).'</span>';
-						$h .= '</span>';
+							$h .= '<span class="util-unit">'.s("nouveau compteur à {value} m³", self::getNumber($eWaterReading['value'])).'</span>';
+						$h .= '</div>';
 
 					} else {
 
 						if($eWaterReading['consumption'] !== NULL) {
-							$h .= '<span class="water-row-consumption">';
-								$h .= '<span class="util-unit">'.s("+ {value} m³", self::getNumber($eWaterReading['consumption'])).'</span>';
+							$h .= '<div class="water-row-consumption">';
+								$h .= '<span class="util-unit water-row-consumed">'.s("+ {value} m³", self::getNumber($eWaterReading['consumption'])).'</span>';
 								// Un écart signalé n'est pas présenté comme un tour : c'est ce dont on doute.
 								if($alert) {
 									$h .= self::getAlert($eWaterReading);
 								} else if($eWaterReading['turned']) {
-									$h .= '<span class="badge badge-neutral">'.s("Tour du compteur").'</span>';
+									$h .= '<span class="badge badge-neutral util-table-stack-table-only">'.s("Tour du compteur").'</span>';
 								}
-							$h .= '</span>';
+							$h .= '</div>';
 						}
-						$h .= '<span class="util-unit color-muted water-row-value">'.s("compteur à {value}", self::getNumber($eWaterReading['value'])).'</span>';
+						$h .= '<div class="util-unit water-row-value '.($eWaterReading['consumption'] === NULL ? 'util-table-stack-action util-table-stack-action-text' : 'util-table-stack-muted').'">';
+							$h .= s("<label>compteur à</label> {value} m³", ['label' => '<span class="util-table-stack-table-only">', 'value' => self::getNumber($eWaterReading['value'])]);
+							if($eWaterReading['turned'] and $alert === FALSE) {
+								$h .= '<span class="util-table-stack-card-only"> · '.s("tour du compteur").'</span>'; // un badge au bureau : le CSS ne passe pas un contenu d'une cellule dans la phrase d'une autre
+							}
+						$h .= '</div>';
 
 					}
 					if($write) {
-						$h .= '<a href="/toolbox/waterReading:update?structure='.$eWaterReading['structure']['id'].'&id='.$eWaterReading['id'].'" class="btn btn-only-icon btn-sm btn-color-primary rain-row-action">'.\Asset::icon('gear-fill').'</a>';
+						$h .= RainUi::getRowUpdate('/toolbox/waterReading:update?structure='.$eWaterReading['structure']['id'].'&id='.$eWaterReading['id']);
 					}
 					if($alert) {
 						$h .= $this->getAlertActions($eWaterReading);
@@ -431,19 +447,19 @@ class WaterReadingUi {
 	}
 
 	protected static function getAlert(WaterReading $eWaterReading): string {
-		return '<span class="badge badge-warning">'.s("Écart de plus de {value} m³", self::getNumber($eWaterReading['alertLimit'])).'</span>';
+		return '<span class="badge badge-warning water-row-warning">'.s("Écart de plus de {value} m³", self::getNumber($eWaterReading['alertLimit'])).'</span>';
 	}
 
 	/**
-	 * Les deux corrections d'un écart signalé. « Nouveau compteur installé » déclare le changement au
+	 * Les deux corrections d'un écart signalé. « Déclarer un nouveau compteur » déclare le changement au
 	 * jour du relevé, ce que le compteur affichait devenant le premier relevé du nouveau ; un jour de
 	 * changement, seule la correction des valeurs a un sens.
 	 */
 	protected function getAlertActions(WaterReading $eWaterReading): string {
 
-		$h = '<div class="water-row-alert">';
+		$h = '<div class="util-table-stack-answer util-table-stack-block water-row-alert">';
 			if($eWaterReading['changed'] === FALSE) {
-				$h .= '<a href="/toolbox/waterMeter:change?structure='.$eWaterReading['structure']['id'].'&id='.$eWaterReading['meter']['id'].'&reading='.$eWaterReading['id'].'" class="btn btn-sm btn-outline-primary">'.s("Nouveau compteur installé").'</a>';
+				$h .= '<a href="/toolbox/waterMeter:change?structure='.$eWaterReading['structure']['id'].'&id='.$eWaterReading['meter']['id'].'&reading='.$eWaterReading['id'].'" class="btn btn-sm btn-outline-primary">'.s("Déclarer un nouveau compteur").'</a>';
 			}
 			$h .= '<a href="/toolbox/waterReading:update?structure='.$eWaterReading['structure']['id'].'&id='.$eWaterReading['id'].'" class="btn btn-sm btn-outline-primary">'.s("Corriger le relevé").'</a>';
 		$h .= '</div>';
@@ -708,7 +724,7 @@ class WaterReadingUi {
 			if($eWaterReading['changed']) {
 				$h .= $form->dynamicGroup($eWaterReading, 'changedValue');
 				$h .= $form->dynamicGroup($eWaterReading, 'value', self::describeChangeValue(...));
-				$confirm = s("Supprimer ce changement de compteur ? Les relevés suivants se compteront depuis l'ancien compteur.");
+				$confirm = s("Supprimer ce changement de compteur ? Les relevés suivants repartiront de l'ancien compteur.");
 			} else {
 				$h .= $form->dynamicGroup($eWaterReading, 'value');
 				$confirm = s("Supprimer ce relevé ?");

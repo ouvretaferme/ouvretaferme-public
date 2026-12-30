@@ -85,7 +85,7 @@ new JsonView('doUpdateSetting', function($data, AjaxTemplate $t) {
 
 new JsonView('menu', function($data, AjaxTemplate $t) {
 
-	$t->qsa(\notification\NotificationUi::getMenuSelector($data->eStructure))->innerHtml(new \notification\NotificationUi()->getMenu($data->eStructure, $data->section, $data->cNotificationHead, $data->unseen, $data->unread, $data->featureOffer, $data->stamp));
+	$t->qsa(\notification\NotificationUi::getMenuSelector($data->eStructure))->innerHtml(new \notification\NotificationUi()->getMenu($data->eStructure, $data->section, $data->cNotificationHead, $data->unseen, $data->unread, $data->featureOffer, $data->stamp, $data->settable));
 
 	if($data->seen) {
 		$t->qsa(\notification\NotificationUi::getBellSelector($data->eStructure).' .util-counter')->innerHtml('');

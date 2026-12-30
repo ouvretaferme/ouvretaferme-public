@@ -92,6 +92,8 @@ new \hr\TeammatePage(function($data) {
 
 		\hr\TeammateLib::create($eTeammate);
 
+		$fw->validate();
+
 		throw new ReloadAction('hr', (POST('source') === 'ghost') ? 'Teammate::created' : 'Teammate::planned');
 
 	});

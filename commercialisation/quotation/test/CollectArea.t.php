@@ -200,8 +200,8 @@ class CollectAreaTest extends CommunityDecorTest {
 		$eCollect = $this->seedCollect(self::ENDS_AT, TRUE, 'zzTest zones');
 
 		// `freeze()` et non `freezeCollect()`, privée. Il gèle au passage les collectes terminées de la
-		// dev, dans la transaction de la méthode, que `tearDown()` annule.
-		CollectLib::freeze();
+		// dev, dans la transaction de la méthode, que `tearDown()` annule tant qu'aucune ne l'a refermée.
+		$this->freezeInTransaction();
 
 		return CollectLib::getByIdForCommunity($this->eStructureNetwork, $eCollect['id']);
 

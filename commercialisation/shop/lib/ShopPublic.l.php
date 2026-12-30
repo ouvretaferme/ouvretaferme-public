@@ -141,6 +141,27 @@ class ShopPublicLib extends ShopCrud {
 	}
 
 	/**
+	 * Une boutique fermée laisse relire une commande reçue, ou dont le prestataire n'a pas encore tranché le paiement.
+	 * Dans les autres cas, comme sur une boutique supprimée, la page de la boutique dit qu'elle est fermée. Redirection
+	 * temporaire, la boutique pouvant rouvrir.
+	 */
+	public static function validateOrderRead(Shop $eShop, \selling\Sale $eSale): void {
+
+		if($eShop->isOpen()) {
+			return;
+		}
+
+		if(
+			$eShop->isClosed() === FALSE or
+			$eSale->empty() or
+			($eSale['preparationStatus'] === \selling\Sale::BASKET and $eSale['checkoutWaiting'] === NULL)
+		) {
+			throw new \RedirectAction(\shop\ShopUi::url($eShop), httpStatus: 'HTTP/1.1 302 Found');
+		}
+
+	}
+
+	/**
 	 * Une commande collective au panier n'est ni confirmée ni payée après la fermeture des commandes de sa date. Elle
 	 * n'est pas encore annulée : elle expire avec les autres paniers (`SaleLib::cancelExpired()`). Une tentative de carte
 	 * ouverte a pu débiter une part : la page de la commande dit qu'elle n'est pas encore tranchée.
@@ -194,6 +215,11 @@ class ShopPublicLib extends ShopCrud {
 			return new Shop();
 		}
 
+		// La colonne est en ASCII : MySQL lève sur une adresse accentuée au lieu de ne rien trouver
+		if($fqn !== NULL and \Filter::check('fqn', $fqn) === FALSE) {
+			return new Shop();
+		}
+
 		$eShop = ($fqn !== NULL)
 			? Shop::model()
 				->select(['id', 'structure'])
@@ -217,6 +243,10 @@ class ShopPublicLib extends ShopCrud {
 	 * d'une adresse : la redirection ne porte que l'identifiant de la boutique, qui se lit ensuite par `getByAddress()`.
 	 */
 	public static function getRedirect(string $fqn): Shop {
+
+		if(\Filter::check('fqn', $fqn) === FALSE) {
+			return new Shop();
+		}
 
 		$eRedirect = Redirect::model()
 			->select(['shop'])

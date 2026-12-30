@@ -17,3 +17,9 @@
 
 ## Couleurs
 - Clair `#68b43c`, moyen `#6f9e3c`, sombre `#2f7a2c`.
+
+## Version 5.6, 2026-12-22
+- Trait 1 : cinq cannes, chacune feuillée sur deux rangs dans un même plan, tourné vers le dehors pour que l'arête se voie de partout.
+- Trait 2, nouveau : trois doigts de rhizome à fleur de terre, `#b5803f`.
+- La dernière feuille de chaque canne, encore roulée, la prolonge.
+- Sources : JIRCAS (feuilles sur deux rangs, limbe linéaire à lancéolé jusqu'à 30 × 2 cm), https://www.jircas.go.jp/en/database/thaivege/106 ; NParks, https://nparks.gov.sg/florafaunaweb/flora/2/5/2573

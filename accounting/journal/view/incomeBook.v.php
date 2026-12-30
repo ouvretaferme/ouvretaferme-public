@@ -4,7 +4,7 @@ new AdaptativeView('/@/journal/livre-journal-des-recettes', function($data, Stru
 	$t->nav = 'accounting';
 	$t->subNav = 'analyze';
 
-	$t->title = s("Le livre-journal des recettes {year} de {name}", ['year' => $data->year, 'name' => $data->eStructure['name']]);
+	$t->title = s("Livre-journal des recettes {year} · {name}", ['year' => $data->year, 'name' => $data->eStructure['name']]);
 	$t->canonical = \journal\IncomeBookUi::url($data->eStructure, $data->year);
 
 	$t->mainTitle = new \journal\IncomeBookUi()->getHeader($data->eStructure, $data->eFinancialYearDocument, $data->year, $data->years, $data->book['sections'] !== [], $data->isAncillary);

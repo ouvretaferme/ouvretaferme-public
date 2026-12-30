@@ -153,6 +153,27 @@ class SharedPaymentLib {
 	}
 
 	/**
+	 * Après une erreur, la carte a pu être débitée, sauf si chaque part en cours a été créée par le prélèvement qui
+	 * vient d'échouer avant de rien débiter (`$partsCreated`, rendu par `SharedCardLib::charge()`). Une part payée, ou
+	 * créée par un autre envoi, a pu l'être. Un autre envoi peut aussi débiter ces mêmes parts sans que la base le dise
+	 * encore : `confirmDirect()` relit chaque part chez le prestataire avant de confirmer.
+	 */
+	public static function isDebitPossible(\selling\Sale $eSaleShared, ?array $partsCreated): bool {
+
+		if($partsCreated === NULL) {
+			return TRUE;
+		}
+
+		return self::getParts($eSaleShared)
+			->find(fn(\payment\Payment $ePayment) => (
+				$ePayment['status'] === \payment\Payment::PAID or
+				in_array($ePayment['id'], $partsCreated, TRUE) === FALSE
+			))
+			->notEmpty();
+
+	}
+
+	/**
 	 * Verrouille la commande commune et ses ventes, dans l'ordre de leur identifiant : le même verrou dans chaque geste
 	 * qui touche une tentative (prélèvement, modification, annulation, règlement en direct, expiration), pour que deux
 	 * gestes ne s'interbloquent pas. À appeler en tête d'une transaction.
@@ -319,11 +340,17 @@ class SharedPaymentLib {
 	 * règlement direct que la boutique lui aurait donné sans la carte (`SaleLib::autoCreatePayment()`), et la commande
 	 * est confirmée, comme une commande passée sans carte.
 	 *
-	 * @return bool FALSE si la tentative n'a pas pu être fermée, ou si elle a été débitée entre-temps
+	 * @return bool FALSE si la tentative n'a pas pu être fermée, la base d'un producteur ne s'ouvrant pas comprise, ou si
+	 * elle a été débitée entre-temps
 	 */
 	public static function confirmDirect(Shop $eShop, Date $eDate, \selling\Sale $eSaleShared, \Collection $cItem): bool {
 
-		$connections = SharedCardLib::readConnections($eSaleShared);
+		try {
+			$connections = SharedCardLib::readConnections($eSaleShared);
+		} catch(SharedCardConnectionException $e) {
+			\dev\ErrorPhpLib::handle($e->getPrevious());
+			return FALSE;
+		}
 
 		\selling\Sale::model()->beginTransaction();
 
@@ -386,9 +413,9 @@ class SharedPaymentLib {
 	/**
 	 * Avant la transaction de la fermeture d'une structure (`\structure\StructureLib::close()`) : chaque commande
 	 * collective en cours de paiement où elle organise ou vend se dénoue tant que sa connexion au prestataire existe,
-	 * que l'observateur `payment` de `closeStructure` supprime. Chaque dénouement valide sous son propre verrou
-	 * (arbitrage 14 de L4-suites). Une erreur du prestataire, ou son absence, arrête la fermeture avant sa transaction :
-	 * une seconde fermeture reprend.
+	 * que l'observateur `payment` de `closeStructure` fait supprimer une fois la fermeture validée. Chaque dénouement
+	 * valide sous son propre verrou (arbitrage 14 de L4-suites). Une erreur du prestataire, son absence, ou la base d'un
+	 * producteur qui ne s'ouvre pas, arrête la fermeture avant sa transaction : une seconde fermeture reprend.
 	 */
 	public static function expireByStructure(\structure\Structure $eStructure): void {
 
@@ -411,6 +438,10 @@ class SharedPaymentLib {
 			}
 
 			throw new \FailAction('shop\Shop::closeSharedCard');
+
+		} catch(SharedCardConnectionException $e) {
+			\dev\ErrorPhpLib::handle($e->getPrevious());
+			throw new \FailAction('shop\Shop::closeSharedCard');
 		}
 
 	}
@@ -425,6 +456,12 @@ class SharedPaymentLib {
 	 * défait au même passage (`unwind()`). Une part qui ne se lit pas, ou une erreur du prestataire, laisse la commande au
 	 * panier et le prochain passage reprend, jusqu'à `UNREAD_DELAY` après la plus ancienne part ouverte : la tentative
 	 * se défait alors sans les parts qui ne se lisent toujours pas.
+	 *
+	 * Une base de producteur qui ne s'ouvre pas laisse aussi la commande au panier, sans arrêter les autres expirations du
+	 * passage, mais sans limite de durée : défaire la tentative signe ou recalcule des ventes dans cette base. Rien n'est
+	 * donc remboursé ni rendu au stock tant qu'elle reste fermée. Le signal part sous deux heures d'âge, puis une fois
+	 * par jour : un passage sauté se rattrape le lendemain. L'âge est celui de la plus ancienne part ouverte, et le texte
+	 * change quand `UNREAD_DELAY` est dépassé.
 	 *
 	 * La commande expire avant la date de livraison, et s'annule après, comme celles que la fermeture du créneau
 	 * annule (`DateLib::close()`).
@@ -451,7 +488,31 @@ class SharedPaymentLib {
 
 	private static function expireAttempt(\selling\Sale $eSaleShared, bool $now, \structure\Structure $eStructureLeaving): void {
 
-		$connections = SharedCardLib::readConnections($eSaleShared);
+		try {
+			$connections = SharedCardLib::readConnections($eSaleShared);
+		} catch(SharedCardConnectionException $e) {
+
+			if($now) {
+				throw $e;
+			}
+
+			$age = self::getOpenAge($eSaleShared);
+
+			if(
+				$age < 2 * self::PART_DELAY or
+				// Le passage est horaire : un par jour tombe dans cette heure
+				$age % 86400 < 3600
+			) {
+
+				$state = ($age < self::UNREAD_DELAY) ? 'not read' : 'still not read after '.(self::UNREAD_DELAY / 3600).' hours, nothing released or refunded';
+
+				trigger_error('Card attempt of shared sale #'.$eSaleShared['id'].' '.$state.': '.$e->getMessage(), E_USER_WARNING);
+
+			}
+
+			return;
+
+		}
 
 		\selling\Sale::model()->beginTransaction();
 
@@ -474,8 +535,7 @@ class SharedPaymentLib {
 
 			$paid = ($eSaleShared['paymentStatus'] === \selling\Sale::PAID);
 
-			$cPaymentOpen = self::getParts($eSaleShared)->find(fn(\payment\Payment $ePayment) => $ePayment['status'] === \payment\Payment::NOT_PAID);
-			$age = $cPaymentOpen->empty() ? 0 : \Clock::timestamp() - min(array_map(strtotime(...), $cPaymentOpen->getColumn('createdAt')));
+			$age = self::getOpenAge($eSaleShared);
 
 			// Le premier passage suit d'une heure la dernière réservation (`SharedCardLib::charge()`)
 			$first = ($age < 2 * self::PART_DELAY);
@@ -550,6 +610,15 @@ class SharedPaymentLib {
 		}
 
 		\selling\Sale::model()->commit();
+
+	}
+
+	// L'âge en secondes de la plus ancienne part ouverte, 0 sans part ouverte
+	private static function getOpenAge(\selling\Sale $eSaleShared): int {
+
+		$cPaymentOpen = self::getParts($eSaleShared)->find(fn(\payment\Payment $ePayment) => $ePayment['status'] === \payment\Payment::NOT_PAID);
+
+		return $cPaymentOpen->empty() ? 0 : \Clock::timestamp() - min(array_map(strtotime(...), $cPaymentOpen->getColumn('createdAt')));
 
 	}
 
@@ -968,6 +1037,45 @@ class SharedPaymentLib {
 			->whereSharedParent($eSaleShared)
 			->wherePreparationStatus('IN', SaleLib::getValidStatuses())
 			->getCollection(index: 'id');
+
+	}
+
+	/**
+	 * Ouvre la base de chaque producteur de la commande, puis rend la connexion de départ. Une base ne se migre qu'à une
+	 * connexion hors transaction (`data\MigrateLib::live()`) : sans cet appel, la première connexion serait celle de la
+	 * signature d'une vente payée, sous le verrou de la commande et après le débit. À appeler avant la transaction.
+	 *
+	 * La structure déjà connectée se rouvre avec les autres : `SaleLib::cancelExpired()` la connecte sans la migrer, et
+	 * `connectDatabase()` s'arrête sur une structure connectée. Les ventes annulées comptent, une part déjà débitée sur
+	 * l'une d'elles étant réglée (`getPartSale()`).
+	 */
+	public static function connectDatabases(\selling\Sale $eSaleShared): void {
+
+		$cStructure = \selling\Sale::model()
+			->select('structure')
+			->whereSharedParent($eSaleShared)
+			->group('structure')
+			->getCollection()
+			->getColumnCollection('structure');
+
+		// live() lit la version de la base : les structures se relisent entières, un délégué n'étant garanti que de son id
+		$cStructure = \structure\StructureLib::getByIds($cStructure);
+
+		\structure\StructureLib::keepConnection(function() use($cStructure) {
+
+			\structure\Structure::resetConnected();
+
+			foreach($cStructure as $eStructure) {
+
+				try {
+					\structure\StructureLib::connectDatabase($eStructure);
+				} catch(\Throwable $e) {
+					throw new SharedCardConnectionException($e, $eStructure);
+				}
+
+			}
+
+		});
 
 	}
 

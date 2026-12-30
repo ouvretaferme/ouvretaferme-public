@@ -32,6 +32,7 @@ class DataObserverLib {
 				'fingerprint' => [\data\AnonymizeSetting::CLEAR, 'empreinte de dédoublonnage, faite des mots du libellé bancaire'],
 				'proofReason' => [\data\AnonymizeSetting::KEEP, 'motif d\'un justificatif manquant, choisi dans une liste'],
 				'proofReasonText' => [\data\AnonymizeSetting::CLEAR, 'raison tapée d\'un justificatif manquant, qui peut nommer un tiers'],
+				'importAccountNumber' => [\data\AnonymizeSetting::ACCOUNT, 'numéro de compte, que la structure peut former sur le nom d\'un tiers'],
 			],
 			'bank\\Import' => [
 				'filename' => [\data\AnonymizeSetting::CLEAR, 'nom du fichier de relevé'],

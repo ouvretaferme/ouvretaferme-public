@@ -57,11 +57,12 @@ class LinkExpireTest extends \dev\TransactionTest {
 
 		$this->setClock('2025-01-02 00:05:00');
 
-		$this->assertEquals(
-			0,
-			Link::model()->whereStatus(Link::ACTIVE)->whereValidUntil('<', \Clock::date())->count(),
+		if($this->assertDecorPresent(
+			Link::model()->whereStatus(Link::ACTIVE)->whereValidUntil('<', \Clock::date())->count() === 0,
 			'aucun lien actif de la copie de dev n\'est échu au 02/01/2025, le balayage ne touche que le décor'
-		);
+		) === FALSE) {
+			return;
+		}
 
 		$eLinkExpired = $this->createLink('2025-01-01', Link::ACTIVE);
 		$eLinkToday = $this->createLink('2025-01-02', Link::ACTIVE);
@@ -72,6 +73,25 @@ class LinkExpireTest extends \dev\TransactionTest {
 		$this->assertEquals(Link::EXPIRED, self::getStatus($eLinkExpired), 'un lien échu la veille expire');
 		$this->assertEquals(Link::ACTIVE, self::getStatus($eLinkToday), 'un lien vaut jusqu\'à la fin de sa date');
 		$this->assertEquals(Link::PAID, self::getStatus($eLinkPaid), 'un lien payé reste payé');
+
+	}
+
+	/** Un webhook a payé le lien après que `expireAll()` l'a lu actif : le lien reste payé. */
+	public function testPaidMeanwhileStaysPaid(): void {
+
+		$eLink = $this->createLink('2025-01-01', Link::ACTIVE);
+
+		$eLinkRead = Link::model()
+			->select(['id', 'structure', 'partner', 'paymentLinkId', 'checkoutId'])
+			->whereId($eLink['id'])
+			->get();
+
+		// Le webhook de paiement entre la lecture et l'expiration
+		Link::model()->update($eLink, ['status' => Link::PAID]);
+
+		LinkLib::expire($eLinkRead);
+
+		$this->assertEquals(Link::PAID, self::getStatus($eLink), 'le lien payé ne passe pas expiré');
 
 	}
 

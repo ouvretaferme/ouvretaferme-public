@@ -3,6 +3,8 @@ namespace api;
 
 class ClientRequestLib extends ClientRequestCrud {
 
+	use \Notifiable;
+
 	/* Chaque demande écrit à l'équipe, par e-mail et sur Discord : un plafond par compte, pour que le formulaire
 	   ne serve pas à l'inonder. */
 	const WINDOW_THROTTLE = 86400;
@@ -90,7 +92,7 @@ class ClientRequestLib extends ClientRequestCrud {
 	public static function getByUser(\user\User $eUser): \Collection {
 
 		$select = ClientRequest::getSelection();
-		$select['client'] = ['clientId', 'cScope' => ClientScopeLib::delegateByClient()];
+		$select['client'] = ['clientId', 'status', 'cScope' => ClientScopeLib::delegateByClient()];
 		$select['cClientRequestScope'] = ClientRequestScopeLib::delegateByRequest();
 		$select['cClientRequestMessage'] = ClientRequestMessageLib::delegateByRequest();
 
@@ -115,6 +117,49 @@ class ClientRequestLib extends ClientRequestCrud {
 		}
 
 		return $cClientRequest;
+
+	}
+
+	/**
+	 * La page où ramène l'envoi d'une demande d'accès : celle qu'un package de l'application donne pour l'origine du
+	 * formulaire (événement `getRequestPage`, Construire pour `build`), sinon /api/demandes. Seule une origine qu'un
+	 * package reconnait choisit la page : l'adresse ne vient jamais de l'envoi.
+	 */
+	public static function getRequestPage(?string $origin): string {
+
+		if($origin !== NULL) {
+
+			foreach(self::notify('getRequestPage', $origin) as $url) {
+
+				if($url !== NULL) {
+					return $url;
+				}
+
+			}
+
+		}
+
+		return '/api/demandes';
+
+	}
+
+	/**
+	 * La demande ouverte parmi celles du compte : celle que l'adresse nomme, sinon la plus récente qui a un message non
+	 * lu, sinon la plus récente. Seule une demande du compte s'ouvre : `$requested` vient de l'adresse.
+	 */
+	public static function getOpen(\Collection $cClientRequest, ?int $requested): ClientRequest {
+
+		$cClientRequestUnread = $cClientRequest->find(fn(ClientRequest $eClientRequest) => $eClientRequest['unread'] > 0);
+
+		if($requested !== NULL and $cClientRequest->offsetExists($requested)) {
+			return $cClientRequest[$requested];
+		} else if($cClientRequestUnread->notEmpty()) {
+			return $cClientRequestUnread->first();
+		} else if($cClientRequest->notEmpty()) {
+			return $cClientRequest->first();
+		} else {
+			return new ClientRequest();
+		}
 
 	}
 
@@ -237,11 +282,12 @@ class ClientRequestLib extends ClientRequestCrud {
 	}
 
 	/**
-	 * Les applications actives que l'équipe a déjà accordées au compte, parmi lesquelles elle choisit, à l'accord,
-	 * celle que la nouvelle remplace. Le lien entre deux applications du même compte n'est écrit nulle part : seule
-	 * l'équipe le connaît.
+	 * Les applications que l'équipe a déjà accordées au compte. Parmi les actives, elle choisit à l'accord celle que la
+	 * nouvelle remplace. Le lien entre deux applications du même compte n'est écrit nulle part : seule l'équipe le
+	 * connaît. Rien ne dit non plus pourquoi une application est désactivée : par l'équipe, parce qu'une autre la
+	 * remplace, au bannissement de la personne ou à la fermeture de son compte.
 	 */
-	public static function getClientsByUser(\user\User $eUser): \Collection {
+	public static function getClientsByUser(\user\User $eUser, string $status = Client::ACTIVE): \Collection {
 
 		return Client::model()
 			->select(Client::getSelection())
@@ -250,9 +296,25 @@ class ClientRequestLib extends ClientRequestCrud {
 				->whereUser($eUser)
 				->whereStatus(ClientRequest::ACCEPTED)
 				->getSql())
-			->whereStatus(Client::ACTIVE)
+			->whereStatus($status)
 			->sort(['createdAt' => SORT_DESC])
 			->getCollection(index: 'id');
+
+	}
+
+	/**
+	 * La personne dont l'équipe a accordé la demande de cette application. Vide pour une application que l'équipe a créée,
+	 * ou qui s'est enregistrée seule.
+	 */
+	public static function getUserByClient(Client $eClient): \user\User {
+
+		$eClientRequest = ClientRequest::model()
+			->select('user')
+			->whereClient($eClient)
+			->whereStatus(ClientRequest::ACCEPTED)
+			->get();
+
+		return $eClientRequest->notEmpty() ? $eClientRequest['user'] : new \user\User();
 
 	}
 
@@ -386,6 +448,12 @@ class ClientRequestLib extends ClientRequestCrud {
 		if(self::lockWaiting($e) === FALSE) {
 			ClientRequest::model()->commit();
 			ClientRequest::fail('decided');
+			return;
+		}
+
+		if(\user\UserLib::acceptApiClient($e['user']) === FALSE) {
+			ClientRequest::model()->commit();
+			ClientRequest::fail('requesterGone');
 			return;
 		}
 

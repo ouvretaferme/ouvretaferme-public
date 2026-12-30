@@ -9,7 +9,7 @@ namespace financialYear;
  * refusait jusqu'ici tout code auxiliaire qu'on ne rattachait pas à un compte du plan, et aucun ne
  * pouvait l'être : un code alphabétique se ramène à 00000000, que isFromClass() refuse face à tout
  * compte. Les 176 codes d'une structure bloquaient ainsi sa reprise. Désormais une ligne à l'engagement
- * garde son collectif en accountNumber, prend le compte du tiers en accountLabel (401ABCON, la forme
+ * garde son collectif en accountNumber, prend le compte du tiers en accountLabel (401ABCONS, la forme
  * que ThirdParty::supplierAccountNumber.format exige), et le tiers porte ce numéro.
  *
  * Tout se joue dans l'exercice 2026 de la structure de référence, passé à l'engagement dans la
@@ -84,15 +84,15 @@ class ImportThirdPartyAccountTest extends \account\AccountingTest {
 		$eOperation = $cOperation['zzTiersAi achat tiers'];
 
 		$this->assertEquals('401', $eOperation['accountNumber']);
-		$this->assertEquals('401ABCON', $eOperation['accountLabel']);
+		$this->assertEquals('401ABCONS', $eOperation['accountLabel']);
 		$this->assertEquals('zzTiersAi Agribio Conseil', $eOperation['thirdParty']['name']);
-		$this->assertEquals('401ABCON', $eOperation['thirdParty']['supplierAccountNumber']);
+		$this->assertEquals('401ABCONS', $eOperation['thirdParty']['supplierAccountNumber']);
 
 		$eOperation = $cOperation['zzTiersAi vente tiers'];
 
 		$this->assertEquals('411', $eOperation['accountNumber']);
-		$this->assertEquals('4119CLI0', $eOperation['accountLabel']);
-		$this->assertEquals('4119CLI0', $eOperation['thirdParty']['customerAccountNumber']);
+		$this->assertEquals('4119CLI01', $eOperation['accountLabel']);
+		$this->assertEquals('4119CLI01', $eOperation['thirdParty']['customerAccountNumber']);
 
 		$this->assertEquals('601', mb_substr($cOperation['zzTiersAi achat charge']['accountLabel'], 0, 3), 'une ligne sans auxiliaire garde son compte');
 		$this->assertTrue($cOperation['zzTiersAi achat charge']['thirdParty']->empty());
@@ -118,24 +118,63 @@ class ImportThirdPartyAccountTest extends \account\AccountingTest {
 		$this->assertEquals('411CANON', $cOperation['zzTiersAi client canon']['accountLabel']);
 		$this->assertEquals('411CANON', $cOperation['zzTiersAi client canon']['thirdParty']['customerAccountNumber']);
 		$this->assertEquals('411LFC00', $cOperation['zzTiersAi client court']['accountLabel']);
-		$this->assertEquals('401ABCON', $cOperation['zzTiersAi fournisseur']['accountLabel'], 'le collectif d\'un fournisseur ne se répète pas non plus');
+		$this->assertEquals('401ABCONS', $cOperation['zzTiersAi fournisseur']['accountLabel'], 'le collectif d\'un fournisseur ne se répète pas non plus');
 
 	}
 
-	/** Deux codes qui se rejoignent à cinq caractères prennent deux numéros. */
-	public function testCollidingCodesGetDistinctNumbers(): void {
+	/** Deux codes de six caractères que seul le dernier distingue restent ceux du cabinet. */
+	public function testLongCodesStayWhole(): void {
+
+		$this->setAccountingType(FinancialYear::ACCRUAL);
+
+		$cOperation = $this->import([
+			'ACH|Achats|1|20260310|6010000|Achats|||F1|20260310|zzTiersAi charge|60,00|0,00',
+			'ACH|Achats|1|20260310|4010000|Fournisseurs|0FERM0|zzTiersAi Ferme Zéro|F1|20260310|zzTiersAi tiers zéro|0,00|10,00',
+			'ACH|Achats|1|20260310|4010000|Fournisseurs|0FERMA|zzTiersAi Ferme A|F1|20260310|zzTiersAi tiers a|0,00|20,00',
+			'ACH|Achats|1|20260310|4010000|Fournisseurs|ZZFERME|zzTiersAi Ferme Sept|F1|20260310|zzTiersAi tiers sept|0,00|30,00',
+		]);
+
+		$this->assertEquals('4010FERM0', $cOperation['zzTiersAi tiers zéro']['accountLabel']);
+		$this->assertEquals('4010FERMA', $cOperation['zzTiersAi tiers a']['accountLabel']);
+		$this->assertEquals('401ZZFERME', $cOperation['zzTiersAi tiers sept']['accountLabel']);
+		$this->assertEquals('401ZZFERME', $cOperation['zzTiersAi tiers sept']['thirdParty']['supplierAccountNumber']);
+
+	}
+
+	/** Au-delà de sept caractères, les zéros de tête partent d'abord, puis la fin du code. */
+	public function testCodesLongerThanTheForm(): void {
+
+		$this->setAccountingType(FinancialYear::ACCRUAL);
+
+		$cOperation = $this->import([
+			'ACH|Achats|1|20260310|6010000|Achats|||F1|20260310|zzTiersAi charge|100,00|0,00',
+			'ACH|Achats|1|20260310|4010000|Fournisseurs|07000012|zzTiersAi Douze|F1|20260310|zzTiersAi tiers douze|0,00|10,00',
+			'ACH|Achats|1|20260310|4010000|Fournisseurs|07000013|zzTiersAi Treize|F1|20260310|zzTiersAi tiers treize|0,00|20,00',
+			'ACH|Achats|1|20260310|4010000|Fournisseurs|ZZLONGUE1|zzTiersAi Longue Un|F1|20260310|zzTiersAi tiers longue un|0,00|30,00',
+			'ACH|Achats|1|20260310|4010000|Fournisseurs|ZZLONGUE2|zzTiersAi Longue Deux|F1|20260310|zzTiersAi tiers longue deux|0,00|40,00',
+		]);
+
+		$this->assertEquals('4017000012', $cOperation['zzTiersAi tiers douze']['accountLabel']);
+		$this->assertEquals('4017000013', $cOperation['zzTiersAi tiers treize']['accountLabel']);
+		$this->assertEquals('401ZZLONGU', $cOperation['zzTiersAi tiers longue un']['accountLabel']);
+		$this->assertEquals('401ZZLO1', $cOperation['zzTiersAi tiers longue deux']['accountLabel']);
+
+	}
+
+	/** Dans un même fichier, un code qui en commence un autre laisse au second un numéro que la fiche accepte. */
+	public function testCodeStartingAnotherGetsDistinctNumber(): void {
 
 		$this->setAccountingType(FinancialYear::ACCRUAL);
 
 		$cOperation = $this->import([
 			'ACH|Achats|1|20260310|6010000|Achats|||F1|20260310|zzTiersAi charge|30,00|0,00',
-			'ACH|Achats|1|20260310|4010000|Fournisseurs|0FERM0|zzTiersAi Ferme Zéro|F1|20260310|zzTiersAi tiers zéro|0,00|10,00',
-			'ACH|Achats|1|20260310|4010000|Fournisseurs|0FERMA|zzTiersAi Ferme A|F1|20260310|zzTiersAi tiers a|0,00|20,00',
+			'ACH|Achats|1|20260310|4010000|Fournisseurs|ZZPON|zzTiersAi Pon|F1|20260310|zzTiersAi tiers court|0,00|10,00',
+			'ACH|Achats|1|20260310|4010000|Fournisseurs|ZZPONT|zzTiersAi Pont|F1|20260310|zzTiersAi tiers long|0,00|20,00',
 		]);
 
-		$this->assertEquals('4010FERM', $cOperation['zzTiersAi tiers zéro']['accountLabel']);
-		$this->assertEquals('4010FER1', $cOperation['zzTiersAi tiers a']['accountLabel']);
-		$this->assertDiffer($cOperation['zzTiersAi tiers zéro']['thirdParty']['id'], $cOperation['zzTiersAi tiers a']['thirdParty']['id']);
+		$this->assertEquals('401ZZPON', $cOperation['zzTiersAi tiers court']['accountLabel']);
+		$this->assertEquals('401ZZPO1', $cOperation['zzTiersAi tiers long']['accountLabel']);
+		$this->assertDiffer($cOperation['zzTiersAi tiers court']['thirdParty']['id'], $cOperation['zzTiersAi tiers long']['thirdParty']['id']);
 
 	}
 
@@ -188,7 +227,7 @@ class ImportThirdPartyAccountTest extends \account\AccountingTest {
 			'ACH|Achats|2|20260410|4010000|Fournisseurs|ABCONS|zzTiersAi Agribio Conseil|F2|20260410|zzTiersAi second tiers|0,00|20,00',
 		], 'zzTiersAi2.txt');
 
-		$this->assertEquals('401ABCON', $cOperationSecond['zzTiersAi second tiers']['accountLabel'], 'le numéro pris par le premier import ne pousse pas le second vers 401ABCO1');
+		$this->assertEquals('401ABCONS', $cOperationSecond['zzTiersAi second tiers']['accountLabel'], 'le numéro pris par le premier import ne pousse pas le second vers 401ABCO1');
 		$this->assertEquals($cOperationFirst['zzTiersAi premier tiers']['thirdParty']['id'], $cOperationSecond['zzTiersAi second tiers']['thirdParty']['id']);
 
 	}
@@ -207,7 +246,7 @@ class ImportThirdPartyAccountTest extends \account\AccountingTest {
 		]);
 
 		$this->assertEquals($eThirdParty['id'], $cOperation['zzTiersAi tiers']['thirdParty']['id']);
-		$this->assertEquals('401ABCON', $cOperation['zzTiersAi tiers']['thirdParty']['supplierAccountNumber']);
+		$this->assertEquals('401ABCONS', $cOperation['zzTiersAi tiers']['thirdParty']['supplierAccountNumber']);
 
 	}
 
@@ -250,7 +289,7 @@ class ImportThirdPartyAccountTest extends \account\AccountingTest {
 
 		$accountLabel = $cOperationFirst['zzTiersAi premier code a']['accountLabel'];
 
-		$this->assertEquals('4010AMA0', $accountLabel);
+		$this->assertEquals('4010AMA00', $accountLabel);
 		$this->assertEquals($accountLabel, $cOperationFirst['zzTiersAi premier code b']['accountLabel'], 'deux codes au même libellé dans un fichier');
 		$this->assertEquals($accountLabel, $cOperationSecond['zzTiersAi second code']['accountLabel'], 'un code nouveau d\'un exercice suivant');
 		$this->assertEquals($cOperationFirst['zzTiersAi premier code a']['thirdParty']['id'], $cOperationSecond['zzTiersAi second code']['thirdParty']['id']);

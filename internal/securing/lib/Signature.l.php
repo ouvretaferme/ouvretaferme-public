@@ -18,21 +18,26 @@ class SignatureLib {
 
 		try {
 
-			// Deux signatures simultanées ne chaînent pas sur le même maillon : la fin de la chaîne se verrouille. Elle
-			// se lit dans l'ordre croissant de la clé primaire, à partir d'un maillon existant, parce que celui qui
-			// attend bute alors sur un maillon sans rien tenir au-delà. Lue à rebours, elle verrouille d'abord la
-			// fin de l'index, que deux transactions tiennent ensemble, et la première qui insère s'y interbloque.
-			// La lecture traverse les maillons des deux sources : le verrou sérialise donc toutes les signatures
-			// d'une même structure, caisse et vente confondues. Chaque structure ayant sa base, aucune n'attend
-			// une autre.
+			// Le premier maillon de la table se tient avant tout le reste, quelle que soit la source : toutes les
+			// signatures d'une même structure se suivent, caisse et vente confondues, et celle qui attend y bute sans rien
+			// tenir. Sans lui, deux transactions tiennent ensemble l'intervalle d'une source vide, ou l'une revient, pour sa
+			// seconde source, sur un maillon que tient celle qui l'attend, et elles s'interbloquent. Chaque structure ayant
+			// sa base, aucune n'attend une autre. Une table encore vide n'a rien à tenir : deux toutes premières signatures
+			// simultanées s'y interbloquent.
 			//
 			// Le verrou dure jusqu'à la fin de la transaction la plus externe, pas jusqu'au commit() ci-dessous :
 			// la pile de transactions est commune à toutes les bases d'un serveur, et une vente se signe depuis
 			// SaleLib::recalculate(), dans la transaction de celui qui écrit la vente. Toutes les écritures de ventes
 			// signées d'une structure se suivent donc une à une, de la signature à la fin de la transaction appelante.
+			Signature::model()
+				->sort([
+					'id' => SORT_ASC
+				])
+				->option('for-update')
+				->getValue('id');
 
 			// Lecture sans verrou, qui ne donne que le point de départ : un maillon périmé convient, la lecture
-			// verrouillante rend ceux qui le suivent. Une source vide part de 0 et parcourt la table une fois
+			// verrouillante rend ceux qui le suivent
 			$signatureStart = Signature::model()
 				->whereSource($source)
 				->sort([

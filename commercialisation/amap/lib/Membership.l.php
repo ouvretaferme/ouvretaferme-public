@@ -51,6 +51,11 @@ class MembershipLib extends MembershipCrud {
 	 * période où tombe cette date.
 	 */
 	public static function getNewRenewal(\structure\Structure $eStructureAmap, \selling\Customer $eCustomer, string $date): Membership {
+		return self::getNewRenewals($eStructureAmap, new \Collection([$eCustomer]), $date)[$eCustomer['id']];
+	}
+
+	/** `getNewRenewal()` pour chacune de ces fiches, indexées par fiche, sans une requête de plus par fiche. */
+	private static function getNewRenewals(\structure\Structure $eStructureAmap, \Collection $cCustomer, string $date): \Collection {
 
 		// La vente de la cotisation lit la structure entière (`buildSale()`), comme la demande acceptée
 		// la porte.
@@ -59,52 +64,60 @@ class MembershipLib extends MembershipCrud {
 		$eConfiguration = ConfigurationLib::readByStructure($eStructureAmap);
 		$eConfiguration['cMethodAccepted'] = ConfigurationLib::getMembershipMethods($eConfiguration);
 
-		$eMembershipLast = Membership::model()
-			->select(['priceName', 'method'])
-			->whereAmap($eStructureAmap)
-			->whereCustomer($eCustomer)
-			->whereStatus('!=', Membership::CANCELED)
-			->sort(['endAt' => SORT_DESC, 'id' => SORT_DESC])
-			->get();
-
 		$cMembershipPrice = $eConfiguration['cMembershipPrice'];
 		$cMethod = $eConfiguration['cMethodAccepted'];
 
-		// `first()` rend NULL sur une liste vide. Un collectif peut exiger l'adhésion sans aucun tarif, la
-		// cotisation se réglant alors hors du logiciel, et un moyen ne se demande que pour une cotisation
-		// payante : la page ne coche alors rien.
-		$eMembershipPriceChecked = $cMembershipPrice->find(fn(MembershipPrice $eMembershipPrice) => (
-			$eMembershipLast->notEmpty() and
-			$eMembershipPrice['name'] === $eMembershipLast['priceName']
-		))->first() ?? $cMembershipPrice->first() ?? new MembershipPrice();
+		// Rangées par fin : la dernière de chaque fiche remplace les précédentes sous son id
+		$cMembershipLast = Membership::model()
+			->select(['customer', 'priceName', 'method'])
+			->whereAmap($eStructureAmap)
+			->whereCustomer('IN', $cCustomer)
+			->whereStatus('!=', Membership::CANCELED)
+			->sort(['endAt' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection(NULL, NULL, 'customer');
 
-		$eMethodChecked = ($eMembershipLast->notEmpty() and $eMembershipLast['method']->notEmpty() and $cMethod->offsetExists($eMembershipLast['method']['id']))
-			? $cMethod[$eMembershipLast['method']['id']]
-			: ($cMethod->first() ?? new \payment\Method());
+		$ccMembershipRunning = self::getRunningByCustomers($cCustomer);
 
-		$startAt = self::getDefaultStartAt($eCustomer);
-		$endAt = self::getDefaultEndAt($eConfiguration, $startAt);
+		$cMembershipNew = new \Collection();
 
-		if($endAt < $date) {
-			$endAt = self::getDefaultEndAt($eConfiguration, $date);
+		foreach($cCustomer as $eCustomer) {
+
+			$eMembershipLast = $cMembershipLast[$eCustomer['id']] ?? new Membership();
+
+			// `first()` rend NULL sur une liste vide. Un collectif peut exiger l'adhésion sans aucun tarif, la
+			// cotisation se réglant alors hors du logiciel, et un moyen ne se demande que pour une cotisation
+			// payante : la page ne coche alors rien.
+			$eMembershipPriceChecked = $cMembershipPrice->find(fn(MembershipPrice $eMembershipPrice) => (
+				$eMembershipLast->notEmpty() and
+				$eMembershipPrice['name'] === $eMembershipLast['priceName']
+			))->first() ?? $cMembershipPrice->first() ?? new MembershipPrice();
+
+			$eMethodChecked = ($eMembershipLast->notEmpty() and $eMembershipLast['method']->notEmpty() and $cMethod->offsetExists($eMembershipLast['method']['id']))
+				? $cMethod[$eMembershipLast['method']['id']]
+				: ($cMethod->first() ?? new \payment\Method());
+
+			[$startAt, $endAt] = self::calculatePeriod($eConfiguration, $ccMembershipRunning[$eCustomer['id']] ?? new \Collection(), $date);
+
+			$cMembershipNew[$eCustomer['id']] = new Membership([
+				'amap' => $eStructureAmap,
+				'customer' => $eCustomer,
+				'eConfiguration' => $eConfiguration,
+				'eMembershipPriceChecked' => $eMembershipPriceChecked,
+				'eMethodChecked' => $eMethodChecked,
+				'eMembershipLast' => $eMembershipLast,
+				'renewed' => $eMembershipLast->notEmpty(),
+				'priceName' => NULL,
+				'method' => new \payment\Method(),
+				'sale' => new \selling\Sale(),
+				'startAt' => $startAt,
+				'endAt' => $endAt,
+				'status' => Membership::VALID,
+				'source' => Membership::FORM
+			]);
+
 		}
 
-		return new Membership([
-			'amap' => $eStructureAmap,
-			'customer' => $eCustomer,
-			'eConfiguration' => $eConfiguration,
-			'eMembershipPriceChecked' => $eMembershipPriceChecked,
-			'eMethodChecked' => $eMethodChecked,
-			'eMembershipLast' => $eMembershipLast,
-			'renewed' => $eMembershipLast->notEmpty(),
-			'priceName' => NULL,
-			'method' => new \payment\Method(),
-			'sale' => new \selling\Sale(),
-			'startAt' => $startAt,
-			'endAt' => $endAt,
-			'status' => Membership::VALID,
-			'source' => Membership::FORM
-		]);
+		return $cMembershipNew;
 
 	}
 
@@ -133,8 +146,10 @@ class MembershipLib extends MembershipCrud {
 	 * à la place de l'adhérent. La cotisation reste à régler.
 	 *
 	 * Tout se pèse avant la première écriture, et un adhérent retiré ou dont l'adhésion ne s'achève pas
-	 * encore arrête le lot en se nommant (`selling\Customer::acceptAmapRenew()`). Les adhésions
-	 * s'écrivent ensuite toutes ou aucune.
+	 * encore arrête le lot en se nommant (`selling\Customer::acceptAmapRenew()`). La règle se rejuge
+	 * sous le verrou de l'AMAP, celui de `lockOverlapping()` : un renouvellement validé entre-temps, par
+	 * un second envoi du même lot, arrête le lot de la même façon. Les adhésions s'écrivent ensuite
+	 * toutes ou aucune.
 	 */
 	public static function renewCollection(\structure\Structure $eStructureAmap, \Collection $cCustomer): void {
 
@@ -148,7 +163,10 @@ class MembershipLib extends MembershipCrud {
 				throw new \FailAction('amap\Membership::renewCollection', ['eCustomer' => $eCustomer]);
 			}
 
-			$eMembership = self::getNewRenewal($eStructureAmap, $eCustomer, \Clock::date());
+		}
+
+		foreach(self::getNewRenewals($eStructureAmap, $cCustomer, \Clock::date()) as $eMembership) {
+
 			$eMembership['source'] = Membership::OFFICE;
 
 			self::buildRenewalOffice($eMembership);
@@ -159,9 +177,20 @@ class MembershipLib extends MembershipCrud {
 
 		Membership::model()->beginTransaction();
 
-		foreach($cMembership as $eMembership) {
-			self::create($eMembership);
-		}
+			DistributionLib::lockAmap($eStructureAmap);
+
+			self::fillForCustomers($eStructureAmap, $cCustomer);
+
+			$eCustomerRenewed = $cCustomer->find(fn(\selling\Customer $eCustomer) => $eCustomer->acceptAmapRenew() === FALSE)->first();
+
+			if($eCustomerRenewed !== NULL) {
+				Membership::model()->commit();
+				throw new \FailAction('amap\Membership::renewCollection', ['eCustomer' => $eCustomerRenewed]);
+			}
+
+			foreach($cMembership as $eMembership) {
+				self::create($eMembership);
+			}
 
 		Membership::model()->commit();
 
@@ -418,24 +447,77 @@ class MembershipLib extends MembershipCrud {
 		// montant dans le champ (`membership.js`), que le bureau peut encore ajuster.
 		$e['eMembershipPriceChecked'] = $e['eConfiguration']->hasMembershipPrice() ? $e['eConfiguration']['cMembershipPrice']->first() : new MembershipPrice();
 		$e['amount'] = $e['eMembershipPriceChecked']->empty() ? NULL : $e['eMembershipPriceChecked']['amount'];
-		$e['startAt'] = self::getDefaultStartAt($e['customer']);
-		$e['endAt'] = self::getDefaultEndAt($e['eConfiguration'], $e['startAt']);
+		[$e['startAt'], $e['endAt']] = self::getDefaultPeriod($e['eConfiguration'], $e['customer'], \Clock::date());
 
 	}
 
-	public static function getDefaultStartAt(\selling\Customer $eCustomer): string {
+	/**
+	 * La période que l'AMAP propose d'une adhésion neuve qui doit couvrir `$date`, début et fin : du
+	 * premier jour que rien ne couvre, aujourd'hui au plus tôt, à la durée réglée, ou à la veille de
+	 * l'adhésion suivante quand elle vient avant. Entre deux adhésions séparées, c'est le trou qui est
+	 * proposé, pas les jours d'après la seconde.
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	public static function getDefaultPeriod(Configuration $eConfiguration, \selling\Customer $eCustomer, string $date): array {
 
-		if($eCustomer->empty()) {
-			return \Clock::date();
+		$cMembership = $eCustomer->empty() ?
+			new \Collection() :
+			(self::getRunningByCustomers(new \Collection([$eCustomer]))[$eCustomer['id']] ?? new \Collection());
+
+		return self::calculatePeriod($eConfiguration, $cMembership, $date);
+
+	}
+
+	/**
+	 * Les adhésions valides de chaque adhérent qui ne sont pas finies, celle qui court et celles qui la
+	 * suivent, rangées par début sous l'id de l'adhérent.
+	 */
+	public static function getRunningByCustomers(\Collection $cCustomer): \Collection {
+
+		if($cCustomer->empty()) {
+			return new \Collection();
 		}
 
-		$endAt = Membership::model()
-			->whereCustomer($eCustomer)
+		return Membership::model()
+			->select(['id', 'customer', 'startAt', 'endAt'])
+			->whereCustomer('IN', $cCustomer)
 			->whereStatus(Membership::VALID)
 			->whereEndAt('>=', \Clock::date())
-			->getValue(new \Sql('MAX(endAt)'));
+			->sort(['startAt' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection(NULL, NULL, ['customer', NULL]);
 
-		return ($endAt === NULL) ? \Clock::date() : date('Y-m-d', strtotime($endAt.' + 1 day'));
+	}
+
+	/**
+	 * `getDefaultPeriod()` sur les adhésions déjà lues d'un adhérent, rangées par début
+	 * (`getRunningByCustomers()`).
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	public static function calculatePeriod(Configuration $eConfiguration, \Collection $cMembership, string $date): array {
+
+		$startAt = \Clock::date();
+		$endAtMax = NULL;
+
+		foreach($cMembership as $eMembership) {
+
+			if($eMembership['startAt'] > max($startAt, $date)) {
+				$endAtMax = date('Y-m-d', strtotime($eMembership['startAt'].' - 1 day'));
+				break;
+			}
+
+			$startAt = max($startAt, date('Y-m-d', strtotime($eMembership['endAt'].' + 1 day')));
+
+		}
+
+		$endAt = self::getDefaultEndAt($eConfiguration, $startAt);
+
+		if($endAt < $date) {
+			$endAt = self::getDefaultEndAt($eConfiguration, $date);
+		}
+
+		return [$startAt, ($endAtMax === NULL) ? $endAt : min($endAt, $endAtMax)];
 
 	}
 
@@ -484,6 +566,27 @@ class MembershipLib extends MembershipCrud {
 			->select(['id', 'customer', 'endAt'])
 			->whereCustomer('IN', $cCustomer)
 			->sort(['endAt' => SORT_ASC])
+			->getCollection(NULL, NULL, 'customer');
+
+	}
+
+	/**
+	 * L'adhésion qu'un ancien adhérent retrouve en revenant, par fiche : elle court aujourd'hui et demain. La
+	 * sortie arrête l'adhésion le jour même, et une adhésion à venir laisse les jours qui la précèdent à couvrir.
+	 */
+	public static function getReturningByCustomers(\structure\Structure $eStructureAmap, \Collection $cCustomer): \Collection {
+
+		if($cCustomer->empty()) {
+			return new \Collection();
+		}
+
+		return Membership::model()
+			->select(['id', 'customer', 'endAt'])
+			->whereAmap($eStructureAmap)
+			->whereCustomer('IN', $cCustomer)
+			->whereStatus(Membership::VALID)
+			->whereStartAt('<=', \Clock::date())
+			->whereEndAt('>', \Clock::date())
 			->getCollection(NULL, NULL, 'customer');
 
 	}
@@ -642,8 +745,9 @@ class MembershipLib extends MembershipCrud {
 	 * - `membershipRemaining`, leur somme : la colonne Reste dû lit toutes les cotisations dues de
 	 *   l'adhérent, et non les deux adhésions de la ligne, pour que les lignes de toutes les pages
 	 *   fassent le chiffre « à encaisser » (`getDueAmountByAmap()`), qui lit la même règle ;
-	 * - `membershipPayment`, l'état de la colonne Règlement (`Membership::PAYMENT_*`), `NULL` sans
-	 *   adhésion ou quand l'adhésion retenue est échue ;
+	 * - `membershipDropped`, ce que le retour d'un ancien adhérent ne redemandera plus (`getDropped()`) ;
+	 * - `membershipPayment`, l'état de la colonne Règlement (`Membership::PAYMENT_*`), `NULL` quand
+	 *   rien n'est dû et que l'adhérent est sorti, sans adhésion, ou que l'adhésion retenue est échue ;
 	 * - `membershipMethod`, le moyen de la colonne Moyen : celui que la première cotisation due attend,
 	 *   ou celui du règlement reçu sur l'adhésion retenue, sinon le moyen annoncé à l'adhésion.
 	 *
@@ -715,22 +819,25 @@ class MembershipLib extends MembershipCrud {
 
 			$eCustomer['cMembershipDue'] = $cMembershipDue;
 			$eCustomer['membershipRemaining'] = round($cMembershipDue->sum('remaining'), 2);
+			$eCustomer['membershipDropped'] = self::getDropped($cMembershipDue);
+			$eCustomer['membershipOverpaid'] = NULL;
+			$eCustomer['cMembershipMethod'] = new \Collection();
 
-			if(
+			if($cMembershipDue->notEmpty()) {
+				$eCustomer['membershipPayment'] = Membership::PAYMENT_DUE;
+				$eCustomer['cMembershipMethod'] = self::getMethodsShown($cMembershipDue, \payment\Payment::NOT_PAID);
+			} else if(
+				$eCustomer['status'] === \selling\Customer::INACTIVE or
 				$eMembership->empty() or
 				$eMembership->isEnded()
 			) {
 				$eCustomer['membershipPayment'] = NULL;
-				$eCustomer['membershipMethod'] = new \payment\Method();
-			} else if($cMembershipDue->notEmpty()) {
-				$eCustomer['membershipPayment'] = Membership::PAYMENT_DUE;
-				$eCustomer['membershipMethod'] = self::getMethodShown($cMembershipDue->first(), \payment\Payment::NOT_PAID);
 			} else if(self::isSettled($eMembership)) {
 				$eCustomer['membershipPayment'] = Membership::PAYMENT_PAID;
-				$eCustomer['membershipMethod'] = self::getMethodShown($eMembership, \payment\Payment::PAID);
+				$eCustomer['membershipOverpaid'] = $eMembership['sale']->getOverpaid();
+				$eCustomer['cMembershipMethod'] = self::getMethodsShown(new \Collection([$eMembership]), \payment\Payment::PAID);
 			} else {
 				$eCustomer['membershipPayment'] = Membership::PAYMENT_NONE;
-				$eCustomer['membershipMethod'] = new \payment\Method();
 			}
 
 		}
@@ -771,6 +878,25 @@ class MembershipLib extends MembershipCrud {
 		}
 
 		return $eMembership['method'];
+
+	}
+
+	/** Les moyens de plusieurs cotisations, chacun une fois : deux cotisations dues peuvent en attendre deux. */
+	private static function getMethodsShown(\Collection $cMembership, string $status): \Collection {
+
+		$cMethod = new \Collection();
+
+		foreach($cMembership as $eMembership) {
+
+			$eMethod = self::getMethodShown($eMembership, $status);
+
+			if($eMethod->notEmpty()) {
+				$cMethod[$eMethod['id']] = $eMethod;
+			}
+
+		}
+
+		return $cMethod;
 
 	}
 
@@ -832,15 +958,34 @@ class MembershipLib extends MembershipCrud {
 	}
 
 	/**
+	 * Combien de cotisations sont dues à l'AMAP, celles des anciens adhérents comprises : le nombre qui va
+	 * avec `getDueAmountByAmap()`. `countDueByAmap()` compte les adhérents présents qui en doivent une.
+	 */
+	public static function countMembershipsDueByAmap(\structure\Structure $eStructure): int {
+
+		$eStructure->expects(['id']);
+
+		return self::whereDue(new MembershipModel())
+			->whereAmap($eStructure)
+			->count();
+
+	}
+
+	/**
 	 * Ce qui reste à encaisser sur les cotisations dues de l'AMAP, le chiffre de la tête de la liste des
 	 * adhérents : la somme de ce qui reste sur chaque vente (`PaymentTransactionLib::getOwedByElement()`),
-	 * en une requête. La vente vit dans la base commune, comme l'adhésion.
+	 * en une requête. La vente vit dans la base commune, comme l'adhésion. `$retired` n'en garde que ce que
+	 * doivent les anciens adhérents, que la tête nomme à part.
 	 */
-	public static function getDueAmountByAmap(\structure\Structure $eStructure): float {
+	public static function getDueAmountByAmap(\structure\Structure $eStructure, bool $retired = FALSE): float {
 
 		$mMembership = self::whereDue(new MembershipModel())
 			->select('sale')
 			->whereAmap($eStructure);
+
+		if($retired) {
+			$mMembership->whereCustomer('IN', self::getRetiredSql());
+		}
 
 		$eSale = \selling\Sale::model()
 			->select([
@@ -855,8 +1000,8 @@ class MembershipLib extends MembershipCrud {
 	}
 
 	/**
-	 * Une adhésion dont la cotisation reste à régler (G9-16) : valide et pas échue, avec une vente de
-	 * cotisation qui n'est ni annulée ni réglée. Le règlement vide compte comme non payé, comme le lit
+	 * Une adhésion dont la cotisation reste à régler (G9-16) : valide et pas échue, ou la dernière commencée d'une
+	 * personne sortie de l'AMAP, avec une vente de cotisation qui n'est ni annulée ni réglée. Le règlement vide compte comme non payé, comme le lit
 	 * `Membership::getSalePaymentStatus()`, et un règlement partiel ou en échec laisse un reste dû.
 	 * `NEVER_PAID` n'est pas dû : l'AMAP a renoncé à le percevoir. Une adhésion sans vente, gratuite ou
 	 * enregistrée avant la cotisation, n'est jamais due.
@@ -866,14 +1011,15 @@ class MembershipLib extends MembershipCrud {
 	 * se pose en SQL parce que le compte ne charge aucune adhésion. La vente vit dans la base commune,
 	 * comme l'adhésion, et la sous-requête ne traverse donc aucune base de structure.
 	 *
-	 * Une cotisation n'est due que d'un adhérent encore dans l'AMAP (décidé le 2026-11-14) : le retrait
-	 * l'ôte des comptes du bureau dès qu'il est fait, et non le lendemain, quand `expire()` passe
-	 * l'adhésion échue. La fiche vit, elle aussi, dans la base commune.
+	 * La sortie de l'AMAP n'efface pas une dette (décidé le 2026-12-22) : elle termine l'adhésion le jour
+	 * même, et `expire()` la passe échue le lendemain, sans rien régler de sa vente. Le bureau qui y
+	 * renonce supprime l'adhésion. La fiche vit, elle aussi, dans la base commune. Une adhésion qu'une autre a
+	 * suivie ne se demandait plus quand l'adhérent était là, et son départ ne la redemande pas (`getFollowedSql()`).
 	 *
-	 * `$ended` lève ces deux bornes pour l'avis de l'adhérent que le bureau a retiré : le retrait termine
-	 * son adhésion le jour même, et `expire()` la passe échue le lendemain, sans rien régler de sa vente.
+	 * `$leaving` pose la règle d'une personne sortie à un adhérent encore présent, pour dire avant le
+	 * geste ce qui restera dû (`CustomerLib::prepareRetire()`).
 	 */
-	private static function whereDue(MembershipModel $mMembership, bool $ended = FALSE): MembershipModel {
+	private static function whereDue(MembershipModel $mMembership, bool $leaving = FALSE): MembershipModel {
 
 		$mSale = \selling\Sale::model()
 			->select('id')
@@ -883,22 +1029,87 @@ class MembershipLib extends MembershipCrud {
 				fn() => $this->wherePaymentStatus('IN', [\selling\Sale::NOT_PAID, \selling\Sale::PARTIAL_PAID, \selling\Sale::FAILED])
 			);
 
-		if($ended) {
-			$mMembership->whereStatus('IN', [Membership::VALID, Membership::EXPIRED]);
-		} else {
+		$retired = self::getRetiredSql();
+		$followed = self::getFollowedSql();
+		$today = \Clock::date();
 
-			$mCustomer = \selling\Customer::model()
-				->select('id')
-				->whereStatus(\selling\Customer::ACTIVE);
+		return $mMembership
+			->whereStatus('IN', [Membership::VALID, Membership::EXPIRED])
+			->or(
+				fn() => $this
+					->whereCustomer('IN', $retired, if: $leaving === FALSE)
+					->whereId('NOT IN', $followed),
+				fn() => $this
+					->whereStatus(Membership::VALID)
+					->whereEndAt('>=', $today)
+			)
+			->whereSale('IN', $mSale->getSql());
 
-			$mMembership
-				->whereStatus(Membership::VALID)
-				->whereEndAt('>=', \Clock::date())
-				->whereCustomer('IN', $mCustomer->getSql());
+	}
 
+	/**
+	 * Les adhésions qu'une autre du même adhérent a suivie : commencée depuis, et qui finit plus tard. Une adhésion
+	 * à venir n'a encore rien suivi, et une adhésion supprimée ne compte pas.
+	 */
+	private static function getFollowedSql(): \Sql {
+
+		// Un modèle neuf, pour la raison écrite dans `getRetiredSql()`. En `m`, et non sous l'alias par défaut : avec
+		// une jointure, `select()` écrit `m1.id`, qui serait sinon l'adhésion de la requête qui cite celle-ci.
+		return new MembershipModel()
+			->select('id')
+			->join(new MembershipModel(), 'm1.customer = m2.customer AND m2.endAt > m1.endAt')
+			->where('m2.status', '!=', Membership::CANCELED)
+			->where('m2.startAt', '<=', \Clock::date())
+			->getSql('m');
+
+	}
+
+	/**
+	 * Ce que l'AMAP ne demandera plus à un ancien adhérent qui revient, parmi les cotisations qu'il doit
+	 * (`whereDue()`, passées) : une adhésion finie ne se demande qu'à qui est sorti. Celle que la sortie a arrêtée
+	 * finit le jour même et ne se demande plus dès le lendemain du retour.
+	 */
+	private static function getDropped(\Collection $cMembershipDue): float {
+
+		$today = \Clock::date();
+
+		return round($cMembershipDue
+			->find(fn(Membership $eMembership) => $eMembership['endAt'] <= $today)
+			->sum(fn(Membership $eMembership) => \payment\PaymentTransactionLib::getOwedByElement($eMembership['sale'])), 2);
+
+	}
+
+	/**
+	 * `membershipDropped` sur chaque demande d'adhésion : ce que son acceptation ne redemandera plus à un ancien
+	 * adhérent (`getDropped()`), nul pour toute autre personne et dans une AMAP qui ne gère pas les adhésions.
+	 */
+	public static function fillDroppedByRequests(\structure\Structure $eStructure, Configuration $eConfiguration, \Collection $cMembershipRequest): void {
+
+		$cCustomer = $cMembershipRequest
+			->getColumnCollection('customer')
+			->find(fn(\selling\Customer $eCustomer) => $eCustomer->notEmpty() and $eCustomer['status'] === \selling\Customer::INACTIVE);
+
+		$cMembershipDue = ($cCustomer->empty() or $eConfiguration->hasFeature('membership') === FALSE)
+			? new \Collection()
+			: self::getDueByCustomers($eStructure, $cCustomer);
+
+		foreach($cMembershipRequest as $eMembershipRequest) {
+			$eMembershipRequest['membershipDropped'] = self::getDropped(
+				$cMembershipDue->find(fn(Membership $eMembership) => $eMembership['customer']->is($eMembershipRequest['customer']))
+			);
 		}
 
-		return $mMembership->whereSale('IN', $mSale->getSql());
+	}
+
+	/** Les fiches sorties de l'AMAP, en sous-requête. */
+	private static function getRetiredSql(): \Sql {
+
+		// Un modèle neuf : la règle se lit aussi dans une requête sur les clients (`getDueSql()`), dont le
+		// modèle partagé perdrait ici ses conditions.
+		return new \selling\CustomerModel()
+			->select('id')
+			->whereStatus(\selling\Customer::INACTIVE)
+			->getSql();
 
 	}
 
@@ -957,27 +1168,42 @@ class MembershipLib extends MembershipCrud {
 	}
 
 	/**
-	 * L'adhésion de ce client dont la cotisation reste à régler, vide quand il n'en doit aucune, avec ce
+	 * La première adhésion de ce client dont la cotisation reste à régler (`getAllDueByCustomer()`), vide
+	 * quand il n'en doit aucune.
+	 */
+	public static function getDueByCustomer(\structure\Structure $eStructure, \selling\Customer $eCustomer): Membership {
+
+		$cMembership = self::getAllDueByCustomer($eStructure, $eCustomer);
+
+		return $cMembership->empty() ? new Membership() : $cMembership->first();
+
+	}
+
+	/**
+	 * Les adhésions de ce client dont la cotisation reste à régler, la plus ancienne en tête, avec ce
 	 * qu'il en reste à régler (`remaining`) et si un règlement en a déjà couvert une part (`partial`).
 	 * Le reste se lit sur la vente, à laquelle se rapportent les règlements. Le moyen annoncé dit au
 	 * rappel de ce qui reste à régler s'il demande un chèque ou donne l'IBAN, et le nom de l'adhérent
-	 * complète le libellé du virement sur l'accueil. `$ended` est celui de `whereDue()`.
+	 * complète le libellé du virement sur l'accueil.
 	 */
-	public static function getDueByCustomer(\structure\Structure $eStructure, \selling\Customer $eCustomer, bool $ended = FALSE): Membership {
+	public static function getAllDueByCustomer(\structure\Structure $eStructure, \selling\Customer $eCustomer): \Collection {
 
-		$eMembership = self::whereDue(new MembershipModel(), $ended)
+		$cMembership = self::whereDue(new MembershipModel())
 			->select([
-				'id', 'amount', 'priceName', 'startAt', 'endAt',
+				'id', 'amount', 'priceName', 'status', 'startAt', 'endAt',
 				'method' => ['fqn', 'name'],
 				'customer' => ['type', 'destination', 'firstName', 'lastName', 'name'],
-				'sale' => ['priceIncludingVat', 'paymentAmount']
+				'sale' => [
+					'priceIncludingVat', 'paymentAmount',
+					'cPayment' => \payment\PaymentTransactionLib::delegateBySale()
+				]
 			])
 			->whereAmap($eStructure)
 			->whereCustomer($eCustomer)
-			->sort(['endAt' => SORT_ASC])
-			->get();
+			->sort(['endAt' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection(NULL, NULL, 'id');
 
-		if($eMembership->notEmpty()) {
+		foreach($cMembership as $eMembership) {
 
 			// `paymentAmount` est nul tant qu'aucun règlement n'est payé.
 			$paid = (float)$eMembership['sale']['paymentAmount'];
@@ -985,20 +1211,108 @@ class MembershipLib extends MembershipCrud {
 			$eMembership['remaining'] = round($eMembership['sale']['priceIncludingVat'] - $paid, 2);
 			$eMembership['partial'] = ($paid > 0.0);
 
+			self::fillMethodNoted($eMembership);
+
 		}
 
-		return $eMembership;
+		return $cMembership;
 
 	}
 
 	/**
-	 * Les moyens dont l'accueil explique le règlement : celui que l'adhérent a annoncé, ou chacun de
-	 * ceux que l'AMAP accepte quand il n'en a annoncé aucun, ou un que l'AMAP n'accepte plus. Le
-	 * virement ne s'explique que si l'AMAP peut le recevoir, comme dans le rappel.
+	 * Ce que l'adhérent devra encore à l'AMAP une fois sorti (`whereDue()`), sans les adhésions que sa
+	 * sortie supprime : la fenêtre du bureau le dit avant le geste.
+	 */
+	public static function getRemainingAfterRetire(\selling\Customer $eCustomer, \Collection $cMembershipDelete): float {
+
+		$cMembership = self::whereDue(new MembershipModel(), leaving: TRUE)
+			->select(['id', 'sale' => ['priceIncludingVat', 'paymentAmount']])
+			->whereCustomer($eCustomer)
+			->whereId('NOT IN', $cMembershipDelete->getIds(), if: $cMembershipDelete->notEmpty())
+			->getCollection();
+
+		return round($cMembership->sum(fn(Membership $eMembership) => $eMembership['sale']['priceIncludingVat'] - (float)$eMembership['sale']['paymentAmount']), 2);
+
+	}
+
+	/**
+	 * Les adhésions que l'onglet Adhésion montre à l'adhérent, rangées par début : celle qui court, celles
+	 * qui la suivent, et toute adhésion dont la cotisation reste à régler, même finie
+	 * (`getAllDueByCustomer()`, reçues). Sans aucune d'elles, la dernière adhésion finie. Vide quand
+	 * l'adhérent n'en a jamais eu.
+	 */
+	public static function getForSpace(\structure\Structure $eStructure, \selling\Customer $eCustomer, \Collection $cMembershipDue): \Collection {
+
+		$cMembership = Membership::model()
+			->select([
+				'id', 'status', 'startAt', 'endAt', 'amount',
+				'sale' => ['paymentStatus', 'paymentAmount']
+			])
+			->whereAmap($eStructure)
+			->whereCustomer($eCustomer)
+			->whereStatus('!=', Membership::CANCELED)
+			->sort(['startAt' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection(NULL, NULL, 'id');
+
+		$cMembershipShown = $cMembership->find(fn(Membership $eMembership) => (
+			$eMembership->isEnded() === FALSE or
+			$cMembershipDue->offsetExists($eMembership['id'])
+		), FALSE);
+
+		if($cMembershipShown->empty() and $cMembership->notEmpty()) {
+			$cMembershipShown[] = $cMembership->last();
+		}
+
+		foreach($cMembershipShown as $key => $eMembership) {
+
+			if($cMembershipDue->offsetExists($eMembership['id'])) {
+				$cMembershipShown[$key] = $cMembershipDue[$eMembership['id']];
+				$cMembershipShown[$key]['due'] = TRUE;
+			} else {
+				$eMembership['due'] = FALSE;
+			}
+
+		}
+
+		return $cMembershipShown;
+
+	}
+
+	/**
+	 * Le moyen que le bureau a noté sur la vente, différent de celui de l'adhésion : il le remplace pour
+	 * l'adhérent, même hors des moyens acceptés, puisque c'est le règlement que le bureau attend. Quand
+	 * les deux sont le même, la vente ne fait que reprendre l'annonce, qui suit les réglages de l'AMAP.
+	 */
+	private static function fillMethodNoted(Membership $eMembership): void {
+
+		$ePayment = $eMembership->getSalePaymentNotPaid();
+
+		$eMembership['methodNoted'] = (
+			$ePayment->notEmpty() and
+			$ePayment['method']->notEmpty() and
+			$ePayment['method']->is($eMembership['method']) === FALSE
+		);
+
+		if($eMembership['methodNoted']) {
+			$eMembership['method'] = $ePayment['method'];
+		}
+
+	}
+
+	/**
+	 * Les moyens dont l'accueil explique le règlement : celui que le bureau a noté (`fillMethodNoted()`),
+	 * celui que l'adhérent a annoncé, ou chacun de ceux que l'AMAP accepte quand il n'en a annoncé aucun,
+	 * ou un que l'AMAP n'accepte plus. Un virement annoncé ne s'explique que si l'AMAP peut le recevoir,
+	 * comme dans le rappel.
 	 */
 	public static function fillSettleMethods(Membership $eMembership, Configuration $eConfiguration): void {
 
-		$eMembership->expects(['method']);
+		$eMembership->expects(['method', 'methodNoted']);
+
+		if($eMembership['methodNoted']) {
+			$eMembership['cMethodSettle'] = new \Collection([$eMembership['method']['id'] => $eMembership['method']]);
+			return;
+		}
 
 		$cMethod = ConfigurationLib::getMembershipMethods($eConfiguration)
 			->find(fn(\payment\Method $eMethod) => (
@@ -1106,12 +1420,13 @@ class MembershipLib extends MembershipCrud {
 
 	/**
 	 * Les deux refus de « Marquer payées », sur des adhésions passées par `fillCollection()` : une carte
-	 * SumUp d'une AMAP reliée à SumUp, puis une cotisation qui ne se marque plus payée d'ici.
+	 * SumUp d'une AMAP reliée à SumUp, puis une cotisation qui ne se marque plus payée d'ici. Avec `$replace`, ils
+	 * pèsent le moyen choisi dans le geste (`buildPayMethod()`).
 	 */
-	public static function validatePay(\Collection $cMembership): void {
+	public static function validatePay(\Collection $cMembership, bool $replace = FALSE): void {
 
-		$cMembership->validate('acceptPaySumup', onFail: fn() => throw new \FailAction('amap\Membership::payCollectionSumup'));
-		$cMembership->validate('acceptPay', onFail: fn() => throw new \FailAction('amap\Membership::payCollection'));
+		$cMembership->validate(fn(Membership $eMembership) => $eMembership->acceptPaySumup($replace), onFail: fn() => throw new \FailAction('amap\Membership::payCollectionSumup'));
+		$cMembership->validate(fn(Membership $eMembership) => $eMembership->acceptPay($replace), onFail: fn() => throw new \FailAction('amap\Membership::payCollection'));
 
 	}
 
@@ -1127,7 +1442,7 @@ class MembershipLib extends MembershipCrud {
 		$cMembership = Membership::model()
 			->select(Membership::getSelection())
 			->whereId('IN', $cMembership->getIds())
-			->getCollection();
+			->getCollection(NULL, NULL, 'id');
 
 		self::fillCollection($cMembership);
 		self::validatePay($cMembership);
@@ -1140,29 +1455,39 @@ class MembershipLib extends MembershipCrud {
 	 * « Marquer payées » : chaque cotisation se règle comme par le pointage d'une vente seule
 	 * (`PaymentPageLib::doUpdatePaymentStatusCollection()`), sous le moyen que `getPayMethod()` a pesé
 	 * avant la première écriture. Une vente qui n'attendait aucun règlement reçoit d'abord celui du
-	 * moyen annoncé à l'adhésion. Une carte SumUp d'une AMAP reliée à SumUp n'arrive pas jusqu'ici
+	 * moyen annoncé à l'adhésion, ou choisi dans le geste (`buildPayMethod()`), qui devient alors celui de
+	 * l'adhésion, comme par « Changer le moyen de règlement ». Une carte SumUp d'une AMAP reliée à SumUp n'arrive pas jusqu'ici
 	 * (`Membership::acceptPaySumup()`) : sa transaction se cherche depuis la vente.
 	 *
 	 * Les refus de `validatePay()` se rejugent sous les verrous de `lockDue()` : un second envoi du même
 	 * lot, un double clic par exemple, attend le premier et trouve ses cotisations réglées, au lieu de
 	 * poser un second règlement sur chaque vente.
+	 *
+	 * Avec `$replace`, le moyen choisi prend la place de celui que chaque cotisation attendait (`buildPayMethod()`).
 	 */
-	public static function payCollection(\Collection $cMembership): void {
+	public static function payCollection(\Collection $cMembership, bool $replace = FALSE): void {
 
 		Membership::model()->beginTransaction();
 
 			$cMembershipLocked = self::lockDue($cMembership);
 
+			// Le moyen choisi dans le geste n'est encore que sur l'adhésion du lot, pas sur celle relue sous verrou.
+			foreach($cMembershipLocked as $eMembership) {
+				if($replace or $eMembership->acceptPayMethod()) {
+					$eMembership['method'] = $cMembership[$eMembership['id']]['method'];
+				}
+			}
+
 			// Chaque refus tombe avant la première écriture : `commit()` referme la transaction et lâche
 			// les verrous, et `rollBack()` viderait la pile de l'appelant.
-			if($cMembershipLocked->contains(fn(Membership $eMembership) => $eMembership->acceptPaySumup() === FALSE)) {
+			if($cMembershipLocked->contains(fn(Membership $eMembership) => $eMembership->acceptPaySumup($replace) === FALSE)) {
 				Membership::model()->commit();
 				throw new \FailAction('amap\Membership::payCollectionSumup');
 			}
 
 			if(
 				$cMembershipLocked->count() !== $cMembership->count() or
-				$cMembershipLocked->contains(fn(Membership $eMembership) => $eMembership->acceptPay() === FALSE)
+				$cMembershipLocked->contains(fn(Membership $eMembership) => $eMembership->acceptPay($replace) === FALSE)
 			) {
 				Membership::model()->commit();
 				throw new \FailAction('amap\Membership::payCollection');
@@ -1173,10 +1498,11 @@ class MembershipLib extends MembershipCrud {
 			foreach($cMembershipLocked as $eMembership) {
 
 				$eSale = $cSale[$eMembership['sale']['id']];
-				$eMethod = $eMembership->getPayMethod();
+				$eMethod = $eMembership->getPayMethod($replace);
 
-				if($eMembership->getSalePaymentNotPaid()->empty()) {
+				if($replace or $eMembership->getSalePaymentNotPaid()->empty()) {
 					\payment\PaymentTransactionLib::updateNotPaidMethod($eSale, $eMethod);
+					parent::update($eMembership, ['method']);
 				}
 
 				self::pay($eSale);
@@ -1223,6 +1549,21 @@ class MembershipLib extends MembershipCrud {
 	private static function getSalesByCollection(\Collection $cMembership): \Collection {
 
 		return \selling\SaleLib::getByIds($cMembership->getColumnCollection('sale')->getIds(), index: 'id');
+
+	}
+
+	/**
+	 * Le moyen choisi dans « Marquer réglée ». Dans un lot, il ne va qu'aux cotisations qui n'en ont pas
+	 * (`Membership::acceptPayMethod()`), et celle dont le moyen est connu garde le sien. Dans la roue d'un adhérent
+	 * (`$replace`), le bureau dit ce qu'il vient de recevoir de lui : le moyen va à toutes les cotisations dues. Une
+	 * cotisation que `Membership::acceptPay()` laisse régler peut toujours changer de moyen, et `validatePay()` refuse les
+	 * autres avant la première écriture.
+	 */
+	public static function buildPayMethod(\Collection $cMembership, bool $replace, array $input): void {
+
+		$cMembershipChosen = $replace ? $cMembership : $cMembership->find(fn(Membership $eMembership) => $eMembership->acceptPayMethod(), clone: FALSE);
+
+		self::buildMethodCollection($cMembershipChosen, $input);
 
 	}
 
@@ -1424,6 +1765,51 @@ class MembershipLib extends MembershipCrud {
 	}
 
 	/**
+	 * Les adhésions à venir qu'une sortie de l'AMAP abandonne, dans la transaction de l'appelant. Les
+	 * ventes se verrouillent d'abord, comme pour les régler (`lockDue()`), puis chaque adhésion se relit :
+	 * celle qu'un règlement ou une facture a rejointe entre-temps reste, comme celle dont la carte est en
+	 * cours de paiement au TPE.
+	 */
+	public static function deleteUnpaid(\Collection $cMembership): void {
+
+		if($cMembership->empty()) {
+			return;
+		}
+
+		$sales = $cMembership->getColumnCollection('sale')->getIds();
+
+		if($sales !== []) {
+
+			\selling\Sale::model()
+				->select('id')
+				->whereId('IN', $sales)
+				->sort(['id' => SORT_ASC])
+				->option('for-update')
+				->getCollection();
+
+		}
+
+		$cMembershipLocked = Membership::model()
+			->select(Membership::getSelection())
+			->whereId('IN', $cMembership->getIds())
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection(NULL, NULL, 'id');
+
+		foreach($cMembershipLocked as $eMembership) {
+
+			if(
+				$eMembership->acceptDelete() and
+				($eMembership->hasSaleToCancel() === FALSE or \payment\TerminalLib::isSentBySale(\selling\SaleLib::getById($eMembership['sale']['id'])) === FALSE)
+			) {
+				self::delete($eMembership);
+			}
+
+		}
+
+	}
+
+	/**
 	 * La vente de cotisation s'annule avec l'adhésion, par le geste de l'écran des ventes
 	 * (`selling/page/sale.p.php`, `doUpdateCanceledCollection`), et ne se supprime jamais :
 	 * `SaleLib::delete()` refuse sans rien dire toute vente livrée. Décision prise sous mandat
@@ -1504,7 +1890,9 @@ class MembershipLib extends MembershipCrud {
 		$sent = 0;
 
 		foreach($cConfiguration as $eConfiguration) {
-			$sent += self::remindByAmap($eConfiguration);
+			\structure\StructureLib::runInStructurePass($eConfiguration['amap'], 'amap/cron/membership:remind', migrate: FALSE, closure: function() use($eConfiguration, &$sent) {
+				$sent += self::remindByAmap($eConfiguration);
+			});
 		}
 
 		return $sent;
@@ -1578,7 +1966,8 @@ class MembershipLib extends MembershipCrud {
 
 	/**
 	 * Une adhésion qui arrive à son terme : valide, finie avant la fin de la fenêtre de relance
-	 * (`emailMembershipDays`), et qu'aucune adhésion plus longue du même adhérent ne suit. La seule
+	 * (`emailMembershipDays`), et qu'aucune autre du même adhérent ne prolonge. Celle qui commence plus
+	 * tard laisse des jours sans adhésion, que le renouvellement couvre (`getDefaultPeriod()`). La seule
 	 * écriture de la règle : la relance (`getRemindable()`) et le renouvellement par le bureau
 	 * (`fillRenewable()`) passent par elle.
 	 *
@@ -1590,6 +1979,7 @@ class MembershipLib extends MembershipCrud {
 		$mMembershipNext = new MembershipModel()
 			->where('s1.customer', new \Sql('m1.customer'))
 			->where('s1.status', Membership::VALID)
+			->where('s1.startAt', '<=', new \Sql('DATE_ADD(m1.endAt, INTERVAL 1 DAY)'))
 			->where('s1.endAt', '>', new \Sql('m1.endAt'));
 
 		return $mMembership

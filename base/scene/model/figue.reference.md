@@ -28,10 +28,10 @@ Les proportions tiennent ensemble : des troncs de 1,5 m ouverts de 35° posent l
 - Sombre : `#2f5a2c`, la grande feuille tournée vers le dehors de chaque bouquet, vert sombre mat.
 - Moyen : `#477a36`, la seconde grande feuille du bouquet : deux feuilles voisines n'ont jamais la même valeur, ce qui les détache une par une.
 - Jeune : `#6b9a3e`, la feuille à trois lobes au sommet du bouquet.
-- Clair : `#c9c5ba`, le bois, gris clair lisse. Le plus fort contraste est entre lui et les feuilles.
+- Clair : `#9c9486`, le bois, gris clair lisse. Le plus fort contraste est entre lui et les feuilles.
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **353 triangles**, **4 couleurs**, déclaré dans `OVER` (`base/scene/test/ModelSentinel.t.php`), famille de repli `tree`.
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m).
 - Fruits : posés par le socle, à l'aisselle des feuilles, contre le bout des rameaux.
 
@@ -44,3 +44,10 @@ Les proportions tiennent ensemble : des troncs de 1,5 m ouverts de 35° posent l
 ## Jugement à l'aveugle (lot 53, t5 au banc, avec ses fruits)
 
 3/3. Figuier pour les trois juges, sûrs : troncs gris multiples et feuille palmée. Les figues sont peu nombreuses à la taille de jeu.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : ses troncs se confondent en un seul, alors que la fiche demande une cépée.
+- Trait retenu : quatre troncs gris et coudés partis de la souche, le centre ouvert, des feuilles à cinq lobes groupées au bout des rameaux qui portent les figues.
+- Écart à la fiche : vingt-cinq feuilles environ, au lieu de vingt-deux.
+- Triangles 299 avant, 353 après, maximum 448.
+- Source : cette fiche, aucune photo mesurée.

@@ -10,7 +10,7 @@ class PlantLib extends PlantCrud {
 
 	public static function getVegetableByUsage(\structure\Structure $eStructure): \Collection {
 
-		return \series\Cultivation::model()
+		$cPlant = \series\Cultivation::model()
 			->select([
 				'plant' => PlantElement::getSelection(),
 				'total' => new \Sql('COUNT(*)', 'int'),
@@ -22,7 +22,12 @@ class PlantLib extends PlantCrud {
 			// par flèches ne ramène plus sur la même espèce.
 			->sort(new \Sql('total DESC, plant ASC'))
 			->getColumn('plant')
-			->find(fn(Plant $ePlant) => $ePlant['usageVegetable']);
+			// Une culture peut citer une espèce que la base ne porte plus : celle-ci n'a que son id, et sort avant toute lecture.
+			->find(fn(Plant $ePlant) => $ePlant->offsetExists('structure'));
+
+		self::reportWithoutProductions($cPlant);
+
+		return $cPlant->find(fn(Plant $ePlant) => $ePlant->acceptRating());
 
 	}
 
@@ -213,11 +218,16 @@ class PlantLib extends PlantCrud {
 
 	}
 
+	/**
+	 * Les espèces dont le nom ou un alias contient `$query`. L'alias se compare sous la collation du nom : la colonne
+	 * `aliases` distingue les majuscules et les accents, et « yacon » ne trouverait pas « Yacón ». Aucune des deux
+	 * comparaisons ne se sert d'un index.
+	 */
 	private static function applyWhereName(\ModuleModel $mPlant, string $query): void {
 
 		$mPlant
 			->where('
-					aliases LIKE '.\structure\Structure::model()->format('%'.$query.'%').' OR
+					aliases COLLATE utf8mb4_general_ci LIKE '.\structure\Structure::model()->format('%'.$query.'%').' OR
 					name LIKE '.\structure\Structure::model()->format('%'.$query.'%').'
 				')
 			->sort([
@@ -228,7 +238,7 @@ class PlantLib extends PlantCrud {
 							IF(
 								name LIKE '.\structure\Structure::model()->format('%'.$query.'%').',
 								2,
-								IF(aliases LIKE '.\structure\Structure::model()->format('%'.$query.'%').', 1, 0)
+								IF(aliases COLLATE utf8mb4_general_ci LIKE '.\structure\Structure::model()->format('%'.$query.'%').', 1, 0)
 							)
 						) DESC'),
 				'name' => SORT_ASC
@@ -288,7 +298,7 @@ class PlantLib extends PlantCrud {
 
 		// `build()` est sans objet : la copie reprend tel quel un référentiel écrit par OTF, sans saisie à valider.
 		return new Plant([
-			...$ePlantReference->extracts(['name', 'fqn', 'aliases', 'color', 'family', 'cycle', 'organ', 'usageVegetable', 'usageFruit', 'usageSmallFruit', 'usageFlower', 'usageAromatic', 'usageMushroom', 'usageField', 'status']),
+			...$ePlantReference->extracts(['name', 'fqn', 'aliases', 'color', 'family', 'cycle', 'organ', 'usageVegetable', 'usageFruit', 'usageSmallFruit', 'usageFlower', 'usageAromatic', 'usageMushroom', 'usageField', 'productions', 'status']),
 			'reference' => $ePlantReference,
 			'structure' => $eStructure,
 			// Cette information ne vit que sur le référentiel.
@@ -400,7 +410,73 @@ class PlantLib extends PlantCrud {
 
 	}
 
+	/**
+	 * Une seule erreur pour toute la collection, qui nomme les espèces dont la liste des ateliers est à NULL et leurs
+	 * structures. Ces espèces ne relèvent d'aucun atelier jusqu'à leur reprise, ce qui ne se voit sur aucun écran.
+	 */
+	public static function reportWithoutProductions(\Collection $cPlant): void {
+
+		$plants = [];
+
+		foreach($cPlant as $ePlant) {
+
+			$ePlant->expects(['structure', 'productions']);
+
+			if($ePlant['productions'] === NULL) {
+				$plants[$ePlant['structure']['id'].':'.$ePlant['id']] = $ePlant['id'].' (structure '.$ePlant['structure']['id'].')';
+			}
+
+		}
+
+		if($plants !== []) {
+			\dev\ErrorPhpLib::handleException(new \Exception('Plants without productions: '.implode(', ', $plants)));
+		}
+
+	}
+
+	/**
+	 * Les ids des ateliers où l'espèce se cultive, dans l'ordre de `Plant::getProductions()`. NULL, « pas traduite », dès
+	 * qu'un atelier manque au référentiel : une liste amputée passerait pour entière.
+	 */
+	public static function getProductionIds(Plant $e): ?array {
+
+		$fqns = $e->getProductions();
+
+		if($fqns === []) {
+			return [];
+		}
+
+		$ids = \reference\Production::model()
+			->select(['id', 'fqn'])
+			->whereFqn('IN', $fqns)
+			->getCollection()
+			->getColumn('id', 'fqn');
+
+		if(count($ids) < count($fqns)) {
+			return NULL;
+		}
+
+		return array_map(fn(string $fqn) => $ids[$fqn], $fqns);
+
+	}
+
+	/**
+	 * Une espèce saisie sous un autre nom d'une espèce du référentiel y renvoie (`PlantReferenceLib::getByName()`), que la
+	 * structure en ait la copie ou non. Celle dont la référence ou le `fqn` est déjà choisi le garde.
+	 */
 	public static function create(Plant $e): void {
+
+		$e->add([
+			'fqn' => NULL,
+			'reference' => new \reference\Plant(),
+			'family' => new \reference\PlantFamily(),
+			// Aucun écran ne saisit les usages d'une espèce créée à la main.
+			...array_fill_keys(PlantReferenceLib::USAGES, FALSE),
+		]);
+
+		self::linkByName($e);
+
+		$e['productions'] = self::getProductionIds($e);
 
 		try {
 
@@ -412,21 +488,58 @@ class PlantLib extends PlantCrud {
 
 	}
 
+	/**
+	 * Une espèce écrite avec son nom, renommée ou non, prend la référence que ce nom désigne si elle n'en a pas, et ses lignes
+	 * de paniers la suivent. Elle ne la perd jamais : ses variétés, ses votes et le registre s'appuient déjà dessus.
+	 */
 	public static function update(Plant $e, array $properties): void {
 
 		$e->expects(['structure']);
 
 		Plant::model()->beginTransaction();
 
-			try {
-				parent::update($e, $properties);
-			}
-			catch(\DuplicateException) {
-				Plant::fail('name.duplicate');
+		$propertiesLinked = [];
+
+		if(in_array('name', $properties, TRUE)) {
+
+			// Ce que l'appelant écrit passe devant la base
+			$propertiesReloaded = array_diff(['fqn', 'reference', 'family'], $properties);
+
+			if($propertiesReloaded === [] or Plant::model()->reloadForUpdate($e, $propertiesReloaded)) {
+				$propertiesLinked = self::linkByName($e);
 			}
 
+		}
+
+		try {
+			parent::update($e, array_values(array_unique([...$properties, ...$propertiesLinked])));
+		} catch(\DuplicateException) {
+			Plant::model()->commit();
+			// Rien n'est écrit : l'élément rend la référence et la famille posées, toutes deux vides avant
+			$e->merge(array_intersect_key(['reference' => new \reference\Plant(), 'family' => new \reference\PlantFamily()], array_flip($propertiesLinked)));
+			Plant::fail('name.duplicate');
+			return;
+		}
+
+		if($propertiesLinked !== []) {
+			\toolbox\CompositionSpeciesLib::moveToReference($e['structure']);
+		}
 
 		Plant::model()->commit();
+
+	}
+
+	/** Rend les propriétés posées, aucune quand l'espèce tient déjà du référentiel ou que son nom n'y désigne rien. */
+	private static function linkByName(Plant $e): array {
+
+		if($e['fqn'] !== NULL or $e['reference']->notEmpty()) {
+			return [];
+		}
+
+		$ePlantReference = PlantReferenceLib::getByName($e['name']);
+
+		return $ePlantReference->empty() ? [] : PlantReferenceLib::setReference($e, $ePlantReference);
+
 	}
 
 	public static function prepareCrateWeight(Plant $e, array $input): void {
@@ -480,65 +593,93 @@ class PlantLib extends PlantCrud {
 
 	}
 
+	/**
+	 * L'usage de l'espèce se lit dans la transaction qui la supprime, en lecture verrouillante : lu avant, une culture,
+	 * une variété ou une intervention posée entre-temps garderait l'espèce supprimée, et une lecture simple rendrait
+	 * l'instantané de la transaction de l'appelant (décidé le 2026-12-18).
+	 */
 	public static function delete(Plant $e): void {
 
 		$e->expects(['id', 'structure']);
 
+		Plant::model()->beginTransaction();
+
+		$isReloaded = Plant::model()->reloadForUpdate($e, ['structure', 'reference']);
+
+		// Verrouillé avant les cultures des séries, dans l'ordre où `SequenceLib::delete()` écrit les deux tables : dans
+		// l'autre, les deux suppressions s'attendraient. Son refus vient après celui des autres usages.
+		$isUsedInSequence = \sequence\Crop::model()
+			->whereStructure($e['structure'])
+			->wherePlant($e)
+			->option('for-update')
+			->exists();
+
 		if(
-			\sequence\Crop::model()
-				->whereStructure($e['structure'])
-				->wherePlant($e)
-				->exists() or
+			$isReloaded === FALSE or
 			\series\Cultivation::model()
 				->whereStructure($e['structure'])
 				->wherePlant($e)
+				->option('for-update')
 				->exists() or
 			Variety::model()
 				->wherePlant($e)
+				->option('for-update')
 				->exists() or
 			\series\Task::model()
 				->whereStructure($e['structure'])
 				->wherePlant($e)
+				->option('for-update')
 				->exists() or
 			self::isUsed($e)
 		) {
+			Plant::model()->commit();
 			Plant::fail('deleteUsed');
+			return;
+		}
+
+		if($isUsedInSequence) {
+			Plant::model()->commit();
+			Plant::fail($e['structure']->acceptSequence() ? 'deleteUsedSequence' : 'deleteUsedSequenceDisabled');
 			return;
 		}
 
 		$cCompositionSpecies = \toolbox\CompositionSpeciesLib::getByPlant($e);
 
-		foreach($cCompositionSpecies as $eCompositionSpecies) {
+		// Une espèce du plan qui cite le référentiel retient la suppression, et reste au plan sinon
+		foreach([$cCompositionSpecies, \toolbox\CompositionSpeciesLib::getByPlantReference($e)] as $cCompositionSpeciesUsing) {
 
-			if(\toolbox\CompositionSpeciesLib::isDeletable($eCompositionSpecies) === FALSE) {
-				Plant::fail('deleteComposition');
-				return;
+			foreach($cCompositionSpeciesUsing as $eCompositionSpecies) {
+
+				if(\toolbox\CompositionSpeciesLib::isDeletable($eCompositionSpecies) === FALSE) {
+					Plant::model()->commit();
+					Plant::fail('deleteComposition');
+					return;
+				}
+
 			}
 
 		}
 
-		Plant::model()->beginTransaction();
+		foreach($cCompositionSpecies as $eCompositionSpecies) {
+			\toolbox\CompositionSpeciesLib::delete($eCompositionSpecies);
+		}
 
-			foreach($cCompositionSpecies as $eCompositionSpecies) {
-				\toolbox\CompositionSpeciesLib::delete($eCompositionSpecies);
-			}
+		Variety::model()
+			->whereStructure($e['structure'])
+			->wherePlant($e)
+			->delete();
 
-			Variety::model()
-				->whereStructure($e['structure'])
-				->wherePlant($e)
-				->delete();
+		Forecast::model()
+			->whereStructure($e['structure'])
+			->wherePlant($e)
+			->delete();
 
-			Forecast::model()
-				->whereStructure($e['structure'])
-				->wherePlant($e)
-				->delete();
-
-			\product\Product::model()
-				->whereStructure($e['structure'])
-				->wherePlant($e)
-				->update([
-					'plant' => new Plant()
-				]);
+		\product\Product::model()
+			->whereStructure($e['structure'])
+			->wherePlant($e)
+			->update([
+				'plant' => new Plant()
+			]);
 
 		Plant::model()->delete($e);
 

@@ -755,7 +755,7 @@ class SeriesSheet {
 	}
 
 	/**
-	 * Des récoltes écrites par unité, « 12 kg, 3 bottes », ou null sans récolte.
+	 * Des récoltes écrites par unité, au centième comme en base, « 12,25 kg, 3 bottes », ou null sans récolte.
 	 */
 	static quantities(texts, harvests) {
 
@@ -769,7 +769,7 @@ class SeriesSheet {
 			return null;
 		}
 
-		return Object.keys(texts.unit).filter(unit => sums.has(unit)).map(unit => [unit, sums.get(unit)]).map(([unit, sum]) => visibleThousands((Math.round(sum * 10) / 10).toLocaleString(document.documentElement.lang || 'fr')) +'\u00a0'+ texts.unit[unit]).join(', ');
+		return Object.keys(texts.unit).filter(unit => sums.has(unit)).map(unit => [unit, sums.get(unit)]).map(([unit, sum]) => visibleThousands((Math.round(sum * 100) / 100).toLocaleString(document.documentElement.lang || 'fr')) +'\u00a0'+ texts.unit[unit]).join(', ');
 
 	}
 

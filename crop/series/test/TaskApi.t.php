@@ -259,6 +259,41 @@ class TaskApiTest extends SeriesFixtureTest {
 
 	}
 
+	/**
+	 * La quantité se lit comme celle de l'écran (`Task::harvestMore`) : un nombre écrit à la française est accepté, une
+	 * valeur qui n'est pas un nombre est refusée sans rien écrire, au lieu d'être convertie par PHP (`[3]` en 1, `"abc"`
+	 * en 0, `"12,5"` en 12).
+	 */
+	public function testHarvestQuantityIsANumber(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$eTask = $this->getTaskHarvestFilled();
+
+		foreach(['abc', [3], TRUE, '12 kg'] as $quantity) {
+
+			$response = $this->callApi('PATCH', 'task/{id}/harvest', body: [
+				'quantity' => $quantity,
+				'date' => \Clock::date()
+			], get: ['id' => $eTask['id']]);
+
+			$this->assertEquals(400, $response['status'], json_encode($quantity).' est refusé : '.json_encode($response['body']));
+			$this->assertEquals(self::HARVEST_EXISTING, round(Task::model()->whereId($eTask)->getValue('harvest'), 1), json_encode($quantity).' n\'écrit rien');
+
+		}
+
+		$response = $this->callApi('PATCH', 'task/{id}/harvest', body: [
+			'quantity' => '2,5',
+			'date' => \Clock::date()
+		], get: ['id' => $eTask['id']]);
+
+		$this->assertEquals(200, $response['status'], json_encode($response['body']));
+		$this->assertEquals(round(self::HARVEST_EXISTING + 2.5, 1), $response['body']['harvest'] ?? NULL, '« 2,5 » ajoute 2,5');
+
+	}
+
 	/** Une récolte saisie par clé est signée du compte d'API, la même par une application tierce de la personne qui l'a autorisée. */
 	public function testHarvestAuthor(): void {
 
@@ -727,6 +762,90 @@ class TaskApiTest extends SeriesFixtureTest {
 	}
 
 	/**
+	 * Le nombre et le retrait du matériel se lisent, et l'API ne les écrit nulle part : une création qui les porte est refusée,
+	 * une modification les accepte tels qu'ils ont été lus. Le nombre d'un matériel que l'intervention ne cite plus ne
+	 * sort pas.
+	 */
+	public function testToolsQuantityIsReadOnly(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$eTask = $this->getTask();
+
+		$tools = [];
+
+		for($i = 0; $i < 3; $i++) {
+
+			$eTool = new \work\Tool([
+				'structure' => $this->eStructure,
+				'name' => 'Matériel '.uniqid(),
+				'action' => new \work\Action(),
+				'stock' => NULL,
+				'comment' => NULL,
+				'routineName' => NULL,
+				'routineValue' => NULL,
+			]);
+			\work\ToolLib::create($eTool);
+
+			$tools[] = $eTool['id'];
+
+		}
+
+		[$laid, $removed, $gone] = $tools;
+
+		$get = ['id' => $eTask['id']];
+
+		$response = $this->callApi('GET', 'task/{id}', get: $get);
+
+		$this->assertEquals([NULL, []], [$response['body']['toolsQuantity'] ?? NULL, $response['body']['toolsRemoved'] ?? NULL], 'une intervention sans nombre ni retrait');
+		$this->assertTrue(array_key_exists('toolsQuantity', $response['body']), 'le champ est rendu, vide');
+
+		// En direct : le décor pose ce qu'un formulaire aurait écrit
+		Task::model()->update($eTask, [
+			'tools' => [$laid, $removed],
+			'toolsQuantity' => [$laid => 40, $removed => 25, $gone => 3],
+			'toolsRemoved' => [$removed, $gone],
+		]);
+
+		$response = $this->callApi('GET', 'task/{id}', get: $get);
+
+		$this->assertEquals(200, $response['status'], json_encode($response['body']));
+		$this->assertEquals([[$laid, $removed], [$laid => 40, $removed => 25], [$removed]], [$response['body']['tools'], $response['body']['toolsQuantity'], $response['body']['toolsRemoved']]);
+
+		foreach(['toolsQuantity' => [$laid => 40], 'toolsRemoved' => [$laid]] as $property => $value) {
+
+			$count = Task::model()->whereSeries($eTask['series'])->count();
+
+			$create = $this->callApi('POST', 'task', body: [$property => $value] + $this->getCreateBody($this->getCultivation()));
+
+			$this->assertEquals([400, 'property_not_written'], [$create['status'], $create['body'][0]['code'] ?? NULL], $property.' à la création');
+			$this->assertEquals($count, Task::model()->whereSeries($eTask['series'])->count(), 'aucune intervention ne se crée');
+
+			$update = $this->callApi('PUT', 'task/{id}', body: ['properties' => ['description'], 'description' => 'Refusée', $property => $value], get: $get);
+
+			$this->assertEquals([400, 'property_not_written'], [$update['status'], $update['body'][0]['code'] ?? NULL], $property.' changé en modification');
+
+			$update = $this->callApi('PUT', 'task/{id}', body: ['properties' => [$property], $property => $value], get: $get);
+
+			$this->assertEquals([400, 'property_not_allowed'], [$update['status'], $update['body'][0]['code'] ?? NULL], $property.' nommé parmi les propriétés à modifier');
+
+		}
+
+		$update = $this->callApi('PUT', 'task/{id}', body: [
+			'properties' => ['description'],
+			'description' => 'Acceptée',
+			'toolsQuantity' => $response['body']['toolsQuantity'],
+			'toolsRemoved' => $response['body']['toolsRemoved'],
+		], get: $get);
+
+		$this->assertEquals([200, 'Acceptée'], [$update['status'], $update['body']['description'] ?? NULL], json_encode($update['body']));
+		$this->assertEquals([[$laid => 40, $removed => 25], [$removed]], [$update['body']['toolsQuantity'], $update['body']['toolsRemoved']], 'la modification garde le nombre et le retrait');
+
+	}
+
+	/**
 	 * Les compléments du registre phytosanitaire sont venus après l'ouverture de l'API : un client qui ne
 	 * les connaît pas crée et modifie en entier sans les envoyer, sans effacer ceux qu'un autre a posés, et
 	 * celui qui les envoie les enregistre.
@@ -788,6 +907,47 @@ class TaskApiTest extends SeriesFixtureTest {
 		}
 
 		$this->assertEquals([NULL, '09:15:00', NULL, NULL], array_values(Task::model()->select($columns)->whereId($response['body']['id'])->get()->extracts($columns)), 'seule la fin est créée');
+
+	}
+
+	/**
+	 * Une intervention enregistrée ne devient pas une récolte : l'écran ne propose pas cette action à la modification, et
+	 * l'API la refuse en le disant, sans rien changer à l'intervention.
+	 */
+	public function testActionCannotBecomeHarvest(): void {
+
+		if(
+			$this->requireDecor() === FALSE or
+			$this->requireAction(ACTION_RECOLTE) === FALSE
+		) {
+			return;
+		}
+
+		$eTask = $this->createTask();
+
+		$response = $this->callApi('PUT', 'task/{id}', body: [
+			'properties' => ['action'],
+			'action' => $this->getAction(ACTION_RECOLTE)['id'],
+		], get: ['id' => $eTask['id']]);
+
+		$this->assertEquals(400, $response['status'], 'le changement est refusé');
+		$this->assertEquals('Task::action.harvest', $response['body'][0]['code'] ?? NULL, 'par la règle de la récolte');
+		$this->assertDiffer(
+			\api\AlertUi::getError('Api::property.check', ['property' => 'action']),
+			$response['body'][0]['message'] ?? NULL,
+			'avec sa propre phrase, et non celle d\'une valeur quelconque refusée'
+		);
+		$this->assertTrue(
+			$this->getAction(ACTION_PLANTATION)->is(Task::model()->select('action')->whereId($eTask)->get()['action']),
+			'l\'intervention garde son action'
+		);
+
+		$response = $this->callApi('PUT', 'task/{id}', body: [
+			'properties' => ['action'],
+			'action' => $this->getAction(ACTION_SEMIS_DIRECT)['id'],
+		], get: ['id' => $eTask['id']]);
+
+		$this->assertEquals(200, $response['status'], 'témoin : une autre action passe');
 
 	}
 
@@ -874,7 +1034,7 @@ class TaskApiTest extends SeriesFixtureTest {
 		], get: ['id' => $id]);
 
 		$this->assertEquals(400, $response['status'], 'une action inconnue est refusée');
-		$this->assertEquals(['Task::action.usable'], array_column($response['body'], 'code'), 'seule l\'action est en erreur');
+		$this->assertEquals(['Task::action.owned'], array_column($response['body'], 'code'), 'seule l\'action est en erreur');
 
 	}
 
@@ -906,6 +1066,250 @@ class TaskApiTest extends SeriesFixtureTest {
 
 		$this->assertEquals(200, $response['status']);
 		$this->assertEquals([3.0, 30.0], [$response['body']['treatment']['dose'] ?? NULL, $response['body']['treatment']['part'] ?? NULL], 'la dose change, la part reste');
+
+	}
+
+	/**
+	 * Un traitement complet du décor, à faire puis fait aujourd'hui sauf si `$status` le garde à faire. La coche s'écrit en
+	 * direct : elle n'est pas ce que les cas éprouvent.
+	 */
+	private function createTreatmentDone(array $body, string $status = Task::DONE): int {
+
+		$create = $this->callApi('POST', 'task', body: $body);
+
+		if($create['status'] !== 201) {
+			throw new \Exception('décor : '.json_encode($create['body']));
+		}
+
+		Series::model()->whereId($this->getCultivation()['series'])->update(['area' => 100]);
+
+		if($status === Task::DONE) {
+			Task::model()->whereId($create['body']['id'])->update(['status' => Task::DONE, 'doneWeek' => \Clock::week(), 'doneDate' => \Clock::date()]);
+		}
+
+		return $create['body']['id'];
+
+	}
+
+	/** L'action, les produits et le traitement d'une intervention, relus en base. */
+	private function readTreatment(int $id): array {
+
+		$eTask = Task::model()
+			->select(['action' => ['fqn'], 'products', 'treatment'])
+			->whereId($id)
+			->get();
+
+		return [$eTask['action']['fqn'], $eTask['products'], $eTask['treatment']['dose'] ?? NULL, $eTask['treatment']['area'] ?? NULL];
+
+	}
+
+	/**
+	 * Un traitement fait ne perd pas son produit ni sa dose par une modification qui ne renvoie pas `done`, et une intervention
+	 * faite ne devient pas un traitement sans eux. Chaque perte s'enregistrait, et le traitement sortait incomplet du registre
+	 * phytosanitaire (relevé le 2026-12-29).
+	 */
+	public function testDoneTreatmentStaysComplete(): void {
+
+		if($this->requireDecor() === FALSE or $this->requireAction(ACTION_TRAITEMENT) === FALSE) {
+			return;
+		}
+
+		$eTool = $this->createPhyto(['dose' => 2.0]);
+		$eToolOther = $this->createPhyto();
+		$action = $this->getAction(ACTION_TRAITEMENT)['id'];
+		$dose = ['dose' => 2.0, 'unit' => 'kg/ha', 'water' => NULL];
+
+		$bodyPlanting = $this->getCreateBody($this->getCultivation());
+		$bodyTreatment = ['action' => $action, 'products' => [$eTool['id']], 'treatment' => $dose] + $bodyPlanting;
+
+		$product = 'Indiquez le produit de traitement pour consigner ce traitement';
+		$quantity = 'Indiquez la dose pour consigner ce traitement';
+
+		foreach([
+			'la dose retirée' => [$bodyTreatment, ['treatment' => ['dose' => NULL, 'unit' => NULL]], [$quantity]],
+			'le produit retiré avec sa dose' => [$bodyTreatment, ['products' => []], [$product, $quantity]],
+			'le produit retiré seul' => [$bodyTreatment, ['products' => [], 'treatment' => $dose], [$product]],
+			'un autre produit sans dose' => [$bodyTreatment, ['products' => [$eToolOther['id']]], [$quantity]],
+			'une plantation qui devient un traitement' => [$bodyPlanting, ['action' => $action], [$product, $quantity]],
+		] as $case => [$body, $update, $messages]) {
+
+			$id = $this->createTreatmentDone($body);
+			$before = $this->readTreatment($id);
+
+			$response = $this->callApi('PUT', 'task/{id}', body: ['properties' => array_keys($update)] + $update, get: ['id' => $id]);
+
+			$this->assertEquals([400, array_fill(0, count($messages), 'Task::done.treatmentIncomplete')], [$response['status'], array_column($response['body'], 'code')], $case.' : '.json_encode($response['body']));
+			$this->assertEquals($messages, array_map(fn(array $error) => rtrim($error['message'] ?? '', '.'), $response['body']), $case);
+			$this->assertEquals($before, $this->readTreatment($id), 'le refus n\'écrit rien, '.$case);
+
+		}
+
+		// Complet, l'autre produit passe, dans un ordre comme dans l'autre
+		foreach([['products', 'treatment'], ['treatment', 'products']] as $properties) {
+
+			$id = $this->createTreatmentDone($bodyTreatment);
+			$response = $this->callApi('PUT', 'task/{id}', body: ['properties' => $properties, 'products' => [$eToolOther['id']], 'treatment' => ['dose' => 3.0, 'unit' => 'kg/ha']], get: ['id' => $id]);
+
+			$this->assertEquals(200, $response['status'], json_encode($response['body']));
+			$this->assertEquals([ACTION_TRAITEMENT, [$eToolOther['id']], 3.0, NULL], $this->readTreatment($id), implode(', ', $properties));
+
+		}
+
+		$id = $this->createTreatmentDone($bodyPlanting);
+		$response = $this->callApi('PUT', 'task/{id}', body: ['properties' => ['action', 'products', 'treatment'], 'action' => $action, 'products' => [$eTool['id']], 'treatment' => $dose], get: ['id' => $id]);
+
+		$this->assertEquals([200, [ACTION_TRAITEMENT, [$eTool['id']], 2.0, NULL]], [$response['status'], $this->readTreatment($id)], 'une plantation devient un traitement complet : '.json_encode($response['body']));
+
+		// Une valeur refusée garde son seul refus
+		$id = $this->createTreatmentDone($bodyTreatment);
+		$response = $this->callApi('PUT', 'task/{id}', body: ['properties' => ['treatment'], 'treatment' => ['dose' => 3.0, 'unit' => 'x']], get: ['id' => $id]);
+
+		$this->assertEquals([400, ['Task::treatment.unit']], [$response['status'], array_column($response['body'], 'code')], json_encode($response['body']));
+
+	}
+
+	/** Ce que la règle laisse : un traitement à faire, un traitement fait déjà incomplet, et celui qui cesse d'en être un. */
+	public function testDoneTreatmentKeepsWhatItMissed(): void {
+
+		if($this->requireDecor() === FALSE or $this->requireAction(ACTION_TRAITEMENT) === FALSE) {
+			return;
+		}
+
+		$eTool = $this->createPhyto(['dose' => 2.0]);
+		$dose = ['dose' => 2.0, 'unit' => 'kg/ha', 'water' => NULL];
+
+		$body = [
+			'action' => $this->getAction(ACTION_TRAITEMENT)['id'],
+			'products' => [$eTool['id']],
+			'treatment' => $dose
+		] + $this->getCreateBody($this->getCultivation());
+
+		$put = fn(int $id, array $update): array => $this->callApi('PUT', 'task/{id}', body: ['properties' => array_keys($update)] + $update, get: ['id' => $id]);
+
+		$id = $this->createTreatmentDone($body, Task::TODO);
+		$response = $put($id, ['products' => []]);
+
+		$this->assertEquals([200, [ACTION_TRAITEMENT, [], NULL, NULL]], [$response['status'], $this->readTreatment($id)], 'à faire, il perd son produit : '.json_encode($response['body']));
+
+		// Incomplet depuis avant la règle, posé en direct : l'API ne le laisse plus écrire
+		$id = $this->createTreatmentDone($body);
+		Task::model()->whereId($id)->update(['treatment' => NULL]);
+
+		$response = $put($id, ['products' => []]);
+
+		$this->assertEquals([400, ['Task::done.treatmentIncomplete']], [$response['status'], array_column($response['body'], 'code')], 'il ne perd pas en plus son produit : '.json_encode($response['body']));
+		$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', 'le produit de traitement pour'), 'le refus ne nomme que le produit : '.json_encode($response['body']));
+
+		$response = $put($id, ['treatment' => ['water' => 300]]);
+
+		$this->assertEquals(200, $response['status'], 'sans dose en base, la bouillie s\'écrit : '.json_encode($response['body']));
+		$this->assertEquals(300, Task::model()->select(['treatment'])->whereId($id)->get()['treatment']['water']);
+
+		$response = $put($id, ['treatment' => $dose]);
+
+		$this->assertEquals([200, [ACTION_TRAITEMENT, [$eTool['id']], 2.0, NULL]], [$response['status'], $this->readTreatment($id)], 'la dose se complète : '.json_encode($response['body']));
+
+		$response = $put($id, ['action' => $this->getAction(ACTION_PLANTATION)['id']]);
+
+		$this->assertEquals([200, [ACTION_PLANTATION, [], NULL, NULL]], [$response['status'], $this->readTreatment($id)], 'il cesse d\'être un traitement : '.json_encode($response['body']));
+
+	}
+
+	/** Hors série, un traitement fait garde aussi la surface traitée que la personne a saisie. */
+	public function testDoneTreatmentKeepsItsArea(): void {
+
+		if($this->requireDecor() === FALSE or $this->requireAction(ACTION_TRAITEMENT) === FALSE) {
+			return;
+		}
+
+		$id = $this->createTreatmentDone([
+			'action' => $this->getAction(ACTION_TRAITEMENT)['id'],
+			'series' => NULL,
+			'plant' => NULL,
+			'cultivation' => NULL,
+			'products' => [$this->createPhyto(['dose' => 2.0])['id']],
+			'treatment' => ['dose' => 2.0, 'unit' => 'kg/ha', 'area' => 50]
+		] + $this->getCreateBody($this->getCultivation()));
+
+		$response = $this->callApi('PUT', 'task/{id}', body: ['properties' => ['treatment'], 'treatment' => ['area' => '']], get: ['id' => $id]);
+
+		$this->assertEquals([400, ['Task::done.treatmentIncomplete']], [$response['status'], array_column($response['body'], 'code')], json_encode($response['body']));
+		$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', 'la surface traitée'), json_encode($response['body']));
+		$this->assertEquals(50.0, $this->readTreatment($id)[3], 'le refus n\'écrit rien');
+
+		$response = $this->callApi('PUT', 'task/{id}', body: ['properties' => ['treatment'], 'treatment' => ['area' => 80]], get: ['id' => $id]);
+
+		$this->assertEquals([200, 80.0], [$response['status'], $this->readTreatment($id)[3]], 'une autre surface passe : '.json_encode($response['body']));
+
+	}
+
+	/**
+	 * La lecture rend plannedWeek, plannedDate, doneWeek et doneDate, et jamais `planned` ni `done`. Une intervention relue et
+	 * renvoyée entière garde donc ses semaines, y compris quand son temps de travail déborde sur la semaine suivante.
+	 */
+	public function testReadTaskGoesBackWithoutItsWeeks(): void {
+
+		if($this->requireDecor() === FALSE or $this->requireAction(ACTION_TRAITEMENT) === FALSE) {
+			return;
+		}
+
+		$week = date('o-\WW', strtotime(\Clock::date().' - 14 DAY'));
+		$monday = date('Y-m-d', strtotime($week));
+
+		$eTaskAcross = $this->createTask(status: Task::DONE, week: $week);
+
+		// En direct : l'écran écrit ces deux jours depuis les temps saisis, que le cas n'éprouve pas
+		Task::model()->whereId($eTaskAcross)->update([
+			'timesheetStart' => $monday,
+			'timesheetStop' => date('Y-m-d', strtotime($monday.' + 8 DAY'))
+		]);
+
+		$bodyTreatment = [
+			'action' => $this->getAction(ACTION_TRAITEMENT)['id'],
+			'products' => [$this->createPhyto(['dose' => 2.0])['id']],
+			'treatment' => ['dose' => 2.0, 'unit' => 'kg/ha', 'water' => NULL]
+		] + $this->getCreateBody($this->getCultivation());
+
+		$idTreatment = $this->createTreatmentDone($bodyTreatment);
+
+		foreach([
+			'prévue' => $this->createTask(week: $this->getSeason().'-W20')['id'],
+			'faite' => $this->createTask(status: Task::DONE, week: $week, date: $monday)['id'],
+			'faite, à cheval sur deux semaines' => $eTaskAcross['id'],
+			'traitement fait' => $idTreatment
+		] as $case => $id) {
+
+			$body = $this->callApi('GET', 'task/{id}', get: ['id' => $id])['body'];
+			$before = $this->readWeeks($id);
+
+			$this->assertEquals([], array_intersect(['planned', 'done'], array_keys($body)), $case.', la lecture ne rend pas les deux clés');
+
+			$response = $this->callApi('PUT', 'task/{id}', body: ['description' => 'Relue puis renvoyée'] + $body, get: ['id' => $id]);
+
+			$this->assertEquals([200, 'Relue puis renvoyée'], [$response['status'], $response['body']['description'] ?? NULL], $case.' : '.json_encode($response['body']));
+			$this->assertEquals($before, $this->readWeeks($id), $case.', ses semaines restent');
+
+		}
+
+		// La dose retirée du corps relu : sans `done`, le traitement fait est jugé quand même
+		$body = $this->callApi('GET', 'task/{id}', get: ['id' => $idTreatment])['body'];
+		$before = $this->readTreatment($idTreatment);
+
+		$response = $this->callApi('PUT', 'task/{id}', body: ['treatment' => ['dose' => NULL, 'unit' => NULL] + $body['treatment']] + $body, get: ['id' => $idTreatment]);
+
+		$this->assertEquals([400, ['Task::done.treatmentIncomplete']], [$response['status'], array_column($response['body'], 'code')], json_encode($response['body']));
+		$this->assertEquals([2.0, $before], [$before[2], $this->readTreatment($idTreatment)], 'le refus n\'écrit rien');
+
+	}
+
+	/** Le statut et les semaines d'une intervention, relus en base. */
+	private function readWeeks(int $id): array {
+
+		return Task::model()
+			->select(['status', 'plannedWeek', 'plannedDate', 'doneWeek', 'doneDate', 'timesheetStart', 'timesheetStop'])
+			->whereId($id)
+			->get()
+			->getArrayCopy();
 
 	}
 
@@ -1255,7 +1659,6 @@ class TaskApiTest extends SeriesFixtureTest {
 			$eTool['id'],
 			['', $eTool['id']],
 			[$eTool['id'], $eTool['id']],
-			[$eTool['id'], $eToolOther['id']],
 			['amm-'.$amms[0]],
 		] as $products) {
 
@@ -1287,7 +1690,7 @@ class TaskApiTest extends SeriesFixtureTest {
 		$this->assertEquals(200, $response['status'], 'une modification complète, traitement nul');
 		$this->assertEquals(NULL, $read()['treatment'], 'une modification complète, traitement nul');
 
-		// Un id que l'étape écarte retire le produit, comme avant, et n'en change pas : rien ne s'efface
+		// Un envoi que l'étape écarte est refusé : ni le produit, ni la dose et la bouillie qui le décrivent ne bougent.
 		// Un témoin que build() refuserait à cette structure : il n'existe que pour porter une autre structure.
 		$eToolForeign = new \work\Tool($eTool->extracts(['action', 'routineName', 'routineValue']) + [
 			'structure' => $this->getStructureForeign(),
@@ -1299,17 +1702,18 @@ class TaskApiTest extends SeriesFixtureTest {
 		foreach([
 			'une autre structure' => [$eToolForeign['id']],
 			'un id inconnu' => [PHP_INT_MAX],
+			'un second produit' => [$eTool['id'], $eToolOther['id']],
 		] as $case => $products) {
 
 			$response = $put($products);
 
-			$this->assertEquals(200, $response['status'], $case);
-			$this->assertEquals([[], $kept], [$read()['products'], $state()], $case);
+			$this->assertEquals([400, ['Task::products.unavailable']], [$response['status'], array_column($response['body'], 'code')], $case);
+			$this->assertEquals([[$eTool['id']], $kept], [$read()['products'], $state()], $case);
 
 			$response = $put($products, ['properties' => ['products', 'treatment'], 'treatment' => ['dose' => 3.0]]);
 
-			$this->assertEquals(200, $response['status'], $case.', une dose sans unité');
-			$this->assertEquals([[], [3.0, 'kg/ha', 300, 30.0]], [$read()['products'], $state()], $case.', une dose sans unité');
+			$this->assertEquals([400, ['Task::products.unavailable']], [$response['status'], array_column($response['body'], 'code')], $case.', avec une dose');
+			$this->assertEquals([[$eTool['id']], $kept], [$read()['products'], $state()], $case.', avec une dose');
 
 		}
 
@@ -1320,11 +1724,75 @@ class TaskApiTest extends SeriesFixtureTest {
 		$this->assertEquals('Task::products.type', $response['body'][0]['code'] ?? NULL, 'une chaîne');
 		$this->assertEquals([[$eTool['id']], $kept], [$read()['products'], $state()], 'une chaîne, le refus n\'écrit rien');
 
-		// Quitter le traitement en changeant de produit efface tout, comme quitter le traitement seul
-		$response = $put([$eToolOther['id']], ['properties' => ['action', 'products'], 'action' => $this->getAction(ACTION_PLANTATION)['id']]);
+		// Une plantation n'a pas de produit : celui qui part avec elle est refusé
+		$leaving = ['properties' => ['action', 'products'], 'action' => $this->getAction(ACTION_PLANTATION)['id']];
+		$response = $put([$eToolOther['id']], $leaving);
 
-		$this->assertEquals(200, $response['status']);
-		$this->assertEquals(NULL, $read()['treatment'], 'quitter le traitement');
+		$this->assertEquals([400, ['Task::products.unavailable']], [$response['status'], array_column($response['body'], 'code')], 'quitter le traitement avec un produit');
+		$this->assertEquals([[$eTool['id']], $kept], [$read()['products'], $state()], 'quitter le traitement avec un produit');
+
+		// Quitter le traitement en retirant son produit efface tout, comme quitter le traitement seul
+		$response = $put([], $leaving);
+
+		$this->assertEquals(200, $response['status'], json_encode($response['body']));
+		$this->assertEquals([[], NULL], [$read()['products'], $read()['treatment']], 'quitter le traitement');
+
+	}
+
+	/**
+	 * Une référence rangée dans une liste de plus. Sur un traitement, la route la cherchait parmi les produits de la
+	 * structure avant que la construction la refuse, et son refus sortait avec un avertissement PHP.
+	 */
+	public function testNestedReferencesAreRefused(): void {
+
+		if($this->requireDecor() === FALSE or $this->requireAction(ACTION_TRAITEMENT) === FALSE) {
+			return;
+		}
+
+		$eTool = $this->createPhyto(['dose' => 2.0]);
+		$treatment = ['dose' => 2.0, 'unit' => 'kg/ha', 'water' => NULL, 'part' => 30];
+		$body = ['action' => $this->getAction(ACTION_TRAITEMENT)['id'], 'products' => [$eTool['id']]] + $this->getCreateBody($this->getCultivation());
+
+		$id = $this->createTreatment($body, $treatment);
+
+		if($id === NULL) {
+			return;
+		}
+
+		$read = fn(): array => Task::model()->select('methods', 'tools', 'products', 'treatment')->whereId($id)->get()->extracts(['methods', 'tools', 'products', 'treatment']);
+		$before = $read();
+
+		$this->assertEquals([[$eTool['id']], 2.0], [$before['products'], $before['treatment']['dose']], 'le traitement porte son produit et sa dose');
+
+		foreach(['products', 'methods', 'tools'] as $property) {
+
+			$bodies = [
+				'nommée seule' => ['properties' => [$property]],
+				'avec une dose' => ['properties' => [$property, 'treatment'], 'treatment' => ['dose' => 3.0]],
+				'dans un corps entier' => ['treatment' => $treatment] + $body,
+			];
+
+			foreach($bodies as $case => $bodyUpdate) {
+
+				foreach([[[$eTool['id']]], [['id' => $eTool['id']]], ['x' => [$eTool['id']]]] as $references) {
+
+					$label = $property.' '.$case.', '.json_encode($references);
+					$response = NULL;
+
+					$warnings = $this->getWarnings(function() use(&$response, $property, $references, $bodyUpdate, $id): void {
+						$response = $this->callApi('PUT', 'task/{id}', body: [$property => $references] + $bodyUpdate, get: ['id' => $id]);
+					});
+
+					$this->assertEquals([400, ['Task::'.$property.'.type']], [$response['status'], array_column($response['body'], 'code')], $label.' : '.json_encode($response['body']));
+					$this->assertEquals([], $warnings, $label.', aucun avertissement PHP');
+
+				}
+
+			}
+
+		}
+
+		$this->assertEquals($before, $read(), 'le refus n\'écrit rien');
 
 	}
 
@@ -1650,6 +2118,45 @@ class TaskApiTest extends SeriesFixtureTest {
 		$this->assertEquals('missing_category', $withoutCategory['body'][0]['code'] ?? NULL);
 		$this->assertEquals('unknown_status', $unknownStatus['body'][0]['code'] ?? NULL);
 
+		$nullCategory = $this->callApi('POST', 'task', body: ['status' => Task::TODO, 'category' => NULL]);
+
+		$this->assertEquals(400, $nullCategory['status'], json_encode($nullCategory['body']));
+		$this->assertEquals('Task::category.check', $nullCategory['body'][0]['code'] ?? NULL);
+		$this->assertTrue(($nullCategory['body'][0]['message'] ?? '') !== '', 'le refus a un message');
+
+	}
+
+	/**
+	 * Un champ rendu que la création n'écrit pas se refuse, sans rien écrire. `createdAt` a pour défaut `NOW()`, que MySQL
+	 * calcule à l'écriture : aucune valeur envoyée ne l'égale, `[]` compris, seule forme sous laquelle un `Sql` se compare.
+	 */
+	public function testCreateRefusesUnwrittenFields(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$eCultivation = $this->getCultivation();
+		$body = $this->getCreateBody($eCultivation);
+		$count = fn(): int => Task::model()->whereSeries($eCultivation['series'])->count();
+		$before = $count();
+
+		foreach([['time', 2.5], ['doneWeek', $this->getSeason().'-W20'], ['createdAt', '2026-01-01 00:00:00'], ['createdAt', []]] as [$property, $value]) {
+
+			$response = $this->callApi('POST', 'task', body: [$property => $value] + $body);
+			$case = $property.' à '.json_encode($value).' : '.json_encode($response['body']);
+
+			$this->assertEquals([400, ['property_not_written']], [$response['status'], array_column($response['body'], 'code')], $case);
+			$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', $property), $case.' : le message nomme le champ');
+
+		}
+
+		$this->assertEquals($before, $count(), 'aucun refus n\'écrit d\'intervention');
+
+		$response = $this->callApi('POST', 'task', body: ['time' => NULL, 'doneWeek' => NULL, 'createdAt' => NULL] + $body);
+
+		$this->assertEquals([201, $before + 1], [$response['status'], $count()], json_encode($response['body']));
+
 	}
 
 	/** Les références du corps sont bornées par la structure, et la mise en culture par la série. */
@@ -1816,8 +2323,8 @@ class TaskApiTest extends SeriesFixtureTest {
 
 	}
 
-	/** Ce que l'étape écarte sans le droit de l'utilisateur : une autre action, un id inconnu, une autre structure. */
-	public function testMethodsFiltered(): void {
+	/** Une méthode d'une autre action, d'une autre structure ou inconnue disparaissait de la liste derrière un 201. */
+	public function testMethodsRefused(): void {
 
 		if($this->requireDecor() === FALSE or $this->requireStructureForeign() === FALSE) {
 			return;
@@ -1837,15 +2344,23 @@ class TaskApiTest extends SeriesFixtureTest {
 		]);
 		\work\Method::model()->insert($eMethodForeign);
 
-		$response = $this->callApi('POST', 'task', body: [
-			'methods' => [$eMethod['id'], $eMethodOtherAction['id'], $eMethodForeign['id'], PHP_INT_MAX],
-		] + $this->getCreateBody($this->getCultivation()));
+		$body = $this->getCreateBody($this->getCultivation());
 
-		if($this->assertEquals(201, $response['status'], 'la création') === FALSE) {
-			return;
+		foreach([
+			'une autre action' => $eMethodOtherAction['id'],
+			'une autre structure' => $eMethodForeign['id'],
+			'un id inconnu' => PHP_INT_MAX,
+		] as $case => $method) {
+
+			$response = $this->callApi('POST', 'task', body: ['methods' => [$eMethod['id'], $method]] + $body);
+
+			$this->assertEquals([400, ['Task::methods.unavailable']], [$response['status'], array_column($response['body'], 'code')], $case);
+
 		}
 
-		$this->assertEquals([$eMethod['id']], Task::model()->select('methods')->whereId($response['body']['id'])->get()['methods']);
+		$response = $this->callApi('POST', 'task', body: ['methods' => [$eMethod['id']]] + $body);
+
+		$this->assertEquals([201, [$eMethod['id']]], [$response['status'], $response['body']['methods'] ?? NULL], json_encode($response['body']));
 
 	}
 
@@ -1985,13 +2500,33 @@ class TaskApiTest extends SeriesFixtureTest {
 		$refusals['done en chaîne'] = [400, 'Task::done.check', $eTask, ['done' => $date]];
 		$refusals['date mal formée'] = [400, 'Task::done.check', $eTask, ['done' => ['date' => '2026-02-30']]];
 		$refusals['jour à venir'] = [400, 'Task::done.future', $eTask, ['done' => ['date' => toDate(\Clock::timestamp() + 86400 * 2)]]];
+		$refusals['semaine à venir'] = [400, 'Task::done.future', $eTask, ['done' => ['week' => toWeek(\Clock::timestamp() + 86400 * 7)]]];
 
-		$body = ['action' => $this->getAction(ACTION_TRAITEMENT)['id'], 'products' => [$this->createPhyto()['id']]] + $this->getCreateBody($this->getCultivation());
+		$eCultivation = $this->getCultivation();
+
+		$body = ['action' => $this->getAction(ACTION_TRAITEMENT)['id'], 'products' => [$this->createPhyto()['id']]] + $this->getCreateBody($eCultivation);
 		$create = $this->callApi('POST', 'task', body: $body);
 
 		$this->assertEquals(201, $create['status'], 'le traitement avec produit est créé');
 
 		$eTaskTreatment = new Task(['id' => $create['body']['id'] ?? NULL]);
+
+		// Un traitement ne se fait qu'avec la surface traitée, ici celle de sa série : la série du décor n'est pas placée.
+		$refusals['traitement incomplet'] = [400, 'Task::done.treatmentIncomplete', $eTaskTreatment, ['done' => ['date' => $date]]];
+
+		foreach($refusals as $label => [$status, $code, $eTaskRefused, $bodyRefused]) {
+
+			$response = $this->callApi('PATCH', 'task/{id}/done', body: $bodyRefused, get: ['id' => $eTaskRefused['id']]);
+
+			$this->assertEquals($status, $response['status'], $label.', statut');
+			$this->assertEquals($code, $response['body'][0]['code'] ?? NULL, $label.', code');
+
+		}
+
+		// Décor : la série placée telle quelle, sa surface posée sans passer par l'assolement, que seule la coche lit ici.
+		Series::model()->update($eCultivation['series'], ['area' => 100]);
+
+		$refusals = [];
 		$refusals['traitement à la semaine'] = [400, 'Task::done.treatmentDay', $eTaskTreatment, ['done' => ['week' => toWeek($date)]]];
 
 		$refusals['autre structure'] = [404, 'not_found', $this->createTaskForeign(), ['done' => ['date' => $date]]];
@@ -2010,6 +2545,41 @@ class TaskApiTest extends SeriesFixtureTest {
 		$response = $this->callApi('PATCH', 'task/{id}/done', body: ['done' => ['date' => $date]], get: ['id' => $eTaskTreatment['id']]);
 
 		$this->assertEquals(200, $response['status'], 'le traitement se fait au jour');
+
+	}
+
+	/** Le scope des interventions en lecture seule ne marque rien fait ni ne remet rien à faire. */
+	public function testDoneTodoScope(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$eTaskTodo = $this->createTask();
+		$eTaskDone = $this->createTask(status: Task::DONE);
+
+		\api\ApiSetting::$devScopes = ['production.tasks:read'];
+
+		try {
+
+			foreach([
+				'task/{id}/done' => [$eTaskTodo, ['done' => ['date' => \Clock::date()]]],
+				'task/{id}/todo' => [$eTaskDone, []],
+			] as $route => [$eTask, $body]) {
+
+				$response = $this->callApi('PATCH', $route, body: $body, get: ['id' => $eTask['id']]);
+
+				$this->assertEquals(403, $response['status'], $route.', statut');
+				$this->assertEquals('scope_not_allowed', $response['body'][0]['code'] ?? NULL, $route.', code');
+
+			}
+
+		} finally {
+			\api\ApiSetting::$devScopes = NULL;
+		}
+
+		$this->assertEquals(Task::TODO, Task::model()->select('status')->whereId($eTaskTodo)->get()['status'], 'l\'intervention reste à faire');
+		$this->assertEquals(Task::DONE, Task::model()->select('status')->whereId($eTaskDone)->get()['status'], 'l\'intervention reste faite');
 
 	}
 
@@ -2061,12 +2631,88 @@ class TaskApiTest extends SeriesFixtureTest {
 
 	}
 
+	/** Une intervention d'une série clôturée reste faite, et se remet à faire une fois la série rouverte. */
+	public function testTodoClosedSeries(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$eTask = $this->createTask(status: Task::DONE);
+		$eSeries = $this->getCultivation()['series'];
+		$read = fn() => Task::model()->select(['status', 'doneWeek', 'doneDate'])->whereId($eTask)->get()->getArrayCopy();
+		$before = $read();
+
+		$this->closeSeries($eSeries);
+
+		$response = $this->callApi('PATCH', 'task/{id}/todo', get: ['id' => $eTask['id']]);
+
+		$this->assertEquals([400, 'Task::todo.closed'], [$response['status'], $response['body'][0]['code'] ?? NULL], json_encode($response['body']));
+		$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', 'clôturée'), 'le refus dit que la série est clôturée : '.json_encode($response['body']));
+		$this->assertEquals($before, $read(), 'l\'intervention reste faite, à sa semaine et à son jour');
+
+		$open = $this->callApi('PATCH', 'series/{id}/open', get: ['id' => $eSeries['id']]);
+		$this->assertEquals(200, $open['status'], json_encode($open['body']));
+
+		$response = $this->callApi('PATCH', 'task/{id}/todo', get: ['id' => $eTask['id']]);
+
+		$this->assertEquals([200, Task::TODO], [$response['status'], $response['body']['status'] ?? NULL], json_encode($response['body']));
+
+	}
+
 	public function testNotFound(): void {
 
 		$response = $this->callApi('GET', 'task/{id}', get: ['id' => 999999999]);
 
 		$this->assertEquals(404, $response['status']);
 		$this->assertEquals('not_found', $response['body'][0]['code'] ?? NULL);
+
+	}
+
+	/** L'action d'une intervention, sortie depuis de sa catégorie, se renvoie telle quelle. */
+	public function testTheReadActionOutOfItsCategory(): void {
+
+		if($this->requireDecor() === FALSE) {
+			return;
+		}
+
+		$eTask = $this->createTask(week: $this->getSeason().'-W20');
+		$get = ['id' => $eTask['id']];
+		$eAction = \work\ActionLib::getById($eTask['action']['id']);
+
+		\work\Action::model()->update($eAction, ['categories' => []]);
+
+		$read = $this->callApi('GET', 'task/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'task/{id}', body: ['description' => 'Relue'] + $read, get: $get);
+
+		$this->assertEquals([200, 'Relue', $eAction['id']], [$response['status'], $response['body']['description'] ?? NULL, $response['body']['action'] ?? NULL], json_encode($response['body']));
+
+		$eActionOther = $this->getAction(ACTION_SEMIS_PEPINIERE);
+
+		\work\Action::model()->update($eActionOther, ['categories' => []]);
+
+		$response = $this->callApi('PUT', 'task/{id}', body: ['properties' => ['action'], 'action' => $eActionOther['id']], get: $get);
+
+		$this->assertEquals([400, ['Task::action.usable']], [$response['status'], array_column($response['body'], 'code')], 'une autre action hors de la catégorie : '.json_encode($response['body']));
+
+	}
+
+	/** L'action d'une autre structure, déjà en base, se refuse renvoyée telle quelle, sans faire échouer l'appel. */
+	public function testTheReadActionOfAnotherStructure(): void {
+
+		if($this->requireDecor() === FALSE or $this->requireStructureForeign() === FALSE) {
+			return;
+		}
+
+		$eTask = $this->createTask(week: $this->getSeason().'-W20');
+		$get = ['id' => $eTask['id']];
+
+		// Par le modèle : aucun chemin du produit ne pose l'action d'une autre structure
+		\work\Action::model()->update($eTask['action'], ['structure' => $this->getStructureForeign()]);
+
+		$response = $this->callApi('PUT', 'task/{id}', body: ['properties' => ['action'], 'action' => $eTask['action']['id']], get: $get);
+
+		$this->assertEquals([400, ['Task::action.owned']], [$response['status'], array_column($response['body'], 'code')], json_encode($response['body']));
 
 	}
 

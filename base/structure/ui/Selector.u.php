@@ -31,10 +31,11 @@ class SelectorUi {
 	/**
 	 * L'univers courant s'ajoute au moment du geste (`StructureSelector.openSelector()`) : une navigation ajax
 	 * en change sans redessiner la navigation qui porte le déclencheur. Ouverte depuis la communauté
-	 * (`$fromCommunity`), la liste y marque la communauté et non la structure.
+	 * (`$fromCommunity`), la liste y marque la communauté et non la structure. Une structure vide ouvre la liste sans
+	 * ligne choisie.
 	 */
 	public static function url(Structure $eStructure, bool $fromCommunity = FALSE): string {
-		return '/structure/selector?structure='.$eStructure['id'].($fromCommunity ? '&communaute=1' : '');
+		return '/structure/selector?structure='.($eStructure->empty() ? '' : $eStructure['id']).($fromCommunity ? '&communaute=1' : '');
 	}
 
 	/** La coquille de la liste ouverte par le nom de la structure. */
@@ -111,7 +112,7 @@ class SelectorUi {
 	protected function getLarge(Structure $eStructureCurrent, \Collection $cStructureOwn, \Collection $cStructureCommunity, \Collection $cStructureFavorite, \Collection $cStructureRecent): string {
 
 		$h = '<div class="structure-selector-search" data-dropdown-keep>';
-			$h .= new \util\FormUi()->text('structureSearch', NULL, ['placeholder' => s("Chercher une structure"), 'clearable' => TRUE, 'autocomplete' => 'off']);
+			$h .= new \util\FormUi()->text('structureSearch', NULL, ['placeholder' => s("Nom de la structure"), 'clearable' => TRUE, 'autocomplete' => 'off']);
 		$h .= '</div>';
 
 		$h .= '<div class="dropdown-text dropdown-info structure-selector-empty hide">'.s("Aucune structure ne correspond").'</div>';
@@ -159,23 +160,19 @@ class SelectorUi {
 	/**
 	 * Les intertitres, chacun avec sa collection, et seulement pour une collection qui n'est pas vide.
 	 *
-	 * Le mot est celui de la famille, lu sur un élément qui n'en porte que le type, et non celui de la
-	 * première structure venue : les structures mêlent productrices, boutiques et AMAP, et les groupes
-	 * plusieurs natures, dont chacune a son propre nom (« Mes AMAP », « Mes réseaux »).
+	 * Les structures mêlent productrices, boutiques et AMAP : leur mot est celui de la famille, et non celui de la
+	 * première venue.
 	 */
 	protected function getGroups(\Collection $cStructureOwn, \Collection $cStructureCommunity): array {
 
 		$groups = [];
 
-		foreach([
-			[new Structure(['type' => Structure::PRODUCER]), $cStructureOwn],
-			[new Structure(['type' => Structure::COMMUNITY, 'communityType' => NULL]), $cStructureCommunity],
-		] as [$eStructureFamily, $cStructure]) {
+		if($cStructureOwn->notEmpty()) {
+			$groups[] = [StructureUi::getText(new Structure(['type' => Structure::PRODUCER]), 'my', $cStructureOwn->count()), $cStructureOwn];
+		}
 
-			if($cStructure->notEmpty()) {
-				$groups[] = [StructureUi::getText($eStructureFamily, 'my', $cStructure->count()), $cStructure];
-			}
-
+		if($cStructureCommunity->notEmpty()) {
+			$groups[] = [StructureUi::getCommunitiesText($cStructureCommunity, 'my'), $cStructureCommunity];
 		}
 
 		return $groups;

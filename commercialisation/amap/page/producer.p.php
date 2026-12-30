@@ -114,9 +114,13 @@ new \structure\StructurePage()
 		// La troisième option du filtre, qui remplace la liste par les invitations.
 		$data->invites = GET('invites', 'bool');
 
-		$data->counts = \amap\ProducerLib::getCountsByAmap($data->eStructure);
+		// « En activité » liste ceux qui livrent l'AMAP : un retiré y reste tant qu'il livre ses
+		// souscriptions en cours (`ProducerLib::archive()` n'en arrête aucune), et sa ligne le dit. Il passe
+		// parmi les anciens après sa dernière livraison, comme la fenêtre du départ l'annonce.
+		$data->counts = \amap\ProducerLib::getListCountsByAmap($data->eStructure);
+		$data->eStructure['producersFormer'] = ($data->counts[\amap\Producer::ARCHIVED] > 0);
 
-		// Plus aucun retiré : l'onglet demandé n'existe plus, et l'écran serait vide. Même règle que la
+		// Plus aucun ancien : l'onglet demandé n'existe plus, et l'écran serait vide. Même règle que la
 		// liste des itinéraires (`sequence/page/index.p.php:11-16`), qui ramène à l'actif.
 		if(
 			$data->status === \amap\Producer::ARCHIVED and
@@ -125,25 +129,14 @@ new \structure\StructurePage()
 			throw new RedirectAction(\structure\StructureUi::urlAmapProducers($data->eStructure));
 		}
 
-		// « En activité » liste ceux qui livrent l'AMAP : un retiré y reste tant qu'il livre ses
-		// souscriptions en cours (`ProducerLib::archive()` n'en arrête aucune), et sa ligne le dit. Le
-		// filtre en porte donc le compte, quel que soit l'onglet ouvert.
-		$data->counts[\amap\Producer::ACTIVE] = \amap\ProducerLib::countDeliveringByAmap($data->eStructure);
-		$data->eStructure['producersFormer'] = ($data->counts[\amap\Producer::ARCHIVED] > 0);
-
 		if($data->status === \amap\Producer::ACTIVE) {
 			$data->cProducer = \amap\ProducerLib::getDeliveringByAmap($data->eStructure);
-		} else {
-			$data->cProducer = \amap\ProducerLib::getByAmap($data->eStructure, \amap\Producer::ARCHIVED);
-		}
-
-		if($data->status === \amap\Producer::ACTIVE) {
 			\amap\ReferentLib::fillProducers($data->eStructure, $data->cProducer);
 			\amap\DistributionHolderLib::fillProducers($data->eStructure, $data->cProducer);
 			// Sans clone : la date se pose sur les lignes de la liste.
 			\amap\ProducerLib::fillDeliveringUntil($data->cProducer->find(fn(\amap\Producer $eProducer) => $eProducer['status'] === \amap\Producer::ARCHIVED, clone: FALSE));
 		} else {
-			\amap\ProducerLib::fillDeliveringUntil($data->cProducer);
+			$data->cProducer = \amap\ProducerLib::getFormerByAmap($data->eStructure);
 		}
 
 		[$data->cInvite, $data->cInviteFinished] = \structure\InviteLib::splitFinished(
@@ -345,6 +338,7 @@ new \amap\ProducerPage()
 	->read('archive', function($data) {
 
 		\amap\ProducerLib::prepareArchive($data->e);
+		\amap\ProducerLib::fillSelling($data->e);
 
 		$data->referents = \amap\ReferentLib::countLastByProducer($data->e);
 		$data->holds = \amap\DistributionHolderLib::countUpcomingUnservedByProducer($data->e);
@@ -358,10 +352,14 @@ new \amap\ProducerPage()
 
 		$data->subscriptions = \amap\SubscriptionLib::countRunningByProducer($data->e);
 		\amap\ProducerLib::fillDeliveringUntil(new \Collection([$data->e['id'] => $data->e]));
+		\amap\ProducerLib::fillSelling($data->e);
 		$data->referents = \amap\ReferentLib::countLastByProducer($data->e);
 		$data->holds = \amap\DistributionHolderLib::countUpcomingUnservedByProducer($data->e);
 		$data->holdsFrom = \amap\DistributionHolderLib::getFirstUpcomingUnservedByProducer($data->e);
 		$data->eMember = \amap\ProducerLib::getMember($data->e);
+
+		$data->cContractSubscribable = \amap\SubscriptionLib::getSubscribableByAmap($data->e['amap'])->find(fn(\amap\Contract $eContract) => $eContract['producer']->is($data->e));
+		$data->returnable = \amap\WalletLib::getReturnableAfterLeave($data->e);
 
 		// La garde de `doArchive` : le panneau n'annonce l'e-mail que là où le geste l'envoie.
 		$data->notifies = $data->e['producer']->canManage();
@@ -424,12 +422,12 @@ new \amap\ProducerPage()
 
 		$fw->validate();
 
-		// ⚠️ Le dernier retiré réactivé, l'onglet d'où part le geste n'a plus rien. En ajax, le message
+		// ⚠️ Le dernier ancien réactivé, l'onglet d'où part le geste n'a plus rien. En ajax, le message
 		// ne voyage pas dans l'adresse rechargée, donc la redirection que pose la page de liste le perdrait :
 		// c'est l'action qui mène à la liste active, message compris.
 		$eStructureAmap = $data->e['amap'];
 
-		if(\amap\ProducerLib::getCountsByAmap($eStructureAmap)[\amap\Producer::ARCHIVED] === 0) {
+		if(\amap\ProducerLib::getListCountsByAmap($eStructureAmap)[\amap\Producer::ARCHIVED] === 0) {
 			throw new RedirectAction(\structure\StructureUi::urlAmapProducers($eStructureAmap).'?success=amap\Producer::restored');
 		}
 
@@ -451,7 +449,7 @@ new \amap\ProducerPage()
 		// et aucun autre : un lien rendu avant qu'il tienne ces dates, ou forgé, rouvrirait cochées des
 		// dates qu'il a laissées, et l'enregistrement les lui ferait tenir.
 		$from = \amap\Producer::GET('from', 'datesStartAt');
-		$cDistributionAdded = \amap\DistributionLib::getAdded($cDistributionDesignable, \amap\DistributionHolderLib::getLastDateByProducers(new Collection([$data->e['id'] => $data->e])));
+		$cDistributionAdded = \amap\DistributionLib::getAdded($cDistributionDesignable, $data->e);
 
 		if($cDistributionAdded->empty() or $cDistributionAdded->first()['shopDate']['deliveryDate'] !== $from) {
 			$from = NULL;
@@ -514,7 +512,12 @@ new \amap\ProducerPage()
 
 		// Aucun courriel d'un côté à l'autre : le bureau et le producteur se parlent hors du produit, et le
 		// dernier qui enregistre l'emporte (décidé le 2026-11-20).
-		\amap\ProducerLib::updateDates($data->e, $cDistributionDesignable, $cDistribution);
+		$cDistributionAdded = \amap\ProducerLib::updateDates($data->e, $cDistributionDesignable, $cDistribution, \amap\DistributionHolderLib::prepareOpen($cDistributionDesignable, POST('distributionsOpen', 'array')), $data->e->canAnswerDates());
+
+		$data->added = [
+			'count' => $cDistributionAdded->count(),
+			'unserved' => \amap\SubscriptionLib::countUnserved(new Collection([$data->e]), $cDistributionAdded)
+		];
 
 		// Sur la fiche, la réponse redessine le bloc des dates et celui des contrats, dont le bouton
 		// d'ouverture suit les dates tenues. Les autres écrans se rechargent : l'accueil du bureau et
@@ -527,7 +530,7 @@ new \amap\ProducerPage()
 			throw new ReloadAction('amap', match($data->origin) {
 				'dashboard', 'distributions' => 'Producer::holderUpdated',
 				'producer', 'tunnel' => 'Producer::datesChosen'
-			});
+			}, $data->added);
 		}
 
 		$data->cDistributionHeld = \amap\DistributionHolderLib::getUpcomingByProducer($data->e);
@@ -536,5 +539,24 @@ new \amap\ProducerPage()
 
 		throw new ViewAction($data);
 
-	}, validate: ['canUpdateDates', 'acceptUpdate']);
+	}, validate: ['canUpdateDates', 'acceptUpdate'])
+	// « Je ne livre pas ce jour » sur les dates que l'AMAP a ajoutées : aucune date tenue ne change, seule
+	// la réponse se garde. Elles restent à cocher dans « Modifier mes dates ».
+	->write('doDeclineDates', function($data) use ($readDesignable) {
+
+		$data->e['cDistributionAdded'] = \amap\DistributionLib::getAdded($readDesignable($data->e), $data->e);
+
+		$fw = new FailWatch();
+
+			$data->e->build(['datesAnsweredAt'], $_POST);
+
+		$fw->validate();
+
+		\amap\ProducerLib::update($data->e, ['datesAnsweredAt']);
+
+		throw new ReloadAction('amap', 'Producer::datesDeclined', [
+			'count' => $data->e['cDistributionAdded']->find(fn(\amap\Distribution $eDistribution) => $eDistribution['shopDate']['deliveryDate'] <= $data->e['datesAnsweredAt'])->count()
+		]);
+
+	}, validate: ['canAnswerDates', 'acceptUpdate']);
 ?>

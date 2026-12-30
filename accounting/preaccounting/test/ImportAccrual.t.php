@@ -36,7 +36,7 @@ class ImportAccrualTest extends FecFixtureTest {
 			$label = $accountingMode.' / '.($hasVat ? 'TVA' : 'sans TVA');
 			$vat = $hasVat ? 20.00 : 0.0;
 
-			$this->setRegime($accountingMode);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			[$eInvoice, $ePayment] = $this->createInvoiceReconciled($hasVat ? self::ITEMS_VAT : self::ITEMS_NO_VAT, 120.00);
 
@@ -59,6 +59,7 @@ class ImportAccrualTest extends FecFixtureTest {
 				$this->assertEquals(-$vat, $this->sumFromClass($document, \account\AccountSetting::VAT_SELL_PENDING_CLASS), $label.' : la TVA en attente');
 				$this->assertEquals(0.0, $this->sumFromClass($document, \account\AccountSetting::BANK_ACCOUNT_CLASS), $label.' : pas de banque dans la pièce du document');
 				$this->assertVatLinesFollowTheirOrigin($invoiceHash, $hasVat ? 1 : 0, $label);
+				$this->assertSaleVatRule($invoiceHash, $hasVat, $label);
 
 				$payment = $this->aggregateOperations($paymentHash);
 				$this->assertEquals(120.00, $this->sumFromClass($payment, \account\AccountSetting::BANK_ACCOUNT_CLASS), $label.' : la banque au débit');
@@ -78,6 +79,7 @@ class ImportAccrualTest extends FecFixtureTest {
 				$this->assertEquals(0.0, $this->sumFromClass($payment, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS), $label.' : pas de client');
 				$this->assertEquals(0.0, $this->sumFromClass($payment, \account\AccountSetting::VAT_SELL_PENDING_CLASS), $label.' : pas de TVA en attente');
 				$this->assertEquals(-(120.00 - $vat), $this->sumFromClass($payment, \account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS), $label.' : le produit dans la pièce du règlement');
+				$this->assertSaleVatRule($paymentHash, $hasVat, $label);
 				$this->assertEquals([], $this->getLetterings([$paymentHash]), $label.' : rien à lettrer');
 
 			}

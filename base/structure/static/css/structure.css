@@ -58,18 +58,6 @@ form .structure-marks-organic {
 	white-space: nowrap;
 }
 
-div.community-map {
-	height: 26rem;
-}
-
-@media not all and (min-width: 576px) {
-
-	div.community-map {
-		height: 18rem;
-	}
-
-}
-
 /* Le temps de travail et la RH dépendent de la production : leurs cartes se décalent sous la sienne de la largeur
  * de son icône (`.util-icon`, 2.5rem) et de l'écart qui la suit (`.util-deck-head`, 1rem), si bien que leur icône
  * s'aligne sur le titre de Production et qu'elles se lisent comme ses filles. L'échelle n'a pas de pas à 2.5rem :

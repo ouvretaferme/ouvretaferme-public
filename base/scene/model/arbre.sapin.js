@@ -1,4 +1,4 @@
-// Le sapin de arbre.js : trois jupes coniques dentelées qui se recouvrent, deux fois plus haut que large.
+// Le sapin de arbre.js : quatre étages de branches tombantes qui se recouvrent, deux fois plus haut que large.
 import { build as buildTree } from './arbre.js';
 
 // Les sapins du bourg du prototype, au même titre que les GRAINES de arbre.js

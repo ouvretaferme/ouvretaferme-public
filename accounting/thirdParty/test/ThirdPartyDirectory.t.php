@@ -756,8 +756,7 @@ class ThirdPartyDirectoryTest extends \account\AccountingTest {
 
 	/**
 	 * Joue `$run` dans une transaction ouverte par l'appelant du code éprouvé, au-dessus de celle du test, puis la
-	 * valide, ou l'annule sous `$commit` à FALSE. Le rollBack() vide la pile, transaction du test comprise : elle est
-	 * rouverte pour que tearDown() l'annule.
+	 * valide, ou l'annule sous `$commit` à FALSE.
 	 */
 	private function inCallerTransaction(\ModuleModel $m, \Closure $run, bool $commit = TRUE): mixed {
 
@@ -769,7 +768,6 @@ class ThirdPartyDirectoryTest extends \account\AccountingTest {
 			$m->commit();
 		} else {
 			$m->rollBack();
-			$m->beginTransaction();
 		}
 
 		return $value;

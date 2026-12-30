@@ -282,7 +282,7 @@ class Ca12_2024Ui extends CerfaUi {
 
 		if($this->vatParameters['withdrawals']['isIndividual']) {
 
-			$intro = '<p>'.s("Ces écritures de l'année passent un produit au crédit contre votre compte de l'exploitant (108), sans passer par la banque ni par la caisse. Rien ne dit si ce sont des ventes encaissées sur votre compte personnel ou des produits que vous avez prélevés. Elles ne sont pas comptées sur cette ligne.").'</p>';
+			$intro = '<p>'.s("Ces écritures de l'année créditent un compte de produit par le débit de votre compte de l'exploitant (108), sans mouvement de banque ni de caisse. Il peut s'agir de ventes encaissées sur votre compte personnel ou de produits que vous avez prélevés. Elles ne sont pas comptées sur cette ligne.").'</p>';
 
 			$text = '<p>'.s("Ce que vous prélevez pour vos besoins normaux et ceux de votre famille à charge n'est pas taxé. La TVA que vous avez déduite sur ces produits, ou sur ce qui a servi à les produire, est alors à reverser en ligne 18.").'</p>';
 			$text .= '<p>'.s("Si vous avez taxé un de ces prélèvements, déclarez-le en ligne 12, sur son prix de revient hors taxe, ou son prix d'achat hors taxe pour un bien acheté puis prélevé en l'état, retirez-le de la ligne de son taux s'il y figure, et ne reversez rien en ligne 18 pour lui.").'</p>';
@@ -290,7 +290,7 @@ class Ca12_2024Ui extends CerfaUi {
 
 		} else if($this->vatParameters['withdrawals']['isGaec']) {
 
-			$intro = '<p>'.s("Ces écritures de l'année passent un produit au crédit contre le compte courant d'un associé (455) ou le compte de l'exploitant (108), sans passer par la banque ni par la caisse. Rien ne dit si ce sont des ventes encaissées par un associé ou des produits qu'un associé a prélevés pour lui. Elles ne sont pas comptées sur cette ligne.").'</p>';
+			$intro = '<p>'.s("Ces écritures de l'année créditent un compte de produit par le débit du compte courant d'un associé (455) ou du compte de l'exploitant (108), sans mouvement de banque ni de caisse. Il peut s'agir de ventes encaissées par un associé ou de produits qu'un associé a prélevés pour lui. Elles ne sont pas comptées sur cette ligne.").'</p>';
 
 			$text = '<p>'.s("Dans un GAEC, un associé peut être traité comme un exploitant individuel, qui n'est pas taxé sur ce qu'il prélève pour ses besoins normaux et ceux de sa famille à charge. La TVA déduite sur ces produits, ou sur ce qui a servi à les produire, est alors à reverser en ligne 18.").'</p>';
 			$text .= '<p>'.s("Il peut aussi être traité comme l'associé d'une société. Son prélèvement est alors à déclarer en ligne 12, sur son prix de revient hors taxe, ou son prix d'achat hors taxe pour un bien acheté puis prélevé en l'état, avec sa taxe quand ce bien ou ce qui a servi à le produire vous a ouvert droit à déduction, et à retirer de la ligne de son taux s'il y figure.").'</p>';
@@ -300,7 +300,7 @@ class Ca12_2024Ui extends CerfaUi {
 
 		} else {
 
-			$intro = '<p>'.s("Ces écritures de l'année passent un produit au crédit contre le compte courant d'un associé (455) ou le compte de l'exploitant (108), sans passer par la banque ni par la caisse. Rien ne dit si ce sont des ventes encaissées par un associé ou des produits qu'un associé a prélevés pour lui. Elles ne sont pas comptées sur cette ligne.").'</p>';
+			$intro = '<p>'.s("Ces écritures de l'année créditent un compte de produit par le débit du compte courant d'un associé (455) ou du compte de l'exploitant (108), sans mouvement de banque ni de caisse. Il peut s'agir de ventes encaissées par un associé ou de produits qu'un associé a prélevés pour lui. Elles ne sont pas comptées sur cette ligne.").'</p>';
 
 			$text = '<p>'.s("Un produit prélevé par un associé est une livraison à soi-même, à déclarer en ligne 12 :").'</p>';
 			$text .= '<ul>';
@@ -425,7 +425,7 @@ class Ca12_2024Ui extends CerfaUi {
 			$h .= '<tr>';
 				// Les omissions rattrapées et la taxe des avoirs qui dépassent les ventes d'un taux (`Ca12_2024Lib::collect()`)
 				$h .= $this->number('25', array_key_exists('0059', $this->collectedData));
-				$h .= '<td>'.s("Ommissions ou compléments de déductions dont régularisations TVA déductible sur les produits pétroliers").'</td>';
+				$h .= '<td>'.s("Omissions ou compléments de déductions dont régularisations TVA déductible sur les produits pétroliers").'</td>';
 				$h .= '<td class="vat-cerfa-identifier">'.s("0059").'</td>';
 				$h .= '<td class="vat-cerfa-input">'.$this->form->number('0059', $this->data['0059'] ?? 0, $this->attributes).'</td>';
 			$h .= '</tr>';
@@ -434,7 +434,7 @@ class Ca12_2024Ui extends CerfaUi {
 				$h .= '<td class="vat-cerfa-number"><span class="vat-not-auto">'.s("25A").'</span></td>';
 				$h .= '<td>';
 					$h .= '<div style="display: flex; align-items: center;">';
-					$h .= s("(1) Compte-tenu, les cas échéant, du coefficient de déduction {input}", ['input' => $this->form->number('25A', $this->data['25A'] ?? 0, ['class' => 'ml-1 vat-cerfa-input'] + $this->attributes)]);
+					$h .= s("(1) Compte tenu, le cas échéant, du coefficient de déduction {input}", ['input' => $this->form->number('25A', $this->data['25A'] ?? 0, ['class' => 'ml-1 vat-cerfa-input'] + $this->attributes)]);
 					$h .= '</div>';
 				$h .= '</td>';
 				$h .= '<td class=""></td>';
@@ -728,7 +728,7 @@ class Ca12_2024Ui extends CerfaUi {
 			$h .= '<tr>';
 				$h .= '<td class="vat-cerfa-number"></td>';
 				$h .= '<th colspan="4">';
-					$h .= s("Taxe sur la la publicité diffusée au moyen de contenus audiovisuels à la demande (CIBS, art. L454-16)");
+					$h .= s("Taxe sur la publicité diffusée au moyen de contenus audiovisuels à la demande (CIBS, art. L454-16)");
 				$h .= '</td>';
 				$h .= '<td class="vat-cerfa-identifier"</td>';
 				$h .= '<td class="vat-cerfa-input"></td>';
@@ -1223,7 +1223,7 @@ class Ca12_2024Ui extends CerfaUi {
 			$h .= '<tr>';
 				$h .= '<td class="vat-cerfa-number td-vertical-align-top" rowspan="6">'.s("70B").'</td>';
 				$h .= '<td colspan="4">';
-					$h .= s("Taxe annuelle sur les émissions de dioxyde de carbone des véhicules de tourisme (CIBS, a du 1° de l’art. L421-94) Une fiche d’aide au calcul (formulaire n°2857-FC-SD) et sa notice sont disponibles sur impots.gouv.fr");
+					$h .= s("Taxe annuelle sur les émissions de dioxyde de carbone des véhicules de tourisme (CIBS, a du 1° de l’art. L421-94). Une fiche d’aide au calcul (formulaire n°2857-FC-SD) et sa notice sont disponibles sur impots.gouv.fr");
 				$h .= '</td>';
 				$h .= '<td class="vat-cerfa-identifier">'.s("4323").'</td>';
 				$h .= '<td class="vat-cerfa-input">'.$this->form->number('4323', $this->data['4323'] ?? 0, $this->attributes).'</td>';
@@ -1242,7 +1242,7 @@ class Ca12_2024Ui extends CerfaUi {
 
 			$h .= '<tr>';
 				$h .= '<td colspan="3">';
-					$h .= s("Nombre de véhicules ne relevant pas du nouveau dispositif d’immatriculation: (réception européenne, dont la première mise en circulation est intervenue à compter du 1er juin 2004 et non utilisés par le redevable avant le 1er janvier 2006)");
+					$h .= s("Nombre de véhicules ne relevant pas du nouveau dispositif d’immatriculation (réception européenne, dont la première mise en circulation est intervenue à compter du 1er juin 2004 et non utilisés par le redevable avant le 1er janvier 2006)");
 				$h .= '</td>';
 				$h .= '<td class="vat-cerfa-input">';
 					$h .= $this->form->number('4323-2', $this->data['4323-2'] ?? 0, $this->attributes);
@@ -1825,7 +1825,7 @@ class Ca12_2024Ui extends CerfaUi {
 				$h .= '<td class="vat-cerfa-number">'.s("49").'</td>';
 				$h .= '<td>'.s("Solde excédentaire (report de la ligne 35)").'</td>';
 				$h .= '<td class="vat-cerfa-identifier"></td>';
-				$h .= '<td class="vat-cerfa-input">'.$this->form->number('49-number', $this->data['0020'] ?? 0, $this->attributes).'</td>';
+				$h .= '<td class="vat-cerfa-input">'.$this->form->number('49-number', $this->data['49-number'] ?? 0, $this->attributes).'</td>';
 
 				$h .= '<td class="vat-cerfa-number">'.s("X5").'</td>';
 				$h .= '<td>'.s("Crédit d’accise sur les énergies des consommateurs imputé sur la TVA (report de la ligne X4)").'</td>';
@@ -1890,7 +1890,7 @@ class Ca12_2024Ui extends CerfaUi {
 
 			$h .= '<tr>';
 
-				$h .= '<td colspan="4" class="text-center"><small>'.s("Acomptes (Indiquez les années des acomptes déduits I. 30)").'</small></td>';
+				$h .= '<td colspan="4" class="text-center"><small>'.s("Acomptes (indiquez les années des acomptes déduits l. 30)").'</small></td>';
 
 				$h .= '<td class="vat-cerfa-number"></td>';
 				$h .= '<td colspan="3"></td>';

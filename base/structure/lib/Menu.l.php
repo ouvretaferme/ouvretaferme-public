@@ -51,8 +51,8 @@ class MenuLib {
 			$menus[] = 'cultivation';
 		}
 
-		if($eStructure->canWrite()) {
-			$menus[] = 'toolbox';
+		if(self::getCategories($eStructure, 'farm') !== []) {
+			$menus[] = 'farm';
 		}
 
 		if($eStructure->canAnalyzeProduction()) {
@@ -198,11 +198,18 @@ class MenuLib {
 
 			case 'cultivation' :
 
-				$categories = ['series', 'soil', 'forecast', 'seedling', 'sequence', 'map'];
+				$categories = ['series', 'soil', 'forecast', 'seedling', 'sequence'];
 
 				if($eStructure->canAnalyzeProduction() === FALSE) {
 					array_delete($categories, 'forecast');
 					array_delete($categories, 'seedling');
+				}
+
+				if(
+					new \sequence\Sequence(['structure' => $eStructure])->canRead() === FALSE or
+					$eStructure->acceptSequence() === FALSE
+				) {
+					array_delete($categories, 'sequence');
 				}
 
 				if($eStructure->assertIntelligenceVegetable()) {
@@ -211,8 +218,24 @@ class MenuLib {
 
 				return $categories;
 
-			case 'toolbox' :
-				return \toolbox\ToolLib::getFavorites($eStructure);
+			// Le plan des parcelles suit les cultures, le registre et la Boite à outils suivent le droit qui
+			// ouvre leurs pages (`page/treatment.p.php`, `page/tool.p.php`), et les outils épinglés viennent
+			// après la Boite, qui les range.
+			case 'farm' :
+
+				$categories = [];
+
+				if($eStructure->acceptCultivation()) {
+					$categories[] = 'map';
+				}
+
+				if($eStructure->canWrite()) {
+					$categories[] = 'treatment';
+					$categories[] = 'toolbox';
+					array_push($categories, ...\toolbox\ToolLib::getFavorites($eStructure));
+				}
+
+				return $categories;
 
 			case 'analyze-production' :
 
@@ -312,7 +335,8 @@ class MenuLib {
 				if(
 					StructureSetting::hasAnalyzePackage() and
 					$eStructure->conf(Feature::class)['hasCultivations'] and
-					$eStructure->conf(Feature::class)['hasSales']
+					$eStructure->conf(Feature::class)['hasSales'] and
+					$eStructure->canAnalyzeProduction()
 				) {
 					$categories[] = 'report';
 				}
@@ -407,14 +431,18 @@ class MenuLib {
 					$categories[] = 'settings-remind';
 				}
 
-				if($eStructure->acceptAccounting()) {
-
+				// Sous la garde de la page des réglages de la comptabilité, qui demande de la tenir. Ceux de la facturation
+				// électronique s'ouvrent aussi à qui la consulte seulement : ils ne la suivent pas
+				if(
+					$eStructure->acceptAccounting() and
+					$eStructure->canManageAccounting()
+				) {
 					$categories[] = 'settings-accounting';
+				}
 
-					if($eStructure->acceptInvoicing()) {
-						$categories[] = 'settings-invoicing';
-					}
-
+				// Sans plateforme agréée, l'entrée n'aurait pas d'adresse
+				if($eStructure->acceptInvoicing() and \invoicing\PlatformLib::exists()) {
+					$categories[] = 'settings-invoicing';
 				}
 
 				return $categories;

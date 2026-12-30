@@ -154,6 +154,120 @@ class DecorBridgeTest extends \Test {
 	}
 
 	/**
+	 * Sur une pente, le pont restait à plat, posé sur la plus haute des deux berges : sa rampe du bas finissait en l'air. Chacune rejoint
+	 * le sol de son bout, au seuil du modèle près.
+	 */
+	public function testTheRampsOfABridgeReachTheGroundOnASlope(): void {
+
+		$result = $this->run('
+			const decor = draw([trace(1, "chemin", [[-20, 0], [20, 0]], 1), trace(2, "cours-eau", [[0, -20], [0, 20]], 1)]);
+			await settled();
+			// Le dessus du tablier à chaque bout, au-dessus du sol de l\'axe
+			const ends = slope => {
+				const height = decor.geometry.height = x => slope * x, [crossing] = crossingsOf(decor);
+				decor.raise([crossing], decor.bridgeCuts());
+				return [crossing.deck[0], crossing.deck.at(-1)].map(([x, y]) => {
+					const top = new THREE.Vector3(x, y, 0).applyMatrix4(crossing.place);
+					return Math.round((top.y - height(top.x)) * 100) / 100;
+				});
+			};
+			emit([0, .1, -.1].map(ends));
+		');
+
+		foreach(['à plat', 'en montée', 'en descente'] as $k => $case) {
+			$this->assertEquals([.12, .12], $result[$k] ?? NULL, $case.', les deux bouts du tablier sont au seuil du modèle, douze centimètres');
+		}
+
+	}
+
+	/**
+	 * Le pont d'une route peinte dans le sol flottait au-dessus d'elle au bas d'une pente. Ses deux bouts passent dessous, sur toute sa
+	 * largeur ; entre eux, le tablier reste au-dessus de l'eau.
+	 */
+	public function testABridgeUnderAPaintedRoadMeetsItOnASlope(): void {
+
+		$result = $this->run('
+			const decor = draw([trace(1, "route", [[-20, 0], [20, 0]], null), trace(2, "cours-eau", [[0, -20], [0, 20]], 1)]);
+			await settled();
+			const height = decor.geometry.height = (x, n) => .03 * x + .05 * n;
+			const [crossing] = crossingsOf(decor);
+			crossing.element = { ...crossing.element, painted: true };
+			decor.raise([crossing]);
+
+			// Le dessus du tablier à chaque bout, comparé au sol des deux bords et de l\'axe
+			const { deck, place } = crossing, wide = crossing.track + MapSceneDecor.BRIDGE_SIDE, over = ([x, y]) => [-1, 0, 1].map(edge => {
+				const top = new THREE.Vector3(x, y, edge * wide / 2).applyMatrix4(place);
+				return top.y - height(top.x, -top.z);
+			});
+			emit({ ends: [deck[0], deck.at(-1)].map(end => Math.max(...over(end))), deep: [deck[0], deck.at(-1)].map(end => Math.min(...over(end))), middle: Math.max(...deck.map(([x, y]) => (Math.abs(x) < .3) ? y : -1)) });
+		');
+
+		$this->assertTrue(max($result['ends'] ?? [1]) <= 0, 'aucun coin du tablier ne dépasse de la route à ses bouts : '.json_encode($result['ends'] ?? NULL));
+		$this->assertTrue(min($result['deep'] ?? [-9]) > -1, 'ils ne s\'enterrent pas non plus : '.json_encode($result['deep'] ?? NULL));
+		$this->assertTrue(($result['middle'] ?? 0) > .2, 'le tablier passe au-dessus de l\'eau : '.($result['middle'] ?? 'rien'));
+
+	}
+
+	/**
+	 * L'eau passe sous l'arche dans le sens du cours, quel que soit le sens où le chemin et lui ont été tracés, et le suit quand le
+	 * paysage le retourne.
+	 */
+	public function testTheWaterUnderTheArchFlowsWithTheStream(): void {
+
+		$result = $this->run('
+			// Vers où va l\'eau d\'une géométrie, 1 vers l\'est : ses sommets connaissent leur place le long du courant et le signe de celui-ci
+			const heads = geometry => {
+				const { season, anchor, position } = geometry.attributes, water = Array.from({ length: season.count }, (_, i) => i).filter(i => season.getX(i) === MapSceneDecor.SEASON_WATER);
+				const mean = pick => water.reduce((sum, i) => sum + pick(i), 0) / water.length, along = mean(i => season.getY(i)), east = mean(i => position.getX(i));
+				return [water.length > 0, Math.sign(water.reduce((sum, i) => sum + (season.getY(i) - along) * (position.getX(i) - east) * anchor.getY(i), 0))];
+			};
+			const cross = async (stream, path) => {
+				const decor = draw([trace(1, "chemin", path, 1), trace(2, "cours-eau", stream, 2)]);
+				await settled();
+				const straight = heads(decor.bridges.geometry);
+				decor.course(decor.elements[1], (stream[0][0] < 0) ? -1 : 1);
+				const river = heads(decor.elements[1].root.children[0].geometry);
+				await settled();
+				return { straight, river, turned: heads(decor.bridges.geometry) };
+			};
+			const east = [[-20, 0], [20, 0]], west = [[20, 0], [-20, 0]], north = [[0, -20], [0, 20]], south = [[0, 20], [0, -20]], biased = [[-20, -14], [20, 14]];
+			emit([await cross(east, north), await cross(east, south), await cross(east, biased.map(([x, n]) => [n, x])), await cross(west, north)]);
+		');
+
+		foreach(['le chemin vers le nord' => 1, 'le chemin vers le sud' => 1, 'le chemin en biais' => 1, 'le ruisseau tracé vers l\'ouest' => -1] as $case => $way) {
+			$bridge = array_shift($result);
+			$this->assertEquals([TRUE, $way], $bridge['straight'] ?? NULL, $case.' : l\'eau sous l\'arche va dans le sens du tracé');
+			$this->assertEquals([[TRUE, -1], [TRUE, -1]], [$bridge['river'] ?? NULL, $bridge['turned'] ?? NULL], $case.' : le cours retourné, elle le suit');
+		}
+
+	}
+
+	/**
+	 * Le tablier d'un chemin de terre du paysage coupait ses deux ornières. Il les porte ; une route, un chemin étroit et le chemin que
+	 * l'utilisateur a tracé, qui n'en ont pas, n'en prennent pas.
+	 */
+	public function testTheRutsOfAPaintedPathPassOverTheBridge(): void {
+
+		$result = $this->run('
+			// Les triangles que le pont gagne quand son chemin est peint dans le sol, la hauteur des sommets sur le tablier et leur écart à l\'axe
+			const worn = async (kit, width) => {
+				const decor = draw([trace(1, kit, [[-20, 0], [20, 0]], width), trace(2, "cours-eau", [[0, -20], [0, 20]], 1)]);
+				await settled();
+				const [crossing] = crossingsOf(decor), plain = decor.raise([crossing]).attributes.position.count;
+				const { position, color } = decor.raise([{ ...crossing, element: { ...crossing.element, painted: true } }]).attributes, added = Array.from({ length: position.count - plain }, (_, i) => plain + i);
+				const dark = added.map(i => [Math.abs(position.getZ(i)), color.getX(i)]).filter(([, red], _, all) => red < Math.max(...all.map(([, red]) => red)) - .001);
+				return { added: added.length, long: added.length && Math.max(...added.map(i => position.getX(i))) - Math.min(...added.map(i => position.getX(i))), ruts: [...new Set(dark.map(([z]) => Math.round(z * 100) / 100))] };
+			};
+			emit({ path: await worn("chemin", 3), narrow: await worn("chemin", 1), road: await worn("route", null) });
+		');
+
+		$this->assertTrue(($result['path']['added'] ?? 0) > 0 and $result['path']['long'] > 3, 'les ornières vont d\'un bout du tablier à l\'autre : '.json_encode($result['path'] ?? NULL));
+		$this->assertEquals([.68], $result['path']['ruts'] ?? NULL, 'plus sombres que le chemin à 68 cm de son axe, où le sol les a');
+		$this->assertEquals([0, 0], [$result['narrow']['added'] ?? NULL, $result['road']['added'] ?? NULL], 'un chemin d\'un mètre et une route n\'en ont pas');
+
+	}
+
+	/**
 	 * Le pont allongé d'une route tient la règle du bout de tracé : sur une route courte, il dépasserait et ne se pose pas, là où le
 	 * pont plus court d'un chemin du même tracé se pose.
 	 */

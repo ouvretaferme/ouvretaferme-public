@@ -95,18 +95,19 @@ new \vat\DeclarationPage(function($data) {
 		throw new PdfAction($content, new \vat\RefundUi()->getFilename($data->e));
 
 	}, validate: ['canRead', 'acceptDownloadRefund'])
-	// La remise à zéro est journalisée ici plutôt que dans DeclarationLib : delete() est aussi appelé
-	// en boucle par FinancialYearLib::update(), qui écarte les brouillons qu'un changement de régime
-	// de TVA a rendus caducs et dont l'exercice raconte déjà le geste.
 	->write('doReset', function($data) {
 
-		\vat\DeclarationLib::delete($data->e);
+		$fw = new FailWatch();
 
-		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_VAT_CERFA_RESET, $data->e);
+		// Comme le dépôt, la page ne valide pas acceptReset() : reset() le relit sous verrou et nomme le refus, qu'un
+		// onglet resté ouvert pendant un dépôt doit lire, au lieu de la page d'erreur d'une garde
+		\vat\DeclarationLib::reset($data->e);
+
+		$fw->validate();
 
 		throw new ReloadAction('vat', 'Declaration::reset');
 
-	}, addValidate: ['acceptReset'])
+	}, validate: ['canWrite'])
 	->write('doCreateOperations', function($data) {
 
 		$hasVatFromDate = \structure\ConfigurationLib::getConfigurationForDate($data->eStructure, 'hasVat', $data->e['from']);
@@ -125,11 +126,13 @@ new \vat\DeclarationPage(function($data) {
 			throw new FailAction('vat\Vat::createOperations.noFinancialYear');
 		}
 
+		// La page ne valide pas acceptAccount() : createOperations() le relit sous verrou et nomme le refus, qu'un
+		// second envoi parti de la même page doit lire, au lieu de la page d'erreur d'une garde
 		\vat\VatLib::createOperations($data->eStructure, $data->e, $eFinancialYear);
 
 		throw new ReloadAction('vat', 'Declaration::operationsCreated');
 
-	}, addValidate: ['acceptAccount'])
+	}, validate: ['canWrite'])
 	->write('doUpdateDeclareStatus', function($data) {
 
 		$fw = new FailWatch();
@@ -161,16 +164,25 @@ new \vat\DeclarationPage(function($data) {
 	}, validate: ['canWrite'])
 	->write('doUpdateAccountStatus', function($data) {
 
-		$data->e['status'] = \vat\Declaration::ACCOUNTED;
-		\vat\DeclarationLib::update($data->e, ['status']);
+		$fw = new FailWatch();
+
+		// Comme la comptabilisation par ses écritures, le passage se refuse sous verrou
+		\vat\DeclarationLib::account($data->e);
+
+		$fw->validate();
 
 		throw new ReloadAction('vat', 'Declaration::status.accounted');
-	}, validate: ['canWrite', 'acceptAccount'])
+	}, validate: ['canWrite'])
 	->write('doUpdatePaymentStatus', function($data) {
 
-		$data->e['status'] = \vat\Declaration::PAID;
-		\vat\DeclarationLib::update($data->e, ['status']);
+		$fw = new FailWatch();
+
+		// La page ne valide pas acceptPay() : pay() le relit sous verrou et nomme le refus, qu'un second envoi parti de la
+		// même page doit lire, au lieu de la page d'erreur d'une garde
+		\vat\DeclarationLib::pay($data->e);
+
+		$fw->validate();
 
 		throw new ReloadAction('vat', 'Declaration::status.paid');
-	}, validate: ['canWrite', 'acceptPay'])
+	}, validate: ['canWrite'])
 ;

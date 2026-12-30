@@ -122,7 +122,8 @@ class OperationOccurredAtTest extends \account\AccountingTest {
 					->whereHash($cOperation->first()['hash'])
 					->getCollection();
 
-				$this->assertEquals($hasVat ? 1 : 0, $cOperationGroup->find(fn(Operation $e) => $e['operation']->notEmpty())->count(), $regime.', '.$way.' : la TVA est dérivée quand la structure est assujettie');
+				$this->assertEquals($hasVat ? 1 : 0, $cOperationGroup->find(fn(Operation $e) => $e['operation']->notEmpty())->count(), $regime.', '.$way.' : la TVA saisie a sa ligne, qu\'une non assujettie n\'a pas');
+				$this->assertEquals($hasVat ? Operation::VAT_STD_DEDUCTIBLE : Operation::VAT_0, OperationLib::getById($cOperation->first()['id'])['vatRule'], $regime.', '.$way.' : avec la règle de TVA de la structure');
 				$this->assertEquals(['2026-03-20'], array_values(array_unique($cOperationGroup->getColumn('date'))), $regime.', '.$way.' : la date du groupe est corrigée');
 				$this->assertEquals([self::DATE_OCCURRED], array_values(array_unique($cOperationGroup->getColumn('occurredAt'))), $regime.', '.$way.' : tout le groupe garde la survenance, TVA recréée et ligne ajoutée comprises');
 
@@ -188,27 +189,7 @@ class OperationOccurredAtTest extends \account\AccountingTest {
 
 		$this->setClock(self::DATE.' 10:00:00');
 
-		// Sans build() : l'écran de l'exercice refuse de changer la tenue d'un exercice qui porte des écritures, et
-		// l'assujettissement se choisit dans la configuration, que le cas ne fait que lire
-		$values = [
-			'accountingMode' => $accountingMode,
-			'accountingType' => match($accountingMode) {
-				\financialYear\FinancialYear::ACCOUNTING => \financialYear\FinancialYear::ACCRUAL,
-				\financialYear\FinancialYear::CASH_RECEIPTS => \financialYear\FinancialYear::CASH,
-			},
-		];
-
-		\financialYear\FinancialYear::model()
-			->whereId($this->eFinancialYear['id'])
-			->update($values);
-
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => $hasVat]);
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
-
-		$this->eFinancialYear = $this->financialYearByYear('2026');
+		$this->applyRegime($this->eFinancialYear, $accountingMode, $hasVat);
 
 	}
 
@@ -228,7 +209,7 @@ class OperationOccurredAtTest extends \account\AccountingTest {
 
 	}
 
-	/** Une saisie par le chemin du formulaire, qui dérive la TVA quand la structure est assujettie. */
+	/** Une saisie par le chemin du formulaire, avec 20 € de TVA chez une assujettie. */
 	private function createByEntry(string $description, bool $hasVat): Operation {
 
 		$cOperation = OperationLib::prepareOperations($this->eStructure, [

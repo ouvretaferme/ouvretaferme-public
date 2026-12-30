@@ -14,18 +14,12 @@ class AccessEventUi {
 
 	public function getSearch(\Search $search, ?int $nAccessEvent): string {
 
-		$form = new \util\FormUi();
-
-		$h = $form->openAjax('/security/admin/access', ['method' => 'get', 'class' => 'util-search']);
-			$h .= $form->searchField($form->select('type', self::p('type')->values, $search->get('type'), ['placeholder' => s("Tous les événements")]));
-			$h .= $form->searchField($form->text('ip', $search->get('ip'), ['placeholder' => s("Adresse")]));
-			$h .= $form->searchField($form->text('host', $search->get('host'), ['placeholder' => s("Hôte")]));
-			$h .= $form->searchField($form->date('from', $search->get('from')));
-			$h .= $form->searchField($form->date('to', $search->get('to')));
-			$h .= $form->searchSubmit('/security/admin/access', $search->get('type') or $search->get('ip') or $search->get('host') or $search->get('from') or $search->get('to'), $nAccessEvent);
-		$h .= $form->close();
-
-		return $h;
+		return \main\AdminUi::getSearch($search, [
+			['name' => 'ip', 'group' => s("Adresse IP"), 'text' => s("Adresse IP {value}", '{value}'), 'pattern' => \main\AdminUi::IP],
+			['name' => 'host', 'group' => s("Hôte"), 'text' => s("Hôte contenant {value}", '{value}'), 'pattern' => \main\AdminUi::TEXT],
+			['name' => 'type', 'group' => s("Événement"), 'values' => self::p('type')->values, 'chips' => TRUE],
+			...\main\AdminUi::getSearchPeriod($search),
+		], '/security/admin/access', s("Hôte, IP, événement, date"), $nAccessEvent);
 
 	}
 
@@ -39,40 +33,44 @@ class AccessEventUi {
 			return '<div class="util-empty">'.s("Aucun événement sur la période.").'</div>';
 		}
 
-		$h = '<div class="util-overflow-sm">';
-			$h .= '<table class="tr-even tr-hover">';
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th>'.s("Heure").'</th>';
-						$h .= '<th>'.s("Événement").'</th>';
-						$h .= '<th>'.s("Adresse").'</th>';
-						$h .= '<th>'.s("Hôte").'</th>';
-						$h .= '<th>'.$this->getStatusLegend().'</th>';
-						$h .= '<th>'.s("Chemin").'</th>';
-						$h .= '<th class="text-end">'.s("Réponses").'</th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
-				$h .= '<tbody>';
+		$h = '<table class="util-table-stack util-table-stack-md-down util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list">';
+			$h .= '<thead class="thead-sticky">';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Heure").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Événement").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Adresse").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Hôte").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.$this->getStatusLegend().'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Chemin").'</th>';
+					$h .= '<th class="text-end util-table-stack-table-only">'.s("Réponses").'</th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
 
-				foreach($cAccessEvent as $eAccessEvent) {
+			foreach($cAccessEvent as $eAccessEvent) {
 
-					$h .= '<tr>';
-						$h .= '<td>'.$this->getHour($eAccessEvent).'</td>';
-						$h .= '<td>'.$this->getType($eAccessEvent).'</td>';
-						$h .= '<td>'.encode($eAccessEvent['ip']).'</td>';
-						$h .= '<td>'.$this->getHost($eAccessEvent).'</td>';
-						$h .= '<td>'.$this->getStatusIcon($eAccessEvent).'</td>';
-						$h .= '<td class="security-access-path">'.$this->getPath($eAccessEvent).'</td>';
-						$h .= '<td class="text-end">'.s("{count} en {status}", ['count' => $eAccessEvent['count'], 'status' => $eAccessEvent['status']]).'</td>';
-					$h .= '</tr>';
+				[$icon, $status] = $this->getStatus($eAccessEvent['status']);
 
-				}
+				$h .= '<tr>';
+					$h .= '<td class="td-min-content util-table-stack-action util-table-stack-action-text">'.$this->getHour($eAccessEvent).'</td>';
+					$h .= '<td class="util-list-subject">'.$this->getType($eAccessEvent).'</td>';
+					$h .= '<td class="util-table-stack-muted">'.encode($eAccessEvent['ip']).'</td>';
+					$h .= '<td class="util-table-stack-muted">'.encode($eAccessEvent['host']).$this->getAnnotation($this->getHosts($eAccessEvent)).'</td>';
+					$h .= '<td class="util-table-stack-table-only">'.$icon.'</td>';
+					$h .= '<td class="util-table-stack-block security-access-path">'.encode($eAccessEvent['path']).$this->getAnnotation($this->getDetail($eAccessEvent)).'</td>';
+					$h .= '<td class="td-min-content util-table-stack-muted text-end">';
+						$h .= s("{count} en {status}", ['count' => $eAccessEvent['count'], 'status' => $eAccessEvent['status']]);
+						// La carte n'a pas la légende du picto : elle écrit le nom de la réponse
+						$h .= ($status === '') ? '' : '<span class="util-table-stack-card-only"> · '.$status.'</span>';
+					$h .= '</td>';
+				$h .= '</tr>';
 
-				$h .= '</tbody>';
-			$h .= '</table>';
-		$h .= '</div>';
+			}
 
-		return $h;
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		return \main\AdminUi::getBlock($h);
 
 	}
 
@@ -100,42 +98,42 @@ class AccessEventUi {
 
 	}
 
-	protected function getHost(AccessEvent $eAccessEvent): string {
+	protected function getAnnotation(string $value): string {
+		return ($value === '') ? '' : '<div class="util-annotation util-annotation-inline-sm-down">'.$value.'</div>';
+	}
 
-		$h = encode($eAccessEvent['host']);
+	protected function getHosts(AccessEvent $eAccessEvent): string {
 
-		if($eAccessEvent['hosts'] !== NULL and $eAccessEvent['hosts'] > 1) {
-			$h .= '<div class="util-annotation">'.p("et {value} autre hôte", "et {value} autres hôtes", $eAccessEvent['hosts'] - 1).'</div>';
+		if($eAccessEvent['hosts'] === NULL or $eAccessEvent['hosts'] <= 1) {
+			return '';
 		}
 
-		return $h;
+		return p("et {value} autre hôte", "et {value} autres hôtes", $eAccessEvent['hosts'] - 1);
 
 	}
 
 	/**
+	 * Le picto d'une réponse au bureau, et son nom, que la légende et le téléphone écrivent.
+	 *
 	 * 444 est le refus de Nginx avant PHP (`framework/dev/conf/rewrite/scan.cfg`), 429 celui de sa
 	 * limite de débit, dont l'algorithme est un seau qui déborde. 499, le client parti avant la
 	 * réponse, ne dit rien du serveur et n'a pas de picto.
 	 */
-	protected function getStatusIcon(AccessEvent $eAccessEvent): string {
+	protected function getStatus(int $status): array {
 
-		$status = $eAccessEvent['status'];
-
-		if($status === 444) {
-			$icon = 'shield-fill-check';
-		} else if($status === 429) {
-			$icon = 'bucket-fill';
-		} else if($status === 400) {
-			$icon = 'x-octagon';
-		} else if($status === 404 or $status === 410) {
-			$icon = 'question-circle';
-		} else if($status >= 500) {
-			$icon = 'server';
-		} else {
-			return '';
-		}
-
-		return \Asset::icon($icon);
+		return match($status) {
+			444 => [\Asset::icon('shield-fill-check'), s("Refusée par Nginx avant PHP")],
+			429 => [\Asset::icon('bucket-fill'), s("Limite de débit dépassée")],
+			400 => [\Asset::icon('x-octagon'), s("Requête invalide")],
+			404, 410 => [\Asset::icon('question-circle'), s("Page introuvable")],
+			401, 403 => ['', s("Accès refusé")],
+			499 => ['', s("Client parti avant la réponse")],
+			default => match(intdiv($status, 100)) {
+				5 => [\Asset::icon('server'), s("Erreur du serveur")],
+				3 => ['', s("Redirection")],
+				default => ['', ''],
+			},
+		};
 
 	}
 
@@ -147,11 +145,12 @@ class AccessEventUi {
 		$h = '<a data-dropdown="bottom-start">'.\Asset::icon('info-circle').'</a>';
 		$h .= '<div class="dropdown-list">';
 			$h .= '<div class="dropdown-title">'.s("Réponses du serveur").'</div>';
-			$h .= '<div class="dropdown-text">'.\Asset::icon('shield-fill-check').'  '.s("Refusée par Nginx avant PHP (444)").'</div>';
-			$h .= '<div class="dropdown-text">'.\Asset::icon('bucket-fill').'  '.s("Limite de débit dépassée (429)").'</div>';
-			$h .= '<div class="dropdown-text">'.\Asset::icon('x-octagon').'  '.s("Requête invalide (400)").'</div>';
-			$h .= '<div class="dropdown-text">'.\Asset::icon('question-circle').'  '.s("Page introuvable (404 et 410)").'</div>';
-			$h .= '<div class="dropdown-text">'.\Asset::icon('server').'  '.s("Erreur du serveur (500 et plus)").'</div>';
+
+			foreach([444 => 444, 429 => 429, 400 => 400, 404 => s("404 et 410"), 500 => s("500 et plus")] as $status => $statuses) {
+				[$icon, $name] = $this->getStatus($status);
+				$h .= '<div class="dropdown-text">'.$icon.'  '.$name.' ('.$statuses.')</div>';
+			}
+
 			$h .= '<div class="dropdown-text dropdown-info">'.s("Une réponse 499, quand le client part avant la réponse, n'a pas de picto.").'</div>';
 		$h .= '</div>';
 
@@ -159,21 +158,17 @@ class AccessEventUi {
 
 	}
 
-	protected function getPath(AccessEvent $eAccessEvent): string {
+	protected function getDetail(AccessEvent $eAccessEvent): string {
 
-		$h = encode($eAccessEvent['path']);
-
-		$h .= match($eAccessEvent['type']) {
-			AccessEvent::SCAN, AccessEvent::GREY => '<div class="util-annotation">'.p("{value} chemin distinct", "{value} chemins distincts", $eAccessEvent['paths']).'</div>',
-			AccessEvent::FLOOD => '<div class="util-annotation">'.s("dernier chemin refusé").'</div>',
-			AccessEvent::INJECTION => '<div class="util-annotation">'.p("{value} réponse en 2xx", "{value} réponses en 2xx", $eAccessEvent['successes']).'</div>',
-			AccessEvent::SPREAD => '<div class="util-annotation">'.p("{value} adresse distincte", "{value} adresses distinctes", $eAccessEvent['ips']).'</div>',
-			AccessEvent::SCANNER => '<div class="util-annotation">'.encode($eAccessEvent['tool']).'</div>',
-			AccessEvent::API => ($eAccessEvent['paths'] === NULL) ? '' : '<div class="util-annotation">'.p("{value} identifiant parcouru", "{value} identifiants parcourus", $eAccessEvent['paths']).'</div>',
+		return match($eAccessEvent['type']) {
+			AccessEvent::SCAN, AccessEvent::GREY => p("{value} chemin distinct", "{value} chemins distincts", $eAccessEvent['paths']),
+			AccessEvent::FLOOD => s("dernier chemin refusé"),
+			AccessEvent::INJECTION => p("{value} réponse en 2xx", "{value} réponses en 2xx", $eAccessEvent['successes']),
+			AccessEvent::SPREAD => p("{value} adresse distincte", "{value} adresses distinctes", $eAccessEvent['ips']),
+			AccessEvent::SCANNER => encode($eAccessEvent['tool']),
+			AccessEvent::API => ($eAccessEvent['paths'] === NULL) ? '' : p("{value} identifiant parcouru", "{value} identifiants parcourus", $eAccessEvent['paths']),
 			AccessEvent::ERROR, AccessEvent::SENSITIVE => '',
 		};
-
-		return $h;
 
 	}
 

@@ -1,6 +1,6 @@
 # Asperge · fiche de référence
 
-Aspergeraie adulte (troisième année et après), en été. L'asperge est une vivace : on récolte les turions d'avril à juin, puis on laisse pousser les tiges, qui forment de juin à l'automne la fougère qui nourrit la griffe pour l'année suivante. **La scène montre cette fougère**, qui occupe la planche cinq mois sur sept. Les turions de printemps ne durent que quelques semaines et ne se voient qu'au ras d'une butte nue : ils ne sont pas modélisés. Pas de fruits posés par le socle : les baies rouges des pieds femelles sont petites, rares en culture (variétés à pieds mâles) et ne se récoltent pas.
+Aspergeraie adulte (troisième année et après), en été. L'asperge est une vivace : on récolte les turions d'avril à juin, puis on laisse pousser les tiges, qui forment de juin à l'automne la fougère qui nourrit la griffe pour l'année suivante. **La scène montre cette fougère**, qui occupe la planche cinq mois sur sept. Les turions de printemps ne durent que quelques semaines et ne se voient qu'au ras d'une butte nue : le modèle en garde quatre, à pointe violette, au pied de la fougère. Pas de fruits posés par le socle : les baies rouges des pieds femelles sont petites, rares en culture (variétés à pieds mâles) et ne se récoltent pas.
 
 ## Proportions
 - **Hauteur** : 1 à 1,5 m pour la plupart des flores (Wikipédia 100-150 cm, POWO et KPU 0,7-1,3 m), 1 à 2,5 m en culture vigoureuse (Growables), 3 à 7 pieds (0,9-2,1 m) pour l'extension de l'Arizona. On retient **1,3 m**.
@@ -27,6 +27,7 @@ Recoupement : une tige de 1,3 m ouverte à 20° s'écarte de 0,45 m au sommet, m
 - Sombre : `#3f7a32`, le cœur et le dessous des rameaux, la fougère en ombre.
 - Moyen : `#74a94a`, la fougère éclairée, rameaux du bord et du haut. Vert franc, plus bleu et plus sombre que le plumet du fenouil (`#8fcf4f`).
 - Clair : `#c3d48f`, les tiges nues du pied, vert pâle presque paille, le plus fort contraste contre la terre et contre la masse sombre au-dessus.
+- `#7a5a86`, la pointe violette des turions.
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`), famille de repli `tall`.
@@ -45,3 +46,9 @@ Recoupement : une tige de 1,3 m ouverte à 20° s'écarte de 0,45 m au sommet, m
 ## Jugement à l'aveugle
 
 Lot 16, contre l'artichaut, le chou-fleur, le tournesol et le fenouil : 2 sur 3, hésitants. Le troisième juge lit l'aneth, faute d'ombelle pour trancher.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : le feuillage est fait de feuilles en losange, larges, qui font penser au bambou.
+- Trait retenu : cinq tiges en vase, nues au pied, portant chacune onze rameaux pennés faits de quatre brins en pointe ; quatre turions trapus à pointe violette.
+- Triangles 192 avant, 271 après, maximum 288.
+- Source : cette fiche, aucune photo mesurée.

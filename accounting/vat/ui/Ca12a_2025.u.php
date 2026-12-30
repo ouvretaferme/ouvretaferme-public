@@ -54,7 +54,7 @@ class Ca12a_2025Ui extends CerfaUi {
 			return '';
 		}
 
-		$h = \main\DesignUi::getCallout('warning', s("La ligne 00 ne reçoit que les achats, acquisitions intracommunautaires et importations réalisés en franchise de taxe, selon l'article 275 du CGI. {siteName} la pré-remplit avec tous vos achats du compte 60 enregistrés sans TVA, soit <b>{value}</b>. Retirez-en ceux qui ne sont pas réalisés en franchise. En cas de doute, renseignez-vous auprès de votre service des impôts des entreprises (SIE).", [
+		$h = \main\DesignUi::getCallout('warning', s("La ligne 00 ne reçoit que les achats, acquisitions intracommunautaires et importations réalisés en franchise de taxe, selon l'article 275 du CGI. Elle est pré-remplie avec tous vos achats du compte 60 enregistrés sans TVA, soit <b>{value}</b>. Retirez-en ceux qui ne sont pas réalisés en franchise. En cas de doute, renseignez-vous auprès de votre service des impôts des entreprises (SIE).", [
 			'value' => \util\TextUi::money($value, precision: $this->precision),
 		]));
 
@@ -86,7 +86,7 @@ class Ca12a_2025Ui extends CerfaUi {
 			$lines[] = s("en ligne 13 pour les biens, sur une base de <b>{value}</b>", ['value' => \util\TextUi::money($goods, precision: $this->precision)]);
 		}
 
-		$content = '<p>'.s("Vos achats autoliquidés sont déclarés {lines}. Trois cas doivent être déclarés en ligne 12 à la place :", [
+		$content = '<p>'.s("Vos achats autoliquidés sont pré-remplis {lines}. Déclarez en ligne 12 un achat qui relève de l'un des trois cas suivants.", [
 			'lines' => implode(s(" et "), $lines),
 		]).'</p>';
 		$content .= '<ul>';
@@ -94,7 +94,7 @@ class Ca12a_2025Ui extends CerfaUi {
 			$content .= '<li>'.s("un achat de déchets neufs d'industrie ou de matières de récupération ;").'</li>';
 			$content .= '<li>'.s("un service acheté à un prestataire établi hors de l'Union européenne.").'</li>';
 		$content .= '</ul>';
-		$content .= '<p class="mb-0">'.s("{siteName} ne distingue pas ces cas : si un de vos achats en relève, déplacez sa base et sa taxe en ligne 12. En cas de doute, renseignez-vous auprès de votre service des impôts des entreprises (SIE).").'</p>';
+		$content .= '<p class="mb-0">'.s("Ces cas ne sont pas distingués dans le pré-remplissage. Si un de vos achats en relève, déplacez sa base et sa taxe en ligne 12. En cas de doute, renseignez-vous auprès de votre service des impôts des entreprises (SIE).").'</p>';
 
 		$h = \main\DesignUi::getCallout('warning', $content);
 
@@ -125,7 +125,7 @@ class Ca12a_2025Ui extends CerfaUi {
 
 		if($this->vatParameters['withdrawals']['isIndividual']) {
 
-			$intro = '<p>'.s("Ces écritures de l'année passent un produit au crédit contre votre compte de l'exploitant (108), sans passer par la banque ni par la caisse. Rien ne dit si ce sont des ventes encaissées sur votre compte personnel ou des produits que vous avez prélevés. Elles ne sont pas comptées sur cette ligne.").'</p>';
+			$intro = '<p>'.s("Ces écritures de l'année créditent un compte de produit par le débit de votre compte de l'exploitant (108), sans mouvement de banque ni de caisse. Il peut s'agir de ventes encaissées sur votre compte personnel ou de produits que vous avez prélevés. Elles ne sont pas comptées sur cette ligne.").'</p>';
 
 			$text = '<p>'.s("Ce que vous prélevez pour vos besoins normaux et ceux de votre famille à charge n'est pas taxé. La TVA que vous avez déduite sur ces produits, ou sur ce qui a servi à les produire, est alors à reverser en ligne 14.").'</p>';
 			$text .= '<p>'.s("Si vous avez taxé un de ces prélèvements, déclarez-le en ligne 11, sur son prix de revient hors taxe, ou son prix d'achat hors taxe pour un bien acheté puis prélevé en l'état, retirez-le de la ligne de son taux s'il y figure, et ne reversez rien en ligne 14 pour lui.").'</p>';
@@ -133,7 +133,7 @@ class Ca12a_2025Ui extends CerfaUi {
 
 		} else if($this->vatParameters['withdrawals']['isGaec']) {
 
-			$intro = '<p>'.s("Ces écritures de l'année passent un produit au crédit contre le compte courant d'un associé (455) ou le compte de l'exploitant (108), sans passer par la banque ni par la caisse. Rien ne dit si ce sont des ventes encaissées par un associé ou des produits qu'un associé a prélevés pour lui. Elles ne sont pas comptées sur cette ligne.").'</p>';
+			$intro = '<p>'.s("Ces écritures de l'année créditent un compte de produit par le débit du compte courant d'un associé (455) ou du compte de l'exploitant (108), sans mouvement de banque ni de caisse. Il peut s'agir de ventes encaissées par un associé ou de produits qu'un associé a prélevés pour lui. Elles ne sont pas comptées sur cette ligne.").'</p>';
 
 			$text = '<p>'.s("Dans un GAEC, un associé peut être traité comme un exploitant individuel, qui n'est pas taxé sur ce qu'il prélève pour ses besoins normaux et ceux de sa famille à charge. La TVA déduite sur ces produits, ou sur ce qui a servi à les produire, est alors à reverser en ligne 14.").'</p>';
 			$text .= '<p>'.s("Il peut aussi être traité comme l'associé d'une société. Son prélèvement est alors à déclarer en ligne 11, sur son prix de revient hors taxe, ou son prix d'achat hors taxe pour un bien acheté puis prélevé en l'état, avec sa taxe quand ce bien ou ce qui a servi à le produire vous a ouvert droit à déduction, et à retirer de la ligne de son taux s'il y figure.").'</p>';
@@ -143,7 +143,7 @@ class Ca12a_2025Ui extends CerfaUi {
 
 		} else {
 
-			$intro = '<p>'.s("Ces écritures de l'année passent un produit au crédit contre le compte courant d'un associé (455) ou le compte de l'exploitant (108), sans passer par la banque ni par la caisse. Rien ne dit si ce sont des ventes encaissées par un associé ou des produits qu'un associé a prélevés pour lui. Elles ne sont pas comptées sur cette ligne.").'</p>';
+			$intro = '<p>'.s("Ces écritures de l'année créditent un compte de produit par le débit du compte courant d'un associé (455) ou du compte de l'exploitant (108), sans mouvement de banque ni de caisse. Il peut s'agir de ventes encaissées par un associé ou de produits qu'un associé a prélevés pour lui. Elles ne sont pas comptées sur cette ligne.").'</p>';
 
 			$text = '<p>'.s("Un produit prélevé par un associé est une livraison à soi-même, à déclarer en ligne 11 :").'</p>';
 			$text .= '<ul>';

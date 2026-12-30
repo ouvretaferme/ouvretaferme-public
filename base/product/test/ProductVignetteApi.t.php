@@ -258,9 +258,17 @@ class ProductVignetteApiTest extends \catalog\CatalogFixtureTest {
 			'content' => $this->getImage(),
 		]);
 
+		$preconditions = DevObserverUi::apiRoutes();
+
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL);
-		$this->assertEquals(\api\AlertUi::getError('Api::accept_update', []), $response['body'][0]['message'] ?? NULL);
+		$this->assertEquals($preconditions['PUT product/{id}/vignette']['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL);
+
+		$delete = $this->callApi('DELETE', 'product/{id}/vignette', get: ['id' => $eProduct['id']]);
+
+		$this->assertEquals(412, $delete['status']);
+		$this->assertEquals('accept_update', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals($preconditions['DELETE product/{id}/vignette']['precondition']['accept_update'], $delete['body'][0]['message'] ?? NULL);
 
 	}
 

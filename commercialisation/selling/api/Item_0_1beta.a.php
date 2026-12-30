@@ -256,6 +256,10 @@ class Item_0_1betaApi extends \ModuleApi {
 				// unités de la structure qui appelle, et l'animateur ne pourrait résoudre ni l'un ni l'autre,
 				// qu'il lit pourtant sur la page de la date.
 				...($e['structure']->is($data->eStructure) ? ['accountNumber', 'discountable'] : ['sale', 'structure', 'structureName', 'unitLabels']),
+				// La modification exige la valeur calculée : une ligne lue se renvoie telle quelle. Un article de marché ne se modifie
+				// pas par cette ressource, et n'a pas de montant à calculer. Un ingrédient non plus, et sa colonne est celle du panier,
+				// dont il n'a qu'une part du montant
+				...(($e['structure']->is($data->eStructure) and $e['profile'] === Item::SALE and $e['ingredientOf']->empty()) ? ['locked'] : []),
 				...(($e['composition'] ?? new Sale())->notEmpty() ? ['composition', 'ingredients'] : [])
 			],
 			[
@@ -288,8 +292,7 @@ class Item_0_1betaApi extends \ModuleApi {
 
 	/**
 	 * Une ligne n'existe pas sans sa vente, et Item::acceptWrite() a besoin du statut et de la facture
-	 * de celle-ci avant même que les propriétés soient construites. getNewElement() ne peut pas s'en
-	 * charger : ModuleApi::load() l'appelle avant d'avoir lu le corps de la requête.
+	 * de celle-ci avant même que les propriétés soient construites.
 	 */
 	public function load(\ApiData $data, array $routeInfo): void {
 
@@ -339,6 +342,14 @@ class Item_0_1betaApi extends \ModuleApi {
 	}
 
 	/**
+	 * Une facture se crée sous le verrou de la vente : la ligne modifiée ou supprimée au même moment la laisserait avec
+	 * des totaux qui ne sont plus les siens. Les pages verrouillent aussi la vente d'abord (`ItemLib::writeUnderLock()`).
+	 */
+	protected function getLockBefore(\Element $e): array {
+		return [$e['sale']];
+	}
+
+	/**
 	 * 'product' est attendu vide comme dans le formulaire web (ItemLib::getNew()) : Item::isShipping(),
 	 * que traverse acceptCreate(), le lit avant que les propriétés ne soient construites.
 	 */
@@ -349,6 +360,7 @@ class Item_0_1betaApi extends \ModuleApi {
 			// Dès la construction : c'est ce que lisent les prédicats de element(), et convertProperties()
 			// les évalue sur cet élément neuf. ItemLib::prepareCreate() le repose depuis la vente.
 			'profile' => Item::SALE,
+			'ingredientOf' => new Item(),
 			'sale' => new Sale(),
 			'product' => new \product\Product()
 		]);

@@ -50,6 +50,45 @@ class SessionKillTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * Sous la transaction d'un appelant (`SignUpLib::updateEmail()`), une requête de la session visée
+	 * qui arrive avant le commit voit encore la ligne et remet la clé : le kill() l'efface de nouveau
+	 * au commit, sans quoi la session resterait ouverte jusqu'à l'expiration de la clé.
+	 */
+	public function testKillInATransactionForgetsTheKeyPutBackBeforeTheCommit(): void {
+
+		SessionLib::setCache(new \EmptyCache());
+
+		$sid = SessionLib::createSid();
+		$key = 'session-'.$sid;
+
+		// Insertion directe, comme plus haut
+		$eSession = new Session([
+			'sid' => $sid,
+			'content' => '',
+		]);
+
+		Session::model()->insert($eSession);
+
+		try {
+
+			Session::model()->beginTransaction();
+
+			SessionLib::kill($sid);
+
+			// La requête concurrente qui relit la ligne et remet la clé avant le commit
+			\Cache::redis()->set($key, '', SessionLib::REGENERATION * 2);
+
+			Session::model()->commit();
+
+			$this->assertFalse(\Cache::redis()->get($key), 'la clé remise avant le commit survit au commit');
+
+		} finally {
+			\Cache::redis()->delete($key);
+		}
+
+	}
+
+	/**
 	 * Une session de prise d'identité sert le compte emprunté (`user`) pour le compte d'un
 	 * administrateur (`userOld`) : fermer les sessions de l'un ou de l'autre la ferme.
 	 */

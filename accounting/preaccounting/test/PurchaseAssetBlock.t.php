@@ -95,6 +95,40 @@ class PurchaseAssetBlockTest extends AssetPurchaseFixtureTest {
 
 	}
 
+	/** L'import en comptabilité liste le bien au mois de son écriture, et l'en retire une fois sa fiche complète. */
+	public function testImportGridListsAsset(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$this->setRegime(\financialYear\FinancialYear::ACCOUNTING);
+
+		[$eInvoicing, ] = $this->createPurchase([
+			[self::ACCOUNT_ASSET, 1200.00, ['name' => 'Tronçonneuse']],
+		], NULL);
+
+		$month = substr($this->getDocumentMonth(), 0, 7);
+
+		$this->assertEquals([], $this->getAssetsOfSummary($month), 'avant l\'import, aucune fiche à créer');
+
+		$this->import($this->getDocumentMonth());
+
+		$eOperation = $this->getAssetOperations($eInvoicing)->first();
+
+		$this->assertEquals([$eOperation['id']], $this->getAssetsOfSummary($month), 'importé, le bien attend sa fiche');
+
+		$summary = ResumeLib::getImportSummary($this->getStructureAccounting(), $this->getFinancialYear());
+		$h = new ImportGridUi()->get($this->getStructureAccounting(), $summary, ResumeLib::getImportGrid($summary, FALSE), NULL, NULL);
+
+		$this->assertTrue(str_contains($h, 'operation='.$eOperation['id'].'"'), 'et sa ligne ouvre la création de sa fiche');
+
+		$this->attach($eOperation, \journal\OperationAsset::MATCH, 1000.00);
+
+		$this->assertEquals([], $this->getAssetsOfSummary($month), 'sa fiche complète, il n\'y est plus');
+
+	}
+
 	/** Une fiche qui justifie tout le montant sort l'écriture du bloc ; une fiche qui n'en justifie qu'une part l'y laisse. */
 	public function testAttachedAssetLeaves(): void {
 
@@ -283,6 +317,49 @@ class PurchaseAssetBlockTest extends AssetPurchaseFixtureTest {
 
 		$this->assertEquals([['Tronçonneuse', -1000.00]], $this->getAssets($eInvoicing, $this->getDocumentMonth()), 'une fiche en service peut le recevoir : il est proposé, en négatif');
 
+	}
+
+	/** Un bien crée sa fiche ou rejoint celle qui existe : le second geste n'est proposé que si une fiche du compte peut le recevoir. */
+	public function testGoodJoinsOnlyAnExistingAsset(): void {
+
+		if($this->requireFinancialYear() === FALSE) {
+			return;
+		}
+
+		$this->setRegime(\financialYear\FinancialYear::ACCOUNTING);
+
+		[$eInvoicing, ] = $this->createPurchase([
+			[self::ACCOUNT_ASSET, 1200.00, ['name' => 'Tronçonneuse']],
+		], NULL);
+
+		$this->import($this->getDocumentMonth());
+
+		$eOperation = $this->getAssetOperations($eInvoicing)->first();
+
+		if($this->assertDiffer(NULL, $eOperation, 'le bien est importé') === FALSE) {
+			return;
+		}
+
+		// Les fiches du compte dans la structure du décor passent sur un autre le temps du test, sans build() : le cas ne lit que
+		// l'absence de fiche sur ce compte
+		\asset\Asset::model()
+			->whereAccountLabel($eOperation['accountLabel'])
+			->update(['accountLabel' => '21830000']);
+
+		$getAttachable = fn() => PurchaseLib::getAssetsByMonth($this->getStructureAccounting(), $this->getFinancialYear(), $this->getDocumentMonth(), date('Y-m-t', strtotime($this->getDocumentMonth())))
+			->find(fn($e) => $e['eInvoicing']->is($eInvoicing))
+			->getColumn('isAttachable');
+
+		$this->assertEquals([FALSE], array_values($getAttachable()), 'sans fiche du compte, le bien reste à faire et rien n\'est à rejoindre');
+
+		$this->createAsset($eOperation['accountLabel'], \asset\Asset::ONGOING);
+
+		$this->assertEquals([TRUE], array_values($getAttachable()), 'une fiche du même compte peut le recevoir');
+
+	}
+
+	private function getAssetsOfSummary(string $month): array {
+		return array_map(fn($eOperation) => $eOperation['id'], ResumeLib::getImportSummary($this->getStructureAccounting(), $this->getFinancialYear())['months'][$month]['operationsWithoutAsset']);
 	}
 
 	/** Les biens du bloc qui viennent de cette facture, par leur nom et leur montant. */

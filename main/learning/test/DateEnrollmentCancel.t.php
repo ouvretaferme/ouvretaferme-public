@@ -712,6 +712,65 @@ class DateEnrollmentCancelTest extends LearningNetworkFixtureTest {
 
 	}
 
+	/**
+	 * La personne annule encore le jour même. Notée présente, elle ne le peut plus (décidé le 2026-12-27), ni par
+	 * Mes formations, ni par le lien de son inscription, ni par la page de la date, même quand l'appel s'est fait
+	 * pendant que sa page était ouverte. L'équipe le peut toujours.
+	 */
+	public function testAttendedKeepsPlace(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->setConfirm(FALSE);
+
+		$eDate = $this->seedDate(NULL);
+		$path = 'reseau/'.\structure\CommunityLib::getByStructure($this->eStructureNetwork)['fqn'];
+
+		[$eUserEarly, $eUserPanel, $eUserPublic] = [$this->createPerson(), $this->createPerson(), $this->createPerson()];
+
+		$this->enroll($eUserEarly, $eDate);
+		$this->enroll($eUserPanel, $eDate);
+		$this->enrollPublic($eUserPublic, $eDate);
+
+		$this->setClock(substr($eDate['startAt'], 0, 10).' 09:30:00');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->cancelAs($eUserEarly, $this->getLine($eDate, $eUserEarly)), 'la date commencée, sans présence, la personne annule');
+
+		// Lue avant l'appel, comme une page restée ouverte
+		$eDateEnrollmentShown = $this->getLine($eDate, $eUserPanel);
+
+		foreach([$eUserPanel, $eUserPublic] as $eUser) {
+			$this->assertEquals([\ViewAction::class, NULL], $this->executePage('learning/dateEnrollment:doAttend', ['id' => (string)$this->getLine($eDate, $eUser)['id']]), 'décor : l\'équipe la note présente');
+		}
+
+		$changed = [\FailAction::class, 'learning\DateEnrollment::changed'];
+
+		$this->assertEquals($changed, $this->cancelAs($eUserPanel, $this->getLine($eDate, $eUserPanel)), 'par la fiche');
+		$this->assertEquals($changed, $this->cancelAs($eUserPanel, $this->getLine($eDate, $eUserPanel), 'mine'), 'par Mes formations');
+
+		$this->actAs($eUserPanel);
+		$this->assertEquals($changed, $this->executePage($path.'/formations/'.$eDate['id'].'/:doCancel', []), 'par la page de la date');
+
+		$this->actAs($eUserPublic);
+		$this->assertEquals($changed, $this->executePage($path.'/inscription/'.$this->getLine($eDate, $eUserPublic)['token'].'/:doCancel', []), 'par le lien de son inscription');
+		$this->actAs($this->eUserAdmin);
+
+		$fw = new \FailWatch();
+
+		DateEnrollmentLib::cancel($eDateEnrollmentShown, DateEnrollment::USER);
+
+		$this->assertEquals([['DateEnrollment::changed']], array_map(fn(array $fail) => [$fail[0]], $this->getFails($fw)), 'et sous le verrou, sur une ligne lue avant l\'appel');
+
+		$this->assertEquals([DateEnrollment::CONFIRMED, DateEnrollment::CONFIRMED], $this->getStatuses($eDate, [$eUserPanel, $eUserPublic]), 'les deux places restent');
+
+		DateEnrollmentLib::cancel($this->getLine($eDate, $eUserPanel), DateEnrollment::COMMUNITY);
+
+		$this->assertEquals(DateEnrollment::CANCELED, $this->getLine($eDate, $eUserPanel)['status'], 'l\'équipe, elle, annule');
+
+	}
+
 	/** L'inscription par la page publique du réseau avec un compte, qui pose le jeton de la ligne. */
 	private function enrollPublic(\user\User $eUser, Date $eDate): void {
 

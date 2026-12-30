@@ -13,6 +13,31 @@ namespace bank;
  */
 class AggregatorTest extends \account\AccountingTest {
 
+	/** La page des opérations relance un compte une fois par jour, et chaque compte de chaque structure pour lui. */
+	public function testRetryIsReservedOnce(): void {
+
+		// Des identifiants qu'aucune structure ne porte : la clé de Redis est celle du décor seul
+		$eStructure = new \structure\Structure(['id' => 4000000000 + random_int(1, 1000000)]);
+		$eStructureOther = new \structure\Structure(['id' => $eStructure['id'] + 1000000]);
+		$eBankAccount = new BankAccount(['id' => 1]);
+		$eBankAccountOther = new BankAccount(['id' => 2]);
+
+		try {
+
+			$this->assertTrue(AggregatorLib::reserveRetry($eStructure, $eBankAccount), 'la première relance part');
+			$this->assertFalse(AggregatorLib::reserveRetry($eStructure, $eBankAccount), 'la suivante attend');
+
+			$this->assertTrue(AggregatorLib::reserveRetry($eStructure, $eBankAccountOther), 'un autre compte a la sienne');
+			$this->assertTrue(AggregatorLib::reserveRetry($eStructureOther, $eBankAccount), 'le même numéro de compte dans une autre structure aussi');
+
+		} finally {
+			\Cache::redis()->delete(AggregatorLib::getRetryKey($eStructure, $eBankAccount));
+			\Cache::redis()->delete(AggregatorLib::getRetryKey($eStructure, $eBankAccountOther));
+			\Cache::redis()->delete(AggregatorLib::getRetryKey($eStructureOther, $eBankAccount));
+		}
+
+	}
+
 	public function setUp(): void {
 
 		parent::setUp();
@@ -28,38 +53,6 @@ class AggregatorTest extends \account\AccountingTest {
 		new \ReflectionProperty(AggregatorUi::class, 'aggregator')->setValue(NULL, NULL);
 
 		parent::tearDown();
-
-	}
-
-	private static function getOperations(): array {
-
-		return array_fill_keys(AggregatorLib::OPERATIONS, fn() => NULL);
-
-	}
-
-	private function assertRefused(array $declarations, string $message): void {
-
-		try {
-			AggregatorLib::check($declarations);
-			$this->assertTrue(FALSE, $message);
-		} catch(\Exception) {
-			$this->assertTrue(TRUE, $message);
-		}
-
-	}
-
-	public function testCheck(): void {
-
-		$this->assertEquals([], AggregatorLib::check([]), 'aucune déclaration, aucun service');
-		$this->assertEquals(AggregatorLib::OPERATIONS, array_keys(AggregatorLib::check(['bank' => self::getOperations()])), 'une déclaration complète est rendue telle quelle');
-
-		$this->assertRefused(['bank' => self::getOperations(), 'other' => self::getOperations()], 'deux services sont refusés');
-		$this->assertRefused(['bank' => self::getOperations() + ['unknown' => fn() => NULL]], 'une opération inconnue est refusée');
-		$this->assertRefused(['bank' => ['getAspspNames' => 'intval'] + self::getOperations()], 'une opération qui n\'est pas une closure est refusée');
-
-		$operations = self::getOperations();
-		unset($operations['importForAccount']);
-		$this->assertRefused(['bank' => $operations], 'une opération manquante est refusée');
 
 	}
 

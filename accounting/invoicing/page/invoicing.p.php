@@ -51,6 +51,8 @@ new \invoicing\InvoicingPage(function($data) {
 
 		$data->e['cLine']->setColumn('invoicing', $data->e);
 		$data->e['statusSteps'] = \invoicing\InvoicingLib::getStatusSteps($data->e);
+		\invoicing\InvoicingLib::fillApproval($data->e);
+		$data->e['cInvoicingSameNumber'] = \invoicing\InvoicingLib::getSameNumber($data->e);
 		\invoicing\InvoicingLib::fillPaymentMeans(new Collection([$data->e]));
 
 		// Une facture émise tient le compte de l'article vendu, pas de la ligne reçue : la colonne n'aurait rien à
@@ -79,7 +81,7 @@ new \invoicing\InvoicingPage(function($data) {
 	})
 	->read('downloadPdf', function($data) {
 
-		$content = \invoicing\InvoicingLib::getPdfContent($data->e) ?? throw new NotExistsAction();
+		$content = \invoicing\InvoicingLib::getPdfContent($data->e) ?? throw new FailAction('invoicing\Invoicing::pdfMissing');
 		$filename = new \invoicing\PdfUi()->getFilename($data->e);
 
 		throw new PdfAction($content, $filename);
@@ -96,14 +98,14 @@ new \invoicing\InvoicingPage(function($data) {
 		throw new DataAction($content, 'application/pdf');
 
 	}, addValidate: ['acceptDownloadPdf'])
-	->update(page: 'updateComment', validate: ['canWrite'])
+	->update(page: 'updateComment')
 	->doUpdateProperties('doUpdateComment', ['comment'], function($data) {
 
 		\securing\LogLib::createByValues(\securing\LogSetting::EVENT_INVOICING_COMMENT, $data->e);
 
 		throw new ReloadAction();
 
-	}, validate: ['canWrite'])
+	})
 ;
 
 new \invoicing\InvoicingPage(function($data) {
@@ -119,6 +121,8 @@ new \invoicing\InvoicingPage(function($data) {
 
 	})
 	->read('updateStatus', function($data) {
+
+		\invoicing\InvoicingLib::fillApproval($data->e);
 
 		throw new ViewAction($data);
 
@@ -215,9 +219,23 @@ new \invoicing\InvoicingPage(function($data) {
 
 		$data->e->validate($accept);
 
+		\invoicing\InvoicingLib::fillApproval($data->e);
+
+		// Le panneau s'ouvre avec tous les articles cochés
+		$data->partialApprovalAmounts = ($data->status === \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY) ?
+			\invoicing\EventLib::getPartialApprovalAmounts($data->e, $data->e['cLine']->getIds()) :
+			[];
+
 		throw new ViewAction($data);
 
 	})
+	->read('computePartialApproval', function($data) {
+
+		$data->partialApprovalAmounts = \invoicing\EventLib::getPartialApprovalAmounts($data->e, GET('lines', 'array', []));
+
+		throw new ViewAction($data);
+
+	}, addValidate: ['acceptPartialApprove'])
 	->write('doAddEvent', function($data) {
 
 		$status = POST('statusCode');
@@ -238,7 +256,7 @@ new \invoicing\InvoicingPage(function($data) {
 
 		if($status === \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY) {
 			$approvedLineIds = POST('lines', 'array', []);
-			$options['reported_data'] = \invoicing\EventLib::buildPartialApprovalReportedData($data->e['cLine'], $approvedLineIds);
+			$options['reported_data'] = \invoicing\EventLib::buildPartialApprovalReportedData($data->e, $approvedLineIds);
 		}
 
 		if(in_array($status, \invoicing\InvoicingSetting::WITH_NOTE_STATUSES)) {
@@ -248,7 +266,21 @@ new \invoicing\InvoicingPage(function($data) {
 			}
 		}
 
-		$attachment = ($status === \invoicing\InvoicingSetting::STATUS_COMPLETED and empty($_FILES['attachment']['tmp_name']) === FALSE) ? $_FILES['attachment'] : NULL;
+		$attachment = NULL;
+
+		if($status === \invoicing\InvoicingSetting::STATUS_COMPLETED) {
+
+			$upload = \Upload::get('attachment');
+
+			if($upload->isTooBig()) {
+				throw new FailAction('invoicing\Event::attachmentSize');
+			}
+
+			if($upload->exists()) {
+				$attachment = $_FILES['attachment'];
+			}
+
+		}
 
 		$fw = new FailWatch();
 
@@ -265,7 +297,7 @@ new \invoicing\InvoicingPage(function($data) {
 			\invoicing\OutgoingEvent::WAITING, \invoicing\OutgoingEvent::FAILED => new ReloadAction('invoicing', 'Invoicing::status.queued'),
 		};
 
-	}, validate: ['canWrite'])
+	})
 ;
 
 new Page(function($data) {
@@ -280,13 +312,19 @@ new Page(function($data) {
 			throw new ReloadAction();
 		}
 
-		// Un jeton échu que la plateforme refuse de renouveler ne synchronise rien : le dire plutôt
-		// que d'annoncer une mise à jour.
-		if(\invoicing\PlatformLib::isConnected() === FALSE) {
-			throw new FailAction('invoicing\Event::expired');
-		}
+		try {
 
-		\invoicing\PlatformLib::synchronize($data->eStructure, TRUE);
+			// Un jeton échu que la plateforme refuse de renouveler ne synchronise rien : le dire plutôt
+			// que d'annoncer une mise à jour.
+			if(\invoicing\PlatformLib::isConnected() === FALSE) {
+				throw new FailAction('invoicing\Event::expired');
+			}
+
+			\invoicing\PlatformLib::synchronize($data->eStructure, TRUE);
+
+		} catch(\invoicing\PlatformUnreachableException $e) {
+			throw new FailAction($e->getFqn());
+		}
 
 		throw new ReloadAction('invoicing', 'Invoicing::synchronized');
 

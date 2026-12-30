@@ -65,6 +65,57 @@ class StructureInvite {
 
 	}
 
+	/*
+	 * Le lien d'un réseau suit le rôle et le sous-groupe choisis : celui qui existe, ou la place de celui que « Copier »
+	 * créera.
+	 */
+	static watchLink(node) {
+
+		const form = node.closest('form');
+
+		if(form === null) {
+			return;
+		}
+
+		const update = () => {
+
+			const role = form.querySelector('input[name="memberRole"]:checked');
+			const section = form.querySelector('select[name="memberSection"]');
+			const combination = (role?.value ?? '') +'-'+ (section?.value ?? '');
+			const links = [...node.querySelectorAll('[data-link]')];
+
+			links.forEach(link => link.classList.toggle('hide', link.dataset.link !== combination));
+			node.querySelector('[data-link-new]').classList.toggle('hide', links.some(link => link.dataset.link === combination));
+
+		};
+
+		form.addEventListener('change', update);
+
+		update();
+
+	}
+
+	/*
+	 * Le lien qui vient d'être créé prend la place du bouton qui l'a demandé, et se copie. Le navigateur peut refuser, le
+	 * clic étant passé : le lien reste affiché, avec le bouton qui le copie.
+	 */
+	static copyLink(node) {
+
+		node.closest('form').dispatchEvent(new Event('change'));
+
+		if(navigator.clipboard === undefined) {
+			return;
+		}
+
+		const button = node.querySelector('[data-copy-selector]');
+
+		navigator.clipboard.writeText(qs(button.dataset.copySelector).textContent).then(
+			() => Lime.Alert.showToast({message: button.dataset.message.encode(), key: 'copy', duration: 2000}),
+			() => {}
+		);
+
+	}
+
 	static watchProducerType(node) {
 
 		const form = node.closest('form');
@@ -123,6 +174,37 @@ class StructureInvite {
 			const structure = form.querySelector('input[name="structureProducer"]:checked');
 
 			question.classList.toggle('hide', structure === null || structure.dataset.placeMissing === undefined);
+
+		};
+
+		form.addEventListener('change', e => {
+
+			if(e.target.name === 'structureProducer') {
+				update();
+			}
+
+		});
+
+		update();
+
+	}
+
+	static watchShare(node) {
+
+		const form = node.closest('form');
+
+		if(form === null) {
+			return;
+		}
+
+		const texts = form.querySelectorAll('[data-share]');
+
+		// Sans ferme cochée, une phrase seule vaut pour toutes, plusieurs se contrediraient.
+		const update = () => {
+
+			const structure = form.querySelector('input[name="structureProducer"]:checked');
+
+			texts.forEach(text => text.classList.toggle('hide', (structure === null) ? texts.length > 1 : text.dataset.share.split(' ').includes(structure.value) === false));
 
 		};
 

@@ -49,7 +49,7 @@
 	min-width: 0;
 }
 
-.toolbox-pdf-week-plant > span {
+.toolbox-pdf-week-plant-name {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -70,7 +70,7 @@
 	width: 11mm;
 }
 
-.toolbox-pdf-weeks-sizes .toolbox-pdf-week-plant > span {
+.toolbox-pdf-weeks-sizes .toolbox-pdf-week-plant-name {
 	white-space: normal;
 	line-height: 1.15;
 }

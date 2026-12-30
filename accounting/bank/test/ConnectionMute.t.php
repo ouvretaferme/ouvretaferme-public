@@ -23,7 +23,7 @@ namespace bank;
 class ConnectionMuteTest extends \account\AccountingTest {
 
 	private function daysAgo(int $days): string {
-		return date('Y-m-d H:i:s', strtotime($days.' days ago'));
+		return date('Y-m-d H:i:s', \Clock::shift($days.' days ago'));
 	}
 
 	/**

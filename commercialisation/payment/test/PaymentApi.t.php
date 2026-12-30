@@ -40,7 +40,7 @@ class PaymentApiTest extends \dev\ApiTest {
 
 	}
 
-	/** Le formulaire « Ajouter un client », construit comme son doCreate (forme de amap/test/Customer). */
+	/** Le formulaire « Nouveau client », construit comme son doCreate (forme de amap/test/Customer). */
 	private function createCustomer(\structure\Structure $eStructure): \selling\Customer {
 
 		$eCustomer = new \selling\Customer([

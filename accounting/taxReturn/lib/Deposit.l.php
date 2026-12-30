@@ -46,6 +46,35 @@ class DepositLib extends DepositCrud {
 	}
 
 	/**
+	 * Verrouille l'exercice jusqu'à la fin de la transaction, puis dit si sa liasse est encore un brouillon. Le dépôt
+	 * prend le même verrou : aucun ne se glisse ensuite avant le commit. Le verrou se prend avant la première lecture de
+	 * la transaction, qui fige ce qu'elle verra des écritures précédentes.
+	 */
+	public static function isDraftForUpdate(\financialYear\FinancialYear $eFinancialYear): bool {
+
+		\financialYear\FinancialYear::model()->lockForUpdate($eFinancialYear);
+
+		return self::getCurrent($eFinancialYear)->empty();
+
+	}
+
+	/**
+	 * Première instruction de toute transaction qui écrit dans la liasse. La page en a lu l'état avant l'attente du
+	 * verrou : un dépôt validé entre-temps a figé sa photo, et ce qui s'écrirait après lui s'afficherait sans y être.
+	 */
+	public static function lockDraft(\financialYear\FinancialYear $eFinancialYear): void {
+
+		if(self::isDraftForUpdate($eFinancialYear)) {
+			return;
+		}
+
+		Deposit::model()->rollBack();
+
+		throw new \FailAction('taxReturn\Deposit::deposited');
+
+	}
+
+	/**
 	 * La photo de la liasse en vigueur de l'exercice quand elle est de ce formulaire, NULL sinon.
 	 */
 	public static function getCurrentPhoto(\financialYear\FinancialYear $eFinancialYear, string $form): ?array {
@@ -228,9 +257,7 @@ class DepositLib extends DepositCrud {
 
 		try {
 
-			\financialYear\FinancialYear::model()
-				->whereId($e['financialYear']['id'])
-				->getForUpdate();
+			\financialYear\FinancialYear::model()->lockForUpdate($e['financialYear']);
 
 			if(\company\TeletransmissionLib::hasTaxReturnPending($e['financialYear'], TRUE)) {
 				throw new \FailAction('taxReturn\Deposit::withdraw.pending');
@@ -406,8 +433,9 @@ class DepositLib extends DepositCrud {
 
 		$descriptions = TaxReturnLib::getForm2143Descriptions($eFinancialYear, $taxReturnData);
 
-		// Les calculs du changement de régime nomment les tiers, et ne servent qu'au détail d'une ligne
-		unset($taxReturnData['balances'], $taxReturnData['taxReturn']['accounts'], $taxReturnData['entryReceivables'], $taxReturnData['microGrants'], $taxReturnData['grantsLeft']);
+		// Les calculs du changement de régime nomment les tiers, et ne servent qu'au détail d'une ligne. Les cessions du
+		// registre ne servent qu'à refaire l'exonération après une saisie, et le 2152 garde celles qu'il déclare
+		unset($taxReturnData['balances'], $taxReturnData['taxReturn']['accounts'], $taxReturnData['entryReceivables'], $taxReturnData['microGrants'], $taxReturnData['grantsLeft'], $taxReturnData['disposalsRegistry']);
 
 		$eFinancialYearPrevious = \financialYear\FinancialYearLib::getPreviousFinancialYear($eFinancialYear);
 
@@ -490,6 +518,12 @@ class DepositLib extends DepositCrud {
 				$photo['taxReturnData']['declaration']['cases'] += [Form2143_2026Lib::DECLARATION_OLD_ADDRESS => Declaration2143Lib::getOldAddressCase(NULL)];
 			}
 
+		}
+
+		// 2033 jusqu'au format 5 : le 2033-F et le 2033-G se servaient ensemble, pour toute forme autre que l'entrepreneur
+		// individuel, que la photo disait par isCompany
+		if($e->getForm() === TaxReturnLib::FORM_2065_2033 and $e['photo']['version'] < 6) {
+			$photo['taxReturnData']['isIndividual'] = ($photo['taxReturnData']['isCompany'] === FALSE);
 		}
 
 		// 2143 jusqu'au format 3 : une dotation à la provision de l'article 73 A ne levait aucune alerte de minoration, et

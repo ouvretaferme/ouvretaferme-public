@@ -9,9 +9,11 @@ namespace amap;
  * La cagnotte est celle de la fiche que l'adhérent a chez le producteur (`customerProducer`) : elle
  * règle tous ses contrats réglés par la cagnotte chez ce producteur, et sa boutique avec eux. Tout
  * se calcule par cagnotte, à une part près : l'enveloppe de l'échéancier
- * (`getEnvelopesByCustomers()`), l'argent que ses échéances notées ont versé et que ses ventes n'ont
- * pas encore pris. Le reste, le solde libre, règle seul la cagnotte libre. La boutique, hors du
- * package, débite le solde entier sans lire l'enveloppe.
+ * (`getEnvelopesByCustomers()`), l'argent que ses échéances notées ont versé et que ses livraisons
+ * doivent encore prendre. Le reste, le solde libre, règle seul la cagnotte libre, et dit seul ce que
+ * le producteur a à rendre (`toReturn`, posé par `fillByProducer()`) ou peut rendre quand plus aucun
+ * contrat ne se règle par elle (`returnable`). La boutique, hors du package, débite le solde entier
+ * sans lire l'enveloppe.
  */
 class WalletLib {
 
@@ -56,6 +58,23 @@ class WalletLib {
 			}
 
 		\selling\Customer::model()->commit();
+
+	}
+
+	/**
+	 * Les fiches dont une transaction écrit les cagnottes, tenues ensemble avant toute autre lecture. Une lecture
+	 * simple fige ce que la transaction voit des règlements : une fiche prise après elle cacherait le crédit écrit
+	 * entre-temps par un autre, et ses ventes se diraient réglées en partie alors qu'elles le sont en entier.
+	 * Par identifiant croissant, pour que deux lots simultanés s'attendent sans se bloquer.
+	 */
+	public static function lockByCustomers(\Collection $cCustomer): void {
+
+		\selling\Customer::model()
+			->select('id')
+			->whereId('IN', array_values(array_unique($cCustomer->getIds())))
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection();
 
 	}
 
@@ -257,6 +276,8 @@ class WalletLib {
 		}
 
 		$eCustomer['balance'] = $eCustomer['wallet'];
+		$eCustomer['balanceReserved'] = self::getEnvelopesByCustomers(new \Collection([$eCustomer['id'] => $eCustomer]))[$eCustomer['id']];
+		$eCustomer['balanceFree'] = round($eCustomer['balance'] - $eCustomer['balanceReserved'], 2);
 
 		self::fillRefill($eCustomer, $eCustomerRefilled);
 
@@ -283,6 +304,7 @@ class WalletLib {
 			$eCustomer['refillUpcomingAt'] = SubscriptionPayment::model()
 				->whereSubscription($eSubscription)
 				->wherePaidAt(NULL)
+				->whereCheckReceivedAt(NULL)
 				->whereAmount('>', 0.0)
 				->whereDueAt('>', \Clock::date())
 				->sort(['dueAt' => SORT_ASC])
@@ -348,12 +370,21 @@ class WalletLib {
 	 * en cours dont il est le titulaire, signées et réglées par la cagnotte. Le second adhérent n'en a
 	 * pas, la cagnotte étant celle de la fiche du titulaire chez le producteur.
 	 *
+	 * L'onglet Règlements passe aussi ses souscriptions finies (`$cSubscriptionOver`) : la cagnotte dont
+	 * plus aucune souscription ne court y reste tant que son solde libre n'est pas nul, sous zéro compris, sans
+	 * recharge, qui ne règlerait plus rien. Celle d'un échéancier fini n'y est que pour ce qu'il a versé en trop.
+	 * Avec `$withRemaining`, il montre aussi celle qui garde un solde sans qu'aucun contrat ne s'y règle, comme
+	 * l'onglet du producteur (`getRemainingByProducer()`).
+	 *
 	 * Chaque fiche porte ce que le solde couvre (`fillCoverageByCustomers()`), `due` compris, et la
 	 * recharge et son retour (`fillRefill()`).
 	 */
-	public static function getForHome(\Collection $cSubscriptionRunning, \selling\Customer $eCustomer, \selling\Customer $eCustomerRefilled): \Collection {
+	public static function getForHome(\Collection $cSubscriptionRunning, \selling\Customer $eCustomer, \selling\Customer $eCustomerRefilled, \Collection $cSubscriptionOver = new \Collection(), bool $withRemaining = FALSE): \Collection {
 
-		if($cSubscriptionRunning->empty()) {
+		$running = $cSubscriptionRunning->getIds();
+		$subscriptions = array_merge($running, $cSubscriptionOver->getIds());
+
+		if($subscriptions === []) {
 			return new \Collection();
 		}
 
@@ -362,13 +393,40 @@ class WalletLib {
 				'id', 'customerProducer', 'paymentMode', 'invoicing',
 				'contract' => ['paymentMode', 'invoicing']
 			])
-			->whereId('IN', $cSubscriptionRunning)
+			->whereId('IN', $subscriptions)
 			->whereCustomer($eCustomer)
 			->whereStatus('!=', Subscription::DRAFT)
-			->getCollection()
-			->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::WALLET);
+			->getCollection();
 
-		if($cSubscription->empty()) {
+		$customersRunning = [];
+		$customersOver = [];
+		$customersScheduled = [];
+		$customersOther = [];
+
+		foreach($cSubscription as $eSubscription) {
+
+			$paymentMode = SubscriptionLib::getPaymentMode($eSubscription)[0];
+			$over = (in_array($eSubscription['id'], $running, TRUE) === FALSE);
+
+			if($withRemaining and $paymentMode !== Contract::WALLET) {
+				$customersOther[] = $eSubscription['customerProducer']['id'];
+			}
+
+			if($paymentMode === Contract::WALLET) {
+				if($over) {
+					$customersOver[] = $eSubscription['customerProducer']['id'];
+				} else {
+					$customersRunning[] = $eSubscription['customerProducer']['id'];
+				}
+			} else if($over and Contract::isScheduleMode($paymentMode)) {
+				$customersScheduled[] = $eSubscription['customerProducer']['id'];
+			}
+
+		}
+
+		$customers = array_unique(array_merge($customersRunning, $customersOver, $customersScheduled, $customersOther));
+
+		if($customers === []) {
 			return new \Collection();
 		}
 
@@ -378,17 +436,38 @@ class WalletLib {
 				'id', 'user', 'wallet',
 				'structure' => ['name']
 			])
-			->whereId('IN', $cSubscription->getColumnCollection('customerProducer'))
+			->whereId('IN', $customers)
 			->sort(['id' => SORT_ASC])
 			->getCollection(NULL, NULL, 'id');
 
 		self::fillCoverageByCustomers($cCustomer);
 
+		$customersRemaining = array_diff($customersOther, ($customersOther === []) ? [] : self::getIdsSettledByWallet($cCustomer));
+
 		foreach($cCustomer as $eCustomerProducer) {
+
 			self::fillRefill($eCustomerProducer, $eCustomerRefilled);
+
+			if(in_array($eCustomerProducer['id'], $customersRunning, TRUE) === FALSE) {
+				$eCustomerProducer['refill'] = FALSE;
+			}
+
+			// Aucune distribution ne compte sur cette cagnotte : l'adhérent en lit le solde, sans rien à y mettre.
+			if(in_array($eCustomerProducer['id'], $customersRemaining, TRUE)) {
+				$eCustomerProducer['due'] = FALSE;
+			}
+
 		}
 
-		return $cCustomer;
+		return $cCustomer->find(fn(\selling\Customer $eCustomerProducer) => (
+			in_array($eCustomerProducer['id'], $customersRunning, TRUE) or
+			(in_array($eCustomerProducer['id'], $customersOver, TRUE) and $eCustomerProducer['balanceFree'] !== 0.0) or
+			($eCustomerProducer['balanceFree'] > 0.0 and $eCustomerProducer['overpaid'] > 0.0) or
+			(
+				in_array($eCustomerProducer['id'], $customersRemaining, TRUE) and
+				($eCustomerProducer['beyondSeason'] > 0.0 or $eCustomerProducer['balanceFree'] < 0.0)
+			)
+		));
 
 	}
 
@@ -493,6 +572,9 @@ class WalletLib {
 	 * - `wallet`, vrai quand un contrat se règle par la cagnotte (`getContractsByProducer()`) ;
 	 * - `cCustomerWallet`, les cagnottes de ses adhérents (`getByContracts()`), que le tableau
 	 *   « Cagnotte » range par ce qu'elles demandent (`SubscriptionPaymentLib::getModesByProducer()`) ;
+	 * - `cCustomerRemaining`, celles des adhérents dont aucun contrat ne se règle par la cagnotte et qui
+	 *   gardent un solde (`getRemainingByProducer()`). Le même tableau les montre au producteur, et le
+	 *   bureau, qui ne lit pas les échéances, ne les lit pas ;
 	 * - `walletsDueByContract`, le nombre de cagnottes à recharger de chaque contrat, celles qui ne
 	 *   règlent pas la prochaine distribution (`due`), avec la première date que l'une d'elles ne
 	 *   couvre pas (`dueAt`, `NULL` quand seul le déjà livré manque), pour la ligne de la liste des
@@ -544,8 +626,193 @@ class WalletLib {
 
 		$eProducer['wallet'] = $cContract->notEmpty();
 		$eProducer['cCustomerWallet'] = $cCustomer;
+		$eProducer['cCustomerRemaining'] = self::getRemainingByProducer($eProducer);
 		$eProducer['walletsDueByContract'] = $walletsDueByContract;
 		$eProducer['invoiced'] = SaleLib::hasSubscriptionsInvoiced($eProducer);
+
+	}
+
+	/**
+	 * Ce que le producteur aura à rendre s'il quitte l'AMAP, `amount`, et à combien d'adhérents,
+	 * `customers` : ce que leurs souscriptions en cours ne prendront pas de leur cagnotte. Celle qui
+	 * règle aussi une souscription d'une autre AMAP du producteur garde son solde pour elle.
+	 */
+	public static function getReturnableAfterLeave(Producer $eProducer): array {
+
+		$cCustomer = self::getByContracts(self::getContractsByProducer($eProducer));
+
+		$customersElsewhere = self::getIdsSettledByWallet($cCustomer, SubscriptionLib::selectByProducer($eProducer)
+			->select('id')
+			->getCollection());
+
+		$amounts = $cCustomer
+			->find(fn(\selling\Customer $eCustomer) => in_array($eCustomer['id'], $customersElsewhere, TRUE) === FALSE)
+			->getColumn('beyondSeason');
+
+		$amounts = array_filter([...$amounts, ...self::getRemainingByProducer($eProducer)->getColumn('returnable')], fn(float $amount) => $amount > 0.0);
+
+		return ['amount' => round(array_sum($amounts), 2), 'customers' => count($amounts)];
+
+	}
+
+	/**
+	 * Les adhérents du rattachement dont aucun contrat ne se règle par la cagnotte et dont le solde libre n'est
+	 * pas vide, une fiche chez le producteur chacun, rangées par nom. Chacune porte ce que porte une cagnotte
+	 * de `getByContracts()`, `cSubscription` rangeant toutes ses souscriptions. Y entrent :
+	 * - ce que leurs échéances ont versé en trop, à rendre (`toReturn`) ;
+	 * - ce qui reste d'un contrat passé à un autre règlement, moins ce que des ventes livrées demandent encore
+	 *   (`beyondSeason`), et le solde passé sous zéro. Pas pour une fiche qui règle encore par la cagnotte une souscription d'une autre AMAP du producteur : elle
+	 *   n'a qu'une cagnotte, et la rendre ici prendrait l'argent qui règle là-bas.
+	 *
+	 * À part de `getByContracts()`, dont chaque fiche se lit « réglée par la cagnotte » (`BalanceLib`).
+	 * `$eCustomerOnly` n'en lit qu'une.
+	 */
+	private static function getRemainingByProducer(Producer $eProducer, \selling\Customer $eCustomerOnly = new \selling\Customer()): \Collection {
+
+		$cSubscription = SubscriptionLib::selectByProducer($eProducer)
+			->select([
+				'id', 'status', 'paymentMode', 'invoicing', 'customerProducer',
+				'customer' => ['status'],
+				'contract' => ['name', 'producer', 'paymentMode', 'invoicing']
+			])
+			->whereCustomerProducer($eCustomerOnly, if: $eCustomerOnly->notEmpty())
+			->getCollection(NULL, NULL, 'id');
+
+		$customersWallet = [];
+		$customersScheduled = [];
+
+		foreach($cSubscription as $eSubscription) {
+
+			$paymentMode = SubscriptionLib::getPaymentMode($eSubscription)[0];
+
+			if($paymentMode === Contract::WALLET) {
+				$customersWallet[] = $eSubscription['customerProducer']['id'];
+			} else if(Contract::isScheduleMode($paymentMode)) {
+				$customersScheduled[] = $eSubscription['customerProducer']['id'];
+			}
+
+		}
+
+		$cSubscription = $cSubscription->find(fn(Subscription $eSubscription) => (
+			in_array($eSubscription['customerProducer']['id'], $customersWallet, TRUE) === FALSE
+		));
+
+		if($cSubscription->empty()) {
+			return new \Collection();
+		}
+
+		$cCustomer = self::getCustomersBySubscriptions($cSubscription, filled: TRUE);
+
+		// Un adhérent de l'échéancier a d'ordinaire toute sa cagnotte réservée : sa couverture ne se calcule pas.
+		[$envelopes, $overpaid] = self::getSchedulePartsByCustomers($cCustomer);
+		$cCustomer = $cCustomer->find(fn(\selling\Customer $eCustomer) => (
+			$overpaid[$eCustomer['id']] > 0.0 or
+			round($eCustomer['wallet'] - $envelopes[$eCustomer['id']], 2) !== 0.0
+		));
+
+		self::fillCoverageByCustomers($cCustomer);
+
+		$customersElsewhere = self::getIdsSettledByWallet($cCustomer);
+
+		foreach($cCustomer as $eCustomer) {
+
+			self::fillSubscriptions($eCustomer, $cSubscription);
+
+			$isElsewhere = in_array($eCustomer['id'], $customersElsewhere, TRUE);
+
+			$eCustomer['toReturn'] = in_array($eCustomer['id'], $customersScheduled, TRUE) ? self::getOverpaidToReturn($eCustomer) : 0.0;
+			$eCustomer['returnable'] = ($eCustomer['toReturn'] > 0.0 or $isElsewhere) ? $eCustomer['toReturn'] : $eCustomer['beyondSeason'];
+			$eCustomer['isNegative'] = ($isElsewhere === FALSE and $eCustomer['balanceFree'] < 0.0);
+
+		}
+
+		return self::sortByName($cCustomer->find(fn(\selling\Customer $eCustomer) => (
+			$eCustomer['returnable'] > 0.0 or
+			$eCustomer['isNegative']
+		)));
+
+	}
+
+	/**
+	 * Les fiches dont une souscription au moins se règle par la cagnotte chez leur producteur, toutes AMAP
+	 * comprises : une fiche n'a qu'une cagnotte, que chacune de ses AMAP débite. `$cSubscriptionLeaving`, des
+	 * souscriptions qui la quittent, ne compte pas.
+	 */
+	private static function getIdsSettledByWallet(\Collection $cCustomer, \Collection $cSubscriptionLeaving = new \Collection()): array {
+
+		if($cCustomer->empty()) {
+			return [];
+		}
+
+		return array_unique(Subscription::model()
+			->select([
+				'id', 'customerProducer', 'paymentMode', 'invoicing',
+				'contract' => ['paymentMode', 'invoicing']
+			])
+			->whereCustomerProducer('IN', $cCustomer)
+			->whereId('NOT IN', $cSubscriptionLeaving, if: $cSubscriptionLeaving->notEmpty())
+			->whereStatus('!=', Subscription::DRAFT)
+			->getCollection()
+			->find(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::WALLET)
+			->getColumnCollection('customerProducer')
+			->getIds());
+
+	}
+
+	/**
+	 * L'argent que des adhérents garderaient en cagnotte si ce contrat se réglait autrement : leur nombre et le
+	 * total de leurs soldes libres, `[]` sans argent. Une souscription qui déroge garde son règlement.
+	 *
+	 * @return array{}|array{customers: int, amount: float}
+	 */
+	public static function getLeftByContract(Contract $eContract): array {
+
+		$eContract->expects(['id', 'paymentMode']);
+
+		if($eContract['paymentMode'] !== Contract::WALLET) {
+			return [];
+		}
+
+		return self::getLeft(Subscription::model()
+			->select(['id', 'customerProducer'])
+			->whereContract($eContract)
+			->wherePaymentMode(NULL)
+			->whereStatus('!=', Subscription::DRAFT)
+			->getCollection(NULL, NULL, 'id'));
+
+	}
+
+	/** `getLeftByContract()` pour une seule souscription, qui changerait de règlement sans son contrat. */
+	public static function getLeftBySubscription(Subscription $eSubscription): array {
+
+		if(SubscriptionLib::getPaymentMode($eSubscription)[0] !== Contract::WALLET) {
+			return [];
+		}
+
+		return self::getLeft(new \Collection([$eSubscription['id'] => $eSubscription]));
+
+	}
+
+	/** Sans les adhérents à qui il reste une autre souscription en cagnotte chez ce producteur, que leur solde règle. */
+	private static function getLeft(\Collection $cSubscriptionLeaving): array {
+
+		if($cSubscriptionLeaving->empty()) {
+			return [];
+		}
+
+		$cCustomer = self::getCustomersBySubscriptions($cSubscriptionLeaving, filled: TRUE);
+		$customersSettled = self::getIdsSettledByWallet($cCustomer, $cSubscriptionLeaving);
+
+		$cCustomer = $cCustomer->find(fn(\selling\Customer $eCustomer) => in_array($eCustomer['id'], $customersSettled, TRUE) === FALSE);
+
+		self::fillCoverageByCustomers($cCustomer);
+
+		$cCustomer = $cCustomer->find(fn(\selling\Customer $eCustomer) => $eCustomer['balanceFree'] > 0.0);
+
+		return $cCustomer->empty() ? [] : [
+			'customers' => $cCustomer->count(),
+			'amount' => round($cCustomer->sum('balanceFree'), 2)
+		];
 
 	}
 
@@ -582,8 +849,7 @@ class WalletLib {
 	}
 
 	/**
-	 * Le nombre de cagnottes que montre chacun des deux filtres de la page du bureau : celles des
-	 * adhérents, et celles des retirés dont le solde reste à rendre ou à recouvrer.
+	 * Le nombre de cagnottes que montre chacun des deux filtres de la page du bureau (`acceptRetired()`).
 	 *
 	 * @return array{active: int, retired: int}
 	 */
@@ -620,15 +886,18 @@ class WalletLib {
 	}
 
 	/**
-	 * Un retiré n'a plus de distribution à régler : sa cagnotte ne dit plus que le solde qui lui reste,
-	 * à rendre ou à recouvrer, et sort de la page quand il est à zéro.
+	 * La cagnotte d'un ancien adhérent reste parmi celles des adhérents tant qu'elle a une distribution à
+	 * régler ou qu'il lui manque quelque chose : le bureau la suit comme le producteur. Ensuite, elle ne
+	 * dit plus que le solde à rendre, sous le filtre des anciens adhérents, et sort de la page à zéro.
 	 */
 	private static function acceptRetired(\selling\Customer $eCustomer, bool $retired): bool {
 
+		$isClosed = ($eCustomer['retired'] and $eCustomer['upcomingAmount'] <= 0.0 and $eCustomer['missing'] <= 0.0);
+
 		if($retired) {
-			return ($eCustomer['retired'] and $eCustomer['balance'] !== 0.0);
+			return ($isClosed and $eCustomer['balance'] !== 0.0);
 		} else {
-			return ($eCustomer['retired'] === FALSE);
+			return ($isClosed === FALSE);
 		}
 
 	}
@@ -639,12 +908,16 @@ class WalletLib {
 	 * qu'elle règle chez ce producteur et non sur ces seuls contrats, puis :
 	 * - `cSubscription`, ses souscriptions de ces contrats que la cagnotte règle, rangées par contrat,
 	 *   dont la première mène à l'adhérent ;
-	 * - `retired`, vrai quand l'adhérent a quitté l'AMAP (sa fiche d'adhérent est inactive).
+	 * - `retired`, vrai quand l'adhérent a quitté l'AMAP (sa fiche d'adhérent est inactive) ;
+	 * - `toReturn`, ce que le producteur a à lui rendre. D'un ancien adhérent, ou quand toutes ces
+	 *   souscriptions sont résiliées, c'est ce que ni les ventes livrées ni les distributions à venir ne
+	 *   prendront (`beyondSeason`). Des autres, c'est le seul trop-versé de leurs échéances
+	 *   (`getOverpaidToReturn()`) : le reste du solde sert la boutique ou la saison suivante.
 	 *
 	 * Une cagnotte n'a plus rien à dire quand la saison de toutes ses souscriptions est passée, son
-	 * solde à zéro et rien ne manquant : elle sort de la liste.
+	 * solde à zéro et rien ne manquant : elle sort de la liste. `$eCustomerOnly` n'en lit qu'une.
 	 */
-	public static function getByContracts(\Collection $cContract): \Collection {
+	public static function getByContracts(\Collection $cContract, \selling\Customer $eCustomerOnly = new \selling\Customer()): \Collection {
 
 		if($cContract->empty()) {
 			return new \Collection();
@@ -653,10 +926,11 @@ class WalletLib {
 		$cSubscription = Subscription::model()
 			->select([
 				'id', 'status', 'paymentMode', 'invoicing', 'customerProducer',
-				'customer' => ['status'],
+				'customer' => ['name', 'status'],
 				'contract'
 			])
 			->whereContract('IN', $cContract)
+			->whereCustomerProducer($eCustomerOnly, if: $eCustomerOnly->notEmpty())
 			->whereStatus('!=', Subscription::DRAFT)
 			->getCollection(NULL, NULL, 'id');
 
@@ -670,33 +944,122 @@ class WalletLib {
 			return new \Collection();
 		}
 
-		// Les fiches des adhérents chez le producteur, lues sous l'AMAP ouverte par l'identifiant que leurs souscriptions portent
-		$cCustomer = \selling\Customer::model()
-			->select(['id', 'structure', 'user', 'wallet', 'name'])
-			->whereId('IN', $cSubscription->getColumnCollection('customerProducer'))
-			->getCollection(NULL, NULL, 'id');
+		$cCustomer = self::getCustomersBySubscriptions($cSubscription);
 
 		self::fillCoverageByCustomers($cCustomer);
 
-		$collator = \L::getCollator(TRUE);
-
 		foreach($cCustomer as $eCustomer) {
 
-			$eCustomer['cSubscription'] = $cSubscription
-				->find(fn(Subscription $eSubscription) => $eSubscription['customerProducer']->is($eCustomer))
-				->sort(fn(Subscription $e1, Subscription $e2) => $collator->compare($e1['contract']['name'], $e2['contract']['name']) ?: ($e1['id'] <=> $e2['id']));
+			self::fillSubscriptions($eCustomer, $cSubscription);
 
-			$eCustomer['retired'] = ($eCustomer['cSubscription']->first()['customer']['status'] === \selling\Customer::INACTIVE);
+			$eCustomer['toReturn'] = ($eCustomer['retired'] or self::hasSigned($eCustomer) === FALSE)
+				? $eCustomer['beyondSeason']
+				: self::getOverpaidToReturn($eCustomer);
+			$eCustomer['returnable'] = $eCustomer['toReturn'];
 
 		}
 
-		return $cCustomer
-			->find(fn(\selling\Customer $eCustomer) => (
-				$eCustomer['cSubscription']->contains(fn(Subscription $eSubscription) => $eSubscription['status'] === Subscription::SIGNED) or
-				$eCustomer['balance'] !== 0.0 or
-				$eCustomer['missing'] > 0.0
-			))
-			->sort(fn(\selling\Customer $e1, \selling\Customer $e2) => $collator->compare($e1->getName(), $e2->getName()) ?: ($e1['id'] <=> $e2['id']));
+		return self::sortByName($cCustomer->find(fn(\selling\Customer $eCustomer) => (
+			self::hasSigned($eCustomer) or
+			$eCustomer['balance'] !== 0.0 or
+			$eCustomer['missing'] > 0.0
+		)));
+
+	}
+
+	/**
+	 * Les fiches des adhérents de ces souscriptions chez le producteur, lues sous l'AMAP ouverte par
+	 * l'identifiant que les souscriptions portent, ou sous `$filled` celles dont le solde n'est pas nul.
+	 */
+	private static function getCustomersBySubscriptions(\Collection $cSubscription, bool $filled = FALSE): \Collection {
+
+		return \selling\Customer::model()
+			->select(['id', 'structure', 'user', 'wallet', 'name'])
+			->whereId('IN', $cSubscription->getColumnCollection('customerProducer'))
+			->whereWallet('!=', 0.0, if: $filled)
+			->getCollection(NULL, NULL, 'id');
+
+	}
+
+	/** Parmi ces souscriptions, celles de la fiche, rangées par contrat, et si l'adhérent a quitté l'AMAP. */
+	private static function fillSubscriptions(\selling\Customer $eCustomer, \Collection $cSubscription): void {
+
+		$collator = \L::getCollator(TRUE);
+
+		$eCustomer['cSubscription'] = $cSubscription
+			->find(fn(Subscription $eSubscription) => $eSubscription['customerProducer']->is($eCustomer))
+			->sort(fn(Subscription $e1, Subscription $e2) => $collator->compare($e1['contract']['name'], $e2['contract']['name']) ?: ($e1['id'] <=> $e2['id']));
+
+		$eCustomer['retired'] = ($eCustomer['cSubscription']->first()['customer']['status'] === \selling\Customer::INACTIVE);
+
+	}
+
+	/** Une souscription signée, finie ou non : une résiliée ne l'est plus. */
+	private static function hasSigned(\selling\Customer $eCustomer): bool {
+		return $eCustomer['cSubscription']->contains(fn(Subscription $eSubscription) => $eSubscription['status'] === Subscription::SIGNED);
+	}
+
+	/**
+	 * Le trop-versé des échéances que le solde libre porte encore. Tant que la cagnotte a des
+	 * distributions à régler, il les sert, et rien n'est à rendre.
+	 */
+	private static function getOverpaidToReturn(\selling\Customer $eCustomer): float {
+		return ($eCustomer['upcomingAmount'] > 0.0) ? 0.0 : min($eCustomer['overpaid'], $eCustomer['beyondSeason']);
+	}
+
+	/**
+	 * Ce que la résiliation d'une souscription de l'échéancier laisserait de ce trop-versé, dont `$released` qu'elle
+	 * sortirait de l'enveloppe (`SubscriptionPaymentLib::prepareCancel()`) :
+	 * - `returned`, ce que « Rendre » en a déjà rendu, une fois pris ce qui est encore à rendre à la fiche ;
+	 * - `toReturn`, vrai quand le reste serait tout entier à rendre. Faux quand il n'en reste rien, ou quand la
+	 *   cagnotte le prendra pour d'autres distributions ou pour des ventes déjà livrées.
+	 *
+	 * @return array{returned: float, toReturn: bool}
+	 */
+	public static function prepareOverpaid(Subscription $eSubscription, float $overpaid, float $released): array {
+
+		if($overpaid <= 0.0) {
+			return ['returned' => 0.0, 'toReturn' => FALSE];
+		}
+
+		$eCustomer = self::getCustomersBySubscriptions(new \Collection([$eSubscription]))->first();
+
+		self::fillCoverage($eCustomer);
+
+		$left = max(0.0, round($eCustomer['overpaidPaid'] + $released - $eCustomer['overpaidReturned'], 2));
+		$returned = max(0.0, round($overpaid - $left, 2));
+		$remaining = round($overpaid - $returned, 2);
+
+		return [
+			'returned' => $returned,
+			'toReturn' => (
+				$remaining > 0.0 and
+				$eCustomer['upcomingAmount'] <= 0.0 and
+				round($eCustomer['balanceFree'] + $released - $eCustomer['unpaid'], 2) >= $remaining
+			)
+		];
+
+	}
+
+	private static function sortByName(\Collection $cCustomer): \Collection {
+
+		$collator = \L::getCollator(TRUE);
+
+		return $cCustomer->sort(fn(\selling\Customer $e1, \selling\Customer $e2) => $collator->compare($e1->getName(), $e2->getName()) ?: ($e1['id'] <=> $e2['id']));
+
+	}
+
+	/**
+	 * Les cagnottes d'un rattachement nommées et rangées pour le bureau, qui connait l'adhérent par sa fiche dans
+	 * l'AMAP et non par celle du client chez le producteur.
+	 */
+	public static function sortForCollective(\Collection $cCustomer): \Collection {
+
+		foreach($cCustomer as $eCustomer) {
+			$eCustomer['name'] = $eCustomer['cSubscription']->first()['customer']->getName();
+		}
+
+		return self::sortByName($cCustomer);
 
 	}
 
@@ -768,18 +1131,27 @@ class WalletLib {
 	 * La cagnotte que « Créditer » vise, lue pour ce rattachement seulement : celle d'une fiche qui
 	 * règle par la cagnotte une souscription engagée d'un de ses contrats, avec ce que son solde
 	 * couvre. Vide pour toute autre fiche, celle d'une autre AMAP comprise : le geste ne crédite que
-	 * les cagnottes que les écrans du rattachement montrent (`getByContracts()`, même sélection).
+	 * les cagnottes que les écrans du rattachement montrent (`getByContracts()`, même sélection), et celle
+	 * passée sous zéro sans contrat à régler (`getNegativeForCredit()`).
 	 */
 	public static function getForCredit(Producer $eProducer, ?int $customer): \selling\Customer {
 
-		$cContract = self::getContractsByProducer($eProducer);
-
-		if($customer === NULL or $cContract->empty()) {
+		if($customer === NULL) {
 			return new \selling\Customer();
 		}
 
+		$cContract = self::getContractsByProducer($eProducer);
+
+		if($cContract->empty()) {
+			return self::getNegativeForCredit($eProducer, $customer);
+		}
+
 		$cSubscription = Subscription::model()
-			->select(['id', 'paymentMode', 'invoicing', 'contract'])
+			->select([
+				'id', 'paymentMode', 'invoicing',
+				'customer' => ['name'],
+				'contract'
+			])
 			->whereContract('IN', $cContract)
 			->whereCustomerProducer($customer)
 			->whereStatus('!=', Subscription::DRAFT)
@@ -790,14 +1162,18 @@ class WalletLib {
 		}
 
 		if($cSubscription->contains(fn(Subscription $eSubscription) => SubscriptionLib::getPaymentMode($eSubscription)[0] === Contract::WALLET) === FALSE) {
-			return new \selling\Customer();
+			return self::getNegativeForCredit($eProducer, $customer);
 		}
 
-		// La fiche est celle du client chez le producteur.
+		// La fiche est celle du client chez le producteur, sous le nom que le bureau connait (`sortForCollective()`).
 		$eCustomer = \selling\Customer::model()
 			->select(['id', 'structure', 'user', 'wallet', 'name'])
 			->whereId($customer)
 			->get();
+
+		if($eProducer['producer']->canSelling() === FALSE) {
+			$eCustomer['name'] = $cSubscription->first()['customer']->getName();
+		}
 
 		self::fillCoverage($eCustomer);
 
@@ -805,13 +1181,37 @@ class WalletLib {
 
 	}
 
+	/** Pour le producteur seul, comme la ligne « En retard » qui mène au geste (`getRemainingByProducer()`). */
+	private static function getNegativeForCredit(Producer $eProducer, int $customer): \selling\Customer {
+
+		if($eProducer['producer']->canManage() === FALSE) {
+			return new \selling\Customer();
+		}
+
+		$cCustomer = self::getRemainingByProducer($eProducer, new \selling\Customer(['id' => $customer]))
+			->find(fn(\selling\Customer $eCustomer) => $eCustomer['isNegative']);
+
+		return $cCustomer->empty() ? new \selling\Customer() : $cCustomer->first();
+
+	}
+
 	/**
-	 * La ligne de cagnotte que le panneau de « Créditer » décrit : un crédit par chèque, que le
-	 * producteur ou le bureau a reçu, daté d'aujourd'hui.
+	 * La ligne de cagnotte que le panneau de « Créditer » décrit : un règlement que le producteur ou le bureau a
+	 * reçu, daté d'aujourd'hui. Le chèque vient en tête et se propose d'avance ; un producteur qui n'en accepte pas
+	 * n'a de moyen proposé que s'il n'en a qu'un.
 	 */
 	public static function prepareCredit(Producer $eProducer, \selling\Customer $eCustomer): \payment\Wallet {
 
 		$eProducer->expects(['producer']);
+
+		$cMethod = SubscriptionPaymentLib::getMethods($eProducer['producer']);
+
+		// Le chèque, puis tous les moyens : la réunion ne le reprend pas.
+		$cMethodSorted = $cMethod
+			->find(fn(\payment\Method $eMethod) => $eMethod['fqn'] === \payment\MethodLib::CHECK)
+			->appendCollection($cMethod);
+
+		$eMethodFirst = $cMethodSorted->first();
 
 		$eWallet = new \payment\Wallet([
 			'source' => \payment\Wallet::IN_PAYMENT,
@@ -827,6 +1227,8 @@ class WalletLib {
 			'structure' => $eProducer['producer'],
 			'customer' => $eCustomer,
 			'status' => \payment\Payment::PAID,
+			'method' => ($eMethodFirst['fqn'] === \payment\MethodLib::CHECK or $cMethodSorted->count() === 1) ? $eMethodFirst : new \payment\Method(),
+			'cMethod' => $cMethodSorted,
 			'paidAt' => \Clock::date()
 		]);
 
@@ -835,15 +1237,10 @@ class WalletLib {
 	}
 
 	/**
-	 * « Créditer » : un chèque reçu par le producteur ou par le bureau crédite la cagnotte de son
-	 * montant, à la date de réception, avec la banque et les numéros en description. La ligne est une
-	 * ligne de cagnotte comme les autres (`\payment\WalletLib::create()`), dont l'auteur dit qui a
-	 * crédité, et son crédit règle les ventes livrées qui attendaient (`walletCreated`).
-	 *
-	 * Le moyen ne se poste pas : un crédit noté ici est un chèque. Il est posé devant la saisie, qui ne
-	 * peut pas le remplacer, et `build()` refuse un moyen que le producteur n'accepte plus
-	 * (`Payment::method.allowed`), comme `Producer::acceptCredit()` le refuse aux routes. Le montant,
-	 * la date et la description passent par `build()`.
+	 * « Créditer » : un règlement reçu par le producteur ou par le bureau crédite la cagnotte de son
+	 * montant, à son moyen et à la date de réception, avec sa référence en description, la banque et les numéros
+	 * d'un chèque. La ligne est une ligne de cagnotte comme les autres (`\payment\WalletLib::create()`), dont
+	 * l'auteur dit qui a crédité, et son crédit règle les ventes livrées qui attendaient (`walletCreated`).
 	 *
 	 * La cagnotte d'une signature antérieure à son ouverture se lit à zéro et ne se crédite pas encore :
 	 * elle s'ouvre dans la même transaction, comme une signature l'aurait ouverte
@@ -855,15 +1252,13 @@ class WalletLib {
 
 		$fw = new \FailWatch();
 
-		$eMethodCheck = \payment\MethodLib::getByFqn($eProducer['producer'], \payment\MethodLib::CHECK);
-
 		$eWallet = new \payment\Wallet([
 			'source' => \payment\Wallet::IN_PAYMENT,
 			'structure' => $eProducer['producer'],
 			'customer' => $eCustomer
 		]);
 
-		$eWallet->build(['amount', 'description', 'payment'], ['method' => $eMethodCheck['id']] + $input);
+		$eWallet->build(self::checkMethod($eProducer, $input['method'] ?? '') ? ['amount', 'description', 'payment'] : ['amount', 'description'], $input);
 
 		$fw->validate();
 
@@ -878,15 +1273,160 @@ class WalletLib {
 	}
 
 	/**
+	 * La fiche à qui « Rendre » rend, celle d'un adhérent du rattachement (`PaymentHistoryLib::getCustomer()`), et ce
+	 * que l'onglet Règlements permet de lui rendre (`returnable`), zéro quand il ne l'y range plus. Vide pour toute
+	 * autre fiche.
+	 */
+	public static function getForRefund(Producer $eProducer, ?int $customer): \selling\Customer {
+
+		$eCustomer = PaymentHistoryLib::getCustomer($eProducer, $customer, FALSE);
+
+		if($eCustomer->empty()) {
+			return $eCustomer;
+		}
+
+		$cCustomer = self::getByContracts(self::getContractsByProducer($eProducer), $eCustomer);
+
+		if($cCustomer->empty()) {
+			$cCustomer = self::getRemainingByProducer($eProducer, $eCustomer);
+		}
+
+		if($cCustomer->empty()) {
+			$eCustomer['returnable'] = 0.0;
+			return $eCustomer;
+		}
+
+		return $cCustomer->first();
+
+	}
+
+	/** Le débit que le panneau « Rendre » propose : tout ce qui est à rendre, aujourd'hui. */
+	public static function prepareRefund(Producer $eProducer, \selling\Customer $eCustomer): \payment\Wallet {
+
+		$eProducer->expects(['producer']);
+
+		$eWallet = new \payment\Wallet([
+			'source' => \payment\Wallet::OUT_PAYMENT,
+			'structure' => $eProducer['producer'],
+			'customer' => $eCustomer,
+			'amount' => $eCustomer['returnable'],
+			'createdAt' => \Clock::datetime()
+		]);
+
+		// Le champ de date lit la date de référence de la ligne de cagnotte (`Payment::getElement()`).
+		$eWallet['payment'] = new \payment\Payment([
+			'source' => \payment\Payment::WALLET,
+			'wallet' => $eWallet,
+			'structure' => $eProducer['producer'],
+			'customer' => $eCustomer,
+			'status' => \payment\Payment::PAID,
+			'method' => new \payment\Method(),
+			'cMethod' => SubscriptionPaymentLib::getMethods($eProducer['producer']),
+			'paidAt' => \Clock::date()
+		]);
+
+		return $eWallet;
+
+	}
+
+	/**
+	 * « Rendre » : le producteur note l'argent qu'il a rendu à l'adhérent, qui sort de sa cagnotte avec son moyen et
+	 * son jour, et `$description`, que l'adhérent lit aussi. Le moyen est l'un de ceux qu'un règlement noté à la main
+	 * accepte (`SubscriptionPaymentLib::getMethods()`).
+	 *
+	 * Le montant ne dépasse jamais ce qui se rend (`$eCustomer['returnable']`, `getForRefund()`) : au-delà, il
+	 * prendrait l'argent des échéances ou de la boutique. Jugé à l'entrée, il se juge encore sous le verrou de la fiche,
+	 * que tout mouvement de la cagnotte prend : un second envoi attend le premier, et ne trouve plus rien à rendre.
+	 */
+	public static function refund(Producer $eProducer, \selling\Customer $eCustomer, array $input, string $description): void {
+
+		$eProducer->expects(['producer']);
+		$eCustomer->expects(['returnable']);
+
+		$fw = new \FailWatch();
+
+		$eWallet = new \payment\Wallet([
+			'source' => \payment\Wallet::OUT_PAYMENT,
+			'structure' => $eProducer['producer'],
+			'customer' => $eCustomer,
+			// Une phrase du produit, que personne ne saisit.
+			'description' => $description
+		]);
+
+		$eWallet->build(self::checkMethod($eProducer, $input['method'] ?? '') ? ['amount', 'payment'] : ['amount'], $input);
+
+		$fw->validate();
+
+		self::checkRefund($eWallet, $eCustomer);
+
+		$fw->validate();
+
+		\payment\Wallet::model()->beginTransaction();
+
+			\selling\Customer::model()
+				->select('id')
+				->whereId($eCustomer)
+				->getForUpdate();
+
+			$eCustomerLocked = self::getForRefund($eProducer, $eCustomer['id']);
+
+			self::checkRefund($eWallet, $eCustomerLocked);
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => \payment\Wallet::model()->rollBack());
+
+			// Le débit écrit change le signe du montant.
+			$overpaid = min($eWallet['amount'], $eCustomerLocked['overpaid']);
+
+			\payment\WalletLib::create($eWallet);
+
+			WalletRefundLib::create(new WalletRefund([
+				'wallet' => $eWallet,
+				'overpaid' => $overpaid
+			]));
+
+		\payment\Wallet::model()->commit();
+
+	}
+
+	/**
+	 * Un règlement noté à la main sur une cagnotte porte l'un des moyens que l'AMAP accepte : `build()` laisse
+	 * passer l'effet de commerce, que le producteur garde pour ses clients professionnels. Le moyen se juge
+	 * avant lui, et ne lui passe que s'il est accepté : le refus est alors celui d'une échéance de l'AMAP.
+	 */
+	private static function checkMethod(Producer $eProducer, mixed $method): bool {
+
+		if(SubscriptionPaymentLib::getMethods($eProducer['producer'])->offsetExists((int)$method)) {
+			return TRUE;
+		}
+
+		SubscriptionPayment::fail('method.check');
+
+		return FALSE;
+
+	}
+
+	private static function checkRefund(\payment\Wallet $eWallet, \selling\Customer $eCustomer): void {
+
+		if($eCustomer['returnable'] <= 0.0) {
+			WalletRefund::fail('amount.empty');
+		} else if($eWallet['amount'] > $eCustomer['returnable']) {
+			WalletRefund::fail('amount.tooMuch', [$eCustomer['returnable']]);
+		}
+
+	}
+
+	/**
 	 * Les cagnottes que « Créditer des cagnottes » propose, celles des écrans du rattachement
-	 * (`getByContracts()`), rangées par nom. L'ancien adhérent n'y est que s'il doit encore : un
-	 * solde positif ou nul se rend, il ne se crédite pas. Chacune porte `owed`, le retard que l'onglet
-	 * Règlements dit aussi (`fillCoverageByCustomers()`).
+	 * (`getByContracts()`), rangées par nom. L'ancien adhérent n'y est que s'il lui manque quelque chose,
+	 * pour une livraison faite ou à venir : le reste de son solde se rend. Chacune porte `missing`, le
+	 * manque que l'onglet Règlements dit aussi, et `owed`, sa part livrée (`fillCoverageByCustomers()`).
 	 */
 	public static function getForCreditCollection(Producer $eProducer): \Collection {
 
-		return self::getByContracts(self::getContractsByProducer($eProducer))
-			->find(fn(\selling\Customer $eCustomer) => ($eCustomer['retired'] === FALSE or $eCustomer['balance'] < 0.0));
+		$cCustomer = self::getByContracts(self::getContractsByProducer($eProducer))
+			->find(fn(\selling\Customer $eCustomer) => ($eCustomer['retired'] === FALSE or $eCustomer['missing'] > 0.0));
+
+		return $eProducer['producer']->canSelling() ? $cCustomer : self::sortForCollective($cCustomer);
 
 	}
 
@@ -964,39 +1504,37 @@ class WalletLib {
 	}
 
 	/**
-	 * « Créditer des cagnottes » : les chèques reçus le même jour, une ligne par cagnotte, chacune
-	 * écrite comme `credit()` l'écrit. La date de réception est dite une fois pour le lot, le montant
-	 * et la banque sur chaque rang. Chaque rang se lit dans les seuls tableaux `$amounts` et
-	 * `$descriptions`, au rang de sa fiche, et le chèque est posé devant sa saisie, que le formulaire ne
-	 * peut pas remplacer. Un rang dont le montant et la banque sont vides n'écrit rien.
+	 * « Créditer des cagnottes » : les règlements reçus le même jour par le même moyen, une ligne par cagnotte,
+	 * chacune écrite comme `credit()` l'écrit. Le moyen et la date de réception sont dits une fois pour le lot, le
+	 * montant et la référence sur chaque rang. Chaque rang se lit dans les seuls tableaux `$amounts` et
+	 * `$descriptions`, au rang de sa fiche. Un rang dont le montant et la référence sont vides n'écrit rien.
 	 *
-	 * Tout le lot se juge avant la première écriture, sous un seul `FailWatch` : la date une fois, son
-	 * refus sous son champ, puis chaque rang par `buildIndex()`, son refus sous son montant ou sa banque,
+	 * Tout le lot se juge avant la première écriture, sous un seul `FailWatch` : le moyen et la date une fois, leur
+	 * refus sous leur champ, puis chaque rang par `buildIndex()`, son refus sous son montant ou sa référence,
 	 * et le bandeau nomme les rangs à corriger (`Producer::creditCollection`). Un refus n'écrit rien,
 	 * et un second envoi ne crédite pas deux fois ce qu'un premier aurait écrit en partie. Les lignes
-	 * s'écrivent ensuite dans une seule transaction, chaque cagnotte ouverte dans la même
-	 * (`enableByCustomer()`).
+	 * s'écrivent ensuite dans une seule transaction, toutes les fiches tenues d'abord (`lockByCustomers()`),
+	 * chaque cagnotte ouverte dans la même (`enableByCustomer()`).
 	 *
 	 * Rend le nombre de cagnottes créditées.
 	 */
-	public static function creditCollection(Producer $eProducer, \Collection $cCustomer, array $amounts, array $descriptions, string $paidAt): int {
+	public static function creditCollection(Producer $eProducer, \Collection $cCustomer, array $amounts, array $descriptions, string $method, string $paidAt): int {
 
 		$eProducer->expects(['producer']);
 
 		$fw = new \FailWatch();
 
-		$eMethodCheck = \payment\MethodLib::getByFqn($eProducer['producer'], \payment\MethodLib::CHECK);
-
 		$ePayment = new \payment\Payment([
 			'source' => \payment\Payment::WALLET,
 			'structure' => $eProducer['producer'],
 			'customer' => new \selling\Customer(),
+			'method' => new \payment\Method(),
 			'status' => \payment\Payment::PAID
 		]);
 
-		$ePayment->build(['method', 'paidAt'], ['method' => $eMethodCheck['id'], 'paidAt' => $paidAt]);
+		$ePayment->build(self::checkMethod($eProducer, $method) ? ['method', 'paidAt'] : ['paidAt'], ['method' => $method, 'paidAt' => $paidAt]);
 
-		// Une date refusée l'est une fois, sous son champ : les rangs ne la rejugent pas.
+		// Un moyen ou une date refusés le sont une fois, sous leur champ : les rangs ne les rejugent pas.
 		$properties = $fw->ok() ? ['amount', 'description', 'payment'] : ['amount', 'description'];
 
 		$amounts = array_map(fn($amount) => is_string($amount) ? $amount : '', $amounts);
@@ -1005,7 +1543,7 @@ class WalletLib {
 		$input = [
 			'amount' => $amounts,
 			'description' => $descriptions,
-			'method' => array_fill_keys($cCustomer->getKeys(), $eMethodCheck['id']),
+			'method' => array_fill_keys($cCustomer->getKeys(), $method),
 			'paidAt' => array_fill_keys($cCustomer->getKeys(), $paidAt)
 		];
 
@@ -1046,6 +1584,8 @@ class WalletLib {
 
 		\payment\Wallet::model()->beginTransaction();
 
+			self::lockByCustomers($cWallet->getColumnCollection('customer'));
+
 			foreach($cWallet as $eWallet) {
 
 				self::enableByCustomer($eWallet['customer']);
@@ -1066,18 +1606,28 @@ class WalletLib {
 	 * « Créditer » (`credit()`). Le crédit règle ensuite les ventes livrées qui attendaient
 	 * (`walletCreated`).
 	 *
+	 * Un chèque reçu qui vaut plus que l'échéance (`SubscriptionPayment::isCheckExceeding()`) crédite ce qu'il
+	 * vaut : c'est lui que le producteur dépose. L'enveloppe de l'échéancier ne compte que le montant de
+	 * l'échéance (`getEnvelopesByCustomers()`), et l'écart reste au solde libre.
+	 *
 	 * Rien ne vient du formulaire hors du moyen, que l'appelant a borné aux moyens du contrat
 	 * (`SubscriptionPaymentLib::getMethodsByPay()`), et de la date de réception `$paidAt`, aujourd'hui
-	 * pour `NULL` : le montant est celui de l'échéance lue en base, et les trois passent par `build()`
+	 * pour `NULL` : le montant est celui de l'échéance ou de son chèque, lu en base, et les trois passent par `build()`
 	 * (`Wallet::amount.positive`, `Payment::method.allowed`, `Payment::paidAt.future`). Aucune borne vers
 	 * le passé, comme au crédit d'une cagnotte (`credit()`). Un refus s'inscrit dans le `FailWatch` de
 	 * l'appelant, qui construit toutes les lignes d'un lot avant d'en écrire une.
 	 */
 	public static function prepareCreditBySchedule(SubscriptionPayment $eSubscriptionPayment, \payment\Method $eMethod, ?string $paidAt = NULL): \payment\Wallet {
 
-		$eSubscriptionPayment->expects(['amount', 'subscription' => ['customerProducer' => ['structure']]]);
+		$eSubscriptionPayment->expects(['subscription' => ['customerProducer' => ['structure']]]);
 
-		return self::prepareBySchedule(\payment\Wallet::IN_PAYMENT, $eSubscriptionPayment['subscription']['customerProducer'], $eSubscriptionPayment['amount'], $eMethod, $paidAt ?? \Clock::date());
+		return self::prepareBySchedule(
+			\payment\Wallet::IN_PAYMENT,
+			$eSubscriptionPayment['subscription']['customerProducer'],
+			SubscriptionPaymentLib::getAmountByMethod($eSubscriptionPayment, $eMethod),
+			$eMethod,
+			$paidAt ?? \Clock::date()
+		);
 
 	}
 
@@ -1134,66 +1684,301 @@ class WalletLib {
 	}
 
 	/**
-	 * L'enveloppe de l'échéancier de chacune de ces fiches, par identifiant de fiche : la somme des
-	 * échéances notées réglées de ses souscriptions de l'échéancier, au mode effectif, moins la part
-	 * de l'échéancier des ventes que la cagnotte a débitées (`SaleLib::getSalesSettledByWallet()`).
-	 * Zéro pour une fiche sans échéancier.
+	 * L'enveloppe de l'échéancier de chacune de ces fiches, par identifiant de fiche : ce que ses
+	 * échéances notées ont versé et que ses livraisons doivent encore prendre
+	 * (`getSchedulePartsByCustomers()`). Zéro pour une fiche sans échéancier.
+	 *
+	 * @return array<int, float>
+	 */
+	public static function getEnvelopesByCustomers(\Collection $cCustomer): array {
+		return self::getSchedulePartsByCustomers($cCustomer)[0];
+	}
+
+	/**
+	 * Ce que les échéances notées réglées de chacune de ces fiches ont versé dans la cagnotte et que
+	 * les ventes de l'échéancier n'ont pas pris, en deux parts, par identifiant de fiche :
+	 * - l'enveloppe, réservée à ce que ses souscriptions de l'échéancier, au mode effectif, ont encore à
+	 *   faire régler ;
+	 * - le trop-versé, ce que ces échéances ont versé au-delà du montant de leurs souscriptions, quand
+	 *   celui-ci baisse après coup (une résiliation, une date annulée, une absence déduite). Aucune
+	 *   livraison ne l'attend plus, et il rejoint le solde libre.
+	 *
+	 * Une échéance réglée d'avance n'est pas du trop-versé : le montant de sa souscription la couvre. Ce
+	 * qu'un chèque déposé a crédité de plus que son échéance (`SubscriptionPayment::getCredited()`) est déjà
+	 * au solde libre, et n'est du trop-versé qu'une fois la souscription entièrement réglée.
+	 *
+	 * Le trop-versé se compte par suite de souscriptions qu'un changement de formule signé relie
+	 * (`SubscriptionRequestLib::getSignedBySubscriptions()`), la nouvelle réglant avec ses échéances ce
+	 * que l'ancienne n'a pas réglé, et l'inverse (`SubscriptionPaymentLib::getForAmounts()`). Entre deux
+	 * suites, en revanche, rien ne se compense : ce qu'un contrat a encore à recevoir ne retient pas ce
+	 * qu'un autre a reçu de trop.
+	 *
+	 * Une livraison réglée autrement que par la cagnotte, en espèces ou sur sa facture, n'attend plus
+	 * l'argent des échéances : elle se retire du montant à régler.
 	 *
 	 * Toute échéance notée compte, que sa note ait crédité la cagnotte ou non : la note s'écrit
 	 * avant le crédit, et la référence `wallet` après lui. Une échéance notée avant que la note
 	 * crédite la compte donc aussi, sans que son argent soit dans le solde.
 	 *
-	 * Une vente débitée l'est entière (`SaleLib::debitWallet()`), et remboursée, son net par la
-	 * cagnotte revient à zéro (`SaleLib::refundWallet()`) : seul ce net dit qu'elle a pris l'argent.
+	 * Une vente débitée l'est d'abord des lignes de l'échéancier (`SubscriptionPaymentLib::getSettledWallet()`), et
+	 * remboursée, son net par la cagnotte revient à zéro (`SaleLib::refundWallet()`) : seul ce net dit
+	 * qu'elle a pris l'argent.
 	 *
-	 * @return array<int, float>
+	 * Le trop-versé que « Rendre » a rendu, puis qu'une souscription doit de nouveau (une distribution
+	 * rétablie), n'est plus dans la cagnotte : l'échéance qui le redemande
+	 * (`SubscriptionPaymentLib::createRemaining()`) le sort de l'enveloppe jusqu'à son règlement.
+	 *
+	 * @return array{array<int, float>, array<int, float>} les enveloppes, puis les trop-versés
 	 */
-	public static function getEnvelopesByCustomers(\Collection $cCustomer): array {
+	private static function getSchedulePartsByCustomers(\Collection $cCustomer): array {
 
 		$envelopes = array_fill_keys($cCustomer->getIds(), 0.0);
+		$overpaid = $envelopes;
+		$asked = $envelopes;
+
+		foreach(self::getScheduleChainsByCustomers($cCustomer) as ['customer' => $customer, 'reserved' => $chainReserved, 'overpaid' => $chainOverpaid, 'asked' => $chainAsked]) {
+			$envelopes[$customer] = round($envelopes[$customer] + $chainReserved, 2);
+			$overpaid[$customer] = round($overpaid[$customer] + $chainOverpaid, 2);
+			$asked[$customer] = round($asked[$customer] + $chainAsked, 2);
+		}
+
+		$cCustomerAsked = $cCustomer->find(fn(\selling\Customer $eCustomer) => $asked[$eCustomer['id']] > 0.0);
+
+		foreach(WalletRefundLib::getOverpaidByCustomers($cCustomerAsked) as $customer => $returned) {
+			$envelopes[$customer] = round($envelopes[$customer] - min($asked[$customer], max(0.0, round($returned - $overpaid[$customer], 2))), 2);
+		}
+
+		return [$envelopes, $overpaid];
+
+	}
+
+	/**
+	 * Les suites de souscriptions de l'échéancier de ces fiches (`getSchedulePartsByCustomers()`), rangées par
+	 * identifiant de leur première souscription. Chacune porte :
+	 * - `customer`, sa fiche, et `last`, la souscription qui porte ce qui reste à régler ;
+	 * - `credited`, ce que ses échéances réglées ont crédité, et `due`, ce qu'elles ont à régler ;
+	 * - `reserved`, sa part de l'enveloppe, et `overpaid`, son trop-versé ;
+	 * - `asked`, ce que ses échéances non réglées demandent au-delà du montant de ses souscriptions.
+	 *
+	 * @return array<int, array{customer: int, last: int, credited: float, due: float, reserved: float, overpaid: float, asked: float}>
+	 */
+	private static function getScheduleChainsByCustomers(\Collection $cCustomer): array {
+
+		if($cCustomer->empty()) {
+			return [];
+		}
 
 		$cSubscription = Subscription::model()
 			->select([
-				'id', 'customerProducer', 'paymentMode', 'invoicing',
-				'contract' => ['paymentMode', 'invoicing']
+				'id', 'customerProducer', 'unitPrice', 'number', 'paymentMode', 'invoicing',
+				'contract' => ['profile', 'absence', 'paymentMode', 'invoicing']
 			])
 			->whereCustomerProducer('IN', $cCustomer)
+			->sort(['id' => SORT_ASC])
 			->getCollection(NULL, NULL, 'id')
 			->find(fn(Subscription $eSubscription) => Contract::isScheduleMode(SubscriptionLib::getPaymentMode($eSubscription)[0]));
 
 		if($cSubscription->empty()) {
-			return $envelopes;
+			return [];
 		}
 
+		$paid = array_fill_keys($cSubscription->getIds(), 0.0);
+		$credited = $paid;
+		$debited = $paid;
+		$settledOtherwise = $paid;
+		$unpaid = $paid;
+
 		$cSubscriptionPayment = SubscriptionPayment::model()
-			->select(['subscription', 'amount'])
+			->select(['subscription', 'amount', 'paidAt', 'wallet' => ['amount']])
 			->whereSubscription('IN', $cSubscription)
-			->wherePaidAt('!=', NULL)
 			->getCollection();
 
 		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
-			$customer = $cSubscription[$eSubscriptionPayment['subscription']['id']]['customerProducer']['id'];
-			$envelopes[$customer] = round($envelopes[$customer] + $eSubscriptionPayment['amount'], 2);
+
+			$id = $eSubscriptionPayment['subscription']['id'];
+
+			if($eSubscriptionPayment['paidAt'] === NULL) {
+				$unpaid[$id] = round($unpaid[$id] + ($eSubscriptionPayment['amount'] ?? 0.0), 2);
+				continue;
+			}
+
+			$paid[$id] = round($paid[$id] + $eSubscriptionPayment['amount'], 2);
+			$credited[$id] = round($credited[$id] + $eSubscriptionPayment->getCredited(), 2);
 		}
 
 		$cItem = \selling\Item::model()
-			->select(['sale', 'subscription', 'netPriceIncludingVat'])
+			->select(['sale' => ['preparationStatus', 'paymentStatus'], 'subscription', 'netPriceIncludingVat'])
 			->whereSubscription('IN', $cSubscription)
 			->whereIngredientOf(NULL)
 			->getCollection();
 
-		if($cItem->empty()) {
-			return $envelopes;
+		$debitedBySale = self::getDebitedBySales($cItem->getColumnCollection('sale'));
+
+		foreach($cItem as $eItem) {
+
+			$id = $eItem['subscription']['id'];
+			$eSale = $eItem['sale'];
+
+			if($debitedBySale[$eSale['id']] > 0.0) {
+				$debited[$id] = round($debited[$id] + $eItem['netPriceIncludingVat'], 2);
+			} else if(
+				$eSale['paymentStatus'] === \selling\Sale::PAID and
+				$eSale['preparationStatus'] !== \selling\Sale::CANCELED
+			) {
+				$settledOtherwise[$id] = round($settledOtherwise[$id] + $eItem['netPriceIncludingVat'], 2);
+			}
+
 		}
 
-		$sales = array_values(array_unique($cItem->getColumnCollection('sale')->getIds()));
+		SubscriptionDistributionLib::fillAmountsBySubscriptions($cSubscription);
+
+		$roots = [];
+
+		foreach(SubscriptionRequestLib::getSignedBySubscriptions($cSubscription) as $eSubscriptionRequest) {
+			$idFrom = $eSubscriptionRequest['subscription']['id'];
+			$roots[$eSubscriptionRequest['subscriptionNew']['id']] = $roots[$idFrom] ?? $idFrom;
+		}
+
+		$chains = [];
+
+		foreach($cSubscription as $id => $eSubscription) {
+
+			$root = $roots[$id] ?? $id;
+
+			$chains[$root] ??= ['customer' => $eSubscription['customerProducer']['id'], 'paid' => 0.0, 'credited' => 0.0, 'debited' => 0.0, 'due' => 0.0, 'unpaid' => 0.0, 'amount' => 0.0];
+
+			$chains[$root]['last'] = $id;
+			$chains[$root]['unpaid'] = round($chains[$root]['unpaid'] + $unpaid[$id], 2);
+			$chains[$root]['amount'] = round($chains[$root]['amount'] + $eSubscription['amountShown'], 2);
+			$chains[$root]['paid'] = round($chains[$root]['paid'] + $paid[$id], 2);
+			$chains[$root]['credited'] = round($chains[$root]['credited'] + $credited[$id], 2);
+			$chains[$root]['debited'] = round($chains[$root]['debited'] + $debited[$id], 2);
+			$chains[$root]['due'] = round($chains[$root]['due'] + $eSubscription['amountShown'] - $settledOtherwise[$id], 2);
+
+		}
+
+		foreach($chains as $root => ['paid' => $chainPaid, 'credited' => $chainCredited, 'debited' => $chainDebited, 'due' => $chainDue, 'unpaid' => $chainUnpaid, 'amount' => $chainAmount]) {
+
+			$chainDue = max(0.0, $chainDue);
+
+			// Ce que les ventes ont déjà pris n'est plus dans la cagnotte
+			$left = round($chainPaid - $chainDebited, 2);
+			$leftCredited = round($chainCredited - $chainDebited, 2);
+
+			$released = max(0.0, min($left, SubscriptionPaymentLib::getOverpaid($chainPaid, $chainPaid, $chainDue)));
+
+			$chains[$root]['due'] = $chainDue;
+			$chains[$root]['reserved'] = round($left - $released, 2);
+			$chains[$root]['overpaid'] = max(0.0, min($leftCredited, SubscriptionPaymentLib::getOverpaid($chainPaid, $chainCredited, $chainDue)));
+			$chains[$root]['asked'] = max(0.0, min($chainUnpaid, round($chainPaid + $chainUnpaid - $chainAmount, 2)));
+
+		}
+
+		return $chains;
+
+	}
+
+	/**
+	 * Ce que « Rendre » a pu rendre de l'argent de chacune de ces souscriptions de l'échéancier, rangé par
+	 * identifiant, sans celles dont rien n'a pu être rendu :
+	 * - `returned`, ce que les autres contrats de la fiche n'expliquent pas de ce qui lui a été rendu, au plus ce
+	 *   que ses échéances ont crédité ;
+	 * - `margin`, ce que ces échéances ont crédité au-delà de ce qu'elles ont à régler, négatif quand elles ne le
+	 *   règlent pas.
+	 *
+	 * Un remboursement est noté sur la fiche et non sur un contrat (`WalletRefund`) : il s'attribue d'abord au
+	 * trop-versé que les autres contrats portent encore et à ce que leurs échéances redemandent déjà. L'argent d'un
+	 * contrat passé à un autre règlement a pu être rendu aussi, et se retire de même.
+	 *
+	 * @return array<int, array{returned: float, margin: float}>
+	 */
+	public static function getReturnedBySubscriptions(\Collection $cSubscription): array {
+
+		$cCustomer = $cSubscription->getColumnCollection('customerProducer', index: 'id');
+		$left = array_filter(WalletRefundLib::getOverpaidByCustomers($cCustomer));
+
+		if($left === []) {
+			return [];
+		}
+
+		$cCustomerReturned = $cCustomer->find(fn(\selling\Customer $eCustomer) => array_key_exists($eCustomer['id'], $left));
+
+		$chains = self::getScheduleChainsByCustomers($cCustomerReturned);
+
+		$cSubscriptionPayment = SubscriptionPayment::model()
+			->select(['subscription' => ['customerProducer', 'paymentMode', 'invoicing', 'contract' => ['paymentMode', 'invoicing']], 'amount', 'wallet' => ['amount']])
+			->whereSubscription('IN', new SubscriptionModel()
+				->select('id')
+				->whereCustomerProducer('IN', $cCustomerReturned)
+				->getSql())
+			->wherePaidAt('!=', NULL)
+			->getCollection();
+
+		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+
+			$eSubscription = $eSubscriptionPayment['subscription'];
+
+			if(Contract::isScheduleMode(SubscriptionLib::getPaymentMode($eSubscription)[0]) === FALSE) {
+				$customer = $eSubscription['customerProducer']['id'];
+				$left[$customer] = round($left[$customer] - $eSubscriptionPayment->getCredited(), 2);
+			}
+
+		}
+
+		foreach($chains as ['customer' => $customer, 'last' => $last, 'overpaid' => $chainOverpaid, 'asked' => $chainAsked]) {
+			if($cSubscription->offsetExists($last) === FALSE) {
+				$left[$customer] = round($left[$customer] - $chainOverpaid - $chainAsked, 2);
+			}
+		}
+
+		$returned = [];
+
+		foreach($chains as ['customer' => $customer, 'last' => $last, 'credited' => $chainCredited, 'due' => $chainDue]) {
+
+			if($cSubscription->offsetExists($last) === FALSE) {
+				continue;
+			}
+
+			$chainReturned = max(0.0, min($left[$customer], $chainCredited));
+
+			if($chainReturned > 0.0) {
+				$returned[$last] = ['returned' => $chainReturned, 'margin' => round($chainCredited - $chainDue, 2)];
+				$left[$customer] = round($left[$customer] - $chainReturned, 2);
+			}
+
+		}
+
+		return $returned;
+
+	}
+
+	/**
+	 * Ce que la cagnotte a réglé de chacune de ces ventes, net de ce qui lui a été rendu, par
+	 * identifiant de vente. `$lock` lit les règlements sous verrou, pour un appelant qui en tire un
+	 * montant à écrire : une lecture simple rendrait l'instantané de sa transaction.
+	 *
+	 * @return array<int, float>
+	 */
+	public static function getDebitedBySales(\Collection $cSale, bool $lock = FALSE): array {
+
+		$sales = array_values(array_unique($cSale->getIds()));
+
+		if($sales === []) {
+			return [];
+		}
+
 		$debited = array_fill_keys($sales, 0.0);
 
-		$cPayment = \payment\Payment::model()
+		$mPayment = \payment\Payment::model()
 			->select(['sale', 'amountIncludingVat', 'method' => ['fqn']])
 			->whereSale('IN', $sales)
-			->whereStatus(\payment\Payment::PAID)
-			->getCollection();
+			->whereStatus(\payment\Payment::PAID);
+
+		if($lock) {
+			$mPayment->option('for-update');
+		}
+
+		$cPayment = $mPayment->getCollection();
 
 		foreach($cPayment as $ePayment) {
 
@@ -1204,16 +1989,7 @@ class WalletLib {
 
 		}
 
-		foreach($cItem as $eItem) {
-
-			if($debited[$eItem['sale']['id']] > 0.0) {
-				$customer = $cSubscription[$eItem['subscription']['id']]['customerProducer']['id'];
-				$envelopes[$customer] = round($envelopes[$customer] - $eItem['netPriceIncludingVat'], 2);
-			}
-
-		}
-
-		return $envelopes;
+		return $debited;
 
 	}
 
@@ -1239,10 +2015,15 @@ class WalletLib {
 	 *    sans case, ne se compte pas comme couverte et n'arrête pas le parcours.
 	 *
 	 * Ce qui est posé :
-	 * - `balance`, le solde, zéro tant que la cagnotte n'est pas ouverte, et `balanceFree`, le solde
-	 *   libre, que tout ce qui suit compare ;
+	 * - `balance`, le solde, zéro tant que la cagnotte n'est pas ouverte, et ses deux parts,
+	 *   `balanceReserved`, l'enveloppe de l'échéancier, et `balanceFree`, le solde libre, que tout ce qui
+	 *   suit compare ;
+	 * - `overpaid`, ce que les échéances ont versé au-delà du montant de leurs contrats et que personne n'a rendu,
+	 *   que le solde libre porte : `overpaidPaid`, tout ce qu'elles ont versé en trop
+	 *   (`getSchedulePartsByCustomers()`), moins `overpaidReturned`, ce que « Rendre » en a rendu
+	 *   (`WalletRefundLib::getOverpaidByCustomers()`) ;
 	 * - `owed`, ce que le solde libre ne règle pas des ventes livrées impayées, le retard que l'onglet
-	 *   Règlements met à encaisser et que « Créditer des cagnottes » dit sur chaque rang ;
+	 *   Règlements met à encaisser et qui met en alerte le rang de « Créditer des cagnottes » ;
 	 * - `coveredUntil`, la dernière date dont le cumul tient dans le solde, et `coveredCount`, le
 	 *   nombre de distributions couvertes ;
 	 * - `uncoveredAt`, la première date que le solde ne couvre pas, et `missing`, ce qui manque pour la
@@ -1254,7 +2035,9 @@ class WalletLib {
 	 * - `upcomingAmount`, le montant de toutes les dates à venir ;
 	 * - `coversSeason`, vrai quand rien ne manque, ni avant ni pendant ce qui reste de la saison ;
 	 * - `beyondSeason`, le solde au-delà de la saison, qui reste dans la cagnotte : la recharge n'est
-	 *   pas plafonnée au reste de la saison, la cagnotte servant aussi la boutique ;
+	 *   pas plafonnée au reste de la saison, la cagnotte servant aussi la boutique. Ce que des factures
+	 *   demandent ou demanderont des livraisons en cagnotte en sort
+	 *   (`SaleLib::getWalletInvoicedByCustomers()`) ;
 	 * - `missingSeason`, à l'inverse, ce qui manque au solde pour régler les ventes livrées impayées et
 	 *   toutes les dates à venir, que l'onglet Règlements du producteur porte en reste dû ;
 	 * - `upcomingAmounts`, le montant de chaque date à venir, rangé par date, que lit le manque à une
@@ -1281,7 +2064,8 @@ class WalletLib {
 			$unpaidByCustomer[$eSale['customer']['id']] += $eSale['walletPart'];
 		}
 
-		$envelopes = self::getEnvelopesByCustomers($cCustomer);
+		[$envelopes, $overpaid] = self::getSchedulePartsByCustomers($cCustomer);
+		$returned = WalletRefundLib::getOverpaidByCustomers($cCustomer);
 
 		[$amountsByCustomer, $contractsByCustomer, $amountsBySubscription] = self::getUpcomingAmountsByCustomers($cCustomer);
 
@@ -1325,7 +2109,11 @@ class WalletLib {
 			$upcomingAmount = round(array_sum($amounts), 2);
 
 			$eCustomer['balance'] = $balance;
+			$eCustomer['balanceReserved'] = $envelopes[$eCustomer['id']];
 			$eCustomer['balanceFree'] = $balanceFree;
+			$eCustomer['overpaidPaid'] = $overpaid[$eCustomer['id']];
+			$eCustomer['overpaidReturned'] = $returned[$eCustomer['id']];
+			$eCustomer['overpaid'] = max(0.0, round($eCustomer['overpaidPaid'] - $eCustomer['overpaidReturned'], 2));
 			$eCustomer['unpaid'] = $unpaid;
 			$eCustomer['owed'] = max(0.0, round($unpaid - $balanceFree, 2));
 			$eCustomer['coveredUntil'] = $coveredUntil;
@@ -1341,6 +2129,14 @@ class WalletLib {
 			$eCustomer['upcomingContracts'] = $contractsByCustomer[$eCustomer['id']];
 			$eCustomer['upcomingBySubscription'] = $amountsBySubscription[$eCustomer['id']];
 
+		}
+
+		// Seule une fiche à qui il reste de l'argent demande cette lecture
+		$cCustomerBeyond = $cCustomer->find(fn(\selling\Customer $eCustomer) => $eCustomer['beyondSeason'] > 0.0, clone: FALSE);
+		$invoiced = SaleLib::getWalletInvoicedByCustomers($cCustomerBeyond);
+
+		foreach($cCustomerBeyond as $eCustomer) {
+			$eCustomer['beyondSeason'] = max(0.0, round($eCustomer['beyondSeason'] - $invoiced[$eCustomer['id']], 2));
 		}
 
 	}

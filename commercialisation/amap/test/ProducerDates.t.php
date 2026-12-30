@@ -68,35 +68,35 @@ class ProducerDatesTest extends DistributionFixtureTest {
 
 		$this->assertEquals(
 			['2027-01-07', '2027-01-21', '2027-02-04', '2027-02-18', '2027-03-04'],
-			DistributionHolderLib::getRhythmDates(Producer::W2, '2027-01-07', '2027-03-31', $dates),
+			DistributionHolderLib::getRhythmDates(Producer::W2, '2027-01-07', '2027-03-31', $dates, [4]),
 			'une semaine sur deux se compte sur le calendrier : le 4 février garde son rang, et le 25 février absent ne décale pas le 4 mars'
 		);
 
 		$this->assertEquals(
 			['2027-01-07', '2027-01-20', '2027-02-04'],
-			DistributionHolderLib::getRhythmDates(Producer::W2, '2027-01-07', '2027-02-10', ['2027-01-07', '2027-01-14', '2027-01-20', '2027-01-28', '2027-02-04']),
+			DistributionHolderLib::getRhythmDates(Producer::W2, '2027-01-07', '2027-02-10', ['2027-01-07', '2027-01-14', '2027-01-20', '2027-01-28', '2027-02-04'], [4]),
 			'le jeudi 21 janvier avancé au mercredi 20 garde son rang dans le rythme'
 		);
 
 		$this->assertEquals(
 			['2027-01-14', '2027-02-11', '2027-03-11'],
-			DistributionHolderLib::getRhythmDates(Producer::W4, '2027-01-14', '2027-03-31', $dates),
+			DistributionHolderLib::getRhythmDates(Producer::W4, '2027-01-14', '2027-03-31', $dates, [4]),
 			'une semaine sur quatre part du début de la période, pas de la première date de l\'AMAP'
 		);
 
 		$this->assertEquals(
 			['2027-01-07', '2027-02-04', '2027-03-04'],
-			DistributionHolderLib::getRhythmDates(Producer::M1, '2027-01-01', '2027-03-31', $dates),
+			DistributionHolderLib::getRhythmDates(Producer::M1, '2027-01-01', '2027-03-31', $dates, [4]),
 			'chaque mois prend sa première date, même annulée : le mois de février ne glisse pas au 11'
 		);
 
 		$this->assertEquals(
 			['2027-01-21'],
-			DistributionHolderLib::getRhythmDates(Producer::M1, '2027-01-15', '2027-02-10', $dates),
+			DistributionHolderLib::getRhythmDates(Producer::M1, '2027-01-15', '2027-02-10', $dates, [4]),
 			'la période borne le rythme, et le mois part du 15 janvier : le 4 février est dans le même mois que le 21 janvier'
 		);
 
-		$rhythm = DistributionHolderLib::getRhythmDates(Producer::M1, '2026-11-26', '2027-03-24', $this->thursdays('2026-11-26', '2027-03-18'));
+		$rhythm = DistributionHolderLib::getRhythmDates(Producer::M1, '2026-11-26', '2027-03-24', $this->thursdays('2026-11-26', '2027-03-18'), [4]);
 
 		$this->assertEquals(
 			['2026-11-26', '2026-12-31', '2027-01-28', '2027-03-04'],
@@ -105,13 +105,13 @@ class ProducerDatesTest extends DistributionFixtureTest {
 		);
 
 		// Le contrat ouvert sur ces dates se résume par leurs écarts (`ContractLib::getFrequency()`).
-		$this->assertEquals(Producer::M1, ContractLib::getFrequency($rhythm), 'des dates à quatre ou cinq semaines d\'écart ne se lisent pas « une fois par mois »');
+		$this->assertEquals(Producer::M1, ContractLib::getFrequency($rhythm, [4]), 'des dates à quatre ou cinq semaines d\'écart ne se lisent pas « une fois par mois »');
 
 		// Des lundis : le 1er mars sépare un mois qui finit le 28 février d'un mois qui finirait le 3 mars,
 		// et le 29 mars d'un mois compté depuis le 28 février plutôt que depuis le 31 janvier.
 		$this->assertEquals(
 			['2027-02-01', '2027-03-01', '2027-04-05', '2027-05-03'],
-			DistributionHolderLib::getRhythmDates(Producer::M1, '2027-01-31', '2027-05-31', ['2027-02-01', '2027-02-08', '2027-02-15', '2027-02-22', '2027-03-01', '2027-03-08', '2027-03-15', '2027-03-22', '2027-03-29', '2027-04-05', '2027-04-12', '2027-04-19', '2027-04-26', '2027-05-03', '2027-05-10']),
+			DistributionHolderLib::getRhythmDates(Producer::M1, '2027-01-31', '2027-05-31', ['2027-02-01', '2027-02-08', '2027-02-15', '2027-02-22', '2027-03-01', '2027-03-08', '2027-03-15', '2027-03-22', '2027-03-29', '2027-04-05', '2027-04-12', '2027-04-19', '2027-04-26', '2027-05-03', '2027-05-10'], [4]),
 			'un mois ajouté au 31 janvier déborde sur mars, ou le mois suivant se compte depuis le 28 février'
 		);
 
@@ -119,7 +119,7 @@ class ProducerDatesTest extends DistributionFixtureTest {
 		// le 30 mars reste dans le mois qu'il a ouvert.
 		$this->assertEquals(
 			['2027-01-31', '2027-02-28', '2027-03-31'],
-			DistributionHolderLib::getRhythmDates(Producer::M1, '2027-01-31', '2027-04-30', ['2027-01-31', '2027-02-27', '2027-02-28', '2027-03-30', '2027-03-31']),
+			DistributionHolderLib::getRhythmDates(Producer::M1, '2027-01-31', '2027-04-30', ['2027-01-31', '2027-02-27', '2027-02-28', '2027-03-30', '2027-03-31'], [4]),
 			'la borne d\'un mois court n\'est pas son dernier jour'
 		);
 
@@ -447,7 +447,7 @@ class ProducerDatesTest extends DistributionFixtureTest {
 		$cDistribution = DistributionLib::getByAmap($eStructure);
 
 		DistributionHolderLib::fillDistributions($eStructure, $cDistribution);
-		DistributionHolderLib::fillOffRhythm(ProducerLib::getByAmap($eStructure), $cDistribution);
+		DistributionHolderLib::fillOffRhythm(ProducerLib::getByAmap($eStructure), $cDistribution, ConfigurationLib::getWeekdaysByStructure($eStructure));
 
 		return array_values(array_filter(
 			$cDistribution->getIds(),

@@ -2,36 +2,30 @@
 namespace user;
 
 /**
- * L'écran « Connexions admin » de l'administration : les filtres et le tableau des connexions des
+ * L'écran « Connexions des administrateurs » de l'administration : les filtres et le tableau des connexions des
  * administrateurs.
  */
 class ConnectionLogUi {
 
 	public function getSearch(\Search $search, int $nLog, \Collection $cUserAdmin): string {
 
-		$form = new \util\FormUi();
-
 		$users = [];
 
 		foreach($cUserAdmin as $eUser) {
-			$users[$eUser['id']] = $eUser->getName();
+			$users[$eUser['id']] = decode($eUser->getName());
 		}
 
-		$h = $form->openAjax('/user/admin/connection', ['method' => 'get', 'class' => 'util-search']);
-			$h .= $form->searchField($form->select('user', $users, $search->get('user'), ['placeholder' => s("Tous les administrateurs")]));
-			$h .= $form->searchField($form->select('action', [
+		return \main\AdminUi::getSearch($search, [
+			['name' => 'ip', 'group' => s("Adresse IP"), 'text' => s("Adresse IP {value}", '{value}'), 'pattern' => \main\AdminUi::IP],
+			['name' => 'user', 'group' => s("Administrateur"), 'values' => $users, 'chips' => TRUE],
+			['name' => 'action', 'group' => s("Connexion"), 'chips' => TRUE, 'values' => [
 				ConnectionLogLib::FILTER_PASSWORD => s("Mot de passe"),
 				ConnectionLogLib::FILTER_AUTO => s("Reconnexion automatique"),
 				ConnectionLogLib::FILTER_UNKNOWN => s("Reconnexion depuis une adresse inconnue"),
 				ConnectionLogLib::FILTER_EXTERNAL => s("En tant qu'un autre compte"),
-			], $search->get('action'), ['placeholder' => s("Toutes les connexions")]));
-			$h .= $form->searchField($form->text('ip', $search->get('ip'), ['placeholder' => s("Adresse")]));
-			$h .= $form->searchField($form->date('from', $search->get('from')));
-			$h .= $form->searchField($form->date('to', $search->get('to')));
-			$h .= $form->searchSubmit('/user/admin/connection', $search->notEmpty(), $nLog);
-		$h .= $form->close();
-
-		return $h;
+			]],
+			...\main\AdminUi::getSearchPeriod($search),
+		], '/user/admin/connection', s("Administrateur, IP, date"), $nLog);
 
 	}
 
@@ -41,101 +35,118 @@ class ConnectionLogUi {
 			return '<div class="util-empty">'.s("Aucune connexion à afficher.").'</div>';
 		}
 
-		$h = '<div class="util-overflow-xs">';
-			$h .= '<table class="tr-even tr-hover">';
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th>'.s("Quand").'</th>';
-						$h .= '<th>'.s("Administrateur").'</th>';
-						$h .= '<th>'.s("Connexion").'</th>';
-						$h .= '<th class="hide-sm-down">'.s("Appareil").'</th>';
-						$h .= '<th>'.s("Adresse").'</th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
-				$h .= '<tbody>';
+		$h = '<table class="util-table-stack util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list">';
+			$h .= '<thead class="thead-sticky">';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Quand").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Administrateur").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Connexion").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Appareil").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Adresse").'</th>';
+					$h .= '<th class="util-table-stack-card-only"></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
 
-				foreach($cLog as $eLog) {
+			foreach($cLog as $eLog) {
 
-					$h .= '<tr>';
-						$h .= '<td>'.\util\DateUi::numeric($eLog['createdAt']).'</td>';
-						$h .= '<td>'.$this->getUser($eLog['eUserAdministrator']).'</td>';
-						$h .= '<td>'.$this->getConnection($eLog).'</td>';
-						$h .= '<td class="hide-sm-down">'.self::p('device')->values[$eLog['device']].'</td>';
-						$h .= '<td>'.encode($eLog['ip']).'</td>';
-					$h .= '</tr>';
+				$device = self::p('device')->values[$eLog['device']];
+				$ip = encode($eLog['ip']);
 
-				}
+				$h .= '<tr class="util-table-row-open">';
+					$h .= '<td class="util-table-stack-action util-table-stack-action-text">'.\util\DateUi::numeric($eLog['createdAt']).'</td>';
+					$h .= '<td class="util-list-subject"><a href="/user/admin/?id='.$eLog['eUserAdministrator']['id'].'" class="util-table-row-name">'.$eLog['eUserAdministrator']->getName().'</a></td>';
+					$h .= '<td>';
+						$h .= '<div class="util-table-stack-table-only">'.$this->getConnection($eLog).'</div>';
+						$h .= '<div class="util-annotation util-table-stack-card-only">'.implode(' · ', [$this->getConnection($eLog, isCard: TRUE), $device, $ip]).'</div>';
+					$h .= '</td>';
+					$h .= '<td class="util-table-stack-table-only">'.$device.'</td>';
+					$h .= '<td class="util-table-stack-table-only">'.$ip.'</td>';
+					$h .= '<td class="util-table-stack-action util-table-stack-card-only"><a href="'.AdminUi::urlUser($eLog['eUserAdministrator']).'">'.\Asset::icon('chevron-right').'</a></td>';
+				$h .= '</tr>';
 
-				$h .= '</tbody>';
-			$h .= '</table>';
-		$h .= '</div>';
+			}
 
-		return $h;
+			$h .= '</tbody>';
+		$h .= '</table>';
 
-	}
-
-	public function getHeader(User $eUser, int $nLog): string {
-
-		$h = \main\DesignUi::getTitle('h3', encode($eUser->getName()).' '.\main\DesignUi::getCounter(\util\TextUi::number($nLog)));
-
-		if($eUser['email'] !== NULL) {
-			$h .= '<p>'.encode($eUser['email']).'</p>';
-		}
-
-		return $h;
+		return \main\AdminUi::getBlock($h);
 
 	}
 
-	public function getCollectionByUser(User $eUser, \Collection $cLog): string {
+	public function getCollectionByUser(User $eUser, \Collection $cLog, int $nLog): string {
 
 		if($cLog->empty()) {
-			return '<div class="util-empty">'.s("Aucune connexion à afficher.").'</div>';
+			return \main\AdminUi::getBlock('<div class="util-empty">'.s("Aucune connexion à afficher.").'</div>', s("Historique des connexions"));
 		}
 
-		$h = '<div class="util-overflow-xs">';
-			$h .= '<table class="tr-even tr-hover">';
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th>'.s("Quand").'</th>';
-						$h .= '<th>'.s("Action").'</th>';
-						$h .= '<th>'.s("Appareil").'</th>';
-						$h .= '<th>'.s("Adresse").'</th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
-				$h .= '<tbody>';
+		$h = '<table class="util-table-stack util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list">';
+			$h .= '<thead class="thead-sticky">';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Quand").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Action").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Appareil").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Adresse").'</th>';
+					$h .= '<th class="util-table-stack-card-only"></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
 
-				foreach($cLog as $eLog) {
+			foreach($cLog as $eLog) {
 
-					$h .= '<tr>';
-						$h .= '<td>'.\util\DateUi::numeric($eLog['createdAt']).'</td>';
-						$h .= '<td>'.$this->getActionByUser($eUser, $eLog).'</td>';
-						$h .= '<td>'.$this->getDevice($eLog).'</td>';
-						$h .= '<td><a href="/user/admin/?ip='.encode($eLog['ip']).'">'.encode($eLog['ip']).'</a></td>';
-					$h .= '</tr>';
+				$eUserOther = self::getUserOther($eUser, $eLog);
+				$device = $this->getDevice($eLog);
+				$ip = '<a href="/user/admin/?ip='.encode($eLog['ip']).'">'.encode($eLog['ip']).'</a>';
 
-				}
+				$h .= '<tr'.($eUserOther->empty() ? '' : ' class="util-table-row-open"').'>';
+					$h .= '<td class="util-table-stack-action util-table-stack-action-text">'.\util\DateUi::numeric($eLog['createdAt']).'</td>';
+					$h .= '<td class="util-list-subject">'.$this->getActionByUser($eUser, $eLog, $eUserOther).'</td>';
+					$h .= '<td>';
+						$h .= '<div class="util-table-stack-table-only">'.$device.'</div>';
+						$h .= '<div class="util-annotation util-table-stack-card-only">'.$device.' · '.$ip.'</div>';
+					$h .= '</td>';
+					$h .= '<td class="util-table-stack-table-only">'.$ip.'</td>';
+					$h .= '<td class="util-table-stack-action util-table-stack-card-only">';
+						// Sans autre compte à ouvrir, un chevron caché garde les dates alignées d'un rang à l'autre
+						$h .= $eUserOther->empty() ? '<span class="not-visible">'.\Asset::icon('chevron-right').'</span>' : '<a href="'.AdminUi::urlUser($eUserOther).'">'.\Asset::icon('chevron-right').'</a>';
+					$h .= '</td>';
+				$h .= '</tr>';
 
-				$h .= '</tbody>';
-			$h .= '</table>';
-		$h .= '</div>';
+			}
 
-		return $h;
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		return \main\AdminUi::getBlock($h, s("Historique des connexions").' '.\main\DesignUi::getCounter(\util\TextUi::number($nLog)));
 
 	}
 
 	/**
-	 * Une ligne `LOGIN_EXTERNAL` porte le compte emprunté dans `user` et l'administrateur dans
-	 * `userAction` : elle se lit depuis l'un ou depuis l'autre selon le compte affiché.
+	 * L'autre compte d'une connexion en tant que. Une ligne `LOGIN_EXTERNAL` porte le compte emprunté dans `user` et
+	 * l'administrateur dans `userAction` : elle se lit depuis l'un ou depuis l'autre selon le compte affiché. Vide pour
+	 * toute autre connexion, et pour celles d'avant le 15/04/2026, qui ne disent pas quel administrateur.
 	 */
-	protected function getActionByUser(User $eUser, Log $eLog): string {
+	private static function getUserOther(User $eUser, Log $eLog): User {
+
+		if($eLog['action'] !== Log::LOGIN_EXTERNAL) {
+			return new User();
+		}
+
+		return $eLog['userAction']->is($eUser) ? $eLog['user'] : $eLog['userAction'];
+
+	}
+
+	protected function getActionByUser(User $eUser, Log $eLog, User $eUserOther): string {
 
 		if($eLog['action'] === Log::LOGIN_EXTERNAL) {
 
-			if($eLog['userAction']->is($eUser)) {
-				return s("En tant que {value}", $this->getUser($eLog['user']));
-			} else {
-				return s("Par {value}, en tant que ce compte", $this->getUser($eLog['userAction']));
+			if($eUserOther->empty()) {
+				return s("Par un administrateur, en tant que ce compte");
 			}
+
+			$link = '<a href="/user/admin/?id='.$eUserOther['id'].'" class="util-table-row-name">'.$eUserOther->getName().'</a>';
+
+			return $eLog['userAction']->is($eUser) ? s("En tant que {value}", $link) : s("Par {value}, en tant que ce compte", $link);
 
 		}
 
@@ -161,16 +172,15 @@ class ConnectionLogUi {
 
 	}
 
-	protected function getUser(User $eUser): string {
-
-		return '<a href="/user/admin/?id='.$eUser['id'].'">'.encode($eUser->getName()).'</a>';
-
-	}
-
-	protected function getConnection(Log $eLog): string {
+	/** Au bureau, le lien ouvre la liste ; au téléphone, la page du compte, la liste n'ayant qu'un rang à toucher encore. */
+	protected function getConnection(Log $eLog, bool $isCard = FALSE): string {
 
 		if($eLog['action'] === Log::LOGIN_EXTERNAL) {
-			return s("En tant que {value}", $this->getUser($eLog['eUserBorrowed']));
+
+			$url = $isCard ? AdminUi::urlUser($eLog['eUserBorrowed']) : '/user/admin/?id='.$eLog['eUserBorrowed']['id'];
+
+			return s("En tant que {value}", '<a href="'.$url.'">'.$eLog['eUserBorrowed']->getName().'</a>');
+
 		}
 
 		$h = self::p('action')->values[$eLog['action']];

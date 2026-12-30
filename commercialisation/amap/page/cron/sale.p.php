@@ -13,10 +13,14 @@ new Page()
 	/**
 	 * Toutes les heures aussi, bien que la livraison ne change qu'à minuit : un passage manqué se
 	 * rattrape à l'heure suivante et non le lendemain.
+	 *
+	 * Un producteur sorti quitte la boutique après cette livraison, qui solde ce qu'il devait la veille, et dans
+	 * l'heure quand c'est un geste qui le libère : une date posée entre-temps ne vend rien d'un ancien.
 	 */
 	->cron('deliver', function($data) {
 
 		\amap\SaleLib::deliverDue();
+		\amap\ProducerLib::releaseArchived();
 
 	}, interval: '0 * * * *');
 ?>

@@ -11,17 +11,22 @@ namespace design;
  * `:where(.util-table-stack-md-down)` (`component.css`, après la carte du téléphone). Le relevé lit `reboot.css` et
  * `component.css` par `\dev\CssLib::parseRules()`. Une règle de la carte est une règle posée sous
  * `not all and (min-width: 768px)` dont un sélecteur nomme util-table-stack, util-list-cards, util-link-cover (le
- * lien qui couvre la carte), le plateau de util-list-swipe (util-list-swiped, util-list-dragging) ou
+ * lien qui couvre la carte), util-table-row-menu (la roue qui l'ouvre), util-table-row-name, util-table-row-fold et util-table-row-detail (le nom inerte, le rang qui se déplie et son détail), le plateau de util-list-swipe (util-list-swiped, util-list-dragging) ou
  * `[data-list-press]`, dont les scripts suivent la carte, hors util-list-row et util-table-cross. Une règle qui
  * écarte util-list-row par `:not()` reste une règle de la carte. Le plateau nomme util-list-row dans
  * `:is(tr, .util-list-row)`, qui vaut tout rang, et reste dans le relevé. Chaque
  * jumeau porte, dans la même feuille, les mêmes déclarations dans le même ordre, et les mêmes sélecteurs une fois la garde
  * retirée, où une classe de la largeur de l'écran est devenue celle qui joue de 768 à 991 px (`PALIER`). La garde
  * suit la classe de la liste ou `[data-list-press]`, ou commence le sélecteur en ancêtre quand il ne nomme pas de
- * liste, et un jumeau ne joint aucun sélecteur sans garde. Une règle posée sous 450 ou 576 px n'a pas de jumeau, et
- * une règle posée au-dessus de 450 ou 576 px y perd cette condition.
+ * liste, et un jumeau ne joint aucun sélecteur sans garde. Une règle posée sous 384, 450 ou 576 px n'a pas de jumeau, et
+ * une règle posée au-dessus de 384, 450 ou 576 px y perd cette condition. Quand elle reprend les sélecteurs d'une autre
+ * règle de la carte, le jumeau les porte toutes les deux, dans le même ordre.
  *
- * La table de rangs util-list-row, util-list-cards-rows, est hors du relevé comme eux.
+ * La table de rangs util-list-row, util-list-cards-rows, est hors du relevé comme eux. util-cards-rows-sm-down et ses
+ * util-cards-row-* aussi : ce sont des cartes dès 768 px, sans variante de tablette. Un sélecteur qui commence par eux
+ * reste une règle de la carte s'il les joint à autre chose dans un `:is()` ou un `:where()`, ou s'il nomme aussi un
+ * tableau, une liste, leur rang ou util-link-cover-wide, comme celui qui les cite plus loin. util-deck-rows-sm-down, des
+ * decks lus en lignes au téléphone, suit la même règle.
  *
  * Ce qu'elle ne voit pas, et qui reste à la relecture :
  * - une règle de la carte dont aucun sélecteur ne nomme ce que le relevé lit (`tr.tr-sub`), qui peut rester sans
@@ -85,6 +90,13 @@ class TableStackMdDownSentinelTest extends \Test {
 
 		$this->assertEquals([], self::getGaps("@media not all and (min-width: 768px) {\n\t@media not all and (min-width: 576px) {\n\t\t.util-table-stack { color: red; }\n\t}\n\t.util-list-row { color: red; }\n\ttable.util-list-cards > tbody > .util-list-row { color: red; }\n}\n"), 'une règle sous 576 px et une règle de util-list-row n\'ont pas de jumeau');
 		$this->assertEquals([], self::getGaps("@media not all and (min-width: 768px) {\n\ttable.util-list-cards.util-list-cards-rows > thead { display: none; }\n}\n"), 'une règle de la table de rangs util-list-row n\'a pas de jumeau');
+		$this->assertEquals([], self::getGaps("@media not all and (min-width: 768px) {\n\t.util-cards-rows-sm-down a.util-link-cover { color: red; }\n\t:where(.util-cards-rows-sm-down > *):has(a.util-link-cover) { color: red; }\n\t.util-cards-row-media > :has(+ .util-card-foot > :not(.util-link-cover)) { color: red; }\n}\n"), 'une règle de util-cards-rows-sm-down n\'a pas de jumeau');
+		$this->assertEquals(5, count(self::getGaps("@media not all and (min-width: 768px) {\n\t:where(.util-table-row, .util-cards-rows-sm-down > *):has(a.util-link-cover) { color: red; }\n\t:is(.util-cards-rows-sm-down, .util-table-stack) > * { color: red; }\n\t.util-cards-rows-sm-down > *, .util-list-cards > tr { color: red; }\n\t.util-cards-rows-sm-down tr:has(a.util-link-cover) { color: red; }\n\ta.util-link-cover:not(.util-cards-rows-sm-down *) { color: red; }\n}\n")), 'une règle de la carte qui cite util-cards-rows-sm-down, sans jumeau');
+		$this->assertEquals(4, count(self::getGaps("@media not all and (min-width: 768px) {\n\t:where(.util-cards-rows-sm-down > *, .util-cards > *):has(a.util-link-cover) { color: red; }\n\t:where(.util-cards-rows-sm-down > *, .util-link-cover-wide > * > *):has(a.util-link-cover) { color: red; }\n\t.util-cards-rows-sm-down .util-link-cover-wide > .stick-xs a.util-link-cover { color: red; }\n\t.util-cards-row-media th a.util-link-cover { color: red; }\n}\n")), 'une règle de la carte qui commence par util-cards-rows-sm-down, sans jumeau');
+
+		$this->assertEquals([], self::getGaps("@media not all and (min-width: 768px) {\n\t.util-deck-rows-sm-down .util-deck > .util-list-swipe { color: red; }\n\t.util-deck-rows-sm-down .util-table-row-menu:active { color: red; }\n}\n"), 'une règle de util-deck-rows-sm-down n\'a pas de jumeau');
+		$this->assertEquals(4, count(self::getGaps("@media not all and (min-width: 768px) {\n\t.util-deck-rows-sm-down tr > .util-list-swipe { color: red; }\n\t.util-deck-rows-sm-down .util-table-row > .util-list-swipe { color: red; }\n\t.util-deck-rows-sm-down .util-list-cards { color: red; }\n\t.util-table-row > .util-list-swipe, .util-deck-rows-sm-down .util-list-swipe { color: red; }\n}\n")), 'une règle qui nomme un tableau, une liste ou leur rang, sans jumeau');
+		$this->assertEquals(4, count(self::getGaps("@media not all and (min-width: 768px) {\n\t.util-deck-rows-sm-down [data-list-press] > * { color: red; }\n\t.util-deck-rows-sm-down-foo .util-list-swipe { color: red; }\n\t.util-deck-rows-sm-down .util-table-row-menu-foo { color: red; }\n\t.util-deck-rows-sm-down .util-list-swipe-foo { color: red; }\n}\n")), 'une règle de l\'appui tenu, ou d\'un nom qui commence comme un nom dispensé, sans jumeau');
 
 		$state = "@media not all and (min-width: 768px) {\n\ttable.util-list-cards > tbody > tr:not(.util-list-row, :has(> .util-table-stack-lead-cell)) { display: grid; }\n}\n";
 		$stateTwin = "@media (min-width: 768px) {\n\t@media not all and (min-width: 992px) {\n\t\ttable.util-list-cards:where(.util-table-stack-md-down) > tbody > tr:not(.util-list-row, :has(> .util-table-stack-lead-cell)) { display: grid; }\n\t}\n}\n";
@@ -100,6 +112,12 @@ class TableStackMdDownSentinelTest extends \Test {
 		$palier = "@media not all and (min-width: 768px) {\n\t@media (min-width: 576px) {\n\t\t:is(.stick-sm, .stick-md) > .util-table-stack:has(> .hide-sm-down) { color: red; }\n\t}\n}\n";
 		$palierTwin = "@media (min-width: 768px) {\n\t@media not all and (min-width: 992px) {\n\t\t:is(.stick-md) > .util-table-stack:where(.util-table-stack-md-down):has(> .hide-md-up) { color: red; }\n\t}\n}\n";
 		$this->assertEquals([], self::getGaps($palier.$palierTwin), 'au-dessus de 576 px, la condition tombe et les classes du palier changent');
+
+		$wide = "@media not all and (min-width: 768px) {\n\t.util-table-stack { display: flex; }\n\t@media (min-width: 384px) {\n\t\t.util-table-stack { display: grid; }\n\t}\n\t@media not all and (min-width: 384px) {\n\t\t.util-table-stack { color: red; }\n\t}\n}\n";
+		$wideTwin = "@media (min-width: 768px) {\n\t@media not all and (min-width: 992px) {\n\t\t.util-table-stack:where(.util-table-stack-md-down) { display: flex; }\n\t\t.util-table-stack:where(.util-table-stack-md-down) { display: grid; }\n\t}\n}\n";
+		$this->assertEquals([], self::getGaps($wide.$wideTwin), 'au-dessus de 384 px, la condition tombe, et une règle sous 384 px n\'a pas de jumeau');
+		$this->assertEquals(1, count(self::getGaps($wide.str_replace('display: flex', 'display: block', $wideTwin))), 'la règle de base dont une règle au-dessus de 384 px reprend le sélecteur garde son jumeau');
+		$this->assertEquals(1, count(self::getGaps($wide.str_replace('display: grid', 'display: block', $wideTwin))), 'la règle au-dessus de 384 px a le sien');
 
 	}
 
@@ -145,7 +163,7 @@ class TableStackMdDownSentinelTest extends \Test {
 				// `[data-list-press]` prend les deux, la variante étant sur la liste ou sur la table de son tbody
 				$selectors = array_unique(array_map(fn(string $selector) => str_replace(self::GUARD, '', preg_replace('/(?<![\w)\]-])'.preg_quote(self::GUARD, '/').'\s+/', '', $selector)), $selectors));
 
-				$twins[self::getKey($media, $selectors)] = $declarations;
+				$twins[self::getKey($media, $selectors)][] = $declarations;
 
 				continue;
 
@@ -157,7 +175,7 @@ class TableStackMdDownSentinelTest extends \Test {
 
 			$media = trim(substr($rule['media'], strlen(self::CARD)));
 
-			if(preg_match('/not all and \(min-width: (450|576)px\)/', $media) === 1) {
+			if(preg_match('/not all and \(min-width: (384|450|576)px\)/', $media) === 1) {
 				continue;
 			}
 
@@ -167,10 +185,10 @@ class TableStackMdDownSentinelTest extends \Test {
 				continue;
 			}
 
-			$media = trim(preg_replace('/@media \(min-width: (450|576)px\)/', '', $media));
+			$media = trim(preg_replace('/@media \(min-width: (384|450|576)px\)/', '', $media));
 			$selectors = array_map(fn(string $selector) => strtr($selector, self::PALIER), $selectors);
 
-			$cards[self::getKey($media, $selectors)] = $declarations;
+			$cards[self::getKey($media, $selectors)][] = $declarations;
 
 		}
 
@@ -179,7 +197,7 @@ class TableStackMdDownSentinelTest extends \Test {
 			if(array_key_exists($key, $twins) === FALSE) {
 				$gaps[] = 'règle sans jumeau : '.$key;
 			} else if($twins[$key] !== $declarations) {
-				$gaps[] = 'jumeau qui diverge : '.$key.' ('.$declarations.' / '.$twins[$key].')';
+				$gaps[] = 'jumeau qui diverge : '.$key.' ('.implode(' puis ', $declarations).' / '.implode(' puis ', $twins[$key]).')';
 			}
 
 		}
@@ -254,7 +272,25 @@ class TableStackMdDownSentinelTest extends \Test {
 			return FALSE;
 		}
 
-		return (self::namesList($selector) or preg_match('/util-link-cover|util-list-(swipe|dragging)|\[data-list-press\]/', $selector) === 1);
+		// util-cards-rows-sm-down et ses util-cards-row-* n'ont pas de variante de tablette, à moins que le sélecteur ne
+		// les joigne à autre chose ou ne nomme aussi un tableau, une liste ou leur rang
+		if(
+			preg_match('/^(?:\.util-cards-row(?:s-sm-down|-)|:(?:is|where)\(\.util-cards-row(?:s-sm-down|-)[^(),]*\))/', $selector) === 1 and
+			preg_match('/\.util-(?:table|list|link-cover-wide)(?!\w)|\[data-list-press\]|(?<![\w.-])(?:table|thead|tbody|tfoot|tr|td|th)(?![\w-])/', self::withoutNegations($selector)) === 0
+		) {
+			return FALSE;
+		}
+
+		// Un deck de util-deck-rows-sm-down n'a pas de variante de tablette non plus, à moins que le sélecteur ne nomme un
+		// tableau, une liste ou leur rang : ne passent que le menu d'une ligne et le plateau, que le deck porte lui-même
+		if(
+			preg_match('/^\.util-deck-rows-sm-down(?![\w-])/', $selector) === 1 and
+			preg_match('/\.util-(?:table(?!-row-(?:open|menu|menu-chevron)(?![\w-]))|list(?!-(?:swipe|swiped|dragging)(?![\w-]))|link-cover-wide)(?!\w)|\[data-list-press\]|(?<![\w.-])(?:table|thead|tbody|tfoot|tr|td|th)(?![\w-])/', self::withoutNegations($selector)) === 0
+		) {
+			return FALSE;
+		}
+
+		return (self::namesList($selector) or preg_match('/util-link-cover|util-table-row-(menu|name|fold|detail)|util-list-(swipe|dragging)|\[data-list-press\]/', $selector) === 1);
 
 	}
 

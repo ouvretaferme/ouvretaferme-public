@@ -18,7 +18,7 @@ class ConfigurationUi {
 
 		$h = $form->openAjax('/structure/configuration:doUpdateVatNumber', ['autocomplete' => 'off', 'class' => 'structure-vat-number-form']);
 
-			$h .= \main\DesignUi::getCallout('info', s("Votre structure est maintenant redevable de la TVA, indiquez votre numéro de TVA intracommunautaire qui sera indiqué sur vos factures."));
+			$h .= \main\DesignUi::getCallout('info', s("Votre structure est maintenant redevable de la TVA. Indiquez votre numéro de TVA intracommunautaire, qui figurera sur vos factures."));
 
 			$h .= $form->hidden('id', $eConfiguration['id']);
 			$h .= $form->hidden('isFromInvoicing', '1');
@@ -26,7 +26,7 @@ class ConfigurationUi {
 			$h .= $form->dynamicGroup($eConfiguration, 'vatNumber');
 
 			$h .= $form->group(
-				content: $form->submit(s("Valider"))
+				content: $form->submit(s("Enregistrer"))
 			);
 
 		$h .= $form->close();
@@ -109,7 +109,7 @@ class ConfigurationUi {
 						$h .= '</div>';
 
 						$h .= '<div>';
-							if($change['type'] !== 'overwritten') {
+							if($change['isCancelable']) {
 								$h .= '<a data-ajax="/structure/configuration:doDeleteVatHistory" post-field="'.$field.'" post-id="'.$eStructure['id'].'" post-date="'.$eConfigurationHistory['effectiveAt'].'" class="btn btn-only-icon btn-outline-primary" data-confirm="'.$this->getVatHistoryCancel($field, $eConfigurationHistory, $eConfiguration[$field], $change['valueAfterCancel']).'">'.\Asset::icon('trash').'</a>';
 							}
 						$h .= '</div>';
@@ -194,11 +194,11 @@ class ConfigurationUi {
 
 		if($effectiveAt === NULL) {
 			$title = p("Vous êtes maintenant redevable de la TVA, vérifiez le taux de votre produit.", "Vous êtes maintenant redevable de la TVA, vérifiez le taux de vos {value} produits.", $products);
-			$help = p("Vos prochaines ventes appliqueront le taux de TVA du produit. Les ventes déjà enregistrées gardent leur taux.", "Vos prochaines ventes appliqueront le taux de TVA de chaque produit. Les ventes déjà enregistrées gardent leur taux.", $products);
+			$help = p("Vos prochaines ventes appliqueront le taux de TVA du produit. Le taux des ventes déjà enregistrées ne change pas.", "Vos prochaines ventes appliqueront le taux de TVA de chaque produit. Le taux des ventes déjà enregistrées ne change pas.", $products);
 		} else {
 			$date = \util\DateUi::numeric($effectiveAt, \util\DateUi::DATE);
 			$title = p("Vous serez redevable de la TVA à partir du {date}, vérifiez le taux de votre produit.", "Vous serez redevable de la TVA à partir du {date}, vérifiez le taux de vos {value} produits.", $products, ['date' => $date]);
-			$help = p("Les ventes que vous créerez à partir du {date} appliqueront le taux de TVA du produit. Les ventes déjà enregistrées gardent leur taux.", "Les ventes que vous créerez à partir du {date} appliqueront le taux de TVA de chaque produit. Les ventes déjà enregistrées gardent leur taux.", $products, ['date' => $date]);
+			$help = p("Les ventes que vous créerez à partir du {date} appliqueront le taux de TVA du produit. Le taux des ventes déjà enregistrées ne change pas.", "Les ventes que vous créerez à partir du {date} appliqueront le taux de TVA de chaque produit. Le taux des ventes déjà enregistrées ne change pas.", $products, ['date' => $date]);
 		}
 
 		$h = '<div class="util-block-todo">';
@@ -304,11 +304,11 @@ class ConfigurationUi {
 				$attributes = ['data-weigh-waiter' => s("Vérification en cours...")];
 
 				if($eStructure->isVatAccountingConfigured() === FALSE) {
-					$attributes['data-confirm'] = s("La configuration de la TVA a un impact sur les ventes, les factures et la comptabilité. Validez-vous cette configuration ?");
+					$attributes['data-confirm'] = s("Enregistrer ce réglage de la TVA ? Il compte pour les ventes, les factures et la comptabilité.");
 				}
 
 				$h .= $form->group(
-					content: $form->submit(s("Valider"), $attributes)
+					content: $form->submit(s("Enregistrer"), $attributes)
 				);
 
 			$h .= $form->close();
@@ -358,11 +358,14 @@ class ConfigurationUi {
 	/**
 	 * Ce que supprime un changement daté sur un choix de l'historique ou avant lui : une ligne par choix, et une
 	 * seule pour ceux qu'une reprise a enregistrés le même jour sans auteur. La case qui suit, le serveur l'exige.
+	 *
+	 * `$salesToCorrect` dit les ventes que le changement laissera à corriger, vide quand il n'en laisse aucune. Sans choix
+	 * écrasé, il est seul et n'a pas de case.
 	 */
-	public function getVatWeigh(string $field, \Collection $cConfigurationHistory, \Collection $cDeclaration): string {
+	public function getVatWeigh(string $field, \Collection $cConfigurationHistory, \Collection $cDeclaration, string $salesToCorrect = ''): string {
 
 		if($cConfigurationHistory->empty()) {
-			return '';
+			return ($salesToCorrect === '') ? '' : \main\DesignUi::getCallout('warning', $salesToCorrect);
 		}
 
 		$number = $cConfigurationHistory->count();
@@ -389,12 +392,19 @@ class ConfigurationUi {
 			$consequences = array_merge($consequences, \vat\DeclarationUi::getWeighConsequences($cDeclaration));
 		}
 
+		if($salesToCorrect !== '') {
+			$consequences[] = ['icon' => 'receipt', 'text' => $salesToCorrect];
+		}
+
 		$title = match($field) {
 			'hasVat' => p("Écraser un choix de redevabilité", "Écraser {value} choix de redevabilité", $number),
 			'vatChargeability' => p("Écraser un choix d'exigibilité", "Écraser {value} choix d'exigibilité", $number),
 		};
 
-		$h = \main\DesignUi::getWeigh('warning', 'type-strikethrough', $title, NULL, $consequences, [s("Les ventes déjà créées gardent leur TVA.")], NULL);
+		// Les ventes que le changement laisse à corriger disent déjà que leur TVA ne change pas
+		$rest = ($salesToCorrect === '') ? [s("La TVA des ventes déjà créées ne change pas.")] : [];
+
+		$h = \main\DesignUi::getWeigh('warning', 'type-strikethrough', $title, NULL, $consequences, $rest, NULL);
 
 		$h .= new \util\FormUi()->checkbox($field.'HistoryConfirmed', attributes: [
 			'callbackLabel' => fn($input) => $input.' '.p("Je confirme écraser ce choix", "Je confirme écraser ces {value} choix", $number),
@@ -531,7 +541,7 @@ class ConfigurationUi {
 
 		return new \Panel(
 			id: 'panel-structure-update-period',
-			title: s("Paramétrer la synthèse mensuelle"),
+			title: s("Paramétrer la synthèse mensuelle et les contrats annualisés"),
 			body: $h
 		);
 
@@ -542,7 +552,7 @@ class ConfigurationUi {
 		$d = Configuration::model()->describer($property, [
 			'hasVat' => s("La structure est-elle redevable de la TVA ?"),
 			'vatChargeability' => s("Exigibilité de la TVA"),
-			'vatNumber' => s("Numéro de TVA intracommunautaire"),
+			'vatNumber' => s("Numéro de TVA"),
 			'organicCertifier' => s("Organisme de certification pour l'Agriculture Biologique"),
 			'vatDebitsOption' => s("Avez-vous pris l'option pour le paiement de la TVA d'après les débits ?"),
 			'timeRange' => s("Saisir les horaires de la journée"),
@@ -553,12 +563,17 @@ class ConfigurationUi {
 		switch($property) {
 
 			case 'vatNumber' :
-				$d->placeholder = s("Ex. : {value}", 'FR01234567890');
+				$d->placeholder = s("Ex. : {value}", 'FR32123456789');
+				// Un numéro enregistré avant le contrôle de sa clé se montre en erreur dès l'affichage, avec le refus que
+				// son envoi recevrait. Le message va dans le libellé, où `Lime.Alert.showErrors()` pose celui d'un groupe,
+				// et l'envoi suivant le retire avec la classe (`Lime.Alert.hideErrors()`).
+				$d->group = fn(Configuration $e) => Structure::hasWrongVatKey($e['vatNumber']) ? ['class' => 'form-error-wrapper'] : [];
+				$d->labelAfter = fn(Configuration $e) => Structure::hasWrongVatKey($e['vatNumber']) ? '<p class="form-error-message">'.AlertUi::getErrorVatNumberKey().'</p>' : '';
 				break;
 
 			case 'hasVat' :
 				$d->field = 'yesNo';
-				$d->after = \util\FormUi::info(s("Le changement vaut pour les ventes que vous créez après l'avoir enregistré, et au plus tôt à sa date. Une vente déjà enregistrée garde son régime."));
+				$d->after = \util\FormUi::info(s("Ce choix vaut pour les ventes que vous créerez après son enregistrement, ou à partir de la date du changement si cette date est à venir. La TVA des ventes déjà créées ne change pas."));
 				break;
 
 			case 'organicCertifier' :
@@ -599,25 +614,25 @@ class ConfigurationUi {
 				$d->field = 'select';
 				$d->values = array_combine(range(1, 28), array_map(fn(int $day) => ($day === 1) ? s("1er du mois") : s("le {value}", $day), range(1, 28)));
 				$d->attributes = ['required' => TRUE];
-				$d->labelAfter = \util\FormUi::info(s("La synthèse mensuelle démarre avec le jour choisi jusqu'à la veille du mois suivant. Avec le 1<sup>er</sup>, elle couvre le mois entier."));
+				$d->labelAfter = \util\FormUi::info(s("La synthèse mensuelle commence le jour choisi et finit la veille du même jour le mois suivant. Avec le 1<sup>er</sup>, elle couvre le mois entier."));
 				break;
 
 			case 'timeReferenceMonth' :
 				$d->field = 'select';
 				$d->values = \util\DateUi::months();
 				$d->attributes = ['required' => TRUE];
-				$d->labelAfter = \util\FormUi::info(s("Les heures d'un contrat annualisé se comptent sur douze mois, à partir du premier jour de ce mois."));
+				$d->labelAfter = \util\FormUi::info(s("Les heures d'un contrat annualisé sont comptées sur douze mois, à partir du premier jour de ce mois."));
 				break;
 
 			case 'emailBanner' :
 				$d->label = fn(Configuration $e) => $e['structure']->isAmap() ?
-					s("Bandeau à afficher en haut des e-mails envoyés à vos adhérents") :
+					s("Bandeau en haut des e-mails à vos adhérents") :
 					s("Bandeau à afficher en haut des e-mails envoyés à vos clients");
 				break;
 
 			case 'emailFooter' :
 				$d->label = fn(Configuration $e) => $e['structure']->isAmap() ?
-					s("Signature à afficher en bas des e-mails envoyés à vos adhérents") :
+					s("Signature des e-mails à vos adhérents") :
 					s("Signature à afficher en bas des e-mails envoyés à vos clients");
 				break;
 

@@ -22,7 +22,16 @@ class Pattern extends PatternElement {
 
 	public static function properties(\PropertyList $l): void {
 
+		// Les deux listes se lisent dans les champs que l'écran poste, `thirdParty[]` et `lineId[]`, que l'API remplit aussi.
+		// Leurs identifiants se jugent avant la conversion en nombre, qui lirait `true` comme 1 et « 5abc » comme 5.
 		$l->property('thirdPartiesList')
+			->addAfterCast('ids', function(mixed $value, \PropertyList $l): bool {
+
+				$ids = $l->input['thirdParty'] ?? [];
+
+				return (is_array($ids) and array_all($ids, fn(mixed $id): bool => \Filter::check('serial32', $id)));
+
+			})
 			->replaceCheck(function(mixed $value, \PropertyList $l): bool {
 
 				$cPatternThirdParty = \journal\PatternThirdPartyLib::buildFromInput($this, $l->input);
@@ -113,11 +122,16 @@ class Pattern extends PatternElement {
 			});
 
 		$l->property('linesList')
+			// Une ligne neuve n'a pas d'identifiant : l'écran le poste vide, l'API y met 0
+			->addAfterCast('ids', fn(mixed $value, \PropertyList $l): bool => array_all(
+				(array)($l->input['lineId'] ?? []),
+				fn(mixed $id): bool => ($id === '' or \Filter::check('serial32', $id))
+			))
 			->replaceCheck(function(mixed $value, \PropertyList $l): bool {
 
 				$fw = new \FailWatch();
 
-				$this['cPatternLineBuilt'] = \journal\PatternLineLib::buildFromInput($this, $l->input);
+				$this['cPatternLineBuilt'] = \journal\PatternLineLib::buildFromInput($this, $l->input, origin: $l->origin);
 
 				if($fw->ok()) {
 					\journal\PatternLib::checkLines($this['cPatternLineBuilt'], $this);

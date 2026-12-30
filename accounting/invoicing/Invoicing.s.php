@@ -43,6 +43,17 @@ class InvoicingSetting extends \Settings {
 		self::PROCESSING_RULE_B2G,
 	];
 
+	/**
+	 * Les natures de flux sans destinataire sur le réseau : l'e-reporting d'une vente à un particulier ou à
+	 * l'international, que seule la plateforme d'émission traite. Liste des flux connus pour l'être et non des flux
+	 * qui ont un destinataire : une nature inconnue de nous en garde un, et demande la preuve la plus forte avant
+	 * d'écarter un rejet pour doublon (`Invoicing::hasRecipient()`).
+	 */
+	const PROCESSING_RULES_WITHOUT_RECIPIENT = [
+		self::PROCESSING_RULE_B2C,
+		self::PROCESSING_RULE_B2B_INT,
+	];
+
 	// Moyens de paiement (BT-81, codelist UNTDID 4461) traduits en modes de règlement du produit.
 	// Les codes sans équivalent, dont « 1 » (instrument non défini), « 57 » et « 97 », sont absents à
 	// dessein : la facture est alors réglée sans que l'on sache comment, et il n'y a rien à écrire.
@@ -127,9 +138,18 @@ class InvoicingSetting extends \Settings {
 	const CREDIT_NOTE_TYPE_CODES = [261, 262, 381, 396, 502, 503];
 
 	// Factures d'acompte, dont l'auto-facturée. 503 (avoir de facture d'acompte) n'en est pas une :
-	// il annule un acompte au lieu d'en appeler un, et n'a pas de facture finale à rejoindre.
+	// il rend un acompte au lieu d'en appeler un. Émis, il garde le profil d'acompte de sa facture
+	// de vente (`\pdp\SuperpdpBuilderLib::buildInvoice()`), et la finale de l'acompte le cite aussi.
 	// L'API rend `type_code` en entier : le comparer à une chaîne ne matche jamais.
 	const DEPOSIT_TYPE_CODES = [386, 500];
+
+	// Factures rectificatives : chacune cite une seule facture, celle qu'elle corrige (BR-FR-CO-04).
+	const CORRECTIVE_TYPE_CODES = [384, 471, 472, 473];
+
+	// La dev ne contrôle pas dans l'annuaire l'adresse saisie pour un client ou un tiers. Une propriété et non une
+	// constante : un test l'ouvre pour jouer le côté de la production. Se lit par
+	// `PlatformLib::isAddressDirectoryOpen()`, jamais seule.
+	public static bool $addressDirectoryOpen = (LIME_ENV !== ENV_DEV);
 
 
 	// Point d'attention : une facture auto-facturée (BT-3 self-billed) inverse la direction :
@@ -190,6 +210,9 @@ class InvoicingSetting extends \Settings {
 		self::STATUS_INADMISSIBLE, self::STATUS_API_UPLOADED, self::STATUS_API_VALIDATED, self::STATUS_API_RECEIVED,
 		self::STATUS_API_SENT, self::STATUS_API_REJECTED, self::STATUS_API_ACCEPTED, self::STATUS_API_INVALID,
 	];
+
+	/** Les approbations de l'acheteur, du montant entier ou d'une partie : la dernière l'emporte (`Invoicing::isLastApprovalPartial()`). */
+	const APPROVAL_STATUSES = [self::STATUS_APPROVED, self::STATUS_APPROVED_PARTIALLY];
 
 	const FACULTATIVE_STATUSES = [
 		self::STATUS_SENT_BY_PLATFORM, self::STATUS_AVAILABLE,
@@ -261,6 +284,38 @@ class InvoicingSetting extends \Settings {
 	const REJECTED_STATUSES = [
 		self::STATUS_API_REJECTED,
 		self::STATUS_REJECTED_BY_PLATFORM,
+	];
+
+	/**
+	 * Statuts qui, pour doublon (`DUPLICATE_REASONS`), écartent une occurrence en doublon sans toucher la première occurrence de la
+	 * facture, qui poursuit son cycle de vie (XP Z12-014 annexe A V1.5, § 2.1.1 et § 3.2.1.4). Cf.
+	 * invoicing\Invoicing::isDuplicateRejected().
+	 */
+	const DUPLICATE_STATUSES = [
+		self::STATUS_REFUSED,
+		self::STATUS_REJECTED_BY_PLATFORM,
+	];
+
+	/**
+	 * Motifs d'une occurrence en doublon : celui de la norme, et le contrôle d'unicité du PPF (XP Z12-012 annexe A V1.2,
+	 * règle G7.19). Ici et non dans EventSetting, dont la plateforme lit chaque constante comme un motif
+	 * (SuperpdpSynchronizerLib::fillEventReason()). Cf. invoicing\Event::isDuplicate().
+	 */
+	const DUPLICATE_REASONS = [
+		EventSetting::REASON_DUPLICATE,
+		EventSetting::REASON_REJ_UNI,
+	];
+
+	/**
+	 * Statuts qui ferment le cycle de vie de la facture : aucun statut créé après eux ne la fait revivre (XP Z12-014
+	 * annexe A V1.5, § 2.1.1 et § 2.5 pour le refus et le rejet, § 2.1.1 pour l'annulation). Un refus ou un rejet
+	 * pour doublon ne ferme rien (cf. invoicing\Event::isTerminal()). L'irrecevabilité (fr:501) n'en est pas : la
+	 * plateforme de l'émetteur peut corriger et transmettre à nouveau (§ 2.1.2).
+	 */
+	const TERMINAL_STATUSES = [
+		self::STATUS_REFUSED,
+		self::STATUS_REJECTED_BY_PLATFORM,
+		self::STATUS_CANCELED,
 	];
 
 	/**

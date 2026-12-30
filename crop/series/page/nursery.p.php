@@ -57,10 +57,12 @@ new Page(function($data) {
 
 		foreach($data->nursery['cCultivation'] as $eCultivation) {
 
-			// Un plateau se choisit sur le semis lu, par qui peut écrire l'intervention (`task:doUpdateTray`)
-			$eTaskSeedling = $eCultivation['eTaskSeedling'];
-			$eTaskSeedling['structure'] = $data->eStructure;
-			$eTaskSeedling['canTray'] = $eTaskSeedling->assertWrite();
+			// Un plateau se choisit sur le semis de chaque étape, par qui peut écrire l'intervention (`task:doUpdateTray`)
+			foreach($eCultivation['nurseryStages'] as $stage) {
+				$eTaskSeedling = $stage['eTask'];
+				$eTaskSeedling['structure'] = $data->eStructure;
+				$eTaskSeedling['canTray'] = $eTaskSeedling->assertWrite();
+			}
 
 			$eTask = $eCultivation['eTaskNext'];
 			if($eTask->notEmpty()) {
@@ -96,6 +98,11 @@ new Page(function($data) {
 
 		if($data->search->getSort() !== NULL) {
 			$data->search->validateSort(['area', 'tray']);
+		}
+
+		// La liste montre de chaque culture le contenant de la semaine choisie, que le repiquage change (NurseryLib::setWeek())
+		if($data->week !== NULL) {
+			\series\NurseryLib::setWeek($data->nursery['cCultivation'], $data->week);
 		}
 
 		$data->groups = ($data->week === NULL) ? [] : \series\NurseryLib::getGroups($data->nursery['cCultivation'], $data->week, $data->search->getSort());

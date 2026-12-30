@@ -1,5 +1,7 @@
 class StructureCommunityStart extends MainOnboarding {
 
+	static opened = null;
+
 	// MainOnboarding fait avancer l'assistant sur Entrée dans un champ, sans soumettre le
 	// formulaire : la saisie de l'étape serait perdue. Les deux avances voulues — passer l'étape,
 	// et l'enregistrement, qui recharge l'écran — n'empruntent pas ce chemin.
@@ -8,6 +10,8 @@ class StructureCommunityStart extends MainOnboarding {
 
 	static init() {
 
+		const isStepAsked = new URLSearchParams(location.search).has('demarrage');
+
 		// ⚠️ **L'adresse ne garde pas l'étape.** Le serveur s'en est déjà servi pour ouvrir le
 		// parcours au bon endroit ; la laisser rendrait l'étape collante — un rechargement, un
 		// favori ou un partage de l'adresse rouvriraient toujours celle-là, même une fois faite.
@@ -15,10 +19,33 @@ class StructureCommunityStart extends MainOnboarding {
 		// emploie pour `tab`, et il remplace l'entrée d'historique au lieu d'en ajouter une.
 		history.removeArgument('demarrage');
 
+		// Un réglage basculé recharge l'écran en place, sous cette adresse sans étape : le serveur
+		// ouvrirait la première qui manque, donc la suivante dès la première fonctionnalité allumée,
+		// alors qu'on en allume souvent deux. L'étape reste celle que la personne regardait.
+		if(this.isRedrawn() && this.opened !== null) {
+			this.root.dataset.step = this.opened;
+		}
+
+		// L'étape enregistrée mène à la suivante par un chargement complet, qui s'ouvrirait sur
+		// l'introduction, le parcours hors de vue.
+		if(isStepAsked) {
+			this.root.scrollIntoView({block: 'start'});
+		}
+
 		// La première promotion est rendue par le serveur sous `name[1]` : une rangée ajoutée qui
 		// repartirait de 1 porterait le même nom, et son envoi écraserait la première.
 		this.index = 1;
 
+	}
+
+	// L'écran rechargé sur l'étape déjà ouverte garde le défilement : le suivant des interrupteurs
+	// reste sous le doigt.
+	static goTo(step, scroll = true) {
+		super.goTo(step, scroll && step !== this.opened);
+	}
+
+	static onStep(step) {
+		this.opened = step;
 	}
 
 }

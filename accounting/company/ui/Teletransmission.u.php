@@ -25,48 +25,7 @@ class TeletransmissionUi {
 	 */
 	public static function getTeletransmission(): array {
 
-		return self::$teletransmission ??= self::check(self::notify('getTeletransmissionUi'));
-
-	}
-
-	/**
-	 * Mêmes refus que TeletransmissionLib::check(), sur OPERATIONS de cette classe.
-	 *
-	 * @return array<string, \Closure>
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one teletransmission can be declared, '.count($declarations).' are');
-		}
-
-		$teletransmission = first($declarations);
-
-		foreach($teletransmission as $operation => $callback) {
-
-			if(in_array($operation, self::OPERATIONS, TRUE) === FALSE) {
-				throw new \Exception('Teletransmission operation \''.$operation.'\' is unknown');
-			}
-
-			if($callback instanceof \Closure === FALSE) {
-				throw new \Exception('Teletransmission operation \''.$operation.'\' is not a closure');
-			}
-
-		}
-
-		foreach(self::OPERATIONS as $operation) {
-
-			if(array_key_exists($operation, $teletransmission) === FALSE) {
-				throw new \Exception('Teletransmission operation \''.$operation.'\' is missing');
-			}
-
-		}
-
-		return $teletransmission;
+		return self::$teletransmission ??= self::notifyService('getTeletransmissionUi', self::OPERATIONS);
 
 	}
 

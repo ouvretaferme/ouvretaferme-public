@@ -51,10 +51,7 @@ class DutyUi {
 	 */
 	public static function urlSendPlanning(\structure\Structure $eStructure): string {
 
-		return \selling\CampaignUi::urlCreate(new \selling\Campaign([
-			'structure' => $eStructure,
-			'source' => \selling\Campaign::AMAP_MEMBER
-		])).'&planning=1';
+		return CampaignUi::urlMembers($eStructure).'&planning=1';
 
 	}
 
@@ -110,14 +107,33 @@ class DutyUi {
 	 * face aux places sur un poste trop rempli. La fin dit comment prendre une place : « Mes
 	 * permanences » en inscription libre, une réponse à l'e-mail quand le bureau inscrit seul, la
 	 * campagne partant avec l'adresse de l'AMAP en réponse (`selling\CampaignLib::sendOne()`).
+	 *
+	 * En inscription libre, une date dont les inscriptions sont closes n'appelle personne : l'adhérent
+	 * qui suivrait le lien n'y trouverait aucun bouton.
 	 */
 	public static function getCampaignContent(\structure\Structure $eStructure, Configuration $eConfiguration, \Collection $cDistribution): string {
 
-		$h = '<p>'.s("Voici les permanences des prochaines distributions, et les places qui restent à pourvoir.").'</p>';
+		$isToStaff = fn(Distribution $eDistribution): bool => $eDistribution['cDuty']->contains(fn(Duty $eDuty) => $eDuty['free'] > 0);
+		$isOpen = fn(Distribution $eDistribution): bool => (
+			$eConfiguration['dutyMode'] !== Configuration::FREE or
+			$eConfiguration->isSignupOpen($eDistribution['shopDate']['deliveryDate'])
+		);
+
+		$placesOpen = $cDistribution->contains(fn(Distribution $eDistribution) => $isToStaff($eDistribution) and $isOpen($eDistribution));
+
+		$h = '<p>'.($placesOpen
+			? s("Voici les permanences des prochaines distributions, et les places qui restent à pourvoir.")
+			: s("Voici les permanences des prochaines distributions.")).'</p>';
 
 		foreach($cDistribution as $eDistribution) {
 
+			$open = $isOpen($eDistribution);
+
 			$h .= '<h3>'.DistributionUi::getDistributionTitle($eDistribution).'</h3>';
+
+			if($open === FALSE and $isToStaff($eDistribution)) {
+				$h .= '<p>'.s("Inscriptions closes").'</p>';
+			}
 
 			$severalPoints = ($eDistribution['cPointDuty']->count() > 1);
 
@@ -134,13 +150,17 @@ class DutyUi {
 				$h .= '<ul>';
 
 				foreach($ePoint['cDuty'] as $eDuty) {
-					$h .= '<li><b>'.encode($eDuty['name']).'</b><br/>'.self::getCampaignStaffing($eDuty).'</li>';
+					$h .= '<li><b>'.encode($eDuty['name']).'</b><br/>'.self::getCampaignStaffing($eDuty, $open).'</li>';
 				}
 
 				$h .= '</ul>';
 
 			}
 
+		}
+
+		if($placesOpen === FALSE) {
+			return $h;
 		}
 
 		$h .= '<p>'.s("Une place à pourvoir vous convient ?").' ';
@@ -157,13 +177,18 @@ class DutyUi {
 
 	}
 
-	/** Les inscrits d'un poste, nommés, puis ses places à pourvoir, ou ses inscrits face à ses places s'il en a trop. */
-	private static function getCampaignStaffing(Duty $eDuty): string {
+	/**
+	 * Les inscrits d'un poste, nommés, puis ses places à pourvoir tant que sa date en propose (`$open`), ou ses
+	 * inscrits face à ses places s'il en a trop.
+	 */
+	private static function getCampaignStaffing(Duty $eDuty, bool $open): string {
 
 		$parts = array_values(array_map(fn(Volunteer $eVolunteer) => encode(VolunteerUi::getCustomerName($eVolunteer['customer'])), iterator_to_array($eDuty['cVolunteer'])));
 
-		if($eDuty['free'] > 0) {
+		if($eDuty['free'] > 0 and $open) {
 			$parts[] = p("{value} place à pourvoir", "{value} places à pourvoir", $eDuty['free']);
+		} else if($parts === []) {
+			$parts[] = s("Aucun inscrit");
 		} else if($eDuty['free'] < 0) {
 			$parts[] = p("{filled} inscrits pour {value} place", "{filled} inscrits pour {value} places", $eDuty['places'], ['filled' => $eDuty['filled']]);
 		}
@@ -216,7 +241,7 @@ class DutyUi {
 
 			return self::getEmpty(
 				s("Aucune distribution à venir"),
-				s("Les permanences se tiennent sur les dates de l'AMAP. Posez les dates, les postes suivront."),
+				s("Posez les dates de distribution pour y prévoir des permanences."),
 				s("Poser les dates"),
 				DistributionUi::urlCreateCollection($eStructure)
 			);
@@ -228,8 +253,8 @@ class DutyUi {
 			return self::getEmpty(
 				s("Aucun poste de permanence"),
 				p(
-					"Déclarez les postes de l'AMAP et le nombre de personnes attendues : ils seront posés sur la distribution à venir, puis corrigés date par date.",
-					"Déclarez les postes de l'AMAP et le nombre de personnes attendues : ils seront posés sur les {value} distributions à venir, puis corrigés date par date.",
+					"Déclarez les postes de l'AMAP et le nombre de personnes attendues pour la distribution à venir. Vous pourrez les ajuster date par date.",
+					"Déclarez les postes de l'AMAP et le nombre de personnes attendues pour les {value} distributions à venir. Vous pourrez les ajuster date par date.",
 					$summary['upcoming']
 				),
 				s("Déclarer les postes"),
@@ -327,6 +352,11 @@ class DutyUi {
 
 	}
 
+	/** L'ancre d'une date du planning, où mène le tableau de bord. */
+	public static function getDateId(int $id): string {
+		return 'amap-duty-date-'.$id;
+	}
+
 	/**
 	 * Une date : sa case de tête, puis une case par colonne (`dutyColumns`, `DutyLib::applyColumns()`).
 	 * La ligne porte son état (`data-staffing`), que le filtre lit ; une date sans poste n'en a pas, et
@@ -342,7 +372,7 @@ class DutyUi {
 	 */
 	public static function getDate(Distribution $eDistribution, array $columns, ?string $filter): string {
 
-		$id = 'amap-duty-date-'.$eDistribution['id'];
+		$id = self::getDateId($eDistribution['id']);
 
 		if($eDistribution['status'] === Distribution::CANCELED) {
 
@@ -356,7 +386,7 @@ class DutyUi {
 
 		}
 
-		$h = '<tr id="'.$id.'" class="amap-duty-date"'.($eDistribution['staffing'] === NULL ? '' : ' data-staffing="'.$eDistribution['staffing'].'"').'>';
+		$h = '<tr id="'.$id.'" class="amap-duty-date'.($eDistribution['assertDuty'] ? ' util-table-row-open' : '').'"'.($eDistribution['staffing'] === NULL ? '' : ' data-staffing="'.$eDistribution['staffing'].'"').'>';
 			$h .= self::getDateCells($eDistribution, $columns, $filter);
 		$h .= '</tr>';
 
@@ -386,7 +416,7 @@ class DutyUi {
 		} else {
 
 			foreach($eDistribution['dutyColumns'] as $column => $eDuty) {
-				$h .= '<td class="util-table-stack-block" data-label="'.encode($columns[$column]).'">'.($eDuty->empty() ? '' : self::getDutyCell($eDuty, $eDistribution['assertVolunteer'], $filter)).'</td>';
+				$h .= '<td class="util-table-stack-block" data-label="'.encode($columns[$column]).'">'.($eDuty->empty() ? '' : self::getDutyCell($eDuty, $eDistribution, $filter)).'</td>';
 			}
 
 		}
@@ -395,7 +425,10 @@ class DutyUi {
 
 	}
 
-	/** La case de tête d'une date tenue : le jour, ce qu'en est la permanence, et la roue. */
+	/**
+	 * La case de tête d'une date tenue : le jour, ce qu'en est la permanence, et la roue. Au téléphone, les
+	 * postes suivent sous le jour et disent eux-mêmes ce qui manque, le compte de la date s'y tait.
+	 */
 	protected static function getDateCell(Distribution $eDistribution, ?string $filter): string {
 
 		$title = '<b>'.DistributionUi::getDistributionTitle($eDistribution).'</b>';
@@ -403,7 +436,7 @@ class DutyUi {
 		if($eDistribution['cDuty']->empty()) {
 			$title .= '<div class="util-annotation">'.s("Aucun poste sur cette distribution").'</div>';
 		} else {
-			$title .= '<div>'.self::getDeckBadge($eDistribution).'</div>';
+			$title .= '<div class="hide-sm-down">'.self::getDeckBadge($eDistribution).'</div>';
 		}
 
 		$gear = $eDistribution['assertDuty'] ? self::getDateGear($eDistribution, $filter) : '';
@@ -452,7 +485,7 @@ class DutyUi {
 			$items .= '<a href="'.self::urlUpdate($eDuty, $filter).'" class="dropdown-item">'.s("Modifier {value}", encode($eDuty['name'])).'</a>';
 		}
 
-		return \main\DesignUi::getGear($items, DistributionUi::getDistributionTitle($eDistribution), 'btn-sm');
+		return \main\DesignUi::getGear($items, DistributionUi::getDistributionTitle($eDistribution), 'btn-sm', rowMenu: TRUE);
 
 	}
 
@@ -462,7 +495,7 @@ class DutyUi {
 		$h = '<div class="color-muted">'.self::getPointSlot($eDistribution, $ePointDuty, bold: FALSE).'</div>';
 
 		foreach($ePointDuty['cDuty'] as $eDuty) {
-			$h .= '<div class="mb-1"><b>'.encode($eDuty['name']).'</b> '.self::getDutyCell($eDuty, $eDistribution['assertVolunteer'], $filter).'</div>';
+			$h .= '<div class="mb-1"><b>'.encode($eDuty['name']).'</b> '.self::getDutyCell($eDuty, $eDistribution, $filter).'</div>';
 		}
 
 		return $h;
@@ -470,20 +503,23 @@ class DutyUi {
 	}
 
 	/**
-	 * Une case de poste : qui le tient, puis ce qui lui manque et le geste qui le comble. Au bureau, le
-	 * geste prend sa ligne sous la place (`br.hide-sm-down`), la colonne étant trop étroite pour les
-	 * deux ; au téléphone, ils se suivent sur la ligne du poste. L'icône suit le libellé : devant lui, elle
-	 * restait seule au bout de la ligne quand le libellé passait à la suivante.
+	 * Une case de poste : qui le tient, puis ce qui lui manque, qui ouvre le geste qui le comble. Au bureau, le
+	 * geste s'écrit sous la place ; au téléphone, l'icône seule suit la place, le même geste n'étant pas réécrit
+	 * à chaque date.
+	 *
+	 * Le nom d'un inscrit ouvre le panneau du poste, seul endroit d'où le bureau le désinscrit.
 	 *
 	 * Un poste en surnombre (`free < 0`) se lit comme un poste tenu. Sans le droit d'inscrire
-	 * (`assertVolunteer`, `DutyLib::applyAssertions()`), la case dit le manque sans mener nulle part.
+	 * (`assertVolunteer`, `DutyLib::applyAssertions()`), la case dit le manque sans mener nulle part, et
+	 * sans celui de régler les postes (`assertDuty`), les noms se lisent sans lien.
 	 */
-	protected static function getDutyCell(Duty $eDuty, bool $assertVolunteer, ?string $filter): string {
+	protected static function getDutyCell(Duty $eDuty, Distribution $eDistribution, ?string $filter): string {
 
 		$names = [];
 
 		foreach($eDuty['cVolunteer'] as $eVolunteer) {
-			$names[] = VolunteerUi::getName($eVolunteer);
+			$name = VolunteerUi::getName($eVolunteer);
+			$names[] = $eDistribution['assertDuty'] ? '<a href="'.self::urlUpdate($eDuty, $filter).'">'.$name.'</a>' : $name;
 		}
 
 		$h = implode(', ', $names);
@@ -494,10 +530,12 @@ class DutyUi {
 				$h .= '<br/>';
 			}
 
-			$h .= p("{value}&nbsp;place à pourvoir", "{value}&nbsp;places à pourvoir", $eDuty['free']);
+			$free = p("{value}&nbsp;place à pourvoir", "{value}&nbsp;places à pourvoir", $eDuty['free']);
 
-			if($assertVolunteer) {
-				$h .= ' <br class="hide-sm-down"/><a href="'.VolunteerUi::urlCreate($eDuty, 'duty', $filter).'" class="util-unit">'.s("Inscrire quelqu'un").'&nbsp;'.\Asset::icon('person-plus-fill').'</a>';
+			if($eDistribution['assertVolunteer']) {
+				$h .= '<a href="'.VolunteerUi::urlCreate($eDuty, 'duty', $filter).'" class="util-unit">'.$free.'<span class="hide-sm-down"><br/>'.s("Inscrire quelqu'un").'</span>&nbsp;'.\Asset::icon('person-plus-fill').'</a>';
+			} else {
+				$h .= $free;
 			}
 
 		}
@@ -578,7 +616,7 @@ class DutyUi {
 
 	}
 
-	/** Qui tient le poste, et ce qui manque. */
+	/** Qui tient le poste, et ce qui manque tant qu'on peut encore s'y inscrire. */
 	public static function getDeckRowVolunteers(Duty $eDuty): string {
 
 		$names = [];
@@ -589,10 +627,10 @@ class DutyUi {
 
 		// « Personne » est toute la ligne, les places libres ne sont qu'une précision derrière les noms :
 		// la seconde s'atténue, la première ne le peut pas sans disparaître.
-		if($eDuty['free'] > 0) {
-			$names[] = ($names === [])
-				? s("Personne")
-				: '<span class="color-muted">'.p("{value} place libre", "{value} places libres", $eDuty['free']).'</span>';
+		if($names === []) {
+			$names[] = s("Personne");
+		} else if($eDuty['free'] > 0 and $eDuty->acceptWrite()) {
+			$names[] = '<span class="color-muted">'.p("{value} place libre", "{value} places libres", $eDuty['free']).'</span>';
 		}
 
 		return implode(' · ', $names);
@@ -681,6 +719,17 @@ class DutyUi {
 
 	}
 
+	/** Le retrait d'une personne, et qui l'apprend (`VolunteerLib::notifyWithdrawal()`). */
+	protected static function getWithdrawConfirm(Volunteer $eVolunteer, bool $announced): string {
+
+		$name = encode(VolunteerUi::getCustomerName($eVolunteer['customer']));
+
+		return $announced
+			? s("Désinscrire {value} de ce poste ? Le bureau et les adhérents seront prévenus par e-mail.", $name)
+			: s("Désinscrire {value} de ce poste ? Personne ne sera prévenu par e-mail.", $name);
+
+	}
+
 	protected static function getPanelVolunteers(Duty $eDuty, ?string $filter): string {
 
 		$free = $eDuty['places'] - $eDuty['cVolunteer']->count();
@@ -703,7 +752,7 @@ class DutyUi {
 				$h .= '<div class="util-deck-row">';
 					$h .= '<span class="util-deck-row-name">'.VolunteerUi::getName($eVolunteer).'</span>';
 					if($eVolunteer->assertDelete()) {
-						$h .= '<a data-ajax="/amap/volunteer:doDelete" post-id="'.$eVolunteer['id'].'" post-origin="duty"'.self::getFilterPost($filter).' data-confirm="'.s("Désinscrire cette personne de ce poste ?").'" class="btn btn-outline-primary btn-sm" data-waiter>'.s("Désinscrire").'</a>';
+						$h .= '<a data-ajax="/amap/volunteer:doDelete" post-id="'.$eVolunteer['id'].'" post-origin="duty"'.self::getFilterPost($filter).' data-confirm="'.self::getWithdrawConfirm($eVolunteer, $eDuty['withdrawalAnnounced']).'" class="btn btn-outline-primary btn-sm" data-waiter>'.s("Désinscrire").'</a>';
 					}
 				$h .= '</div>';
 

@@ -51,9 +51,15 @@ class WritingSeveralTest extends ProofFixtureTest {
 			['F-2', $eThirdPartySecond['id'], 20.0, 15.0, 18.0],
 		], $operations, 'une écriture par taux et par justificatif, chacune avec son tiers et sa pièce');
 
+		$this->assertEquals(
+			[$eThirdPartyFirst['name'], $eThirdPartyFirst['name'], $eThirdPartySecond['name']],
+			$cOperation->getColumn('description'),
+			'chacune prend le nom de son tiers pour libellé, comme la saisie du justificatif depuis le journal, et non le libellé de la banque'
+		);
+
 		$h = new ProofUi()->getWritingField(new \util\FormUi(), $proofWriting, '/bank/cashflow:allocate', 'cashflow');
 
-		$this->assertTrue(str_contains($h, ProofUi::url($eProofFirst)) and str_contains($h, ProofUi::url($eProofSecond)), 'l\'attribution montre les deux justificatifs');
+		$this->assertTrue(str_contains($h, 'href="'.ProofUi::urlPreview($eProofFirst).'"') and str_contains($h, 'href="'.ProofUi::urlPreview($eProofSecond).'"'), 'l\'attribution montre les deux justificatifs');
 
 	}
 

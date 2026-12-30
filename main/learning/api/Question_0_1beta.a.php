@@ -42,9 +42,7 @@ class Question_0_1betaApi extends \ModuleApi {
 
 		$this->requestPost('question', [], function(\ApiData $data) {
 
-			if($data->e->acceptCreate() === FALSE) {
-				throw new \ApiException('Can not create', 'accept_create', 412, []);
-			}
+			$this->validateBodyProperties($data, $this->getPropertiesCreate($data), propertiesReadOnly: $this->getPropertiesKnown($data));
 
 			$cChoice = $this->buildQuestion($data, new \PropertyList('create', 'api'));
 
@@ -56,13 +54,16 @@ class Question_0_1betaApi extends \ModuleApi {
 
 		$this->requestPut('question/{id}', [], function(\ApiData $data) {
 
-			if($data->e->acceptUpdate() === FALSE) {
-				throw new \ApiException('Can not update', 'accept_update', 412, []);
-			}
-
 			if(($data->body['properties'] ?? NULL) !== NULL) {
 				throw new \ApiException('A question is always updated in full, with its choices: properties is not accepted', 'property_not_allowed', 400, ['property' => 'properties', 'standalone' => FALSE]);
 			}
+
+			// `expected` se juge sur l'élément relu sous verrou, ce que cette route ne fait pas
+			if(($data->body['expected'] ?? NULL) !== NULL) {
+				throw new \ApiException('A question is updated without a lock: expected is not accepted', 'expected_not_supported', 400, []);
+			}
+
+			$this->validateBodyProperties($data, [...$this->getPropertiesUpdate($data), 'properties', 'expected'], $data->e, $this->getPropertiesKnown($data));
 
 			$cChoice = $this->buildQuestion($data, new \PropertyList('update', 'api'));
 
@@ -132,10 +133,8 @@ class Question_0_1betaApi extends \ModuleApi {
 	}
 
 	/**
-	 * La question neuve a besoin de sa leçon avant d'être construite : `acceptCreate()` juge l'état de
-	 * la leçon, et le Lib range la question parmi les siennes. `getNewElement()` ne peut pas s'en
-	 * charger, `ModuleApi::load()` l'appelant avant d'avoir lu le corps. La leçon se relit dans le
-	 * bornage de la clé : celle d'un autre groupe est introuvable.
+	 * La question neuve a besoin de sa leçon entière avant d'être construite : la construction juge ses
+	 * choix selon elle. La leçon se relit dans le bornage de la clé : celle d'un autre groupe est introuvable.
 	 */
 	public function load(\ApiData $data, array $routeInfo): void {
 
@@ -165,8 +164,8 @@ class Question_0_1betaApi extends \ModuleApi {
 	}
 
 	/**
-	 * Les listes que la documentation publie. Les deux routes exigent celle d'une modification
-	 * (`build()`), et `load()` exige `lesson` d'une création.
+	 * Les listes que la documentation publie, et hors desquelles les deux routes refusent une clé. Elles exigent celle
+	 * d'une modification (`build()`), et `load()` exige `lesson` d'une création.
 	 */
 	public function getPropertiesCreate(\ApiData $data): array {
 		return ['lesson', 'statement', 'type', 'explanation', 'choices'];

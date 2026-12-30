@@ -1,8 +1,12 @@
 <?php
 namespace selling;
 
+require_once __DIR__.'/../../../base/structure/test/PageReplayFixture.php';
+require_once __DIR__.'/../../../main/main/test/ListPressFixture.php';
+
 /**
- * Les tuiles des catégories de la liste des clients, qui ont remplacé les onglets par type.
+ * Les tuiles des catégories de la liste des clients, qui ont remplacé les onglets par type, et l'adresse e-mail de sa
+ * colonne Contact.
  *
  * Une tuile compte les clients actifs d'une catégorie : particuliers, professionnels, points de vente, un point de
  * vente comptant à part bien qu'il soit un client particulier par son type. Les tuiles ne se montrent que si plus
@@ -17,6 +21,9 @@ namespace selling;
  * Lancement : dev/test package=selling file=CustomerListView
  */
 class CustomerListViewTest extends \catalog\CatalogFixtureTest {
+
+	use \main\ListPressFixture;
+	use \structure\PageReplayFixture;
 
 	protected function getTransactionModel(): \ModuleModel {
 		return new CustomerModel();
@@ -77,6 +84,11 @@ class CustomerListViewTest extends \catalog\CatalogFixtureTest {
 	 */
 	public function testHasInactive(): void {
 
+		// Avant d'écrire la plage des clients : une fiche créée prend le compteur de la structure, que les autres tests
+		// prennent en premier. Dans l'ordre inverse, deux tests s'interbloquent.
+		$eCustomerKept = $this->createPro();
+		$eCustomerMerged = $this->createPro();
+
 		// Les désactivés que la structure porte déjà repassent actifs dans la transaction, pour partir d'aucun.
 		Customer::model()
 			->whereStructure($this->eStructure)
@@ -85,9 +97,6 @@ class CustomerListViewTest extends \catalog\CatalogFixtureTest {
 			->update(['status' => Customer::ACTIVE]);
 
 		$this->assertFalse(CustomerLib::hasInactive($this->eStructure), 'aucun client désactivé');
-
-		$eCustomerKept = $this->createPro();
-		$eCustomerMerged = $this->createPro();
 
 		// La seule trace de la fusion que lit `hasInactive()`, sans les reprises de `CustomerMergeLib::merge()` que ce test n'éprouve pas.
 		Customer::model()->update($eCustomerMerged, ['status' => Customer::INACTIVE, 'mergedTo' => $eCustomerKept]);
@@ -98,6 +107,35 @@ class CustomerListViewTest extends \catalog\CatalogFixtureTest {
 		CustomerLib::update($eCustomerKept, ['status']);
 
 		$this->assertTrue(CustomerLib::hasInactive($this->eStructure), 'un client désactivé');
+
+	}
+
+	/**
+	 * Sur une tablette, la colonne Contact est plus étroite que bien des adresses : sans coupure proposée par la page, le
+	 * navigateur les passe à la ligne au milieu d'un mot. La liste est cherchée par l'adresse, pour n'avoir que ce client.
+	 */
+	public function testEmailBreaksAfterTheSign(): void {
+
+		$eCustomer = $this->createPro();
+
+		$data = new \stdClass();
+		$thrown = $this->replayPage('/ferme/'.$this->eStructure['id'].'/clients', NULL, 'GET', $this->getAdmin(), ['email' => $eCustomer['email']], data: $data);
+
+		$this->assertTrue($thrown instanceof \ViewAction, 'la liste des clients s\'affiche');
+		$this->assertEquals([$eCustomer['id']], $data->cCustomer->getIds(), 'la recherche par l\'adresse trouve ce client, et lui seul');
+
+		$html = new CustomerUi()->getList($data->eStructure, $data->cCustomer, $data->cCustomerGroup, search: $data->search, page: $data->page, tint: $data->severalCategories);
+
+		$this->assertIdleRows(0, 1, $html, 'un client se coche');
+
+		// Une fiche absorbée par une fusion ne se modifie plus, donc ne se coche pas
+		$data->cCustomer->first()['mergedTo'] = $this->getCustomer();
+
+		$this->assertIdleRows(1, 0, new CustomerUi()->getList($data->eStructure, $data->cCustomer, $data->cCustomerGroup, search: $data->search, page: $data->page, tint: $data->severalCategories), 'la feuille du socle atténue une fiche sans case');
+
+		preg_match('/<td class="[^"]*customer-list-contact[^"]*">.*?<span>(.*?)<\/span>/s', $html, $contact);
+
+		$this->assertEquals([strstr($eCustomer['email'], '@', TRUE).'@', 'example.org'], explode('<wbr>', $contact[1] ?? ''), 'l\'adresse est entière et ne propose de coupure qu\'après « @ »');
 
 	}
 

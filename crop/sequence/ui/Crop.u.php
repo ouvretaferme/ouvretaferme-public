@@ -625,7 +625,7 @@ class CropUi {
 				break;
 
 			case 'density' :
-				$d->unit = s("Espèces / m²");
+				$d->unit = s("plantes / m²");
 				break;
 
 			case 'mainUnit' :

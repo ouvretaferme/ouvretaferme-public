@@ -108,6 +108,15 @@ class CustomerUi {
 
 		\Asset::css('media', 'media.css');
 
+		// Une fiche supprimée, qu'une réserve garde pour rester fermée (`CustomerLib::getForRestrictions()`)
+		if($eCustomer->offsetExists('name') === FALSE) {
+			return [
+				'value' => $eCustomer['id'],
+				'itemHtml' => '<div class="color-muted">'.encode($eCustomer->getName()).'</div>',
+				'itemText' => $eCustomer->getName(),
+			];
+		}
+
 		$item = '<div data-destination="'.$eCustomer['destination'].'" data-type="'.$eCustomer['type'].'">'.encode($eCustomer->getName()).'<br/><small class="color-muted">'.self::getCategory($eCustomer).'</small></div>';
 
 		return [
@@ -306,11 +315,11 @@ class CustomerUi {
 					$h .= '<th class="hide-sm-down">'.$search->linkSort('id', s("Numéro")).'</th>';
 					$h .= '<th>'.$search->linkSort('lastName', s("Client")).'</th>';
 					if($columns['wallet']) {
-						$h .= '<th class="text-end">'.$search->linkSort('wallet', s("Cagnotte"), SORT_DESC).'</th>';
+						$h .= '<th class="text-end td-min-content">'.$search->linkSort('wallet', s("Cagnotte"), SORT_DESC).'</th>';
 					}
 					if($columns['sales']) {
-						$h .= '<th class="text-end util-unit util-table-group-rule">'.$year.'</th>';
-						$h .= '<th class="text-end util-unit">'.($year - 1).'</th>';
+						$h .= '<th class="text-end util-unit td-min-content util-table-group-rule">'.$year.'</th>';
+						$h .= '<th class="text-end util-unit td-min-content">'.($year - 1).'</th>';
 					}
 					$h .= '<th'.($columns['sales'] ? ' class="util-table-group-rule"' : '').'>'.s("Contact").'</th>';
 					if($columns['actions']) {
@@ -349,16 +358,18 @@ class CustomerUi {
 
 		$isActive = ($eCustomer['status'] === Customer::ACTIVE);
 
-		$h = '<tr id="customer-'.$eCustomer['id'].'" class="util-table-row-open'.($isActive ? '' : ' tr-disabled').'">';
+		$check = '';
+
+		if($withCheckbox and $eCustomer->assertWrite()) {
+			$check .= '<label>';
+				$check .= '<input type="checkbox" name="batch[]" value="'.$eCustomer['id'].'" oninput="Customer.changeSelection()" data-batch="'.implode(' ', $this->getListBatch($eCustomer)).'"/>';
+			$check .= '</label>';
+		}
+
+		$h = '<tr id="customer-'.$eCustomer['id'].'" class="util-table-row-open '.\main\DesignUi::getListPressIdle($check).($isActive ? '' : ' tr-disabled').'">';
 
 			if($withCheckbox) {
-				$h .= '<td class="td-checkbox">';
-					if($eCustomer->assertWrite()) {
-						$h .= '<label>';
-							$h .= '<input type="checkbox" name="batch[]" value="'.$eCustomer['id'].'" oninput="Customer.changeSelection()" data-batch="'.implode(' ', $this->getListBatch($eCustomer)).'"/>';
-						$h .= '</label>';
-					}
-				$h .= '</td>';
+				$h .= '<td class="td-checkbox">'.$check.'</td>';
 			}
 
 			$number = $this->getListNumber($eCustomer, $tint);
@@ -386,7 +397,7 @@ class CustomerUi {
 				$marks[] = self::getStatusBadge();
 			}
 
-			$h .= '<td class="td-fill util-list-subject">';
+			$h .= '<td class="util-list-subject customer-list-name">';
 				$h .= '<div>';
 					if($eCustomer['color']) {
 						$h .= self::getCircle($eCustomer).' ';
@@ -551,7 +562,7 @@ class CustomerUi {
 		}
 		if($eCustomer['email']) {
 			$h .= '<div class="util-with-icon">';
-				$h .= \Asset::icon('at').'<span>'.encode($eCustomer['email']);
+				$h .= \Asset::icon('at').'<span>'.\user\UserUi::getBreakableEmail($eCustomer['email']);
 				if($eContact->isEmailValid()) {
 					$h .= ' <span class="color-secondary">'.\Asset::icon('check-circle-fill').'</span>';
 				} else if($eContact->isEmailBlocked()) {
@@ -614,7 +625,11 @@ class CustomerUi {
 				$menu .= '<span>'.s("Activer").'</span>';
 			$menu .= '</a>';
 
-			$menu .= '<a data-ajax-submit="/selling/customer:doUpdateStatusCollection" post-status="'.Customer::INACTIVE.'" data-confirm="'.s("Désactiver ces clients ?").'" class="batch-item">';
+			$confirm = $eStructure->conf(\structure\Feature::class)['hasShops'] ?
+				s("Désactiver ces clients ? Ils ne pourront plus commander dans vos boutiques en ligne.") :
+				s("Désactiver ces clients ?");
+
+			$menu .= '<a data-ajax-submit="/selling/customer:doUpdateStatusCollection" post-status="'.Customer::INACTIVE.'" data-confirm="'.$confirm.'" class="batch-item">';
 				$menu .= \Asset::icon('toggle-off');
 				$menu .= '<span>'.s("Désactiver").'</span>';
 			$menu .= '</a>';
@@ -797,8 +812,11 @@ class CustomerUi {
 
 		$eInvite = $eCustomer['invite'];
 
+		// L'adresse de la fiche garde la casse de la saisie, celles d'un compte et d'une invitation sont en minuscules
+		$email = mb_strtolower($eCustomer['email'] ?? '');
+
 		if($eCustomer['user']->notEmpty()) {
-			$account = ($eCustomer['user']['email'] === $eCustomer['email']) ?
+			$account = (mb_strtolower($eCustomer['user']['email'] ?? '') === $email) ?
 				s("Ouvert") :
 				'<span class="text-break">'.encode($eCustomer['user']['email']).'</span>';
 		} else {
@@ -808,12 +826,13 @@ class CustomerUi {
 		// Une invitation en cours reste sur la fiche même quand le client a déjà un compte, ce qu'une fusion peut produire :
 		// sans quoi elle ne pourrait plus être annulée
 		if(
-			$eInvite->isValid() and
+			$eInvite->notEmpty() and
+			$eInvite->acceptLimit() and
 			$eInvite->canWrite()
 		) {
 
 			$date = \util\DateUi::numeric($eInvite['expiresAt']);
-			$isSameEmail = ($eInvite['email'] === $eCustomer['email']);
+			$isSameEmail = (mb_strtolower($eInvite['email'] ?? '') === $email);
 
 			$cancel = '<a data-ajax="/structure/invite:doDelete" post-id="'.$eInvite['id'].'" class="btn btn-sm btn-outline-primary">'.\Asset::icon('envelope-x').' '.s("Annuler l'invitation").'</a>';
 
@@ -824,9 +843,28 @@ class CustomerUi {
 					s("valable jusqu'au {date}", ['date' => $date]) :
 					s("à {email}, valable jusqu'au {date}", ['email' => encode($eInvite['email']), 'date' => $date]);
 
+				// Le client invité a déjà un compte, sur une autre fiche : l'invitation ne peut pas aboutir, et seule la
+				// structure peut réunir les deux fiches
+				if($eCustomer['eCustomerLinked']->notEmpty()) {
+
+					$annotation = s("Ce client a déjà un compte, rattaché à la fiche {value}.", self::link($eCustomer['eCustomerLinked']));
+
+					$action = '';
+
+					// Une fiche qui a porté une cagnotte ne s'absorbe pas : c'est alors l'autre qui rejoint celle-ci
+					[$eCustomerMerged, $eCustomerKept] = $eCustomer->acceptMerged() ?
+						[$eCustomer, $eCustomer['eCustomerLinked']] :
+						[$eCustomer['eCustomerLinked'], $eCustomer];
+
+					if($eCustomer->canManage() and $eCustomerMerged->acceptMerged()) {
+						$action .= '<a href="/selling/customer:merge?id='.$eCustomerMerged['id'].'&kept='.$eCustomerKept['id'].'" class="btn btn-sm btn-outline-primary">'.s("Fusionner les deux fiches").'</a> ';
+					}
+
+					$action .= $cancel;
+
 				// Le lien que le client a reçu par e-mail, à lui redonner s'il ne le retrouve pas, tant qu'il n'a pas de
 				// compte : le lien sert à en créer un
-				if($eCustomer['user']->empty()) {
+				} else if($eCustomer['user']->empty()) {
 					$action = '<div class="hide" id="customer-invite-url">'.$eInvite->getLink().'</div>';
 					$action .= \util\TextUi::copy('#customer-invite-url', s("Lien copié"), s("Copier le lien"), 'btn btn-sm btn-outline-primary');
 					$action .= ' '.$cancel;
@@ -895,7 +933,11 @@ class CustomerUi {
 		}
 
 		$h = \main\DesignUi::getDiscLink(s("Saisir une vente"), 'plus-circle', ['href' => '/selling/sale:create?structure='.$eCustomer['structure']['id'].'&customer='.$eCustomer['id']]);
-		$h .= \main\DesignUi::getDiscLink(s("Facturer les ventes"), 'file-earmark-text', ['href' => '/selling/invoice:createCollection?customer='.$eCustomer['id']]);
+
+		if($eCustomer->canManage() and $eCustomer->acceptInvoice()) {
+			$h .= \main\DesignUi::getDiscLink(s("Facturer les ventes"), 'file-earmark-text', ['href' => '/selling/invoice:createCollection?customer='.$eCustomer['id']]);
+		}
+
 		$h .= \main\DesignUi::getDiscLink(s("Modifier le client"), 'pencil', ['href' => '/selling/customer:update?id='.$eCustomer['id']]);
 
 		if($eCustomer->canManage()) {
@@ -1032,7 +1074,10 @@ class CustomerUi {
 		$eCustomer->expects(['invite']);
 
 		$items = '<a href="/selling/sale:create?structure='.$eCustomer['structure']['id'].'&customer='.$eCustomer['id'].'" class="dropdown-item">'.s("Saisir une vente").'</a>';
-		$items .= '<a href="/selling/invoice:createCollection?customer='.$eCustomer['id'].'" class="dropdown-item">'.s("Facturer les ventes").'</a>';
+
+		if($eCustomer->canManage() and $eCustomer->acceptInvoice()) {
+			$items .= '<a href="/selling/invoice:createCollection?customer='.$eCustomer['id'].'" class="dropdown-item">'.s("Facturer les ventes").'</a>';
+		}
 
 		$items .= $this->getPurchaseItem($eCustomer);
 
@@ -1119,7 +1164,7 @@ class CustomerUi {
 				$items .= '<div class="dropdown-divider"></div>';
 			}
 
-			$items .= '<a data-ajax="/selling/customer:doDelete" post-id="'.$eCustomer['id'].'" class="dropdown-item" data-confirm="'.s("Confirmer la suppression du client ?").'">'.s("Supprimer le client").'</a>';
+			$items .= '<a data-ajax="/selling/customer:doDelete" post-id="'.$eCustomer['id'].'" class="dropdown-item" data-confirm="'.s("Supprimer ce client ?").'">'.s("Supprimer le client").'</a>';
 		}
 
 		return $items;
@@ -1247,7 +1292,7 @@ class CustomerUi {
 
 		return new \Panel(
 			id: 'panel-customer-create',
-			title: s("Ajouter un client"),
+			title: s("Nouveau client"),
 			body: $h,
 			width: \Panel::RECORD
 		);
@@ -1283,15 +1328,11 @@ class CustomerUi {
 
 			$h .= $this->write('create', $form, $eCustomer, FALSE);
 
-			$h .= $form->group(
-				content: $form->submit(s("Créer le point de vente"), ['class' => 'btn btn-primary btn-lg'])
-			);
-
 		$h .= $form->close();
 
 		return new \Panel(
 			id: 'panel-customer-create',
-			title: s("Ajouter un point de vente"),
+			title: s("Nouveau point de vente"),
 			body: $h,
 			width: \Panel::RECORD
 		);
@@ -1322,7 +1363,7 @@ class CustomerUi {
 
 		return new \Panel(
 			id: 'panel-customer-update',
-			title: s("Modifier un client"),
+			title: s("Modifier le client"),
 			body: $h,
 			close: 'passthrough',
 			width: \Panel::RECORD
@@ -1455,7 +1496,16 @@ class CustomerUi {
 		// Un point de vente enregistré ne change pas de catégorie : son formulaire ne porte que ses champs
 		if($eCustomer['destination'] === Customer::COLLECTIVE) {
 
-			$sections[] = ['title' => s("Point de vente"), 'fields' => ['name*', $countries($eCustomer['deliveryCountry'], $eCustomer['invoiceCountry'])], 'attributes' => ['class' => $inline]];
+			$fields = ['name*', $countries($eCustomer['deliveryCountry'], $eCustomer['invoiceCountry'])];
+
+			// Le formulaire de création se pose aussi sur la page de la caisse, entre d'autres blocs : son bouton reste dans le sien
+			if($action === 'create') {
+				$fields[] = \util\FormUi::html($form->group(
+					content: $form->submit(s("Créer le point de vente"), ['class' => 'btn btn-primary btn-lg'])
+				));
+			}
+
+			$sections[] = ['title' => s("Point de vente"), 'fields' => $fields, 'attributes' => ['class' => $inline]];
 
 			if($action === 'update') {
 				$sections[] = ['title' => s("Paramétrage"), 'fields' => ['color'], 'attributes' => ['class' => $inline]];
@@ -1586,9 +1636,16 @@ class CustomerUi {
 					$d->after = \util\FormUi::info(s("La facture porte le SIREN {value}. Le SIRET commence par ces 9 chiffres et en compte 14.", $sirenPrinted)).$d->after;
 				}
 			},
-			'vatNumber' => function(\PropertyDescriber $d) {
+			'vatNumber' => function(\PropertyDescriber $d) use($eCustomer, $action) {
 				$d->label = s("Numéro de TVA");
 				\main\PlaceUi::proposeVatNumber($d);
+				// Un numéro enregistré avant le contrôle de sa clé se montre en erreur dès l'affichage, avec le refus que
+				// son envoi recevrait. Dans une rangée, le message passe sous le champ, où `Lime.Alert.showErrors()` le
+				// pose aussi, et l'envoi suivant le retire avec la classe (`Lime.Alert.hideErrors()`).
+				if($action === 'update' and $eCustomer->hasWrongVatKey()) {
+					$d->group = ['class' => 'form-error-wrapper'];
+					$d->after .= '<p class="form-error-message">'.\structure\AlertUi::getErrorVatNumberKey().'</p>';
+				}
 			},
 			'legalName' => function(\PropertyDescriber $d) {
 				$d->attributes = ['placeholder' => s("Si elle diffère du nom commercial")];
@@ -1706,12 +1763,12 @@ class CustomerUi {
 		if($eFinancialYear->empty()) {
 
 			$content = '<p>'.s("Ce client est déclaré en autoconsommation, mais aucun exercice comptable n'est ouvert. Vous ne pourrez pas saisir la valeur de ses ventes à la clôture.").'</p>';
-			$content .= '<p>'.s("Ouvrez un exercice, ou repassez ce client en vente.").'</p>';
+			$content .= '<p>'.s("Ouvrez un exercice, ou choisissez « Vente » comme nature comptable des ventes de ce client.").'</p>';
 
 		} else if($eAccountProduct->empty()) {
 
 			$content = '<p>'.s("Ce client est déclaré en autoconsommation, mais le compte {account} Production autoconsommée n'existe pas dans votre plan comptable. Vous ne pourrez pas saisir la valeur de ses ventes à la clôture. Ce compte n'existe que dans le plan comptable agricole et dans celui des associations.", ['account' => '<b>'.$class.'</b>']).'</p>';
-			$content .= '<p>'.s("Repassez ce client en vente pour libérer ses ventes.").'</p>';
+			$content .= '<p>'.s("Choisissez « Vente » comme nature comptable des ventes de ce client.").'</p>';
 
 		} else {
 
@@ -1728,7 +1785,7 @@ class CustomerUi {
 
 		return '<div class="util-block-info">'.
 			'<h3>'.s("Vous n'avez pas enregistré de compte associé").'</h3>'.
-			'<p>'.s("L'autoconsommation s'enregistre sur le compte courant de l'associé qui emporte les produits. Créez-en un par associé, en sous-compte du <badge>{account}</badge>.", ['account' => \account\AccountSetting::ASSOCIATE_ACCOUNT_PRINCIPAL_CLASS, 'badge' => '<span class="badge badge-accounting">']).'</p>'.
+			'<p>'.s("L'autoconsommation est enregistrée sur le compte courant de l'associé qui emporte les produits. Créez-en un par associé, en sous-compte du <badge>{account}</badge>.", ['account' => \account\AccountSetting::ASSOCIATE_ACCOUNT_PRINCIPAL_CLASS, 'badge' => '<span class="badge badge-accounting">']).'</p>'.
 			'<a href="'.\structure\StructureUi::urlConnected('/account/', $eStructure).'" class="btn btn-primary" target="_blank">'.s("Paramétrer mes numéros de compte").'</a>'.
 		'</div>';
 
@@ -1841,13 +1898,13 @@ class CustomerUi {
 
 		$h = '<div class="customer-write-restriction">';
 			$h .= '<div>';
-				$h .= '<fieldset>';
+				$h .= '<fieldset data-wrapper="limitCustomers">';
 					$h .= '<legend>'.\Asset::icon('check-circle-fill').' '.s("Clients").'</legend>';
 					$h .= $form->dynamicField($e, 'limitCustomers');
 				$h .= '</fieldset>';
 			$h .= '</div>';
 			$h .= '<div>';
-				$h .= '<fieldset>';
+				$h .= '<fieldset data-wrapper="limitGroups">';
 					$h .= '<legend>'.\Asset::icon('check-circle-fill').' '.s("Groupes de clients").'</legend>';
 					$h .= $form->dynamicField($e, 'limitGroups');
 				$h .= '</fieldset>';
@@ -1906,13 +1963,13 @@ class CustomerUi {
 
 		$h = '<div class="customer-write-restriction">';
 			$h .= '<div>';
-				$h .= '<fieldset>';
+				$h .= '<fieldset data-wrapper="excludeCustomers">';
 					$h .= '<legend>'.\Asset::icon('x-circle-fill').' '.s("Clients").'</legend>';
 					$h .= $form->dynamicField($e, 'excludeCustomers');
 				$h .= '</fieldset>';
 			$h .= '</div>';
 			$h .= '<div>';
-				$h .= '<fieldset>';
+				$h .= '<fieldset data-wrapper="excludeGroups">';
 					$h .= '<legend>'.\Asset::icon('x-circle-fill').' '.s("Groupes de clients").'</legend>';
 					$h .= $form->dynamicField($e, 'excludeGroups');
 				$h .= '</fieldset>';
@@ -1981,7 +2038,7 @@ class CustomerUi {
 			'invoiceAddress' => s("Adresse de facturation"),
 			'deliveryAddress' => s("Adresse de livraison"),
 			'category' => s("Type de client"),
-			'structure' => s("Ferme"),
+			'structure' => s("Structure"),
 			'discount' => s("Remise commerciale"),
 			'defaultPaymentMethod' => s("Mode de règlement par défaut"),
 			'legalName' => s("Raison sociale"),
@@ -1989,7 +2046,7 @@ class CustomerUi {
 			'color' => s("Couleur personnalisée"),
 			'siret' => s("Numéro d'immatriculation SIRET"),
 			'vatNumber' => s("Numéro de TVA intracommunautaire"),
-			'vatApplication' => s("Application de la TVA"),
+			'vatApplication' => s("TVA appliquée"),
 			'walletEnabled' => s("Activer la cagnotte pour ce client"),
 			'accountingIgnored' => s("Ignorer ce client pour l'import des opérations en comptabilité"),
 			'accountingNature' => s("Nature comptable des ventes de ce client"),
@@ -2018,7 +2075,7 @@ class CustomerUi {
 					$values[Customer::PRO] = s("Client professionnel");
 
 					if($e->exists() === FALSE) {
-						$values[Customer::COLLECTIVE] = s("Point de vente pour les particuliers").'<span class="hide-sm-up"><br/></span><span class="hide-xs-down">  </span><small class="color-muted">'.s("(marché, vente à la ferme, AMAP, ...)").'</small><br/><span class="btn btn-xs btn-selling" style="margin-top: 0.5rem">'.\Asset::icon('cash-register').' '.s("Compatible caisse enregistreuse").'</span> <span class="btn btn-xs btn-primary" style="margin-top: 0.5rem">'.\Asset::icon('x-lg').' '.s("Non facturable").'</span>';
+						$values[Customer::COLLECTIVE] = s("Point de vente pour les particuliers").'<span class="hide-sm-up"><br/></span><span class="hide-xs-down">  </span><small class="color-muted">'.s("(marché, vente sur place, AMAP…)").'</small><br/><span class="btn btn-xs btn-selling" style="margin-top: 0.5rem">'.\Asset::icon('cash-register').' '.s("Compatible caisse enregistreuse").'</span> <span class="btn btn-xs btn-primary" style="margin-top: 0.5rem">'.\Asset::icon('x-lg').' '.s("Non facturable").'</span>';
 					}
 
 
@@ -2054,6 +2111,7 @@ class CustomerUi {
 
 			case 'phone' :
 				$d->prepend = \Asset::icon('telephone');
+				$d->attributes['inputmode'] = 'tel';
 				break;
 
 			case 'contactName' :
@@ -2120,7 +2178,7 @@ class CustomerUi {
 					}
 
 					$h = '<div class="util-block-info customer-write-wallet-alert mt-1">';
-						$h .= s("La cagnotte de ce client n'est pas activée. Nous l'activerons au premier paiement que vous enregistrerez par cagnotte.");
+						$h .= s("La cagnotte de ce client n'est pas activée. Elle le sera au premier paiement que vous enregistrerez par cagnotte.");
 					$h .= '</div>';
 
 					return $h;
@@ -2145,7 +2203,7 @@ class CustomerUi {
 				$d->required = TRUE;
 				$d->values = [
 					'' => s("Vente"),
-					Customer::SELF_CONSUMPTION => s("Autoconsommation").'<div class="color-muted" style="font-weight: normal;">'.s("Les produits prélevés sans être payés s'enregistrent en <badge>{account} Production autoconsommée</badge>.", ['account' => \account\AccountSetting::PRODUCT_SELF_CONSUMPTION_ACCOUNT_CLASS, 'badge' => '<span class="badge badge-accounting">']).'</div>',
+					Customer::SELF_CONSUMPTION => s("Autoconsommation").'<div class="color-muted" style="font-weight: normal;">'.s("Les produits prélevés sans être payés sont enregistrés en <badge>{account} Production autoconsommée</badge>.", ['account' => \account\AccountSetting::PRODUCT_SELF_CONSUMPTION_ACCOUNT_CLASS, 'badge' => '<span class="badge badge-accounting">']).'</div>',
 				];
 				$d->default = fn(Customer $e) => ($e['accountingNature'] ?? '');
 				$d->labelAfter = \util\FormUi::info(s("Ce choix ne modifie pas les ventes déjà comptabilisées"));

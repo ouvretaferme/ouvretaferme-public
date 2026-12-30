@@ -135,6 +135,7 @@ class CsvImportSwitchTest extends \account\AccountingTest {
 		$import['resumeDate'] = $eFinancialYearFirst['startDate'];
 		$import['assets'][0]['accountId'] = $accountFirst;
 		$import['assets'][0]['nonAmortizableAccount'] = NULL;
+		unset($import['assets'][0]['hasExtraCells']);
 
 		// Écrit dans le cache sans passer par uploadAssets() : c'est la forme qu'il ne produit plus.
 		\Cache::redis()->set($key, $import);

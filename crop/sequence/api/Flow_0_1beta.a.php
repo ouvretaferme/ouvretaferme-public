@@ -54,11 +54,15 @@ class Flow_0_1betaApi extends \ModuleApi {
 			fn() => [
 				'id',
 				'sequence', 'crop', 'plant', 'action',
-				'methods', 'tools', 'products', 'description', 'fertilizer',
+				'methods', 'tools', 'toolsQuantity', 'toolsRemoved', 'products', 'description', 'fertilizer',
 				'weekOnly', 'weekStart', 'weekStop',
 				'yearOnly', 'yearStart', 'yearStop',
 				'seasonOnly', 'seasonStart', 'seasonStop',
 				'frequency'
+			],
+			[
+				'toolsQuantity' => fn(\ApiData $data, Flow $e) => \work\ToolLib::getUsesQuantity(\work\ToolLib::getUses($e)),
+				'toolsRemoved' => fn(\ApiData $data, Flow $e) => \work\ToolLib::getUsesRemoved(\work\ToolLib::getUses($e)) ?? [],
 			]
 		);
 

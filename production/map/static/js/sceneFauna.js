@@ -49,6 +49,9 @@ class MapSceneFauna {
 	static FLIGHT_LOOP = 2;
 	static FLIGHT_BANK = .35;
 
+	// Posé, un oiseau repart toutes les HOPPING[0] secondes pour HOPPING[1] bonds de HOPPING[2] secondes
+	static HOPPING = [7, 6, .35];
+
 	// Un oiseau se pose au bord de la cime, de PERCH mètres de l'oiseau au-delà, à moins de PERCH_TURN radians du côté de la caméra :
 	// derrière l'arbre ou sous sa cime, il ne se verrait pas
 	static PERCH = [.3, .9];
@@ -74,6 +77,8 @@ class MapSceneFauna {
 		this.canvas = canvas;
 		this.parent = parent;
 		this.natural = crew.scale * MapSceneFauna.SCALE;
+		// Vrai, un animal se tient posé à sa place, sans voler ni trotter
+		this.still = false;
 
 		// Un tirage propre aux animaux : celui de l'équipe ne bouge pas, la journée se joue de la même façon avec ou sans eux
 		this.random = MapSceneCrops.random(20261012);
@@ -104,6 +109,7 @@ class MapSceneFauna {
 			flying: mount(slug +'.vol'),
 			place: null,
 			flight: null,
+			landing: false,
 			heading: 0,
 			wait: 0,
 			seed: this.random() * 100
@@ -115,6 +121,8 @@ class MapSceneFauna {
 		this.probe = new THREE.Vector3();
 		this.band = [-1, 1];
 		this.date = null;
+		// Ce que la coupe ferme à un animal (`bar()`), ou null
+		this.barred = null;
 
 		// La hauteur du canevas, lue à la première image puis après chaque resize() seulement, et les pixels par mètre d'où vient la
 		// taille des animaux
@@ -184,6 +192,36 @@ class MapSceneFauna {
 
 		return { root, bones };
 
+	}
+
+	/**
+	 * L'affichage coupe le sol entre deux lieux (`MapSceneBreak`) : `barred(p, from)` dit si un animal en `from` ne va pas en `p`, et ceux
+	 * que la coupe trouve sur le fond cherchent une place à l'image suivante. Null leur rend tout le plan.
+	 */
+	bar(barred) {
+
+		this.barred = barred;
+
+		if(barred === null) {
+			return;
+		}
+
+		for(const bird of this.birds.filter(({ place, flight }) => place !== null && flight === null && barred(place.p))) {
+			bird.place = null;
+			bird.wait = 0;
+		}
+
+		if(this.hedgehog !== null && this.hedgehog.path !== null && barred(this.hedgehog.at)) {
+			this.hedgehog.path = null;
+			this.hedgehog.walk = null;
+			this.hedgehog.rest = 0;
+		}
+
+	}
+
+	// Où un animal se pose ou passe : à l'écart de ces rectangles, et sur la terre d'un lieu
+	free(p, blocks, margin) {
+		return MapSceneFauna.clear(p, blocks, margin) && (this.barred === null || this.barred(p) === false);
 	}
 
 	// Un point du plan à plus de `margin` mètres de chaque rectangle
@@ -300,8 +338,7 @@ class MapSceneFauna {
 	 */
 	look(camera) {
 
-		camera.updateMatrixWorld();
-		this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+		this.aim(camera);
 
 		const height = this.height;
 		let top = 0;
@@ -330,6 +367,27 @@ class MapSceneFauna {
 
 		return Math.abs(at.x) <= 1 && Math.abs(at.z) <= 1 && at.y >= this.band[0] && at.y <= this.band[1];
 
+	}
+
+	// Si la caméra montre ce point de la scène à cet instant, marges comprises : hors de son champ, une bête en marche ne calcule pas
+	// ses pattes. Il se juge à sa hauteur, que de près le relief suffit à sortir du champ
+	near(position, camera) {
+		this.aim(camera);
+		return this.framed(position);
+	}
+
+	// Le même jugement pour plusieurs points d'une image, dont la caméra ne se lit qu'une fois par aim()
+	framed(position) {
+
+		const at = this.probe.copy(position).applyMatrix4(this.projection);
+
+		return Math.abs(at.x) <= 1.1 && Math.abs(at.y) <= 1.1;
+
+	}
+
+	aim(camera) {
+		camera.updateMatrixWorld();
+		this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 	}
 
 	// Les plus proches du point regardé, `at` rendant le point du plan de chacun
@@ -404,7 +462,8 @@ class MapSceneFauna {
 		}
 
 		if(this.hedgehog !== null) {
-			this.hedgehog.trot(dt, seconds, week, camera, controls);
+			// Immobile, il garde la première pose de sa trotte, et ne cherche que s'il n'a pas de place
+			this.hedgehog.trot((this.still && this.hedgehog.path !== null) ? 0 : dt, this.still ? 0 : seconds, week, camera, controls);
 		}
 
 	}
@@ -462,7 +521,7 @@ class MapSceneFauna {
 				const p = G.add(tree.p, G.mul({ x: Math.cos(angle), n: Math.sin(angle) }, tree.reach + away));
 
 				// Un arbre du cadre utile peut jeter sa place sous la frise
-				if((framed.length === 0 || this.seen(p)) && F.clear(p, blocks, F.ROOM * scale) && F.shaded(p, trees, toward) === false && taken.every(q => G.length(G.sub(p, q)) >= apart)) {
+				if((framed.length === 0 || this.seen(p)) && this.free(p, blocks, F.ROOM * scale) && F.shaded(p, trees, toward) === false && taken.every(q => G.length(G.sub(p, q)) >= apart)) {
 					// Une place garde la hauteur de son sol, lue une fois quand l'oiseau la choisit
 					return { p, tree, height: this.geometry.height(p.x, p.n) };
 				}
@@ -477,7 +536,7 @@ class MapSceneFauna {
 
 	/**
 	 * La décision d'un oiseau posé, ou qui n'est nulle part : il s'envole vers une autre place. Sans place libre, il reste où il est
-	 * tant que son arbre se montre, et disparait sinon.
+	 * tant que son arbre se montre, et disparait sinon. Immobile, il reste où on le voit, et hors du cadre change de place sans voler.
 	 */
 	decideBird(bird, camera, controls) {
 
@@ -486,10 +545,13 @@ class MapSceneFauna {
 
 		this.look(camera);
 
-		const { trees } = this.habitat();
+		// Un oiseau que l'on voit reste dans son lieu
+		const from = (this.barred !== null && bird.place !== null && this.seen(bird.place.p)) ? bird.place.p : null;
+		const trees = this.habitat().trees.filter(tree => from === null || this.barred(tree.p, from) === false);
 		const taken = this.birds.filter(other => other !== bird && other.place !== null).map(other => other.place.p);
 		const apart = F.APART * Math.max(...this.birds.map(other => other.size * other.scale));
-		const next = this.perch(trees, taken, apart, bird.scale, camera, controls);
+		const stays = (this.still && bird.place !== null && this.seen(bird.place.p));
+		const next = stays ? null : this.perch(trees, taken, apart, bird.scale, camera, controls);
 		const wait = this.delay(F.FLIGHT_EVERY);
 		const heading = this.random() * Math.PI * 2;
 		const side = (this.random() < .5) ? -1 : 1;
@@ -511,7 +573,7 @@ class MapSceneFauna {
 		bird.wait = wait;
 
 		// Il n'était nulle part : il est déjà posé quand la vue arrive sur lui
-		if(bird.place === null) {
+		if(bird.place === null || this.still) {
 			bird.place = next;
 			bird.heading = heading;
 			return;
@@ -549,13 +611,21 @@ class MapSceneFauna {
 		bird.place = flight.to;
 		bird.heading = Math.atan2(flight.span.n - flight.aside.n * Math.PI, flight.span.x - flight.aside.x * Math.PI);
 		bird.flight = null;
+		bird.landing = true;
 
+	}
+
+	// Le cap qu'un oiseau posé garde pendant son cycle `cycle`, en radians autour de celui où il s'est posé
+	static glance(cycle) {
+		return .5 * Math.sin(cycle * 2.8) + .3 * Math.sin(cycle * 7.7);
 	}
 
 	drawBird(bird, seconds) {
 
 		const { perched, flying, flight, scale } = bird;
-		const t = seconds + bird.seed;
+		const [every, hops, hop] = MapSceneFauna.HOPPING;
+		// Immobile, il en est à la fin de ses bonds, les pattes au sol et le bec levé
+		const t = this.still ? hops * hop : seconds + bird.seed;
 
 		perched.root.visible = (flight === null && bird.place !== null && bird.faint === false);
 		flying.root.visible = (flight !== null && bird.faint === false);
@@ -584,16 +654,29 @@ class MapSceneFauna {
 
 		}
 
-		if(bird.place === null) {
+		if(perched.root.visible === false) {
 			return;
 		}
 
-		// Posé, il sautille par moments en se tournant, et picore le reste du temps
-		const hopping = (Math.sin(t * .9) > .6);
-		const peck = hopping ? 0 : Math.max(0, Math.sin(t * 2.3)) ** 4;
+		// Posé, il sautille par moments et picore le reste du temps. Il ne se tourne qu'en l'air : chaque bond le porte d'une part de son
+		// chemin vers le cap suivant, qu'il garde ensuite, les pattes immobiles
+		const cycle = Math.floor(t / every);
+		const since = t - cycle * every;
+		const hopping = (since < hops * hop);
+		const at = hopping ? since / hop : hops;
+		const jump = at - Math.floor(at);
+		const peck = hopping ? 0 : Math.max(0, Math.sin((since - hops * hop) * 2.3)) ** 4;
+		const from = MapSceneFauna.glance(cycle);
+		const turned = from + (MapSceneFauna.glance(cycle + 1) - from) * (Math.floor(at) + MapScene.smooth(0, 1, jump)) / hops;
 
-		perched.root.position.set(bird.place.p.x, bird.place.height + (hopping ? Math.abs(Math.sin(t * 9)) * .04 * scale : 0), -bird.place.p.n);
-		perched.root.rotation.set(0, bird.heading + .5 * Math.sin(t * .4) + .3 * Math.sin(t * 1.1), -.25 * peck);
+		// Il se pose au cap où il arrive, et ne prend les suivants qu'à ses bonds
+		if(bird.landing) {
+			bird.heading -= turned;
+			bird.landing = false;
+		}
+
+		perched.root.position.set(bird.place.p.x, bird.place.height + Math.sin(Math.PI * jump) * .04 * scale, -bird.place.p.n);
+		perched.root.rotation.set(0, bird.heading + turned, -.25 * peck);
 		perched.root.scale.setScalar(scale);
 
 		perched.bones.tete.rotation.z = -.9 * peck;

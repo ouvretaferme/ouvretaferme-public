@@ -37,13 +37,13 @@ Comme la vanne manuelle, elle est à la taille 1 de la scène, qui la grossit po
 
 | Valeur | Couleur | Ce qu'elle colore |
 |---|---|---|
-| Clair | `#f0a020` | le câble, qui tranche sur la terre et sur le bleu |
+| Clair | `#f0a020` | le câble et la flèche du sens de l'eau, qui tranchent sur la terre et sur le bleu |
 | Moyen | `#1c64b8` ; `#5e6b78` | le tube, le bleu du réseau ; le corps, le gris de la vanne manuelle |
 | Sombre | `#26282b` | la bobine, le connecteur et la manette de purge |
 
 ## Modèle
 
-`electrovanne.js`, 227 triangles, 4 couleurs, plafond d'un objet 300. Généré par Blender depuis `electrovanne.blend` (skill 3d). Ancres : `entree` [-0,25, 0,08, 0] et `sortie`
+`electrovanne.js`, 275 triangles, 4 couleurs, plafond d'un objet 300. Généré par Blender depuis `electrovanne.blend` (skill 3d). Ancres : `entree` [-0,25, 0,08, 0] et `sortie`
 [0,25, 0,08, 0], les deux bouts du tube sur son axe. `aligned` faux : la scène la tourne dans l'axe de la conduite où elle se cale.
 
 ## Juges à l'aveugle
@@ -64,5 +64,12 @@ une tête de champignon en silhouette, d'où la bobine carrée.
 - À l'échelle du jeu non grossie, la bobine est un bloc noir et le câble un trait : c'est le câble orange qui la sépare de la vanne
   manuelle, et l'absence de rouge. La scène la grossit 2 à 3 fois, comme la vanne.
 - Le câble n'arrive à rien : il s'arrête au sol, le programmateur n'est pas modélisé.
-- Le compteur d'eau reste la deuxième lecture ; une flèche de sens d'écoulement sur le corps a été proposée par un juge et non faite.
+- Le compteur d'eau reste la deuxième lecture ; une flèche orange dit le sens de l'eau sur les deux flancs.
 - Elle n'a pas été vue dans la scène qui la recevra.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un corps et une bobine en blocs, l'écrou noir sur noir.
+- Trait retenu : un corps à angles coupés sous son chapeau, une bobine carrée à angles coupés, un écrou gris, une flèche orange du sens de l'eau sur les deux flancs, un câble fin qui descend en courbe, tourne au sol et finit dans un connecteur noir.
+- Triangles 227 avant, 275 après, maximum 340.
+- Le plafond de 300 triangles de la fiche est tenu. Le connecteur est au noir de la bobine.
+- Source : cette fiche, aucune photo mesurée.

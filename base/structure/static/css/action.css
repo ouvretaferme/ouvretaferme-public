@@ -4,7 +4,7 @@ span.action-name {
 	font-size: 90%;
 }
 
-div.action-circle {
+.action-circle {
 	display: inline-block;
 	width: var(--action-circle);
 	height: var(--action-circle);
@@ -19,10 +19,27 @@ div.action-manage-methods {
 	gap: 0.25rem;
 }
 
-div.action-manage-categories {
-	margin-left: 1.75rem;
-	color: var(--muted);
-	font-size: .9rem;
+/* La pastille tient la place de l'image d'un rang util-table-stack-lead, dont l'écart remplace sa marge. */
+.action-manage {
+	--util-table-stack-lead: var(--action-circle);
+}
+
+.action-manage .util-table-stack-lead-cell > .action-circle {
+	margin-right: 0;
+}
+
+@media not all and (min-width: 768px) {
+
+	/* L'étoile d'un favori se lit au bout du nom, à la même place d'un rang à l'autre. */
+	.action-manage > tbody > tr > .action-manage-favorite {
+		order: 2;
+	}
+
+	/* Une catégorie ou une méthode, au nom saisi sans borne, se replie dans la carte au lieu d'en sortir. */
+	.action-manage-details {
+		overflow-wrap: anywhere;
+	}
+
 }
 
 #panel-action-update:has(input[name="categories[]"][data-fqn="culture"]:not(:checked)) .action-update-cultivation {

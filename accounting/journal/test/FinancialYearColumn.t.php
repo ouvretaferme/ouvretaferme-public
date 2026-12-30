@@ -33,6 +33,7 @@ class FinancialYearColumnTest extends \account\AccountingTest {
 		});
 
 		$this->assertFollows('le contrôle avant le FEC (`checkDataForFec()`)', fn($eFinancialYear) => \financialYear\FecLib::checkDataForFec(\structure\StructureLib::getById(self::STRUCTURE), $eFinancialYear)['hasJournal']);
+		$this->assertFollows('l\'équilibre des journaux avant le FEC', fn($eFinancialYear) => array_map(fn($balance) => [$balance[Operation::DEBIT], $balance[Operation::CREDIT]], \financialYear\FecLib::checkDataForFec(\structure\StructureLib::getById(self::STRUCTURE), $eFinancialYear)['journalBalance']));
 
 		$this->assertFollows('la balance (`TrialBalance`)', fn($eFinancialYear) => TrialBalanceLib::extractByAccounts(new \Search(['precision' => 8]), $eFinancialYear));
 
@@ -41,6 +42,16 @@ class FinancialYearColumnTest extends \account\AccountingTest {
 		$this->assertFollows('les comptes d\'associés (`getAssociateAccounts()`)', fn($eFinancialYear) => OperationLib::getAssociateAccounts($eFinancialYear)->getArrayCopy());
 		// Arrêté à la clôture, comme l'état d'un exercice terminé
 		$this->assertFollows('l\'état des clients (`ThirdPartyBalanceLib::getByFinancialYear()`)', fn($eFinancialYear) => ThirdPartyBalanceLib::getByFinancialYear($eFinancialYear, ThirdPartyBalanceLib::CUSTOMER, $eFinancialYear['endDate'], TRUE));
+
+	}
+
+	/** Un exercice sans écriture : des comptes à zéro, et non une absence de compte. */
+	public function testFecCheckWithoutEntry(): void {
+
+		// Un identifiant qu'aucune écriture ne porte tient lieu d'exercice vide
+		$data = \financialYear\FecLib::checkDataForFec(\structure\StructureLib::getById(self::STRUCTURE), new \financialYear\FinancialYear(['id' => 65000]));
+
+		$this->assertEquals([0, 0, 0, 0, []], [$data['noJournal'], $data['hasJournal'], $data['noDocument'], $data['hasDocument'], $data['journalBalance']], 'rien ne manque à un exercice sans écriture');
 
 	}
 

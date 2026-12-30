@@ -1,6 +1,6 @@
 # Patate douce · fiche de référence
 
-Plant adulte en plein été, au potager, lianes étalées sur la planche, avant l'arrachage. Les tubercules sont sous terre : le plant ne les dessine pas, le socle en pose deux à demi sortis au bord (`FRUITS` dans `socle.js`).
+Plant adulte en plein été, au potager, lianes étalées sur la planche, avant l'arrachage. Les tubercules sont sous terre : le plant ne les dessine pas, la scène en pose deux au bord, à demi sortis le mois d'avant la récolte, entiers ensuite (`fruit.js`).
 
 ## Proportions
 - Port rampant : une plante couchée, pas une touffe. Depuis un pied unique partent plusieurs lianes (5 à 8 au potager) qui courent au sol dans toutes les directions. Lianes de 1,5 à 2,5 m, jusqu'à 3 m (classes « étalé » 151 à 250 cm et « très étalé » au-delà, descripteurs CIP ; 2,5 à 3 m selon Techno-science).
@@ -23,8 +23,8 @@ Plant adulte en plein été, au potager, lianes étalées sur la planche, avant 
 
 ## Couleurs (quatre au plus)
 - Sombre : `#36602a`, le limbe vert sombre, plus sombre que la courge et l'herbe.
-- Moyen : `#4f7330`, lianes et pétioles, entre les deux verts des feuilles.
-- Bronze : `#a39a3e`, les jeunes feuilles au bout des lianes.
+- Moyen : `#557d35`, lianes et pétioles, entre les deux verts des feuilles.
+- Bronze : `#a08d3a`, les jeunes feuilles au bout des lianes.
 - Clair : `#7f9c3f`, quelques feuilles jeunes vert bronze, qui donnent la troisième valeur.
 
 ## Sources
@@ -36,4 +36,12 @@ Plant adulte en plein été, au potager, lianes étalées sur la planche, avant 
 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
-- Ce qui doit marcher : le rang en jeu à 20 px/m, avec les deux tubercules du socle, sur une planche plate entourée d'herbe verte.
+- Ce qui doit marcher : le rang en jeu à 20 px/m, avec le tubercule que pose la scène, sur une planche plate entourée d'herbe verte.
+
+## Version 5.6, 2026-12-22
+- Trait 1, tenu mieux : six lianes couchées qui serpentent en étoile, visibles entre les feuilles, avec la terre entre elles sur le tour.
+- Trait 2, tenu mieux : la feuille en coeur a un creux au pétiole, deux lobes ronds et une pointe, quatre par liane, de chaque côté tour à tour. Chaque coeur a ses deux moitiés de deux verts : la lumière de la scène n'ombre pas les plis.
+- Couleurs : `#4f7330` devient `#557d35`, `#a39a3e` devient `#a08d3a`. `#36602a` et `#7f9c3f` inchangées.
+- Triangles 276 avant, 264 après, maximum 414.
+- Tubercule, posé par `fruit.js` : un seul, couché au bord du feuillage, à demi sorti, une pointe levée, rose orangé `#d9775c`.
+- Source : cette fiche, aucune photo mesurée.

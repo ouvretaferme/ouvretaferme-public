@@ -51,7 +51,7 @@
 }
 
 /* Les interventions s'alignent sur le nom de l'action : la liste réserve la colonne de sa pastille, du même
-   token que `div.action-circle` (`base/structure/static/css/action.css`), et l'écart de sa marge. Leur marque
+   token que `.action-circle` (`base/structure/static/css/action.css`), et l'écart de sa marge. Leur marque
    se range à droite, sous le chevron. Le filet bas ferme le pli comme un rang. */
 .series-dashboard-week .series-dashboard-tasks {
 	display: grid;

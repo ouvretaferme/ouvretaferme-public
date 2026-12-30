@@ -113,8 +113,9 @@ class VatZoneUi {
 	}
 
 	/**
-	 * Les taux d'un DOM qui n'ont pas d'équivalent sûr en métropole : le 2,1 % couvre des produits
-	 * qui y sont à 5,5 % ou à 10 % (CGI, art. 296), et l'équivalent du 1,75 % n'est pas connu.
+	 * Les taux d'un DOM qui n'ont pas d'équivalent sûr en métropole : le 2,1 % couvre des produits qui
+	 * y sont à 5,5 % ou à 10 % (CGI, art. 296 ; repris au 1er janvier 2027 par CIBS, art. L213-151 ;
+	 * CIBS, art. L213-152), et l'équivalent du 1,75 % n'est pas connu.
 	 */
 	protected function getUnknown(int $vatCountryFrom, array $unknown): string {
 
@@ -140,7 +141,7 @@ class VatZoneUi {
 	 */
 	protected function getMainlandEnd(array $changes, ?float $startVatRate): string {
 
-		$startVat = ($startVatRate === NULL) ? NULL : s("les nouveaux produits partent de {rate}", ['rate' => \util\TextUi::pc($startVatRate, 2)]);
+		$startVat = ($startVatRate === NULL) ? NULL : s("le taux par défaut des nouveaux produits est de {rate}", ['rate' => \util\TextUi::pc($startVatRate, 2)]);
 
 		if($changes === []) {
 			return ($startVat === NULL) ? '' : ' '.mb_ucfirst($startVat).'.';
@@ -162,7 +163,7 @@ class VatZoneUi {
 			return s("Les ventes déjà enregistrées gardent leur taux.");
 		}
 
-		return s("Les nouveaux produits partent de {rate}, et les ventes déjà enregistrées gardent leur taux.", ['rate' => \util\TextUi::pc($startVatRate, 2)]);
+		return s("Le taux par défaut des nouveaux produits est de {rate}, et les ventes déjà enregistrées gardent leur taux.", ['rate' => \util\TextUi::pc($startVatRate, 2)]);
 
 	}
 

@@ -1,5 +1,10 @@
 /* La feuille de distribution d'une date (`DeliveryUi::getPdf()`), chargée par elle seule. */
 
+/* La feuille de chaque date commence sur sa page */
+.pass-sheet-pdf + .pass-sheet-pdf {
+	break-before: page;
+}
+
 /* Un client et ses abonnements du jour ne se coupent pas entre deux pages : la case se coche d'un regard */
 .pass-sheet-pdf-client {
 	break-inside: avoid;

@@ -35,3 +35,11 @@ Radis demi-long rose à bout blanc (type « de 18 jours », « French Breakfast 
 ## Contraintes du chantier
 - Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`).
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une dizaine de pixels.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un petit navet rose : la racine est aussi large que haute, contre la fiche qui demande un bâtonnet.
+- Trait retenu : un bâtonnet 1,9 fois plus haut que large (1,1 avant), rose dessus, blanc dessous, la ligne de partage au-dessus du sol une fois la racine enterrée d'un tiers.
+- Couleurs : `#79b14a` en plus (les pétioles et une jeune feuille). `#f6f1ea`, `#ec3f76` et `#4f8a35` inchangés. Quatre couleurs.
+- Triangles 95 avant, 127 après, maximum 142.
+- La fiche demande deux à trois fois plus long que large. Aller au-delà de 1,9 à hauteur égale rendait le rose trop mince au rang.
+- Source : cette fiche, aucune photo mesurée.

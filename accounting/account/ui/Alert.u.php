@@ -8,45 +8,37 @@ class AlertUi {
 		return match($fqn) {
 
 			'Account::financialYear.check' => s("Créez d'abord un exercice comptable pour y rattacher ce compte."),
-			'Account::financialYear.closed' => s("Cet exercice est clôturé, son plan comptable ne reçoit plus de numéro de compte."),
+			'Account::financialYear.closed' => s("Cet exercice est clôturé, vous ne pouvez plus y ajouter de numéro de compte."),
 			'Account::description.check' => s("Indiquez le libellé du compte, en {value} caractères au plus.", Account::model()->getPropertyRange('description')[1]),
-			'Account::description.fec' => s("Le libellé ne peut pas contenir de barre verticale |, de tabulation ni de retour à la ligne, qui couperaient les zones du fichier des écritures comptables."),
+			'Account::description.fec' => s("Retirez du libellé les barres verticales |, tabulations et retours à la ligne."),
 			'Account::class.duplicate' => s("Ce numéro de compte existe déjà."),
 			'Account::class.takenByThirdParty' => s("Ce numéro de compte est déjà attribué à un tiers."),
-			'Account::class.extendsThirdParty' => s("Le numéro de compte d'un tiers commence par ce numéro, et les deux se confondraient dans la balance."),
+			'Account::class.extendsThirdParty' => s("Le numéro de compte d'un tiers commence déjà par ce numéro, choisissez-en un autre."),
 			'Account::delete.impossible' => s("Il n'est pas possible de supprimer ce numéro de compte car il est utilisé."),
 
 			'Account::status.used' => s("Ce numéro ne peut plus être désactivé car il est déjà employé par une écriture, une trame de saisie, un produit, une vente, un client, une cagnotte, une caisse, un emprunt, une immobilisation ou un inventaire. Retirez-le de ces éléments avant de le désactiver."),
 			'Account::status.check' => s("Ce statut de compte n'existe pas."),
 
 			'Account::class.unknown' => s("Le premier numéro de ce compte n'est pas dans le plan comptable. Le compte doit commencer par un chiffre de 1 à 7."),
-			'Account::class.size' => s("Le numéro de compte doit contenir entre 4 et 8 chiffres."),
+			'Account::class.size' => s("Le numéro de compte doit contenir entre {min} et {max} chiffres.", ['min' => AccountLabelLib::ACCOUNT_CLASS_SIZE_MIN, 'max' => AccountLabelLib::ACCOUNT_LABEL_SIZE]),
 			'Account::class.numeric' => s("Le numéro de compte doit être composé de chiffres uniquement."),
-			'Account::thirdParty.check', 'Account::thirdParty.associate' => s("Pour des comptes courants d'associé, un tiers doit être indiqué pour savoir à qui appartient le compte."),
+			'Account::thirdParty.check', 'Account::thirdParty.associate' => s("Indiquez le tiers à qui appartient ce compte courant d'associé."),
 			'Account::vatRate.check', 'Account::vatRate.known' => s("Ce taux de TVA n'est pas dans la grille du pays de votre structure."),
 			'Account::thirdParty.unknown' => s("Ce tiers n'existe plus."),
 			'Account::vatRate.checkConsistency' => s("Il n'est pas possible d'indiquer un taux de TVA car il n'y a pas de compte de TVA autorisé"),
 			'Account::vatClass.check' => s("Le numéro de compte de TVA saisi n'est pas valide."),
 			'Account::vatClass.prefix' => s("Le compte de TVA doit commencer par {vat}.", ['vat' => '<b>'.AccountSetting::VAT_CLASS.'</b>']),
+			'Account::vatClass.numeric' => s("Le numéro de compte de TVA doit être composé de chiffres uniquement."),
+			'Account::vatClass.unknown' => s("Ce numéro de compte de TVA n'est pas dans le plan comptable de l'exercice."),
 			'Account::vatClass.consistency' => function(Account $e) {
 
-				$message = s("Le compte de TVA indiqué est incompatible avec le numéro de compte que vous avez saisi.");
+				$prefixes = array_map(fn(string $prefix) => '<b>'.$prefix.'</b>', Account::getVatClassPrefixes($e['class']));
 
-				$class = (int)mb_substr($e['class'], 0, 1);
+				return s("Pour le numéro de compte {class}, le numéro de compte de TVA doit commencer par {vat}.", [
+					'class' => '<b>'.encode($e['class']).'</b>',
+					'vat' => implode(' '.s("ou").' ', $prefixes),
+				]);
 
-				$vatClass = match($class) {
-					AccountSetting::PRODUCT_ACCOUNT_CLASS => AccountSetting::VAT_SELL_CLASS_PREFIX,
-					AccountSetting::CHARGE_ACCOUNT_CLASS => AccountSetting::VAT_BUY_CLASS_PREFIX,
-					AccountSetting::ASSET_GENERAL_CLASS => AccountSetting::VAT_ASSET_CLASS,
-					default => NULL,
-				};
-
-				if($vatClass !== NULL) {
-					$message .= ' '.s("Pour un numéro de compte de classe {class}, le numéro de compte de TVA doit commencer par {vat}", ['class' => '<b>'.$class.'</b>', 'vat' => '<b>'.$vatClass.'</b>']);
-				} else {
-					$message .= ' '.s("Ce numéro de compte n'accepte pas de numéro de TVA associé.");
-				}
-				return $message;
 			},
 
 			'Account::incomeCategory.check' => s("Cette catégorie de revenu n'existe pas."),
@@ -70,14 +62,14 @@ class AlertUi {
 
 			'Configuration::proofMissingThreshold.check', 'Configuration::proofAccountAmount.check' => s("Indiquez un montant positif ou nul, en euros."),
 			'Configuration::proofAccountShare.check' => s("Indiquez un pourcentage compris entre 0 et 100."),
-			'Configuration::vatRof.check' => s("La référence s'écrit TVA suivi d'un numéro de 1 à 999, par exemple TVA2."),
-			'Configuration::taxReturnRof.check' => s("La référence s'écrit BA ou IS suivi d'un numéro de 1 à 99999, par exemple IS2."),
+			'Configuration::vatRof.check' => s("Indiquez TVA suivi d'un numéro de 1 à 999, par exemple TVA2."),
+			'Configuration::taxReturnRof.check' => s("Indiquez BA ou IS suivi d'un numéro de 1 à 99999, par exemple IS2."),
 			'Configuration::taxReturnRof.prefix' => s("Une liasse au bénéfice agricole a une référence qui commence par BA, une liasse à l'impôt sur les sociétés une référence qui commence par IS."),
 			'Configuration::vatPaymentMethod.empty' => s("Choisissez le compte prélevé, ou le paiement dans votre espace professionnel."),
 			'Configuration::vatPaymentBankAccount.active' => s("Ce compte bancaire n'est plus actif, choisissez-en un autre."),
 			'Configuration::reconciliationDifferenceAmountMax.check' => s("L'écart maximum doit être compris entre {min} € et {max} €.", ['min' => 0, 'max' => \bank\BankSetting::MAX_AMOUNT_DIFFERENCE_RECONCILIATION_AUTOMATIC]),
 
-			'ThirdParty::name.duplicate' => s("Ce tiers existe déjà, utilisez-le directement ?"),
+			'ThirdParty::name.duplicate' => s("Ce tiers existe déjà, utilisez-le."),
 
 			default => self::getErrorAccountNumber($fqn)
 

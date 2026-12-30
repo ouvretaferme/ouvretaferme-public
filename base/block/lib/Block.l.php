@@ -563,6 +563,26 @@ class BlockLib extends BlockCrud {
 	}
 
 	/**
+	 * Le bloc qui porte l'image de ce hash (`media`), avec l'objet qui le porte (`eOwner`), dont la route
+	 * de l'image juge le droit, ou un bloc vide. Aucun hash n'est porté par deux blocs : une copie prend le
+	 * sien sous un hash neuf (`duplicateMedia()`). La colonne garde le hash suivi de sa version.
+	 */
+	public static function getByMedia(string $hash): Block {
+
+		$eBlock = Block::model()
+			->select(Block::getSelection())
+			->whereMedia('LIKE', $hash.'%')
+			->get();
+
+		if($eBlock->notEmpty()) {
+			$eBlock['eOwner'] = BlockSetting::resolve($eBlock['owner'], 'BlockOwnerLib')::getOwner($eBlock['owner'], $eBlock['reference']);
+		}
+
+		return $eBlock;
+
+	}
+
+	/**
 	 * Un bloc relu avec toute sa descendance, pour les réponses qui le rendent.
 	 */
 	public static function getWithChildren(int $id): Block {
@@ -1348,34 +1368,66 @@ class BlockLib extends BlockCrud {
 	}
 
 	/**
-	 * `$text` découpé en segments `['text' => …, 'mark' => bool]`, chaque occurrence de `$needle`, déjà ramenée à
-	 * `fold()`, dans un segment marqué, le reste autour en segments simples : la vue encode chaque segment et entoure
-	 * les marqués. Un texte qui ne la porte pas rend un seul segment simple. En mot entier (`$word`), seules les
+	 * `fold()` pour un long texte, un caractère à la fois, comme `getMarks()` et `getExcerpt()` y cherchent : un texte de
+	 * 30 000 caractères accentués se replie en quelques millisecondes, contre une cinquantaine d'un seul tenant.
+	 */
+	public static function foldLong(string $text): string {
+		return self::foldChars(mb_str_split($text))[0];
+	}
+
+	/**
+	 * `$text` découpé en segments `['text' => …, 'mark' => bool]`, chaque occurrence de `$needle`, un texte ou plusieurs,
+	 * déjà ramenés à `fold()`, dans un segment marqué, le reste autour en segments simples : la vue encode chaque
+	 * segment et entoure les marqués. Deux occurrences qui se chevauchent ne font qu'un segment. Un texte qui n'en porte
+	 * aucune rend un seul segment simple. En mot entier (`$word`, pour tous ou pour chacun, au même rang), seules les
 	 * occurrences que `find()` retient se marquent.
 	 *
+	 * @param string|string[] $needle
+	 * @param bool|bool[] $word
 	 * @return list<array{text: string, mark: bool}>
 	 */
-	public static function getMarks(string $text, string $needle, bool $word = FALSE): array {
+	public static function getMarks(string $text, string|array $needle, bool|array $word = FALSE): array {
 
 		$chars = mb_str_split($text);
 		[$folded, $offsets] = self::foldChars($chars);
 
+		// La place de chaque occurrence dans le texte d'origine, début compris et fin exclue.
+		$places = [];
+
+		foreach((array)$needle as $rank => $needleOne) {
+
+			$wordOne = is_array($word) ? $word[$rank] : $word;
+			$position = 0;
+
+			while(($found = self::find($folded, $needleOne, $position, $wordOne)) !== NULL) {
+
+				[$position, $length] = $found;
+
+				$places[] = [$offsets[$position], $offsets[$position + $length - 1] + 1];
+				$position += $length;
+
+			}
+
+		}
+
+		sort($places);
+
 		$segments = [];
 		$from = 0;
-		$position = 0;
 
-		while(($found = self::find($folded, $needle, $position, $word)) !== NULL) {
+		foreach($places as [$start, $end]) {
 
-			[$position, $length] = $found;
-
-			$start = $offsets[$position];
-			$end = $offsets[$position + $length - 1] + 1;
-			$position += $length;
-
-			// Une ligature qui se replie en deux lettres (« œ ») peut porter la fin d'une occurrence et le début de la
-			// suivante : le caractère reste dans la première.
+			// Deux textes cherchés peuvent se chevaucher, et une ligature qui se replie en deux lettres (« œ ») porter la fin
+			// d'une occurrence et le début de la suivante : le segment déjà marqué, le dernier posé, s'étend.
 			if($start < $from) {
+
+				if($end > $from) {
+					$segments[array_key_last($segments)]['text'] .= implode('', array_slice($chars, $from, $end - $from));
+					$from = $end;
+				}
+
 				continue;
+
 			}
 
 			if($start > $from) {
@@ -1568,7 +1620,19 @@ class BlockLib extends BlockCrud {
 				}
 
 				if($property !== 'parent') {
+
+					// Un voisin rangé depuis sous un autre parent ne donne plus de rang dans la fratrie du bloc.
+					if($cBlockLocked[$e[$property]['id']]['parent']->is($e['parent']) === FALSE) {
+
+						Block::fail('parent.place');
+						Block::model()->commit();
+
+						return;
+
+					}
+
 					$e[$property]['position'] = $cBlockLocked[$e[$property]['id']]['position'];
+
 				}
 
 			}
@@ -1592,6 +1656,20 @@ class BlockLib extends BlockCrud {
 			) {
 
 				Block::fail('type.placed');
+				Block::model()->commit();
+
+				return;
+
+			}
+
+			// La vidéo unique de l'objet, jugée par `build()` avant le verrou (`Block::url.video`), se rejuge
+			// sur les lignes tenues : deux vidéos posées au même instant n'en font pas deux.
+			if(
+				$e['type'] === BlockTypeLib::VIDEO and
+				$cBlockLocked->find(fn(Block $eBlockLocked) => $eBlockLocked['type'] === BlockTypeLib::VIDEO, limit: 1)->notEmpty()
+			) {
+
+				Block::fail('url.video');
 				Block::model()->commit();
 
 				return;
@@ -2994,7 +3072,7 @@ class BlockLib extends BlockCrud {
 	 * - Sans l'un ni l'autre, le bloc ne portait que le « / » : il est retiré.
 	 *
 	 * Tout s'écrit dans la même transaction, et l'objet n'est daté qu'une fois. Rend `FALSE` si le bloc
-	 * a été retiré.
+	 * a été retiré, ou si la coupe est refusée.
 	 */
 	public static function split(Block $e, Block $eBlockRest): bool {
 
@@ -3009,6 +3087,17 @@ class BlockLib extends BlockCrud {
 			if($cBlockLocked->offsetExists($e['id']) === FALSE) {
 
 				Block::fail('gone');
+				Block::model()->commit();
+
+				return FALSE;
+
+			}
+
+			// Seul un texte de premier niveau se coupe, jugé à la lecture de la page : un bloc rangé depuis
+			// sous un autre ne se coupe plus, sa fratrie et celle du reste n'étant plus celles jugées.
+			if($cBlockLocked[$e['id']]['parent']->notEmpty()) {
+
+				Block::fail('parent.place');
 				Block::model()->commit();
 
 				return FALSE;

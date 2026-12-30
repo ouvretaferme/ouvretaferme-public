@@ -7,21 +7,10 @@ class StructureAmapUi implements StructureCommonUi {
 
 		$h = $form->asteriskInfo();
 
-		// Sous circuitscourts.fr, le nom du logiciel n'est pas celui du site où l'AMAP se crée : ni le titre ni la phrase ne le citent.
-		$isSessionHost = \Lime::isSessionHost(\Lime::getServerName());
-
-		$h .= \main\DesignUi::getStartPoster(
-			title: $isSessionHost ? s("Votre AMAP") : s("Votre AMAP sur {siteName}"),
-			word: s("AMAP"),
-			content: '<p>'.($isSessionHost ?
-				s("Votre AMAP gère ses adhérents et leurs contrats, et organise la relation avec ses producteurs.") :
-				s("Votre AMAP gère sur {siteName} ses adhérents et leurs contrats, et organise la relation avec ses producteurs.")).'</p>'
-		);
-		
 		$h .= $form->hidden('type', \structure\Structure::AMAP);
 		$h .= $form->dynamicGroups($eStructure, ['name*', 'legalEmail*', 'legalCountry']);
-		// Le jour de distribution, que l'AMAP choisit en naissant (`\amap\ConfigurationLib::buildForStructure()`).
-		$h .= $form->dynamicGroups(new \amap\Configuration(), ['day*']);
+		// Les jours de distribution, que l'AMAP choisit en naissant (`\amap\ConfigurationLib::buildForStructure()`).
+		$h .= $form->dynamicGroups(new \amap\Configuration(), ['days*']);
 
 		$h .= $form->group(
 			content: $form->submit(s("Créer l'AMAP"), ['data-waiter' => s("Création en cours")])
@@ -284,12 +273,13 @@ class StructureAmapUi implements StructureCommonUi {
 	}
 
 	/**
-	 * Les lignes de la pesée de la fermeture : ce qui est retiré à toute AMAP, puis la boutique, le domaine
-	 * et Stripe pour celle qui les a (`amap\CloseLib::fillRemoves()`).
+	 * Les lignes de la pesée de la fermeture : ce qui vaut pour toute AMAP, puis la boutique, le domaine et
+	 * Stripe pour celle qui les a, et ce que le bureau laisse sans suite (`amap\CloseLib::fillRemoves()`).
 	 */
 	protected function getCloseRemoves(array $removes): array {
 
 		$lines = [
+			['icon' => 'lock', 'text' => s("<b>Une AMAP fermée</b> ne peut pas être rouverte.")],
 			['icon' => 'person-x', 'text' => s("<b>L'AMAP</b> est retirée des espaces de son équipe, de ses producteurs et de ses adhérents.")]
 		];
 
@@ -305,14 +295,39 @@ class StructureAmapUi implements StructureCommonUi {
 			$lines[] = ['icon' => 'plug', 'text' => s("<b>Sa connexion à Stripe</b> est coupée.")];
 		}
 
+		if($removes['membershipsAmount'] > 0.0) {
+			$lines[] = ['icon' => 'cash-coin', 'text' => p(
+				"Vous ne pourrez plus noter le règlement de <b>la cotisation encore due</b>, {amount}.",
+				"Vous ne pourrez plus noter le règlement des <b>{value} cotisations encore dues</b>, {amount} au total.",
+				$removes['memberships'],
+				['amount' => \util\TextUi::money($removes['membershipsAmount'])]
+			)];
+		}
+
+		if($removes['requests'] > 0) {
+			$lines[] = ['icon' => 'inbox', 'text' => p(
+				"Vous ne pourrez plus répondre à <b>la demande d'adhésion en attente</b>.",
+				"Vous ne pourrez plus répondre aux <b>{value} demandes d'adhésion en attente</b>.",
+				$removes['requests']
+			)];
+		}
+
+		if($removes['campaigns'] > 0) {
+			$lines[] = ['icon' => 'megaphone', 'text' => p(
+				"<b>La campagne programmée</b> ne partira pas.",
+				"<b>Les {value} campagnes programmées</b> ne partiront pas.",
+				$removes['campaigns']
+			)];
+		}
+
 		return $lines;
 
 	}
 
 	/**
 	 * Fermer l'AMAP, quand plus rien ne la retient (`Structure::acceptCloseIdle()`) : elle est finie dans
-	 * le même geste (`amap\CloseLib::finish()`). Le panneau ne porte ni chiffre ni pastille « Définitif » :
-	 * rien ne rouvre une AMAP, mais ses données sont conservées.
+	 * le même geste (`amap\CloseLib::finish()`). Le panneau dit que rien ne la rouvre et ce que le bureau
+	 * laisse sans suite, sans pastille « Définitif » : ses données sont conservées.
 	 *
 	 * Tant qu'une livraison à venir ou un règlement attendu la retient, il s'ouvre quand même, sans
 	 * bouton : il dit ce qui retient, producteur par producteur, comme la signature d'une souscription
@@ -326,12 +341,24 @@ class StructureAmapUi implements StructureCommonUi {
 
 			$refusals = [];
 
-			if($eStructure['amapServing']['subscriptions'] > 0) {
-				$refusals[] = s("Des souscriptions ont encore des livraisons à venir. L'AMAP pourra être fermée à partir du {date}.", ['date' => \util\DateUi::numeric($eStructure['amapClosableFrom'], \util\DateUi::DATE)]);
+			$serving = $eStructure['amapServing'];
+
+			if($serving['until'] !== NULL) {
+
+				$args = ['date' => \util\DateUi::numeric($eStructure['amapClosableFrom'], \util\DateUi::DATE)];
+
+				if($serving['orders'] === 0) {
+					$refusals[] = s("Des souscriptions ont encore des livraisons à venir. Vous pourrez fermer l'AMAP à partir du {date}.", $args);
+				} else if($serving['subscriptions'] === 0) {
+					$refusals[] = s("Des commandes de la boutique restent à livrer. Vous pourrez fermer l'AMAP à partir du {date}.", $args);
+				} else {
+					$refusals[] = s("Des souscriptions et des commandes de la boutique ont encore des livraisons à venir. Vous pourrez fermer l'AMAP à partir du {date}.", $args);
+				}
+
 			}
 
-			if($eStructure['amapServing']['unpaid']) {
-				$refusals[] = s("Un règlement au moins est encore attendu. L'AMAP pourra être fermée quand tout sera noté réglé.");
+			if($serving['unpaid']) {
+				$refusals[] = s("Un règlement au moins est encore attendu. Vous pourrez fermer l'AMAP une fois tous les règlements notés.");
 			}
 
 			return new \Panel(
@@ -371,27 +398,28 @@ class StructureAmapUi implements StructureCommonUi {
 
 		$serving = $eStructure['amapServing'];
 
-		if(
-			$serving['until'] !== NULL and
-			$serving['unpaid']
-		) {
-			$text = p(
-				"L'AMAP est fermée. Elle sert encore {value} souscription jusqu'au {date}, puis elle reste ouverte tant qu'un règlement y est attendu.",
-				"L'AMAP est fermée. Elle sert encore {value} souscriptions jusqu'au {date}, puis elle reste ouverte tant qu'un règlement y est attendu.",
-				$serving['subscriptions'],
-				['date' => \util\DateUi::numeric($serving['until'], \util\DateUi::DATE)]
-			);
-		} else if($serving['until'] !== NULL) {
-			$text = p(
-				"L'AMAP est fermée. Elle sert encore {value} souscription jusqu'au {date}, puis elle sera retirée de vos espaces.",
-				"L'AMAP est fermée. Elle sert encore {value} souscriptions jusqu'au {date}, puis elle sera retirée de vos espaces.",
-				$serving['subscriptions'],
-				['date' => \util\DateUi::numeric($serving['until'], \util\DateUi::DATE)]
-			);
+		if($serving['until'] !== NULL) {
+
+			$args = ['date' => \util\DateUi::numeric($serving['until'], \util\DateUi::DATE)];
+
+			if($serving['orders'] === 0) {
+				$text = $serving['unpaid']
+					? p("L'AMAP est fermée. Les producteurs livrent encore {value} souscription jusqu'au {date}, et l'AMAP restera dans vos espaces tant qu'un règlement y est attendu.", "L'AMAP est fermée. Les producteurs livrent encore {value} souscriptions jusqu'au {date}, et l'AMAP restera dans vos espaces tant qu'un règlement y est attendu.", $serving['subscriptions'], $args)
+					: p("L'AMAP est fermée. Les producteurs livrent encore {value} souscription jusqu'au {date}, puis l'AMAP sera retirée de vos espaces.", "L'AMAP est fermée. Les producteurs livrent encore {value} souscriptions jusqu'au {date}, puis l'AMAP sera retirée de vos espaces.", $serving['subscriptions'], $args);
+			} else if($serving['subscriptions'] === 0) {
+				$text = $serving['unpaid']
+					? s("L'AMAP est fermée. Les producteurs livrent encore des commandes de la boutique jusqu'au {date}, et l'AMAP restera dans vos espaces tant qu'un règlement y est attendu.", $args)
+					: s("L'AMAP est fermée. Les producteurs livrent encore des commandes de la boutique jusqu'au {date}, puis l'AMAP sera retirée de vos espaces.", $args);
+			} else {
+				$text = $serving['unpaid']
+					? p("L'AMAP est fermée. Les producteurs livrent encore {value} souscription et des commandes de la boutique jusqu'au {date}, et l'AMAP restera dans vos espaces tant qu'un règlement y est attendu.", "L'AMAP est fermée. Les producteurs livrent encore {value} souscriptions et des commandes de la boutique jusqu'au {date}, et l'AMAP restera dans vos espaces tant qu'un règlement y est attendu.", $serving['subscriptions'], $args)
+					: p("L'AMAP est fermée. Les producteurs livrent encore {value} souscription et des commandes de la boutique jusqu'au {date}, puis l'AMAP sera retirée de vos espaces.", "L'AMAP est fermée. Les producteurs livrent encore {value} souscriptions et des commandes de la boutique jusqu'au {date}, puis l'AMAP sera retirée de vos espaces.", $serving['subscriptions'], $args);
+			}
+
 		} else if($serving['unpaid']) {
-			$text = s("L'AMAP est fermée. Elle reste ouverte tant qu'un règlement y est attendu, puis elle sera retirée de vos espaces.");
+			$text = s("L'AMAP est fermée. Elle restera dans vos espaces tant qu'un règlement y est attendu.");
 		} else {
-			$text = s("L'AMAP est fermée. Plus rien n'y court, et elle sera retirée de vos espaces cette nuit.");
+			$text = s("L'AMAP est fermée. Elle sera retirée de vos espaces cette nuit.");
 		}
 
 		return \main\DesignUi::getCallout('info', $text);
@@ -424,7 +452,7 @@ class StructureAmapUi implements StructureCommonUi {
 
 			'updateLegal' => throw new \UnsupportedException(),
 
-			'inviteAdmin' => '<p>'.s("Un administrateur tient l'AMAP comme vous, avec ses adhérents, ses adhésions, ses producteurs, ses distributions et ses permanences. Il peut aussi vous retirer du bureau.").'</p><p>'.s("N'invitez que des personnes qui administrent l'AMAP.").'</p>',
+			'inviteAdmin' => '<p>'.s("Un administrateur a les mêmes droits que vous sur l'AMAP. Il peut aussi vous retirer du bureau.").'</p><p>'.s("N'invitez que des personnes qui administrent l'AMAP.").'</p>',
 
 			'settingsGeneral' => s("Profil"),
 

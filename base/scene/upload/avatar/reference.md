@@ -16,7 +16,7 @@ qui suivent décrivent `corps.glb` et la façon dont le site lit le modèle.
 
 ## Le corps de départ, `corps.glb`
 
-34 pièces, 1 780 triangles, 34 primitives. Il reste donc 1 420 triangles et 30 primitives pour habiller, coiffer et
+34 pièces, 1 802 triangles, 34 primitives. Il reste donc 1 398 triangles et 30 primitives pour habiller, coiffer et
 équiper, sous les plafonds de 3 200 et 64. Cette table ne vaut que pour `corps.glb` : le modèle que `composer.mjs` écrit a
 ses propres pièces, décrites plus bas.
 
@@ -33,7 +33,7 @@ ses propres pièces, décrites plus bas.
 | `avantBrasG.002`, `avantBrasD.002` | 40 | la main |
 | `jambeG.001`, `jambeD.001` | 100 | la cuisse |
 | `tibiaG.001`, `tibiaD.001` | 60 | le tibia |
-| `tibiaG.002`, `tibiaD.002` | 70 | le pied, dont le bas est le sol |
+| `tibiaG.002`, `tibiaD.002` | 81 | le pied, dont le bas est le sol |
 | `tete.001` | 280 | le visage et le tour du crâne, ouvert en haut |
 | `tete.002` | 100 | la calotte, qui ferme le dessus du crâne |
 | `tete.003`, `tete.004` | 32 | l'oreille gauche, l'oreille droite |
@@ -67,7 +67,7 @@ numérote dans l'ordre où il les liste. Un même nom ne désigne donc pas la m�
 composé, ni d'une fiche à l'autre : ce que contient chaque objet se lit dans la liste que composer imprime, avec sa
 couleur, ses triangles et les entrées qui le font (`corps` quand aucune entrée ne le change).
 
-La fiche de l'étape 3 de `SKILL.md` donne ces 26 pièces, 2 093 triangles :
+La fiche de l'étape 3 de `SKILL.md` donne ces 27 pièces, 2 152 triangles :
 
 | Pièce | Couleur | Triangles | Ce que c'est |
 |---|---|---|---|
@@ -80,24 +80,25 @@ La fiche de l'étape 3 de `SKILL.md` donne ces 26 pièces, 2 093 triangles :
 | `bassin.001` | `#19444b` | 64 | le haut du pantalon, assombri |
 | `bassin.002`, `torse.004`, `jambeG.001`, `jambeD.001`, `tibiaG.001`, `tibiaD.001` | `#1d4b53` | 48, 96, 100, 50 | le pantalon |
 | `tibiaG.002`, `tibiaD.002` | `#3d4250` | 70 | les bottes |
-| `tete.003` | `#2b2420` | 105 | les cheveux sous le chapeau |
+| `tete.003` | `#2b2420` | 104 | les cheveux sous le chapeau |
 | `tete.004` | `#fbfaf6` | 60 | le blanc des deux yeux |
 | `tete.005` | `#4a2d17` | 16 | les deux iris |
 | `tete.006` | `#ffffff` | 10 | les reflets des yeux |
 | `tete.007` | `#5b4636` | 12 | les sourcils |
 | `tete.008` | `#1d4b53` | 34 | la bouche et le ruban du chapeau, joints parce qu'ils ont la même couleur |
-| `tete.009` | `#e8c872` | 120 | le chapeau de paille |
-| `tete.010` | `#cdb064` | 24 | le tour intérieur du chapeau, assombri |
+| `tete.009` | `#ebcc7a` | 96 | les anneaux clairs du chapeau de paille |
+| `tete.010` | `#dabc6b` | 84 | ses anneaux plus foncés |
+| `tete.011` | `#cdb064` | 24 | le dessous de sa passe, assombri |
 
 - **Une pièce de peau du modèle composé se voit.** Ce que les vêtements et les cheveux cachaient du corps est déjà
   retiré : il n'y a plus de peau cachée à supprimer pour gagner des triangles. `torse.001` y est le cou visible, les
   anneaux `torse.006` à `torse.008` de `corps.glb` joints. Le supprimer ouvre un trou entre le col et la tête.
   Sous un haut ou une veste qui couvre le cou (`polaire-zip`, `doudoune-longue`, `veste-pluie`), le torse n'a plus de
   peau, et `torse.001` est un vêtement.
-- **Une pièce peut en réunir plusieurs.** Un bonnet, son pompon et des lunettes de la même couleur font un seul objet
-  de la tête, comme des cheveux et leur queue de cheval, ou la bouche et le ruban d'un chapeau. Pour en retoucher une
-  seule dans Blender, sépare l'objet en mode édition (Separate, By Loose Parts), puis rends à chaque morceau le nom de
-  son os et un numéro libre.
+- **Une pièce peut en réunir plusieurs.** Des lunettes et les parties d'un bonnet qui ont leur couleur font un seul
+  objet de la tête, comme des cheveux et leur queue de cheval, ou la bouche et le ruban d'un chapeau. À l'inverse, un
+  bonnet fait plusieurs objets, un par nuance de son tricot. Pour retoucher une seule de ces pièces dans Blender, sépare
+  l'objet en mode édition (Separate, By Loose Parts), puis rends à chaque morceau le nom de son os et un numéro libre.
 
 ## La pose de repos
 
@@ -174,8 +175,8 @@ couleurs, sous les plafonds d'`avatar.json`.
 | Tête | une boule de 20 côtés sur 10 rangs, plus le pôle : 280 triangles pour le visage, 100 pour la calotte. Elle fait le tiers de la hauteur du personnage |
 | Tronc, jambes, bras | 16, 10 et 8 côtés. Le haut des cuisses est à 44 % de la hauteur |
 | Vêtement | le membre qu'il couvre, gonflé de 7 à 8 mm, au même nombre de côtés. Un t-shirt complet fait 416 triangles |
-| Coiffure | un fond de 140 triangles et des mèches de 12, avec environ 4 cm de volume de chaque côté. `courte` en fait 236, les coiffures vont de 168 à 312 |
-| Couvre-chef | de 38 à 262 triangles |
+| Coiffure | un fond de 140 triangles et des mèches de 12, avec environ 4 cm de volume de chaque côté. `courte` en fait 236, les coiffures vont de 161 à 352 |
+| Couvre-chef | de 50 à 256 triangles |
 | Accessoire, bijou, lunettes | de 16 à 152 triangles |
 | Chaussures | 30 triangles par pied (`chaussures`), 70 (`bottes`) |
 

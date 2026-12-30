@@ -1,19 +1,18 @@
 <?php
 new AdaptativeView('/ferme/{id}/adherents', function($data, AmapTemplate $t) {
 
-	$t->title = s("Les adhérents de {value}", $data->eStructure['name']);
+	$t->title = s("Adhérents · {value}", $data->eStructure['name']);
 
 	$t->nav = 'amap-customer';
 	$t->subNav = 'customer';
 
 	$uiCustomer = new \amap\CustomerUi();
 
-	$t->mainTitle = $uiCustomer->getTitle($data->eStructure, $data->counts, $data->customersFound, $data->status, $data->months, $data->monthCurrent, level: $t->getTitleLevel(), help: $data->help);
+	$t->mainTitle = $uiCustomer->getTitle($data->eStructure, $data->counts, $data->customersFound, $data->status, $data->months, $data->monthCurrent, level: $t->getTitleLevel(), help: $data->help, omnibox: $uiCustomer->getOmnibox($data->eStructure, $data->counts, $data->status, $data->search));
 
 	$t->mainFilter = $uiCustomer->getFilters($data->eStructure, $data->counts, $data->status);
-	$t->mainFigures = $uiCustomer->getFigures($data->eStructure, $data->membershipAmount, $data->search);
+	$t->mainFigures = $uiCustomer->getFigures($data->eStructure, $data->membershipAmount, $data->membershipAmountRetired, $data->search);
 
-	echo $uiCustomer->getSearch($data->eStructure, $data->counts, $data->status, $data->search);
 	echo $uiCustomer->getWithout($data->eStructure, $data->counts, $data->status, $data->search, $data->without);
 	echo $uiCustomer->getList($data->eStructure, $data->cCustomer, $data->counts, $data->status, $data->page, $data->columns, $data->membershipCreate, search: $data->search, list: TRUE, eConfiguration: $data->eConfiguration);
 
@@ -46,8 +45,8 @@ new AdaptativeView('/adherent/{id}', function($data, AmapTemplate $t) {
 
 	$uiCustomer = new \amap\CustomerUi();
 
-	$t->mainTitle = $uiCustomer->getOneTitle($data->e, $data->membership, $data->membershipCreate, level: $t->getTitleLevel());
-	echo $uiCustomer->getOne($data->e, $data->duties);
+	$t->mainTitle = $uiCustomer->getOneTitle($data->e, $data->membership, level: $t->getTitleLevel());
+	echo $uiCustomer->getOne($data->e, $data->duties, $data->membershipCreate);
 	echo new \amap\WalletUi()->getByMember($data->e['cCustomerWallet']);
 	echo $uiCustomer->getOneTabs($data->e, $data->duties);
 	echo new \amap\MembershipUi()->getHistory($data->cMembership);
@@ -97,7 +96,15 @@ new AdaptativeView('doUpdateEmail', function($data, AjaxTemplate $t) {
 
 	}
 
-	$t->qs('#'.\amap\CustomerUi::getWithoutId('withoutEmail').' .util-counter')->innerHtml((string)$data->without['withoutEmail']);
+	$without = '#'.\amap\CustomerUi::getWithoutId('withoutEmail');
+
+	$t->qs($without.' .util-counter')->innerHtml((string)$data->without['withoutEmail']);
+
+	if($data->without['withoutEmail'] > 0) {
+		$t->qs($without)->removeClass('hide');
+	} else {
+		$t->qsa($without.':not(.is-active)')->addClass('hide');
+	}
 
 });
 
@@ -106,11 +113,15 @@ new AdaptativeView('doUpdatePhone', function($data, AjaxTemplate $t) {
 });
 
 new AdaptativeView('retire', function($data, PanelTemplate $t) {
-	return new \amap\CustomerUi()->retire($data->eStructure, $data->e, $data->referents);
+	return new \amap\CustomerUi()->retire($data->e, $data->referents);
+});
+
+new AdaptativeView('restore', function($data, PanelTemplate $t) {
+	return new \amap\CustomerUi()->restore($data->e, $data->origin, $data->alone);
 });
 
 new AdaptativeView('retireCollection', function($data, PanelTemplate $t) {
-	return new \amap\CustomerUi()->retireCollection($data->eStructure, $data->cCustomerRetire, $data->cCustomerStay, $data->referents);
+	return new \amap\CustomerUi()->retireCollection($data->cCustomerRetire, $data->cCustomerStay, $data->referents);
 });
 
 // Personne n'est sorti : le panneau de la sortie, encore ouvert, est remplacé sur place par le message.

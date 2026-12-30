@@ -193,6 +193,31 @@ class ReadingFromProofTest extends ReadingFixtureTest {
 
 	}
 
+	/** Une photo abîmée déposée avant que le dépôt la refuse : aucune page à lire, donc aucun PDF vide envoyé à l'OCR. */
+	public function testADamagedPhotoGivesNoPdf(): void {
+
+		$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+
+		$eProof = $this->createProof('offre-de-pret.png', \proof\Proof::LOAN, $png);
+
+		$fw = new \FailWatch();
+
+		$eReading = ReadingLib::depositFromProof(\structure\Structure::getConnected(), \proof\ProofLib::getById($eProof['id'], ['id', 'fileName', 'type', 'files']));
+
+		$fw->validate();
+
+		$eReading = ReadingLib::getById($eReading['id']);
+
+		$this->assertTrue(ReadingLib::getPdf($eReading) !== NULL, 'témoin : lisible, la photo donne un PDF');
+
+		$eFile = \proof\FileLib::getByProof($eProof)->first();
+
+		file_put_contents(\storage\DriverLib::directory().'/'.new \media\ProofFileUi()->getBasenameByHash($eFile['hash']), substr($png, 0, 40));
+
+		$this->assertTrue(ReadingLib::getPdf($eReading) === NULL, 'abîmée, elle n\'en donne aucun');
+
+	}
+
 	public function testOnlyAnActiveProofOfTheLoanFolder(): void {
 
 		$eProofOutside = $this->createProof('facture.pdf', content: self::getPdf(3));

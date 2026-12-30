@@ -3,7 +3,7 @@ namespace plant;
 
 class CommunityHomeUi {
 
-	public function get(\structure\Structure $eStructure, array $home, array $filters, \Search $search): string {
+	public function get(\structure\Structure $eStructure, array $home, array $filters, \Search $search, string $scope = ''): string {
 
 		// L'implantation du filtre teinte la page comme celle d'une espèce, la plantation quand le filtre les montre toutes
 		$h = '<div class="community-crop is-'.CommunityUi::getActionShown(['action' => $filters['actionHome']]).'">';
@@ -14,7 +14,7 @@ class CommunityHomeUi {
 				'sort' => $filters['sortHome'],
 				'actionHome' => NULL,
 				'sortHome' => NULL,
-			] + $filters, withActionAll: TRUE);
+			] + $filters, withActionAll: TRUE, scope: $scope);
 
 			$h .= $this->getTitle($eStructure, $home['month'], $filters, $chips);
 
@@ -40,7 +40,7 @@ class CommunityHomeUi {
 		}
 
 		$h = '<p>'.s("Combien de temps entre la plantation et la première récolte ? Jusqu'à quand récolte-t-on une série implantée en juillet ? Quelles variétés les autres producteurs retiennent-ils pour chaque créneau ?").'</p>';
-		$h .= '<p>'.s("Nous avons rassemblé ici <b>les plans de culture de centaines de fermes</b> qui utilisent {siteName} pour y répondre d'un coup d'œil.", ['b' => '<b class="util-mark">']).'</p>';
+		$h .= '<p>'.s("Les réponses viennent des <b>plans de culture des fermes</b> qui utilisent {siteName}.", ['b' => '<b class="util-mark">']).'</p>';
 
 		return \main\DesignUi::getStartPoster(
 			title: s("Le plan de culture de la communauté"),
@@ -95,8 +95,21 @@ class CommunityHomeUi {
 
 	private function getPlants(\structure\Structure $eStructure, array $home, array $filters, \Search $search): string {
 
+		// Sur un réseau, le décompte existe mais ne compte aucune culture des fermes regardées (décidé le 2026-12-16). Sous
+		// toute la bibliothèque (décidé le 2026-12-17), il manque comme à une ferme.
+		if($home['isAvailable'] === FALSE and $eStructure->notEmpty() and $eStructure->isCommunity() and $filters['reseau'] !== NULL) {
+			$isNarrowed = ($filters['section'] !== NULL or $filters['departement'] !== NULL);
+
+			return \main\DesignUi::getBlockEmpty(
+				s("Aucune culture à lire"),
+				s("Les fermes de cette sélection n'ont aucune culture dans le décompte."),
+				$isNarrowed ? '<a href="'.CommunityUi::urlCropPlan($eStructure, [], ['reseau' => 1]).'" class="btn btn-primary">'.s("Voir tout le réseau").'</a>' : '',
+				attributes: ['class' => 'mt-1']
+			);
+		}
+
 		if($home['isAvailable'] === FALSE) {
-			return \main\DesignUi::getBlockEmpty(s("Aucun décompte pour le moment"), s("Le décompte des fermes se refait chaque nuit, il n'est pas disponible pour le moment."), attributes: ['class' => 'mt-1']);
+			return \main\DesignUi::getBlockEmpty(s("Aucun décompte pour le moment"), s("Le décompte des fermes sera disponible demain matin."), attributes: ['class' => 'mt-1']);
 		}
 
 		$month = $home['month'];
@@ -149,19 +162,20 @@ class CommunityHomeUi {
 
 		$monthsLabel = ($isHarvest ? s("Mois de récolte") : s("Mois d'implantation"));
 
-		$h = '<div class="util-table util-table-bordered util-table-hover util-table-stack util-list-cards community-home-plants'.($isHarvest ? ' is-harvest' : '').($hasAction ? ' has-action' : '').($hasGreenhouse ? ' has-greenhouse' : '').' mt-1">';
+		$h = '<div class="util-table util-table-bordered util-table-hover util-table-stack util-table-stack-headed util-list-cards community-home-plants'.($isHarvest ? ' is-harvest' : '').($hasAction ? ' has-action' : '').($hasGreenhouse ? ' has-greenhouse' : '').' mt-1">';
 
-			$h .= '<div class="util-table-head">';
-				$h .= '<div>'.$search->linkSort('name', s("Espèce")).'</div>';
-				$h .= '<div>'.$search->linkSort('structures', s("Fermes"), SORT_DESC).'</div>';
-				$h .= '<div>'.$monthsLabel.'</div>';
+			// Au téléphone, la tête nomme une fois ce que chaque rang porte à la même place, et garde ses tris.
+			$h .= '<div class="util-table-head community-list-head">';
+				$h .= '<div class="util-table-stack-headed-subject community-list-name">'.$search->linkSort('name', s("Espèce")).'</div>';
+				$h .= '<div class="community-list-structures">'.$search->linkSort('structures', s("Fermes"), SORT_DESC).'</div>';
+				$h .= '<div class="community-list-months">'.$monthsLabel.'</div>';
 				if($hasAction) {
-					$h .= '<div>'.s("Implantation").'</div>';
+					$h .= '<div class="util-table-stack-table-only">'.s("Implantation").'</div>';
 				}
 				if($hasGreenhouse) {
-					$h .= '<div class="text-end">'.s("Abri").'</div>';
+					$h .= '<div class="text-end community-list-greenhouse">'.s("Abri").'</div>';
 				}
-				$h .= '<div></div>';
+				$h .= '<div class="util-table-stack-table-only"></div>';
 			$h .= '</div>';
 
 			foreach($cPlant as $ePlant) {
@@ -171,11 +185,10 @@ class CommunityHomeUi {
 				$h .= '<div class="util-table-row util-table-row-open">';
 
 					$h .= '<div>'.\main\DesignUi::getVignette('div', PlantUi::getVignette($ePlant, '2rem'), '<b class="util-list-subject">'.encode($ePlant['name']).'</b>', truncate: TRUE).'</div>';
-					$h .= '<div class="text-end util-table-stack-action community-home-structures"><a href="'.CommunityMonthUi::urlPlant($eStructure, $ePlant, $filters).'">'.CommunityUi::getStructuresShare($ePlant['structures'], $structuresPeak).'</a></div>';
+					$h .= '<div class="text-end util-table-stack-action util-table-stack-action-text util-table-stack-action-open community-list-structures"><a href="'.CommunityMonthUi::urlPlant($eStructure, $ePlant, $filters).'">'.CommunityUi::getStructuresShare($ePlant['structures'], $structuresPeak).'</a></div>';
 
-					// Au téléphone, l'histogramme reprend le nom de sa colonne, que la feuille imprime au-dessus de lui. Un mois
-					// sans ferme n'a rien à ouvrir, et le clavier passe d'une espèce à l'autre par le lien du rang.
-					$h .= '<div class="community-variety-months" data-label="'.encode($monthsLabel).'">';
+					// Un mois sans ferme n'a rien à ouvrir, et le clavier passe d'une espèce à l'autre par le lien du rang.
+					$h .= '<div class="community-variety-months community-list-months">';
 						$h .= '<div class="util-bars community-variety-bars">';
 							foreach($ePlant['bars'] as $value => $bar) {
 								$class = ($value === $month) ? ' class="community-month-selected"' : '';
@@ -188,12 +201,12 @@ class CommunityHomeUi {
 					$h .= '</div>';
 
 					if($hasAction) {
-						$h .= '<div class="hide-sm-down">'.CommunityUi::getAction($ePlant['conduct']['action']).'</div>';
+						$h .= '<div class="util-table-stack-table-only">'.CommunityUi::getAction($ePlant['conduct']['action']).'</div>';
 					}
 					if($hasGreenhouse) {
-						$h .= CommunityUi::getGreenhouseCell('community-home-greenhouse', $ePlant['greenhouse']);
+						$h .= CommunityUi::getGreenhouseCell($ePlant['greenhouse']);
 					}
-					$h .= '<div class="text-end community-home-chevron">'.\Asset::icon('chevron-right').'</div>';
+					$h .= '<div class="text-end community-list-chevron">'.\Asset::icon('chevron-right').'</div>';
 
 				$h .= '</div>';
 

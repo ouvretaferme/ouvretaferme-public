@@ -2,7 +2,7 @@
 namespace planning;
 
 /**
- * Le pense-bête sur l'écran Jour (CC) : chaque colonne porte en tête les rappels de son jour, « Non défini »
+ * Le pense-bête sur l'écran Jour (CC) : chaque colonne porte en tête les rappels de son jour, « Sans jour »
  * ceux sans jour et les restés des semaines passées. Les gestes sont ceux de la Semaine, coche, décoche,
  * correction sur place et effacement, par les routes du Jour (`taskDay:doReminder*`), qui ne redessinent
  * que les rappels des colonnes touchées. Un rappel ne s'ajoute pas depuis le Jour.
@@ -16,7 +16,7 @@ class ReminderDayTest extends HarvestFixtureTest {
 
 	/**
 	 * Chaque colonne a sa collection, vide sans rappel : un rappel daté va dans sa date, un rappel sans jour
-	 * et un resté dans « Non défini », le resté après ceux de la semaine. Un rappel daté d'une semaine passée
+	 * et un resté dans « Sans jour », le resté après ceux de la semaine. Un rappel daté d'une semaine passée
 	 * ne se reporte pas.
 	 */
 	public function testByDay(): void {
@@ -33,7 +33,7 @@ class ReminderDayTest extends HarvestFixtureTest {
 
 		$this->assertEquals(TaskDayLib::getColumnKeys($week), array_keys($reminders), 'le pense-bête du Jour n\'a pas une entrée par colonne');
 		$this->assertEquals([$eReminderMonday['id']], $reminders[week_date_day($week, 1)]->getIds(), 'le rappel daté n\'est pas dans sa colonne');
-		$this->assertEquals([$eReminderNone['id'], $eReminderCarried['id']], $reminders[TaskDayLib::NONE]->getIds(), '« Non défini » ne porte pas le rappel sans jour puis le resté, ou reprend un resté daté');
+		$this->assertEquals([$eReminderNone['id'], $eReminderCarried['id']], $reminders[TaskDayLib::NONE]->getIds(), '« Sans jour » ne porte pas le rappel sans jour puis le resté, ou reprend un resté daté');
 		$this->assertTrue($reminders[week_date_day($week, 2)]->empty(), 'un jour sans rappel en porte un');
 
 		$this->assertEquals(TaskDayLib::NONE, ReminderLib::getDayKey($eReminderBefore, $week), 'un resté daté dans sa semaine n\'est pas sans jour vu de la suivante');
@@ -81,11 +81,11 @@ class ReminderDayTest extends HarvestFixtureTest {
 
 		$lineBefore = $document->querySelector('#planning-day-reminders-'.TaskDayLib::NONE.' #planning-reminder-'.$eReminderBefore['id']);
 
-		$this->assertTrue($lineBefore !== NULL and str_contains($lineBefore->querySelector('.badge')?->textContent ?? '', (string)week_number($weekBefore)), 'le resté n\'est pas dans « Non défini » avec sa semaine');
+		$this->assertTrue($lineBefore !== NULL and str_contains($lineBefore->querySelector('.badge')?->textContent ?? '', (string)week_number($weekBefore)), 'le resté n\'est pas dans « Sans jour » avec sa semaine');
 
 		$selectorEmpty = '#planning-day .planning-day-body:has(.planning-reminder-day) > .planning-day-empty';
 
-		$this->assertEquals([TaskDayLib::NONE], array_map(fn($empty) => $empty->closest('.planning-day-column')->getAttribute('data-column'), iterator_to_array($document->querySelectorAll($selectorEmpty), FALSE)), '« Non défini », sans carte et sous un rappel, n\'est pas la seule colonne dont l\'état vide se masque');
+		$this->assertEquals([TaskDayLib::NONE], array_map(fn($empty) => $empty->closest('.planning-day-column')->getAttribute('data-column'), iterator_to_array($document->querySelectorAll($selectorEmpty), FALSE)), '« Sans jour », sans carte et sous un rappel, n\'est pas la seule colonne dont l\'état vide se masque');
 
 		// Le texte de la feuille est lu parce que le masquage n'est que là : le HTML est le même avec et sans la règle.
 		$this->assertTrue(str_contains(file_get_contents(LIME_DIRECTORY.'/production/planning/static/css/planning.css'), $selectorEmpty." {\n\tdisplay: none;\n}"), 'planning.css ne masque pas l\'état vide d\'une colonne qui montre un rappel');
@@ -117,7 +117,7 @@ class ReminderDayTest extends HarvestFixtureTest {
 
 	/**
 	 * La coche et la décoche ne redessinent que les rappels de la colonne du rappel, et l'éclairent. Un
-	 * resté coché reste dans « Non défini », barré, la semaine de sa coche (FX). Un rappel déjà coché
+	 * resté coché reste dans « Sans jour », barré, la semaine de sa coche (FX). Un rappel déjà coché
 	 * ailleurs répond sans rien écrire ni lever.
 	 */
 	public function testCheck(): void {
@@ -158,7 +158,7 @@ class ReminderDayTest extends HarvestFixtureTest {
 
 		$html = $this->getInstruction($instructions, '#planning-day-reminders-'.TaskDayLib::NONE);
 
-		$this->assertTrue($html !== NULL and str_contains($html, 'planning-reminder-'.$eReminderBefore['id']), 'le resté coché quitte « Non défini » avant la fin de la semaine de sa coche');
+		$this->assertTrue($html !== NULL and str_contains($html, 'planning-reminder-'.$eReminderBefore['id']), 'le resté coché quitte « Sans jour » avant la fin de la semaine de sa coche');
 		$this->assertEquals([['#planning-reminder-'.$eReminderBefore['id']]], $this->getJs($instructions, 'highlight'), 'le resté coché ne s\'éclaire pas');
 
 	}
@@ -258,8 +258,8 @@ class ReminderDayTest extends HarvestFixtureTest {
 		}
 
 		$this->assertTrue(ReminderLib::getById($eReminder['id'])->empty(), 'le rappel effacé est encore en base');
-		$this->assertEquals(['#planning-day-reminders-'.TaskDayLib::NONE], $this->getSelectors($instructions), 'l\'effacement ne redessine pas seulement « Non défini »');
-		$this->assertEquals('', trim(strip_tags((string)$this->getInstruction($instructions, '#planning-day-reminders-'.TaskDayLib::NONE))), '« Non défini » vidé garde une feuille');
+		$this->assertEquals(['#planning-day-reminders-'.TaskDayLib::NONE], $this->getSelectors($instructions), 'l\'effacement ne redessine pas seulement « Sans jour »');
+		$this->assertEquals('', trim(strip_tags((string)$this->getInstruction($instructions, '#planning-day-reminders-'.TaskDayLib::NONE))), '« Sans jour » vidé garde une feuille');
 		$this->assertEquals([], $this->getJs($instructions, 'highlight'), 'l\'effacement éclaire un rappel');
 
 	}

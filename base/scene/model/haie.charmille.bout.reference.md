@@ -31,4 +31,10 @@ La travée qui ouvre et ferme une série de charmilles dans la haie champêtre m
 
 ## Modèle
 
-`haie.charmille.bout.js`, 68 triangles, 2 couleurs, d 3, h 2,2. Tronçon de 3 m selon +Z, pied à y = 0, axe à x = 0. Il n'est pas symétrique : posé tel quel à la fin d'une série (charmille à z = 0, voisine à z = 3), retourné au début. Généré par Blender depuis `haie.charmille.bout.blend` (skill 3d), sans ancre ni pièce nommée.
+`haie.charmille.bout.js`, 67 triangles, 2 couleurs, d 3, h 2,2. Tronçon de 3 m selon +Z, pied à y = 0, axe à x = 0. Il n'est pas symétrique : posé tel quel à la fin d'une série (charmille à z = 0, voisine à z = 3), retourné au début. Généré par Blender depuis `haie.charmille.bout.blend` (skill 3d), sans ancre ni pièce nommée.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : un bloc abaissé.
+- Trait retenu : la taille s'arrête net, tranche d'aplomb à arêtes vives.
+- Triangles 68 avant, 67 après.
+- Source : cette fiche, aucune photo mesurée.

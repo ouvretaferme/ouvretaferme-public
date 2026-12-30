@@ -9,6 +9,8 @@ namespace api;
  */
 class RateLimitLib extends RateLimitCrud {
 
+	const WINDOW_LOG = 86400;
+
 	public static function getLimitsReached(int $reference): array {
 		return self::getCounts(new RateLimit(['reference' => $reference]), 'reference');
 	}
@@ -20,6 +22,31 @@ class RateLimitLib extends RateLimitCrud {
 		} else {
 			self::validate(new RateLimit(['reference' => $eAccessToken['reference']]), 'reference', ...self::getLimits($eAccessToken));
 		}
+
+	}
+
+	/**
+	 * Un refus de quota a sa ligne au journal jusqu'à `ApiSetting::RATE_LIMIT_LOG_DAY` par jour. Il se compte par
+	 * structure pour une clé et par personne pour un jeton officiel, comme le quota, mais dans Redis : `RateLimit` et
+	 * `RateLimitUser` ne comptent que les appels acceptés.
+	 */
+	public static function acceptLog(AccessToken $eAccessToken): bool {
+		return self::incrementLog('api-rate-limit-log', $eAccessToken);
+	}
+
+	/**
+	 * Le refus d'un jeton qui n'ouvre plus l'API (`AccessToken::acceptApi()`) a sa ligne au journal jusqu'au même nombre
+	 * par jour, dans un compte à part : répété, il n'y prend pas la place des refus d'une clé valable.
+	 */
+	public static function acceptLogDead(AccessToken $eAccessToken): bool {
+		return self::incrementLog('api-dead-log', $eAccessToken);
+	}
+
+	private static function incrementLog(string $scope, AccessToken $eAccessToken): bool {
+
+		$counter = $eAccessToken->isOfficial() ? 'user-'.$eAccessToken['user']['id'] : 'reference-'.$eAccessToken['reference'];
+
+		return (\user\ThrottleLib::increment($scope, $counter.'-'.\Clock::date(), self::WINDOW_LOG) <= ApiSetting::RATE_LIMIT_LOG_DAY);
 
 	}
 
@@ -41,7 +68,7 @@ class RateLimitLib extends RateLimitCrud {
 
 	private static function validate(RateLimit|RateLimitUser $eRateLimit, string $property, int $limitSecond, int $limitMinute, int $limitDay): void {
 
-		if(LIME_ENV === ENV_DEV) {
+		if(ApiSetting::$rateLimitActive === FALSE) {
 			return;
 		}
 

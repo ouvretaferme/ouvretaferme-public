@@ -58,7 +58,7 @@ class WebpageLib extends WebpageCrud {
 			->whereWebpage('!=', NULL)
 			->getColumn('webpage');
 
-		Webpage::model()->whereId('NOT IN', $ids);
+		Webpage::model()->whereId('NOT IN', $ids, if: $ids->notEmpty());
 
 		return self::getByWebsite($eWebsite);
 
@@ -141,10 +141,17 @@ class WebpageLib extends WebpageCrud {
 
 		Webpage::model()->beginTransaction();
 
-		Menu::model()
+		// Par `MenuLib::delete()`, qui emporte les sous-menus : laissés sous un parent effacé, aucun arbre ne les
+		// montrerait plus, et le réordonnancement du menu, qui compte toutes les entrées du site, se refuserait.
+		$cMenu = Menu::model()
+			->select('id')
 			->whereWebsite($e['website'])
 			->whereWebpage($e)
-			->delete();
+			->getCollection();
+
+		foreach($cMenu as $eMenu) {
+			MenuLib::delete($eMenu);
+		}
 
 		Webpage::model()->delete($e);
 

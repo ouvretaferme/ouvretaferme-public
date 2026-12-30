@@ -58,7 +58,7 @@ class BlockTypeSentinelTest extends \Test {
 		'learning-video-soon' => "la vidéo à venir, admise dans le seul sommaire : son numéro dans title, exigé, sa durée dans settings, lue en vignette grisée « Vidéo en cours de tournage », lot L37-sommaire de doc-blocs",
 	];
 
-	const array METHODS_OWNER_LIB = ['getOwners', 'getTypes', 'getTypesByOwner', 'getTypesPlaced', 'getOwner', 'canRead', 'canWrite', 'acceptWrite', 'getEditorOptions', 'checkText', 'touch'];
+	const array METHODS_OWNER_LIB = ['getOwners', 'getTypes', 'getTypesByOwner', 'getTypesPlaced', 'getOwner', 'canRead', 'canReadMedia', 'canWrite', 'acceptWrite', 'getEditorOptions', 'checkText', 'touch'];
 	const array METHODS_OWNER_UI = ['getPlanTitle'];
 	const array METHODS_TYPE_LIB = ['getProperties', 'getPropertiesCreate', 'getPropertiesRequired', 'getChildren', 'getChildrenMax', 'isContainer', 'getChildrenScope', 'getChildrenExtra', 'getVariants', 'isVariantFixed', 'getVariantUnique', 'getDefaultSettings', 'getEditorOptions', 'castSettings', 'isEmpty'];
 	const array METHODS_TYPE_UI = ['getName', 'getIcon', 'getDescription', 'render', 'getEditable'];

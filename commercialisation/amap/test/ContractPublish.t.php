@@ -33,7 +33,12 @@ namespace amap;
  *    publie.
  * 12. la dernière marche nomme les catalogues que la publication fait entrer dans la boutique de
  *    l'AMAP, ceux que `ContractLib::getShopCatalogs()` rend à la publication : un par catalogue des
- *    lignes, aucun pour une ligne au prix de base, aucun quand l'AMAP n'a pas de boutique.
+ *    lignes, aucun pour une ligne au prix de base, aucun quand l'AMAP n'a pas de boutique ;
+ * 13. un contrat en cagnotte sans moyen de recharge, qui se publie, le dit à la marche du règlement et
+ *    dans la relecture ; avec un moyen, il n'en dit rien ;
+ * 14. un échéancier sans aucune date ne se publie pas, un autre mode de règlement n'en demande pas ;
+ * 15. un brouillon qui ne se publie pas encore, et que le lecteur ne peut pas compléter, ne se lit pas
+ *    dans la teinte d'un état normal, à la dernière marche comme sur sa fiche.
  *
  * L'envoi se lit sur le compte que rend `ContractLib::publish()`, jamais sur `mailEmail` : en dev,
  * `SendLib::send()` n'écrit aucune ligne pour une adresse hors de `MailSetting::$devSendOnly`, et l'y
@@ -328,6 +333,7 @@ class ContractPublishTest extends SubscriptionFixtureTest {
 		$eContract['pointsServed'] = ProducerLib::getPointsByAmap($eProducer['amap'])->count();
 		$eContract['invoicePeriods'] = [];
 		$eContract['invoiceMixed'] = 0;
+		$eContract['continuationCustomers'] = 0;
 		$eContract['eCampaign'] = new \selling\Campaign();
 		$eContract['cDistribution'] = ContractLib::getDistributionsByContract($eContract);
 
@@ -423,7 +429,11 @@ class ContractPublishTest extends SubscriptionFixtureTest {
 			'sans moyen, à chaque distribution' => [['paymentMode' => Contract::SALE, 'paymentMethods' => []], [Contract::PUBLISH_REFUSED_PAYMENT_METHODS], 'Contract::paymentMethods.missing'],
 			'sans moyen, par facture' => [['paymentMode' => Contract::INVOICE, 'invoicing' => Contract::MONTHLY, 'paymentMethods' => []], [Contract::PUBLISH_REFUSED_PAYMENT_METHODS], 'Contract::paymentMethods.missing'],
 			'sans moyen, par la cagnotte' => [['paymentMode' => Contract::WALLET, 'paymentMethods' => []], [], NULL],
-			'sans moyen, avec un échéancier' => [['paymentMode' => Contract::SCHEDULE, 'paymentMethods' => []], [Contract::PUBLISH_REFUSED_PAYMENT_METHODS], 'Contract::paymentMethods.missing'],
+			'sans moyen, avec un échéancier' => [['paymentMode' => Contract::SCHEDULE, 'paymentDates' => [$this->day(20)], 'paymentMethods' => []], [Contract::PUBLISH_REFUSED_PAYMENT_METHODS], 'Contract::paymentMethods.missing'],
+			'sans échéance, avec un échéancier' => [['paymentMode' => Contract::SCHEDULE, 'paymentDates' => NULL], [Contract::PUBLISH_REFUSED_PAYMENT_DATES], 'Contract::paymentDates.missing'],
+			'sans échéance, à chaque distribution' => [['paymentMode' => Contract::SALE, 'paymentDates' => NULL], [], NULL],
+			// Les échéances se posent dans la période : la demander d'abord suffit.
+			'sans échéance ni période' => [['paymentMode' => Contract::SCHEDULE, 'paymentDates' => NULL, 'startAt' => NULL, 'endAt' => NULL], [Contract::PUBLISH_REFUSED_PERIOD], 'Contract::period.missing'],
 		];
 
 		foreach($cases as $case => [$values, $refusals, $fail]) {
@@ -437,6 +447,7 @@ class ContractPublishTest extends SubscriptionFixtureTest {
 
 			$eContract = $this->reload($eProducer, $eContract);
 			$eContract['cDistribution'] = ContractLib::getDistributionsByContract($eContract);
+			ContractLib::fillDistributionsPlanned($eContract);
 			$eContract['cContractProduct'] = ContractProductLib::getByContract($eContract);
 			SubscriptionLib::fillProductStructure($eContract, $eContract['cContractProduct']);
 			ContractProductLib::applyPrices($eContract['cContractProduct']);
@@ -475,12 +486,33 @@ class ContractPublishTest extends SubscriptionFixtureTest {
 		$this->assertFalse(str_contains(new ContractUi()->getHeader($eProducer['producer'], $eProducer, $eContract, Contract::PRODUCER), 'contract:doPublish'), 'la tête de la fiche porte « Publier » sur un brouillon sans moyen');
 		$this->assertFalse(str_contains(new ContractUi()->getPublish($eProducer['producer'], $eContract), 'contract:doPublish'), 'la dernière marche porte « Publier » sur un brouillon sans moyen');
 
+		$this->assertTrue(str_contains(new ContractUi()->getPublish($eProducer['producer'], $eContract), 'util-block-cta'), 'la dernière marche ne rend pas le blocage avec le geste qui le lève');
+
+		// Qui vend sans régler le contrat n'a pas ce geste
+		$this->connect($this->userEmployee);
+
+		foreach([
+			'la dernière marche' => new ContractUi()->getPublish($eProducer['producer'], $eContract),
+			'la fiche' => new ContractUi()->getSubscriptions($eProducer['producer'], $eContract, Contract::PRODUCER)
+		] as $screen => $h) {
+			$this->assertEquals([TRUE, FALSE], [str_contains($h, 'util-block-todo'), str_contains($h, 'util-block-empty')], $screen.' rend un brouillon sans moyen dans la teinte d\'un état normal');
+		}
+
 		// Le refus « aucune distribution » mène où le bureau choisit les dates du producteur, et
-		// seulement qui les choisit : la fiche du producteur est fermée au producteur.
+		// seulement qui les choisit : la fiche du producteur est fermée au producteur. L'AMAP a prévu une
+		// distribution dans la période, que le producteur ne livre pas.
 		$eContract = $this->draft($eProducer, $actors[self::PRODUCER], $cDistribution, $eCatalog, $eProduct);
 
+		$eDistributionLast = $this->nth($cDistribution, $cDistribution->count() - 1);
+		$deliveryDateLast = $this->getDeliveryDate($eDistributionLast);
+
 		$this->connect(self::USER);
-		$this->tune($eContract, ['startAt' => $this->day(400), 'endAt' => $this->day(420)]);
+		$this->tune($eContract, ['startAt' => $deliveryDateLast, 'endAt' => $deliveryDateLast]);
+
+		DistributionHolder::model()
+			->whereProducer($eProducer)
+			->whereDistribution($eDistributionLast)
+			->delete();
 
 		$held = ProducerUi::urlSheet($eProducer).'#'.DistributionUi::getHeldBlockId($eProducer);
 
@@ -491,6 +523,38 @@ class ContractPublishTest extends SubscriptionFixtureTest {
 
 		$eContract = $this->prepareScreens($eStructureAmap, $eProducer, $eContract);
 		$this->assertFalse(str_contains(new ContractUi()->getPublish($eProducer['producer'], $eContract), ProducerUi::urlSheet($eProducer)), 'le producteur est mené à une fiche que seul le bureau ouvre');
+
+	}
+
+	public function testAWalletWithoutRefillMethodSaysSoBeforePublishing(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[, $eContract] = $this->scene();
+
+		$path = 'ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/contrats/'.$eContract['id'];
+
+		$read = function(array $methods) use($eContract, $path): array {
+
+			$this->connect(self::USER);
+			$this->tune($eContract, ['status' => Contract::DRAFT, 'paymentMode' => Contract::WALLET, 'paymentMethods' => $methods]);
+			$this->connect($this->userProducer);
+
+			preg_match('/<div class="([^"]*amap-contract-payment-methods-none[^"]*)">([^<]*)<\/div>/', $this->renderRoute($path.'/reglement'), $matches);
+
+			return [
+				str_contains($matches[1], 'hide') ? NULL : $matches[2],
+				str_contains($this->renderRoute($path.'/publier'), 'aucun moyen de recharge')
+			];
+
+		};
+
+		$this->assertEquals(['Vos adhérents ne sauront pas comment recharger leur cagnotte.', TRUE], $read([]), 'le contrat en cagnotte sans moyen de recharge se publie sans un mot');
+		$this->assertEquals([NULL, FALSE], $read([$this->methodCash()]), 'un contrat dont la cagnotte se recharge en espèces dit qu\'il manque un moyen');
 
 	}
 
@@ -599,6 +663,47 @@ class ContractPublishTest extends SubscriptionFixtureTest {
 			$this->refuseUnknownRate($eStructureAmap, $eStructureProducer, $eProducer, $eCatalog, $eProduct, $cDistribution, $actors);
 		} finally {
 			$eStructureProducer->conf()['hasVat'] = $hasVat;
+		}
+
+	}
+
+	/** « Ajoutez au moins une date avant de le publier », sans rien pour l'ajouter : l'onglet Paramètres est hors de l'écran d'un téléphone. */
+	public function testAMissingPaymentOpensItsPanel(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eStructureAmap, $eProducer, $eCatalog, $eProduct, $cDistribution, $actors] = $this->stage();
+
+		$cases = [
+			'sans échéance' => [['paymentMode' => Contract::SCHEDULE, 'paymentDates' => NULL], 'Ajouter une échéance'],
+			'sans moyen' => [['paymentMode' => Contract::SALE, 'paymentMethods' => []], 'Choisir les moyens de règlement']
+		];
+
+		foreach($cases as $case => [$values, $label]) {
+
+			$eContract = $this->draft($eProducer, $actors[self::PRODUCER], $cDistribution, $eCatalog, $eProduct);
+
+			$this->connect(self::USER);
+			$this->tune($eContract, $values);
+
+			$button = 'href="'.ContractUi::urlUpdateRule($eContract, ContractLib::RULE_PAYMENT).'" class="btn btn-primary">'.$label.'</a>';
+
+			$this->assertTrue(str_contains(new ContractUi()->getSubscriptions($eStructureAmap, $this->prepareScreens($eStructureAmap, $eProducer, $eContract), Contract::AMAP), $button), $case.' : la fiche ne mène pas le bureau au règlement');
+
+			$this->connect($actors[self::PRODUCER]);
+
+			$eContract = $this->prepareScreens($eStructureAmap, $eProducer, $eContract);
+
+			$this->assertTrue(str_contains(new ContractUi()->getSubscriptions($eProducer['producer'], $eContract), $button), $case.' : la fiche ne mène pas le producteur au règlement');
+			$this->assertTrue(str_contains(new ContractUi()->getPublish($eProducer['producer'], $eContract), $button), $case.' : la dernière marche ne mène pas au règlement');
+
+			// Qui vend sans gérer lit l'état : le panneau lui répondrait par un refus.
+			$this->connect($this->userEmployee);
+
+			$this->assertFalse(str_contains(new ContractUi()->getSubscriptions($eProducer['producer'], $eContract), $button), $case.' : le geste est offert à qui ne règle pas le contrat');
+
 		}
 
 	}
@@ -937,6 +1042,7 @@ class ContractPublishTest extends SubscriptionFixtureTest {
 		$eContract['eCampaign'] = new \selling\Campaign();
 		$eContract['invoicePeriods'] = [];
 		$eContract['invoiceMixed'] = 0;
+		$eContract['continuationCustomers'] = 0;
 
 		// Ce que la route `publier` pose pour la dernière marche, qui rend chaque règle et ses contradictions.
 		$eContract['cMethodAccepted'] = ContractLib::getPaymentMethods($eContract);

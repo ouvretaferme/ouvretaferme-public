@@ -3,13 +3,19 @@ namespace hr;
 
 class ContractUi {
 
-	public static function getText(Contract $eContract): string {
+	/**
+	 * Le type du contrat, et dessous le temps de travail. Avec `$inline`, un rang de liste les met au téléphone à la
+	 * suite, sur une seule ligne.
+	 */
+	public static function getText(Contract $eContract, bool $inline = FALSE): string {
 
 		if($eContract->empty()) {
 			return '';
 		}
 
-		$h = '<div>'.self::p('type')->values[$eContract['type']].'</div>';
+		$type = self::p('type')->values[$eContract['type']];
+
+		$h = $inline ? '<span>'.$type.'</span>' : '<div>'.$type.'</div>';
 
 		$hours = match($eContract['hoursPeriod']) {
 			Contract::WEEK => $eContract['weeklyHours'],
@@ -20,7 +26,7 @@ class ContractUi {
 
 			$value = \util\TextUi::number($hours, NULL);
 
-			$h .= '<div class="util-annotation">'.match($eContract['hoursPeriod']) {
+			$h .= '<div class="util-annotation'.($inline ? ' util-annotation-inline-sm-down' : '').'">'.match($eContract['hoursPeriod']) {
 				Contract::WEEK => s("{value} h par semaine", $value),
 				Contract::YEAR => s("{value} h par an, annualisé", $value)
 			}.'</div>';
@@ -101,7 +107,7 @@ class ContractUi {
 					Contract::YEAR => s("Sur l'année, contrat annualisé"),
 				];
 				$d->attributes = [
-					'columns' => 2,
+					'columns' => 'pair',
 					'required' => TRUE,
 					// Posé sur le groupe des boutons radio, pas sur chacun : la case cochée est la cible de l'événement.
 					'onchange' => 'event.target.form.querySelector(\'[data-wrapper~="weeklyHours"]\').classList.toggle(\'hide\', event.target.value !== \''.Contract::WEEK.'\'); event.target.form.querySelector(\'[data-wrapper~="annualHours"]\').classList.toggle(\'hide\', event.target.value !== \''.Contract::YEAR.'\')'

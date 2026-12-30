@@ -138,10 +138,6 @@ class Note_0_1betaApi extends \ModuleApi {
 	 */
 	private function updateProperty(\ApiData $data, string $property, mixed $value): void {
 
-		if($data->e->acceptUpdate() === FALSE) {
-			throw new \ApiException('Can not update', 'accept_update', 412, []);
-		}
-
 		$fw = new \FailWatch();
 
 		$data->e->build([$property], [$property => $value], new \PropertyList('update', 'api'));

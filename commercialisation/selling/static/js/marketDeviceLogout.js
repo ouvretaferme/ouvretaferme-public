@@ -193,8 +193,7 @@ class SellingMarketDeviceLogout {
 	/**
 	 * La cible se lit sur l'attribut : `form.action` rend le champ d'un formulaire qui en porte un nommé `action`, et
 	 * l'écouteur voit passer tous les formulaires de la page. Seul le chemin résolu se compare : une cible s'écrit en
-	 * URL complète, en chemin ou pas du tout, et la déconnexion se poste sur le domaine principal même depuis celui
-	 * d'une boutique.
+	 * URL complète, en chemin ou pas du tout.
 	 */
 	static isLogout(form) {
 

@@ -57,12 +57,11 @@ class AffiliationModel extends \ModuleModel {
 			'contributesQuotation' => ['bool', 'cast' => 'bool'],
 			'shareProduction' => ['set', [\structure\Affiliation::STAFF, \structure\Affiliation::MEMBER], 'cast' => 'set'],
 			'shareProductionExport' => ['set', [\structure\Affiliation::STAFF, \structure\Affiliation::MEMBER], 'cast' => 'set'],
-			'shareProductionDuplicate' => ['set', [\structure\Affiliation::STAFF, \structure\Affiliation::MEMBER], 'cast' => 'set'],
-			'shareSellingDuplicate' => ['set', [\structure\Affiliation::STAFF, \structure\Affiliation::MEMBER], 'cast' => 'set'],
+			'productionInvitedAt' => ['datetime', 'null' => TRUE, 'cast' => 'string'],
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'user', 'structureProducer', 'structureCommunity', 'contributesQuotation', 'shareProduction', 'shareProductionExport', 'shareProductionDuplicate', 'shareSellingDuplicate'
+			'id', 'user', 'structureProducer', 'structureCommunity', 'contributesQuotation', 'shareProduction', 'shareProductionExport', 'productionInvitedAt'
 		]);
 
 		$this->propertiesToModule += [
@@ -94,12 +93,6 @@ class AffiliationModel extends \ModuleModel {
 				return new \Set(0);
 
 			case 'shareProductionExport' :
-				return new \Set(0);
-
-			case 'shareProductionDuplicate' :
-				return new \Set(0);
-
-			case 'shareSellingDuplicate' :
 				return new \Set(0);
 
 			default :
@@ -145,12 +138,8 @@ class AffiliationModel extends \ModuleModel {
 		return $this->where('shareProductionExport', ...$data);
 	}
 
-	public function whereShareProductionDuplicate(...$data): AffiliationModel {
-		return $this->where('shareProductionDuplicate', ...$data);
-	}
-
-	public function whereShareSellingDuplicate(...$data): AffiliationModel {
-		return $this->where('shareSellingDuplicate', ...$data);
+	public function whereProductionInvitedAt(...$data): AffiliationModel {
+		return $this->where('productionInvitedAt', ...$data);
 	}
 
 

@@ -8,13 +8,18 @@ namespace payment;
  * page qu'à la visite du client, et rien ne se retire d'un lien qui n'a de page nulle part. Toute autre opération,
  * qui lirait ou écrirait chez le prestataire, lève, pour qu'un test qui en appelle une rougisse avant de rien envoyer.
  *
- * Il se pose par `install()` dans le registre de PartnerLib sous une valeur de `Link.partner`, à la place de tous les
+ * Il se pose par `install()` dans le registre de PartnerLib sous une ou plusieurs valeurs de `Link.partner`, à la place de tous les
  * prestataires déclarés, et vide les registres voisins que remplit un prestataire (interface, compte connecté,
  * remboursement, terminal) : un test qui le pose voit payment comme une installation qui ne déclare que lui, celle
  * de la copie publique. `uninstall()` rend les registres d'avant et oublie les structures reliées.
  *
  * Ce qu'il a refusé reste dans `getRefused()`, que le test relit vide à la fin : un refus attrapé par la page ou par
  * le banc arrêterait une requête à la place de la borne qu'elle éprouve, sans que rien le dise.
+ *
+ * `$created` joue un geste pendant la création d'un lien, là où un vrai prestataire fait attendre sa réponse : un
+ * règlement noté à ce moment ne voit pas encore le lien. Celui d'un abonnement attend la fin de la création, dont il
+ * partage le verrou (`LinkLib::create()`). `$deactivated` en joue un pendant le retrait d'un lien, là où un
+ * prestataire peut apprendre que la structure l'a quitté. `install()` et `uninstall()` les retirent.
  */
 class PartnerProviderFixture extends PartnerProviderLib {
 
@@ -39,7 +44,13 @@ class PartnerProviderFixture extends PartnerProviderLib {
 	/** Les registres d'avant, dans l'ordre de `REGISTRIES`, NULL quand le prestataire des tests n'est pas posé. */
 	private static ?array $registries = NULL;
 
-	public static function install(string $partner): void {
+	/** Le geste joué pendant la création d'un lien, qui reçoit le lien. */
+	public static ?\Closure $created = NULL;
+
+	/** Le geste joué pendant le retrait d'un lien, qui reçoit le lien. */
+	public static ?\Closure $deactivated = NULL;
+
+	public static function install(string ...$partners): void {
 
 		$registries = [];
 
@@ -48,13 +59,15 @@ class PartnerProviderFixture extends PartnerProviderLib {
 			$property = new \ReflectionProperty($class, $name);
 
 			$registries[] = $property->getValue();
-			$property->setValue(NULL, ($position === 0) ? [$partner => self::class] : []);
+			$property->setValue(NULL, ($position === 0) ? array_fill_keys($partners, self::class) : []);
 
 		}
 
 		self::$registries ??= $registries;
 		self::$structures = [];
 		self::$refused = [];
+		self::$created = NULL;
+		self::$deactivated = NULL;
 
 	}
 
@@ -72,6 +85,8 @@ class PartnerProviderFixture extends PartnerProviderLib {
 
 		self::$structures = [];
 		self::$refused = [];
+		self::$created = NULL;
+		self::$deactivated = NULL;
 
 	}
 
@@ -102,7 +117,15 @@ class PartnerProviderFixture extends PartnerProviderLib {
 		return self::isLinked($eStructure);
 	}
 
+	public static function acceptRefunds(\structure\Structure $eStructure): bool {
+		return FALSE;
+	}
+
 	public static function createLink(Link $eLink, string $name): ?array {
+
+		if(self::$created !== NULL) {
+			(self::$created)($eLink);
+		}
 
 		return [
 			'id' => NULL,
@@ -152,10 +175,16 @@ class PartnerProviderFixture extends PartnerProviderLib {
 
 	// Le lien n'a de page nulle part : rien à retirer
 	public static function deactivateLink(Link $eLink): void {
+
+		if(self::$deactivated !== NULL) {
+			(self::$deactivated)($eLink);
+		}
+
 	}
 
+	// Un réglage du prestataire, qui se lit sans lui parler
 	public static function getCardMinimum(): float {
-		self::refuse('getCardMinimum');
+		return PaymentSetting::STRIPE_CARD_AMOUNT_MIN;
 	}
 
 	public static function lose(\structure\Structure $eStructure): void {

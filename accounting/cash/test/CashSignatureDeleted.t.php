@@ -128,18 +128,12 @@ class CashSignatureDeletedTest extends RegisterFixtureTest {
 	/** La suppression ne lit pas le régime, mais sa trace porte la TVA de la ligne quand il y en a une. */
 	public function testDeleteIsTracedInEveryRegime(): void {
 
+		// Au livre des recettes, le cahier crée son compte au plan au nom de qui l'ouvre
+		$this->setAdminOnline();
+
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
-			\financialYear\FinancialYear::model()
-				->where('startDate', '<=', CashUi::getFirstDate())
-				->where('endDate', '>=', CashUi::getFirstDate())
-				->update(['accountingMode' => $accountingMode]);
-
-			\structure\Configuration::model()
-				->whereStructure(\structure\Structure::getConnected())
-				->update(['hasVat' => $hasVat]);
-
-			\financialYear\FinancialYearLib::deleteCache(\structure\Structure::getConnected());
+			$this->applyRegime(\financialYear\FinancialYearLib::getFinancialYearForDate(\Clock::date(), \financialYear\FinancialYearLib::getAll()), $accountingMode, $hasVat);
 
 			$label = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
 
@@ -147,7 +141,8 @@ class CashSignatureDeletedTest extends RegisterFixtureTest {
 			$data = unserialize($this->getSignatureLast($eCash)['data']);
 
 			$this->assertEquals($eCash['id'], $data['id'], 'la trace porte l\'id ('.$label.')');
-			$this->assertEquals($hasVat ? 20.0 : NULL, $data['vatRate'], 'et la TVA de la ligne ('.$label.')');
+			// Sans TVA, le cahier enregistre 0,00 € au taux de 0 plutôt que rien : c'est le choix du produit, et la trace le garde
+			$this->assertEquals($hasVat ? [3.33, 20.0] : [0.0, 0.0], [$data['vat'], $data['vatRate']], 'et la TVA de la ligne ('.$label.')');
 			$this->assertFalse($this->isReported($eCash), 'et se contrôle juste ('.$label.')');
 
 		});

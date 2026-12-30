@@ -7,12 +7,12 @@ new AdaptativeView('/@/journal/comptes-de-tiers', function($data, StructureTempl
 	if($data->viewSelected === \journal\ThirdPartyBalanceLib::VIEW_BOOK) {
 		$t->subNav = 'book';
 		$t->title = match($data->side) {
-			\journal\ThirdPartyBalanceLib::CUSTOMER => s("Le grand livre des clients de {value}", $data->eStructure['name']),
-			\journal\ThirdPartyBalanceLib::SUPPLIER => s("Le grand livre des fournisseurs de {value}", $data->eStructure['name']),
+			\journal\ThirdPartyBalanceLib::CUSTOMER => s("Grand livre des clients · {value}", $data->eStructure['name']),
+			\journal\ThirdPartyBalanceLib::SUPPLIER => s("Grand livre des fournisseurs · {value}", $data->eStructure['name']),
 		};
 	} else {
 		$t->subNav = 'balance';
-		$t->title = s("Les comptes de tiers de {value}", $data->eStructure['name']);
+		$t->title = s("Comptes de tiers · {value}", $data->eStructure['name']);
 	}
 
 	$t->canonical = \journal\ThirdPartyBalanceUi::url($data->eStructure);

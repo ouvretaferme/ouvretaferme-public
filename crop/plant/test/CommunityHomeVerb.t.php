@@ -25,7 +25,7 @@ class CommunityHomeVerbTest extends \dev\TransactionTest {
 		// Le décor n'a aucune production, et la bibliothèque ne sert que le maraîchage et le légume de plein champ
 		// (Structure::acceptIntelligenceCropPlan()). Posée dans la mémoïsation de Structure::productions() et non en
 		// base, la production n'atteint pas le cache Redis des productions, qui survivrait à la transaction.
-		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [\structure\FixtureLib::F1 => new \Collection([new \structure\Production(['fqn' => 'maraichage'])])]);
+		new \ReflectionProperty(\structure\Structure::class, 'cProduction')->setValue(NULL, [\structure\FixtureLib::F1 => new \Collection([new \structure\Production(['fqn' => 'maraichage', 'production' => \reference\ProductionLib::getByFqn('maraichage')])])]);
 
 		// Le consentement s'écrit sans build() : il se donne par son propre formulaire, et c'est ce qu'il ouvre que le test éprouve.
 		\structure\Structure::model()->update(new \structure\Structure(['id' => \structure\FixtureLib::F1]), ['consentData' => TRUE]);
@@ -141,7 +141,7 @@ class CommunityHomeVerbTest extends \dev\TransactionTest {
 
 		$this->playHome(['harvest' => '1']);
 
-		$eStructure = new \structure\Structure(['id' => \structure\FixtureLib::F1]);
+		$eStructure = new \structure\Structure(['type' => \structure\Structure::PRODUCER, 'id' => \structure\FixtureLib::F1]);
 
 		foreach([['month' => 4], ['month' => NULL]] as $period) {
 

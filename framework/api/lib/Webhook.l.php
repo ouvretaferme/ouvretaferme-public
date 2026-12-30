@@ -639,9 +639,9 @@ class WebhookLib extends WebhookCrud {
 	}
 
 	/**
-	 * Un délai dépassé de plus. Au `WEBHOOK_TIMEOUTS`-ième de suite, rien ne se connecte plus à l'adresse
-	 * pendant `WEBHOOK_POSTPONE_MINUTES` minutes, et chaque délai dépassé ensuite repousse d'autant. Le
-	 * compte s'arrête au seuil.
+	 * Un délai dépassé de plus. Au `WEBHOOK_TIMEOUTS`-ième de suite, aucun message de l'abonnement ne part
+	 * pendant `WEBHOOK_POSTPONE_MINUTES` minutes, et chaque délai dépassé ensuite repousse la reprise à
+	 * `WEBHOOK_POSTPONE_MINUTES` minutes après lui. Le compte s'arrête au seuil.
 	 */
 	public static function recordTimeout(Webhook $e): void {
 

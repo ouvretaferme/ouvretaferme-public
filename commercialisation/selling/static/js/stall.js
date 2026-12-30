@@ -807,6 +807,7 @@ class SellingStall extends SellingKeypad {
 		const customers = form.qsa('[name="customers[]"]');
 
 		if(customers.length === 0) {
+			Ajax.Query.cancel('sale-replacement');
 			return;
 		}
 
@@ -818,7 +819,9 @@ class SellingStall extends SellingKeypad {
 
 		customers.forEach(node => request += '&customers[]='+ node.value);
 
-		new SellingStall.Replacement()
+		new Ajax.Query()
+			.trigger(replacement)
+			.latest('sale-replacement')
 			.url(request)
 			.method('get')
 			.fetch();
@@ -1181,40 +1184,6 @@ class SellingStall extends SellingKeypad {
 
 	}
 }
-
-/**
- * Deux demandes d'un même aperçu lancées coup sur coup peuvent répondre dans le désordre : seule la réponse de la
- * dernière s'affiche, sinon l'écran annoncerait ce que valait une saisie déjà remplacée. Chaque aperçu en hérite
- * avec son propre compteur `last`.
- */
-SellingStall.Latest = class extends Ajax.Query {
-
-	constructor() {
-
-		super();
-
-		this.sequence = ++this.constructor.last;
-
-	}
-
-	renderOk(json) {
-
-		if(this.sequence !== this.constructor.last) {
-			return Promise.resolve([]);
-		}
-
-		return super.renderOk(json);
-
-	}
-
-};
-
-/** La case du panier remplacé, qu'une date puis un client changés aussitôt refont deux fois. */
-SellingStall.Replacement = class extends SellingStall.Latest {
-
-	static last = 0;
-
-};
 
 // Le mot tapé filtre l'étal à chaque frappe, et chaque jeton posé ou retiré, croix du bout comprise, par l'événement
 // omnibox. Échap ne vide que le mot, par `SellingStall.closeEscape()`

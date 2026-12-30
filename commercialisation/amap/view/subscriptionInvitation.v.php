@@ -25,6 +25,7 @@ new AdaptativeView('/amap/{id@int}/partager', function($data, AmapTemplate $t) {
 new AdaptativeView('doAsk', function($data, AjaxTemplate $t) {
 
 	$t->qs('#amap-subscription-invitation-answer')->outerHtml(new \amap\SubscriptionInvitationUi()->getAsked($data->e));
+	$t->qs('#amap-subscription-invitation-answer')->scrollTo('start', 'smooth');
 
 });
 ?>

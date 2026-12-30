@@ -15,6 +15,8 @@ new Page(function($data) {
 	$data->cIncome = \financialYear\IncomeLib::getByYear($data->year);
 	$data->categories = \financialYear\IncomeLib::getCategories($data->cIncome);
 	$data->isTurnover = \financialYear\IncomeLib::isTurnover($data->year);
+	$data->taxSystemCollected = \financialYear\IncomeLib::getTaxSystemCollected($data->year);
+	$data->isFromCreation = (REQUEST('from') === 'creation');
 
 })
 	->get('index', function($data) {
@@ -71,6 +73,11 @@ new Page(function($data) {
 		$fw->validate();
 
 		\financialYear\IncomeLib::saveYear($data->year, $cIncomeSaved, $cIncomeDeleted);
+
+		// Recharger la page fermerait la création d'exercice ouverte dessous
+		if($data->isFromCreation) {
+			throw new ViewAction($data);
+		}
 
 		throw new ReloadAction('financialYear', 'Income::saved');
 

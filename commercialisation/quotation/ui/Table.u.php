@@ -21,8 +21,12 @@ class TableUi {
 
 	/**
 	 * Un tableau par filière, dans l'ordre du référentiel.
+	 *
+	 * Au téléphone, chaque rang porte un seul prix, celui de la zone que la tête nomme et laisse choisir parmi
+	 * `$regionsPublished`. `$regionUnpublished` est la région demandée quand elle ne publie aucun prix : la liste se lit
+	 * alors sur le pays, et la tête le dit.
 	 */
-	public function getTable(\structure\Structure $eStructure, \Collection $cQuotation, \Collection $cSectorAll, array $filters, \Search $search, bool $contributor, ?int $norm): string {
+	public function getTable(\structure\Structure $eStructure, \Collection $cQuotation, \Collection $cSectorAll, array $filters, \Search $search, bool $contributor, ?int $norm, array $regionsPublished, ?string $regionUnpublished): string {
 
 		if($cQuotation->empty()) {
 			return '<div class="util-empty">'.s("Aucune cotation ne correspond à cette recherche.").'</div>';
@@ -34,6 +38,9 @@ class TableUi {
 
 		$channel = ($filters['type'] === Reference::PRO) ? 'Pro' : 'Private';
 
+		$head = $this->getCompareHead($eStructure, $filters, $contributor, $regionsPublished, $regionUnpublished);
+		$head .= $this->getHead($eStructure, $filters, $search);
+
 		foreach($cSectorAll as $eSector) {
 
 			$cSector = $cQuotation->find(fn(Quotation $eQuotation) => $eQuotation['sector']->is($eSector));
@@ -42,7 +49,7 @@ class TableUi {
 				continue;
 			}
 
-			$h .= $this->getSector($eStructure, $cSector, $eSector, $filters, $search, $channel, $contributor, $norm);
+			$h .= $this->getSector($eStructure, $cSector, $eSector, $filters, $head, $channel, $contributor, $norm);
 
 		}
 
@@ -50,12 +57,12 @@ class TableUi {
 
 	}
 
-	private function getSector(\structure\Structure $eStructure, \Collection $cQuotation, Sector $eSector, array $filters, \Search $search, string $channel, bool $contributor, ?int $norm): string {
+	private function getSector(\structure\Structure $eStructure, \Collection $cQuotation, Sector $eSector, array $filters, string $head, string $channel, bool $contributor, ?int $norm): string {
 
 		$sector = $eSector['id'];
 
 		// Hors saison d'un côté, le reste de l'autre : les premières se replient en bas
-		// du tableau avec leur dernier prix connu, elles n'ont ni variation ni écart.
+		// du tableau, lues au relevé de leur dernier prix, sans variation.
 		$cQuotationSeason = $cQuotation->find(fn(Quotation $eQuotation) => $eQuotation['offSeason'] === FALSE);
 		$cQuotationOffSeason = $cQuotation->find(fn(Quotation $eQuotation) => $eQuotation['offSeason']);
 
@@ -73,35 +80,100 @@ class TableUi {
 		$h = '<div class="quotation-sector">';
 
 			// Le compte des publiées est accolé au titre : il parle de cette filière-là,
-			// et il annonce la hauteur du tableau qui suit.
+			// et il annonce la hauteur du tableau qui suit. Il compte les prix du pays, et
+			// ne se montre pas là où la liste se lit sur une seule zone.
 			$h .= '<div class="quotation-sector-head">';
-				$h .= '<h2>'.SectorUi::getLabel($eSector).' '.\main\DesignUi::getCounter($published).'</h2>';
+				$h .= '<h2>'.SectorUi::getLabel($eSector).' '.\main\DesignUi::getCounter($published, class: 'hide-md-down').'</h2>';
 			$h .= '</div>';
 
-			// `util-table` et non `table` : les sept colonnes ne tiennent pas sous 992px,
-			// et une grille sait replier une ligne sur deux rangs là où un tableau ne
-			// sait que déborder.
-			$h .= '<div class="util-table util-table-even util-table-hover util-table-sticky util-table-plain quotation-table'.$this->getVariant($filters).($open ? '' : ' is-folded').'">';
+			// Au bureau, le `<table>` garde les pistes d'une `util-table` (quotation.css). Sous
+			// 992px, où ses colonnes ne tiennent pas, il devient une liste comparée.
+			$h .= '<table class="util-table util-table-plain util-table-stack util-table-stack-md-down util-list-cards util-table-compare'.($contributor ? ' util-table-compare-open' : '').' quotation-table'.$this->getVariant($filters).($open ? '' : ' is-folded').'">';
 
-				$h .= $this->getHead($eStructure, $filters, $search);
+				$h .= '<thead class="util-table-sticky">'.$head.'</thead>';
+
+				// Au téléphone, les produits sans prix dans la zone lue ferment la liste, sous un
+				// titre posé dans le tbody du premier d'entre eux.
+				$missing = $cQuotationSeason->find(fn(Quotation $eQuotation) => $eQuotation['reference'] === NULL)->count();
+				$title = $this->getMissingTitle($missing);
+
+				$position = 0;
 
 				foreach($cQuotationSeason as $eQuotation) {
-					$h .= $this->getRow($eStructure, $eQuotation, $filters, $channel, $contributor, $norm, FALSE);
+
+					$isMissing = ($eQuotation['reference'] === NULL);
+
+					$h .= '<tbody'.$this->getPlace($position++, $isMissing ? 1 : 0).'>';
+
+						if($isMissing) {
+							$h .= $title;
+							$title = '';
+						}
+
+						$h .= $this->getRow($eStructure, $eQuotation, $filters, $channel, $contributor, $norm, FALSE);
+
+					$h .= '</tbody>';
+
 				}
 
 				if($cQuotationOffSeason->notEmpty()) {
 
-					$h .= $this->getFold($cQuotationOffSeason->count(), $sector);
+					$rank = ($missing > 0) ? 2 : 0;
+
+					$h .= '<tbody'.$this->getPlace(0, $rank).'>'.$this->getFold($cQuotationOffSeason->count(), $sector).'</tbody>';
 
 					foreach($cQuotationOffSeason as $eQuotation) {
-						$h .= $this->getRow($eStructure, $eQuotation, $filters, $channel, $contributor, $norm, TRUE);
+						$h .= '<tbody'.$this->getPlace($position++, $rank).'>'.$this->getRow($eStructure, $eQuotation, $filters, $channel, $contributor, $norm, TRUE).'</tbody>';
 					}
 
 				}
 
-			$h .= '</div>';
+			$h .= '</table>';
 
 		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Le style du tbody d'un produit : sa place au téléphone (`--util-table-compare-rank`), et la
+	 * bande de son rang au bureau. Les bandes se comptent parmi les rangs d'un même tbody, dont
+	 * chacun est ici le premier : un rang sur deux prend donc celle des rangs pairs. `tbody-even`
+	 * ne la donnerait qu'aux cellules, quand le rang d'une `util-table` peint son propre fond.
+	 */
+	private function getPlace(int $position, int $rank): string {
+
+		$style = [];
+
+		if($rank > 0) {
+			$style[] = '--util-table-compare-rank: '.$rank;
+		}
+
+		if($position % 2 === 1) {
+			$style[] = '--background-odd: var(--background-even)';
+		}
+
+		return ($style === []) ? '' : ' style="'.implode('; ', $style).'"';
+
+	}
+
+	/**
+	 * Le titre des produits de saison sans prix dans la zone lue, que le bureau ne montre pas : la
+	 * raison, la même pour tous, s'y lit une fois et non à chaque rang.
+	 */
+	private function getMissingTitle(int $missing): string {
+
+		if($missing === 0) {
+			return '';
+		}
+
+		$h = '<tr class="tr-title util-table-stack-card-only">';
+			$h .= '<td>';
+				$h .= p("{value} produit sans prix", "{value} produits sans prix", $missing);
+				$h .= '<div class="util-annotation">'.s("Pas assez de producteurs").'</div>';
+			$h .= '</td>';
+		$h .= '</tr>';
 
 		return $h;
 
@@ -153,55 +225,121 @@ class TableUi {
 
 	}
 
+	/**
+	 * La zone à laquelle la liste se compare : la région quand elle est choisie, le pays sinon.
+	 */
+	private function getComparedArea(array $filters): ?string {
+
+		$region = $filters['region'] ?? NULL;
+
+		return (($filters['level'] ?? NULL) === \structure\Member::REGION and $region !== NULL) ? $region : $filters['area'];
+
+	}
+
+	private function getTaxes(array $filters): string {
+		return ($filters['type'] === Reference::PRO) ? s("HT") : s("TTC");
+	}
+
+	/**
+	 * La tête du téléphone : la zone du prix de chaque rang, et ce que la seconde rangée porte dessous.
+	 */
+	private function getCompareHead(\structure\Structure $eStructure, array $filters, bool $contributor, array $regionsPublished, ?string $regionUnpublished): string {
+
+		$detail = ($regionUnpublished === NULL) ? '' : s("Aucun prix dans la région {area}", ['area' => encode(QuotationSetting::getAreaName($regionUnpublished))]);
+
+		if($filters['mine'] ?? FALSE) {
+			$below = s("Votre écart · Votre prix");
+		} else if($contributor) {
+			$below = s("Votre écart");
+		} else {
+			$below = '';
+		}
+
+		return \main\DesignUi::getCompareHead(s("Produit"), $this->getAreaChoice($eStructure, $filters, $regionsPublished), $detail, $below);
+
+	}
+
+	/**
+	 * Le nom de la zone lue, qui ouvre le choix de la zone à laquelle toute la liste se compare. Une région
+	 * qui ne publie rien n'y est pas : la choisir ramènerait au pays.
+	 */
+	private function getAreaChoice(\structure\Structure $eStructure, array $filters, array $regionsPublished): string {
+
+		$areaCompared = $this->getComparedArea($filters);
+		$label = encode(QuotationSetting::getAreaName($areaCompared)).' '.$this->getTaxes($filters);
+
+		if($regionsPublished === []) {
+			return $label;
+		}
+
+		$getItem = fn(string $area, string $name, array $changes) => '<a '.attr('href', ResultUi::url($eStructure, $filters, $changes)).' class="dropdown-item'.(($area === $areaCompared) ? ' selected' : '').'">'.$name.'</a>';
+
+		$h = '<a data-dropdown="bottom-end" class="dropdown-toggle">'.$label.'</a>';
+
+		$h .= '<div class="dropdown-list">';
+
+			$h .= '<div class="dropdown-title">'.s("Me comparer à").'</div>';
+			$h .= $getItem($filters['area'], encode(QuotationSetting::getAreaName($filters['area'])), ['level' => \structure\Member::COUNTRY]);
+
+			foreach(QuotationSetting::getRegions() as $code => $name) {
+
+				if(in_array($code, $regionsPublished, TRUE)) {
+					$h .= $getItem($code, $name, ['level' => \structure\Member::REGION, 'region' => $code]);
+				}
+
+			}
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
 	private function getHead(\structure\Structure $eStructure, array $filters, \Search $search): string {
 
-		$taxes = ($filters['type'] === Reference::PRO) ? s("HT") : s("TTC");
 		$locked = ($filters['contributor'] ?? TRUE) ? '' : ' is-muted';
 
-		$h = '<div class="util-table-head'.(($filters['mine'] ?? FALSE) ? ' hide-md-down' : '').'">';
+		$h = '<tr class="util-table-head">';
 
 			// Deux colonnes de prix, jamais interchangeables : celle du pays porte le tri
 			// — c'est la médiane de référence —, celle de la région se lit à côté. La zone
 			// nomme la colonne, l'assiette la précise sur une seconde ligne : mise à la
 			// suite, elle se lisait comme une partie du nom de la région.
-			$taxesLine = '<div class="quotation-table-taxes">'.s("Prix {value}", $taxes).'</div>';
+			$taxesLine = '<div class="quotation-table-taxes">'.s("Prix {value}", $this->getTaxes($filters)).'</div>';
 
-			$h .= '<div class="quotation-table-plant">'.$search->linkSort('name', s("Produit")).'</div>';
+			$h .= '<th class="quotation-table-plant">'.$search->linkSort('name', s("Produit")).'</th>';
 
 			if($filters['mine'] ?? FALSE) {
-				$h .= '<div class="quotation-table-own text-end">'.s("Moi").$taxesLine.'</div>';
+				$h .= '<th class="quotation-table-own text-end">'.s("Moi").$taxesLine.'</th>';
 			}
 
 			// Sans tri : les deux colonnes de prix se lisent l'une contre l'autre, dans
 			// l'ordre du référentiel qui groupe les déclinaisons d'une même espèce. Trier
 			// par prix cassait ce groupement pour classer des choux avec des tomates.
-			$h .= '<div class="quotation-table-price text-end">'.$this->getAreaLabel($eStructure, $filters['area']).$taxesLine.'</div>';
+			$h .= '<th class="quotation-table-price text-end">'.$this->getAreaLabel($eStructure, $filters['area']).$taxesLine.'</th>';
 
 			if(($filters['region'] ?? NULL) !== NULL) {
-				$h .= '<div class="quotation-table-region text-end">'.$this->getRegionChoice($eStructure, $filters).$taxesLine.'</div>';
+				$h .= '<th class="quotation-table-region text-end">'.$this->getRegionChoice($eStructure, $filters).$taxesLine.'</th>';
 			}
 			// La variation compare deux arrêtés : tant qu'il n'y a pas assez de
 			// profondeur d'historique pour qu'elle veuille dire quelque chose, la
 			// colonne reste éteinte plutôt que d'afficher un « nouveau » partout.
 			if(FEATURE_QUOTATION_VARIATION !== FALSE) {
-				$h .= '<div class="quotation-table-evolution text-end">'.$search->linkSort('evolution', s("Variation")).'</div>';
+				$h .= '<th class="quotation-table-evolution text-end">'.$search->linkSort('evolution', s("Variation")).'</th>';
 			}
 
 			// Les trois colonnes se rapportent à la base choisie plus haut, et rien ne le
 			// disait : sur « Auvergne », une position et un écart sans zone se lisaient
 			// comme nationaux, à côté de deux colonnes de prix qui nomment la leur.
-			$baseLine = '<div class="quotation-table-taxes">'.$this->getAreaLabel(
-				$eStructure,
-				((($filters['level'] ?? NULL) === \structure\Member::REGION) and ($filters['region'] ?? NULL) !== NULL) ? $filters['region'] : $filters['area']
-			).'</div>';
+			$baseLine = '<div class="quotation-table-taxes">'.$this->getAreaLabel($eStructure, $this->getComparedArea($filters)).'</div>';
 
-			$h .= '<div class="quotation-table-position text-end'.$locked.'">'.s("Votre position").$baseLine.'</div>';
+			$h .= '<th class="quotation-table-position text-end'.$locked.'">'.s("Votre position").$baseLine.'</th>';
 			$sortDeviation = ($filters['contributor'] ?? TRUE) ? $search->linkSort('deviation', s("Votre écart")) : s("Votre écart");
 
-			$h .= '<div class="quotation-table-deviation text-end'.$locked.'">'.$sortDeviation.$baseLine.'</div>';
-			$h .= '<div class="quotation-table-structures text-end">'.$search->linkSort('structures', s("Producteurs")).$baseLine.'</div>';
+			$h .= '<th class="quotation-table-deviation text-end'.$locked.'">'.$sortDeviation.$baseLine.'</th>';
+			$h .= '<th class="quotation-table-structures text-end">'.$search->linkSort('structures', s("Producteurs")).$baseLine.'</th>';
 
-		$h .= '</div>';
+		$h .= '</tr>';
 
 		return $h;
 
@@ -217,12 +355,14 @@ class TableUi {
 	 */
 	private function getFold(int $total, int $sector): string {
 
-		$h = '<div class="quotation-table-fold">';
-			$h .= '<button type="button" class="btn btn-sm btn-outline-primary quotation-fold" data-sector="'.$sector.'">';
-				$h .= '<span class="quotation-fold-chevron">'.\Asset::icon('chevron-right').'</span> ';
-				$h .= p("{value} prix hors saison", "{value} prix hors saison", $total);
-			$h .= '</button>';
-		$h .= '</div>';
+		$h = '<tr class="util-table-row">';
+			$h .= '<td class="util-table-full quotation-table-fold">';
+				$h .= '<button type="button" class="btn btn-sm btn-outline-primary quotation-fold" data-sector="'.$sector.'">';
+					$h .= '<span class="quotation-fold-chevron">'.\Asset::icon('chevron-right').'</span> ';
+					$h .= p("{value} prix hors saison", "{value} prix hors saison", $total);
+				$h .= '</button>';
+			$h .= '</td>';
+		$h .= '</tr>';
 
 		return $h;
 
@@ -250,7 +390,7 @@ class TableUi {
 
 		$result = $stale ? ($eQuotation['last'] ?? NULL) : $eQuotation['result'.$channel];
 
-		$h = '<div class="util-table-row quotation-table-row'.($result === NULL ? ' is-empty' : '').($stale ? ' is-stale' : '').'">';
+		$h = '<tr class="util-table-row quotation-table-row'.($result === NULL ? ' is-empty' : '').($stale ? ' is-stale' : '').'">';
 
 			$h .= $this->getNameCell($eStructure, $eQuotation, $filters, $result, $stale, $contributor);
 
@@ -260,37 +400,90 @@ class TableUi {
 				// à recompter les colonnes optionnelles. Pas de cellule de producteurs —
 				// il n'y en a pas assez pour publier, c'est ce que la phrase dit déjà, et
 				// un tiret de plus derrière elle ne fait que répéter l'absence.
-				$h .= '<div class="quotation-table-reason">'.$this->getReason($eQuotation).'</div>';
+				$h .= '<td class="quotation-table-reason util-table-stack-table-only">'.$this->getReason($eQuotation).'</td>';
 
-				return $h.'</div>';
-
+			} else {
+				$h .= $this->getColumnCells($eStructure, $eQuotation, $filters, $result, $channel, $contributor, $norm, $stale);
 			}
 
-			if($filters['mine'] ?? FALSE) {
-				$h .= $this->getOwnCell($eQuotation, $channel);
-			}
+			$h .= $this->getCompareCells($eStructure, $eQuotation, $filters, $result, $channel, $contributor);
 
-			$h .= $this->getPriceCell($eStructure, $eQuotation, $result, $norm, $filters, $contributor);
+		$h .= '</tr>';
 
-			if(($filters['region'] ?? NULL) !== NULL) {
-				$h .= $this->getRegionCell($eStructure, $eQuotation, $channel, $filters, $norm, $contributor);
-			}
+		return $h;
 
-			// Les cellules qui suivent la région sont les dernières de la ligne : les taire
-			// laisse leurs colonnes vides au bureau sans décaler les autres, et retire au
-			// téléphone le rang qu'elles occupent.
-			if($stale and $this->isStaleSilent($eQuotation, $contributor)) {
-				return $h.'</div>';
-			}
+	}
 
-			if(FEATURE_QUOTATION_VARIATION !== FALSE) {
-				$h .= $this->getEvolutionCell($eQuotation, $channel, $stale);
-			}
-			$h .= $this->getPositionCell($eQuotation, $contributor);
-			$h .= $this->getDeviationCell($eQuotation, $contributor);
-			$h .= $this->getStructuresCell($eQuotation, $result);
+	/**
+	 * Les colonnes du bureau après le nom, que le téléphone ne montre pas.
+	 */
+	private function getColumnCells(\structure\Structure $eStructure, Quotation $eQuotation, array $filters, array $result, string $channel, bool $contributor, ?int $norm, bool $stale): string {
 
-		$h .= '</div>';
+		$h = '';
+
+		if($filters['mine'] ?? FALSE) {
+			$h .= $this->getOwnCell($eQuotation, $channel);
+		}
+
+		$h .= $this->getPriceCell($eStructure, $eQuotation, $result, $norm, $filters, $contributor);
+
+		if(($filters['region'] ?? NULL) !== NULL) {
+			$h .= $this->getRegionCell($eStructure, $eQuotation, $channel, $filters, $norm, $contributor);
+		}
+
+		// Les cellules qui suivent la région sont les dernières de la ligne : les taire
+		// laisse leurs colonnes vides sans décaler les autres.
+		if($stale and $this->isStaleSilent($eQuotation, $contributor)) {
+			return $h;
+		}
+
+		if(FEATURE_QUOTATION_VARIATION !== FALSE) {
+			$h .= $this->getEvolutionCell($eQuotation, $channel, $stale);
+		}
+
+		$h .= $this->getPositionCell($eQuotation, $contributor);
+		$h .= $this->getDeviationCell($eQuotation, $contributor);
+		$h .= $this->getStructuresCell($eQuotation);
+
+		return $h;
+
+	}
+
+	/**
+	 * Les cellules du téléphone après le nom : le prix de la zone que la tête nomme, l'écart à ce prix,
+	 * et le chevron qui ouvre la fiche sur cette zone. Un prix que la région ne publie pas manque, celui
+	 * du pays ne prend pas sa place.
+	 */
+	private function getCompareCells(\structure\Structure $eStructure, Quotation $eQuotation, array $filters, ?array $result, string $channel, bool $contributor): string {
+
+		$reference = $eQuotation['reference'];
+
+		$h = '';
+
+		if($reference !== NULL) {
+			$h .= '<td class="util-table-stack-action util-table-stack-action-text util-table-stack-card-only">'.\util\TextUi::money($reference['price'], precision: 2).'</td>';
+		}
+
+		$below = [];
+
+		if($eQuotation['deviation'] !== NULL) {
+			$below[] = $this->getDeviationChip($eQuotation['deviation']);
+		}
+
+		// Le prix que la structure a donné se lit même quand la zone n'en publie pas.
+		if(($filters['mine'] ?? FALSE) and $eQuotation['own'.$channel] !== NULL) {
+			$below[] = '<span class="color-text">'.\util\TextUi::money($eQuotation['own'.$channel], precision: 2).'</span>';
+		}
+
+		if($below !== []) {
+			// Une phrase entière : un écart enfant direct de la cellule partirait dans sa colonne (component.css)
+			$h .= '<td class="util-table-compare-before util-table-stack-card-only"><span>'.implode(' · ', $below).'</span></td>';
+		}
+
+		if($result !== NULL and $contributor) {
+			$area = ($reference === NULL) ? $filters['area'] : $this->getComparedArea($filters);
+			$h .= \main\DesignUi::getCompareOpen(ResultUi::url($eStructure, $filters, ['quotation' => $eQuotation['id'], 'area' => $area]));
+		}
 
 		return $h;
 
@@ -320,34 +513,46 @@ class TableUi {
 		// Même forme que sur l'écran de saisie : le nom et son unité sur une ligne,
 		// l'unité en gris.
 		$name = encode($eQuotation['name']);
+		$reference = $eQuotation['reference'];
 
-		$h = '<div class="quotation-table-plant">';
-			$cell = '<div class="quotation-table-name">';
+		// Le nom porte déjà l'espèce — « Betterave botte », « Tomate cerise » —
+		// contrairement à la maquette qui séparait l'espèce de sa déclinaison.
+		// L'afficher deux fois donnait « Ail Ail ».
+		// Le détail d'une cotation — l'historique, les zones, la fourchette — fait
+		// partie de ce que la réciprocité rend : qui ne transmet pas ses prix lit la
+		// médiane, pas ce qu'il y a derrière. Le nom reste affiché, il cesse
+		// seulement d'être une porte.
+		$subject = ($result === NULL or $contributor === FALSE) ?
+			'<span>'.$name.'</span>' :
+			'<a href="'.ResultUi::url($eStructure, $filters, ['quotation' => $eQuotation['id']]).'" class="util-table-row-name">'.$name.'</a>';
 
-				// Le nom porte déjà l'espèce — « Betterave botte », « Tomate cerise » —
-				// contrairement à la maquette qui séparait l'espèce de sa déclinaison.
-				// L'afficher deux fois donnait « Ail Ail ».
-				// Le détail d'une cotation — l'historique, les zones, la fourchette — fait
-				// partie de ce que la réciprocité rend : qui ne transmet pas ses prix lit la
-				// médiane, pas ce qu'il y a derrière. Le nom reste affiché, il cesse
-				// seulement d'être une porte.
-				$cell .= ($result === NULL or $contributor === FALSE) ?
-					'<span>'.$name.'</span>' :
-					'<a href="'.ResultUi::url($eStructure, $filters, ['quotation' => $eQuotation['id']]).'">'.$name.'</a>';
+		$subject .= ' <span class="quotation-table-unit">'.s("par {unit}", ['unit' => encode($eQuotation['unit']['singular'])]).'</span>';
 
-				$cell .= ' <span class="quotation-table-unit">'.s("par {unit}", ['unit' => encode($eQuotation['unit']['singular'])]).'</span>';
+		// Au téléphone, sous le nom : les producteurs de la zone lue. Un produit de saison sans
+		// prix n'a que son nom, la raison est dans le titre de son groupe.
+		if($reference !== NULL) {
+			$detail = p("{value} producteur", "{value} producteurs", $reference['n']);
+		} else if($stale) {
+			$detail = $this->getReason($eQuotation);
+		} else {
+			$detail = '';
+		}
 
-			$cell .= '</div>';
+		$h = '<td class="quotation-table-plant">';
+
+			$cell = '<div class="quotation-table-name">'.\main\DesignUi::getCompareSubject($subject, $detail).'</div>';
 
 			// Hors saison, la date du dernier prix passe sous le nom plutôt qu'à la place de
 			// l'unité : deux cotations du même nom ne se distinguent que par elle
-			// (« Concombre par kg », « Concombre par pièce »). À la suite du nom, elle
-			// étalerait la ligne sur trois rangs au téléphone.
+			// (« Concombre par kg », « Concombre par pièce »). Elle date le prix du pays : au
+			// téléphone, elle ne date rien quand la région lue n'en a pas.
 			if($stale and $result !== NULL) {
-				$cell .= '<div class="util-annotation">'.s("dernier prix le {date}", ['date' => \util\DateUi::numeric($result['date'])]).'</div>';
+				$cell .= '<div class="util-annotation'.($reference === NULL ? ' util-table-stack-table-only' : '').'">'.s("dernier prix le {date}", ['date' => \util\DateUi::numeric($result['date'])]).'</div>';
 			}
+
 			$h .= self::getVignette($eQuotation, $cell);
-		$h .= '</div>';
+
+		$h .= '</td>';
 
 		return $h;
 
@@ -357,9 +562,8 @@ class TableUi {
 
 		$confidence = QuotationSetting::getConfidenceLevel($result['confidence'] ?? NULL);
 
-		$h = '<div class="quotation-table-price text-end">';
+		$h = '<td class="quotation-table-price util-table-stack-table-only text-end">';
 
-			$h .= $this->getLabel(s("Prix"));
 			$h .= $this->getPriceLink($eStructure, $eQuotation, $filters, $filters['area'], $result['price'], $contributor);
 
 			// La norme ne se signale pas : seuls les écarts portent une marque. Un
@@ -369,7 +573,7 @@ class TableUi {
 				$h .= $this->getConfidenceMark($confidence);
 			}
 
-		$h .= '</div>';
+		$h .= '</td>';
 
 		return $h;
 
@@ -386,9 +590,7 @@ class TableUi {
 
 		$result = $eQuotation['resultRegion'.$channel] ?? NULL;
 
-		$h = '<div class="quotation-table-region text-end">';
-
-			$h .= $this->getLabel(QuotationSetting::getAreaName($filters['region']));
+		$h = '<td class="quotation-table-region util-table-stack-table-only text-end">';
 
 			if($result === NULL) {
 
@@ -409,7 +611,7 @@ class TableUi {
 
 			}
 
-		$h .= '</div>';
+		$h .= '</td>';
 
 		return $h;
 
@@ -475,11 +677,9 @@ class TableUi {
 
 	private function getEvolutionCell(Quotation $eQuotation, string $channel, bool $stale): string {
 
-		if($stale) {
-			return '<div class="quotation-table-evolution text-end">'.$this->getLabel(s("Variation")).\util\TextUi::none().'</div>';
-		}
+		$value = $stale ? \util\TextUi::none() : $this->getChip($eQuotation['evolution'.$channel]);
 
-		return '<div class="quotation-table-evolution text-end">'.$this->getLabel(s("Variation")).$this->getChip($eQuotation['evolution'.$channel]).'</div>';
+		return '<td class="quotation-table-evolution util-table-stack-table-only text-end">'.$value.'</td>';
 
 	}
 
@@ -494,9 +694,11 @@ class TableUi {
 	 * la barre.
 	 *
 	 * `$stack` sert le tableau d'une collecte, qui passe en rangs au téléphone
-	 * (`util-table-stack-compact`) : la cellule s'y annonce par son `data-label`, et
-	 * celle qui n'a rien à montrer, réserve ou tiret, n'y occupe pas de rangée. Au
-	 * bureau, la colonne la garde pour rester alignée.
+	 * (`util-table-stack-compact`) : la tête de la liste nomme la cellule, qui ne porte
+	 * son nom que pour la tablette (`data-head`), et celle qui n'a rien à montrer,
+	 * réserve ou tiret, n'y occupe pas de rangée. Au bureau, la colonne la garde pour
+	 * rester alignée. Sans `$stack`, c'est la cellule de la liste des prix du moment, que le
+	 * téléphone lit par `getCompareCells()`.
 	 */
 	public function getPositionCell(Quotation $eQuotation, bool $contributor, bool $stack = FALSE): string {
 
@@ -535,13 +737,12 @@ class TableUi {
 
 	}
 
-	private function getStructuresCell(Quotation $eQuotation, array $result): string {
+	private function getStructuresCell(Quotation $eQuotation): string {
 
-		$structures = $eQuotation['reference']['n'] ?? NULL;
+		$value = ($eQuotation['reference'] === NULL) ? \util\TextUi::none() : $eQuotation['reference']['n'];
 
-		$value = ($structures === NULL) ? \util\TextUi::none() : $structures;
-
-		return '<div class="quotation-table-structures text-end">'.$this->getLabel(s("Producteurs")).$value.'</div>';
+		// La dernière colonne du bureau, que les cellules du téléphone suivent dans le balisage.
+		return '<td class="quotation-table-structures util-table-edge-end util-table-stack-table-only text-end">'.$value.'</td>';
 
 	}
 
@@ -553,7 +754,7 @@ class TableUi {
 			? \util\TextUi::none()
 			: '<span class="quotation-table-own-price">'.\util\TextUi::money($own, precision: 2).'</span>';
 
-		return '<div class="quotation-table-own text-end">'.$this->getLabel(s("Moi")).$value.'</div>';
+		return '<td class="quotation-table-own util-table-stack-table-only text-end">'.$value.'</td>';
 
 	}
 
@@ -569,34 +770,27 @@ class TableUi {
 			return $this->getReaderCell('quotation-table-deviation', s("Votre écart"), \util\TextUi::none(), $stack, TRUE);
 		}
 
-		return $this->getReaderCell('quotation-table-deviation', s("Votre écart"), $this->getChip($deviation * 100, s("= moyenne")), $stack, FALSE);
+		return $this->getReaderCell('quotation-table-deviation', s("Votre écart"), $this->getDeviationChip($deviation), $stack, FALSE);
 
+	}
+
+	private function getDeviationChip(float $deviation): string {
+		return $this->getChip($deviation * 100, s("= référence"));
 	}
 
 	/**
 	 * Une cellule de la position ou de l'écart du lecteur, voir `getPositionCell()` pour `$stack`.
-	 * `$placeholder` dit que la valeur tient la place d'une donnée que le lecteur n'a pas : la trame
-	 * d'une position réservée, ou le tiret faute de prix à comparer.
+	 * `$placeholder` dit que la valeur tient la place d'une donnée que le lecteur n'a pas :
+	 * la trame d'une position réservée, ou le tiret faute de prix à comparer.
 	 */
 	private function getReaderCell(string $class, string $label, string $value, bool $stack, bool $placeholder): string {
 
 		if($stack) {
-			return '<div class="'.$class.' text-end'.($placeholder ? ' hide-sm-down' : '').'" data-label="'.encode($label).'">'.$value.'</div>';
+			return '<div class="'.$class.' text-end'.($placeholder ? ' hide-sm-down' : '').'" data-head="'.encode($label).'">'.$value.'</div>';
 		}
 
-		return '<div class="'.$class.' text-end">'.$this->getLabel($label).$value.'</div>';
+		return '<td class="'.$class.' util-table-stack-table-only text-end">'.$value.'</td>';
 
-	}
-
-	/**
-	 * L'intitulé de colonne, répété dans la cellule et masqué tant que l'en-tête
-	 * est là pour le dire.
-	 *
-	 * En dessous de 992px les cellules se replient sur deux pistes : elles ne sont
-	 * plus sous rien, et « 151 » ne dit alors plus de quoi il est le compte.
-	 */
-	private function getLabel(string $label): string {
-		return '<span class="quotation-table-label">'.$label.'</span>';
 	}
 
 	/**
@@ -696,7 +890,8 @@ class TableUi {
 	 *
 	 * Sans elle, l'absence de marque se lirait comme « faible » alors qu'elle dit
 	 * « comme les autres » — et une marque isolée au milieu d'une zone annoncée
-	 * comme maigre passerait pour une incohérence.
+	 * comme maigre passerait pour une incohérence. Sous 992px, la liste n'a pas ces
+	 * marques, et la phrase qui les annonce s'efface.
 	 */
 	private function getConfidenceNotice(?int $norm): string {
 
@@ -704,7 +899,12 @@ class TableUi {
 			return '';
 		}
 
-		return '<div class="util-block-info">'.s("Sur ces critères, les panels sont réduits : les prix valent comme ordre de grandeur, pas comme référence. Les cotations mieux étayées portent une marque.").'</div>';
+		$h = '<div class="util-block-info">';
+			$h .= s("Peu de producteurs ont déclaré un prix sur ces critères, lisez ces prix comme un ordre de grandeur.");
+			$h .= '<span class="hide-md-down"> '.s("Un indice de confiance est affiché pour les cotations les mieux renseignées.").'</span>';
+		$h .= '</div>';
+
+		return $h;
 
 	}
 

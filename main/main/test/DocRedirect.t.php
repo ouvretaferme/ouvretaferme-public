@@ -107,7 +107,12 @@ class DocRedirectTest extends \Test {
 	}
 
 	public function tearDown(): void {
+
 		new \ReflectionProperty(\Route::class, 'requestedWith')->setValue(NULL, $this->requestedWithInitial);
+
+		// La page jouée ouvre une session
+		\session\SessionLib::reset();
+
 	}
 
 	public function testEveryAddress(): void {

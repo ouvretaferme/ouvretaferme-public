@@ -38,26 +38,6 @@ class OperationUi {
 	}
 
 	/**
-	 * Ce qui fige une écriture rattachée à une déclaration de TVA. La période, et non la date du dépôt, parce
-	 * que l'écriture reste rattachée quand la déclaration est rouverte (DeclarationLib::reopen()).
-	 */
-	public function getVatDeclarationReason(Operation $eOperation): string {
-
-		return s("Écriture rattachée à la déclaration de TVA du {from} au {to}", [
-			'from' => \util\DateUi::numeric($eOperation['vatDeclaration']['from']),
-			'to' => \util\DateUi::numeric($eOperation['vatDeclaration']['to']),
-		]);
-
-	}
-
-	/** L'entrée inactive des menus d'une écriture, à la place de « Modifier » et « Supprimer ». */
-	public function getVatDeclarationRefusal(Operation $eOperation): string {
-
-		return '<a class="dropdown-item inactive">'.s("Modifier ou supprimer").' <div class="operations-action-more">('.$this->getVatDeclarationReason($eOperation).')</div></a>';
-
-	}
-
-	/**
 	 * Le refus de supprimer un groupe que des fiches retiennent (OperationLib::getAssetAcquisitions()), dit avant
 	 * le geste par le panneau de suppression et après lui par le bandeau d'erreur.
 	 *
@@ -157,7 +137,7 @@ class OperationUi {
 			'document' => s("Pièce comptable"),
 			'documentDate' => s("Date de la pièce comptable"),
 			'amount' => s("Montant HT"),
-			'type' => s("Type (débit / crédit)"),
+			'type' => s("Sens"),
 			'thirdParty' => s("Tiers"),
 			'paymentMethod' => s("Mode de paiement"),
 			'paymentDate' => s("Date de paiement"),
@@ -225,7 +205,7 @@ class OperationUi {
 			case 'amount' :
 				$d->field = 'calculation';
 				$d->unit = s("€");
-				$d->before = fn(\util\FormUi $form, $e) => ($e->isQuick() and (int)substr($e['accountLabel'], 0, 3) !== \account\AccountSetting::VAT_CLASS) ? \util\FormUi::info(s("Attention, pensez à répercuter ce changement sur la ligne de TVA si elle existe")) : '';
+				$d->before = fn(\util\FormUi $form, $e) => ($e->isQuick() and (int)substr($e['accountLabel'], 0, 3) !== \account\AccountSetting::VAT_CLASS) ? \util\FormUi::info(s("Modifiez aussi la ligne de TVA de cette écriture, s'il y en a une.")) : '';
 				break;
 
 			case 'thirdParty':

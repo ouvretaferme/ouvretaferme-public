@@ -82,10 +82,8 @@ class VarietyApiTest extends PlantFixtureTest {
 		$this->assertEquals($eVariety['name'], $read['body']['name'] ?? NULL);
 		$this->assertEquals($eVariety['plant']['id'], $read['body']['plant'] ?? NULL);
 
-		// ⚠️ Les sept propriétés de VarietyLib::getPropertiesUpdate() sont envoyées, `unit` et
-		// `stock` comprises : hors mode standalone l'API construit la liste entière, et toute
-		// propriété absente du corps échoue en `<propriété>.missing`
-		// (`framework/core/Api.php:405`). Un PUT partiel rend 400.
+		// Les sept propriétés de VarietyLib::getPropertiesUpdate() sont envoyées. Une modification complète exige chacune
+		// de celles que la lecture rend, et `unit`, qu'aucune ne rend, peut manquer (`dev:ApiWriteOnly`).
 		$update = $this->callApi('PUT', 'plantVariety/{id}', body: [
 			'name' => 'Test API Variety 2',
 			'supplierSeed' => NULL,
@@ -196,6 +194,106 @@ class VarietyApiTest extends PlantFixtureTest {
 		$wrong = $this->callApi('PUT', 'plantVariety/{id}', body: ['unit' => 'kilogram'] + $body, get: ['id' => $id]);
 
 		$this->assertEquals(400, $wrong['status']);
+
+	}
+
+	/**
+	 * Une mise à jour partielle qui porte `stock` sans `unit` envoie des graines, l'unité que rend la lecture : une valeur
+	 * lue se renvoie telle quelle, même quand le poids de mille graines de la variété permettrait de la convertir.
+	 *
+	 * Le lanceur ne fait pas échouer la passe sur un avertissement PHP : les deux cas les comptent après chaque envoi.
+	 */
+	public function testStockWithoutUnitIsInSeeds(): void {
+
+		$id = $this->getVariety()['id'];
+
+		$this->assertEquals(200, $this->updatePartially($id, ['weightSeed1000' => 3.5])['status']);
+
+		$cases = [
+			'sans unité' => [['stock' => 42], 42],
+			'en grammes' => [['unit' => 'gram', 'stock' => 42], 12000],
+			'la valeur que la lecture vient de rendre, sans unité' => [['stock' => 12000], 12000],
+			'unité à null' => [['unit' => NULL, 'stock' => 43], 43],
+		];
+
+		foreach($cases as $label => [$body, $stock]) {
+
+			$update = $this->updatePartially($id, $body);
+
+			$this->assertEquals(200, $update['status'], $label.' : '.json_encode($update['body']));
+			$this->assertEquals($stock, $this->callApi('GET', 'plantVariety/{id}', get: ['id' => $id])['body']['stock'] ?? NULL, $label.', relu');
+			$this->assertEquals(0, $update['warnings'], $label.', aucun avertissement PHP');
+
+		}
+
+	}
+
+	/**
+	 * Une unité refusée ne donne que son refus : la valeur envoyée dans cette unité ne se juge pas en graines. Des grammes
+	 * sans poids de mille graines ne se convertissent pas.
+	 */
+	public function testStockIsRefusedForOneReason(): void {
+
+		$id = $this->getVariety()['id'];
+
+		$this->assertEquals(200, $this->updatePartially($id, ['stock' => 42])['status']);
+
+		$cases = [
+			'unité inconnue' => [['unit' => 'kilogram', 'stock' => 0.5], 'Variety::unit.check'],
+			'grammes sans poids de mille graines' => [['unit' => 'gram', 'stock' => 42], 'Variety::stock.cast'],
+			'texte sans unité' => [['stock' => 'x'], 'Variety::stock.check'],
+		];
+
+		foreach($cases as $label => [$body, $code]) {
+
+			$update = $this->updatePartially($id, $body);
+
+			$this->assertEquals(400, $update['status'], $label.' : '.json_encode($update['body']));
+			$this->assertEquals([$code], array_column($update['body'], 'code'), $label);
+			$this->assertEquals(0, $update['warnings'], $label.', aucun avertissement PHP');
+
+		}
+
+		$this->assertEquals(42, $this->callApi('GET', 'plantVariety/{id}', get: ['id' => $id])['body']['stock'] ?? NULL, 'aucun refus n\'a rien écrit');
+
+	}
+
+	/**
+	 * Une propriété de la modification que `properties` ne nomme pas et que la lecture ne rend pas (`unit`) est refusée, à `null`
+	 * comme à une autre valeur : elle passait derrière un 200 sans être écrite. L'élément renvoyé tel qu'il est lu reste accepté.
+	 */
+	public function testUnreadPropertyIsNamedOrRefused(): void {
+
+		$id = $this->getVariety()['id'];
+		$read = $this->callApi('GET', 'plantVariety/{id}', get: ['id' => $id])['body'];
+
+		$this->assertFalse(array_key_exists('unit', $read), 'la lecture ne rend pas unit');
+
+		foreach([NULL, 'seed'] as $unit) {
+
+			$refused = $this->callApi('PUT', 'plantVariety/{id}', body: ['properties' => ['name'], 'name' => 'Variété refusée', 'unit' => $unit], get: ['id' => $id]);
+
+			$this->assertEquals([400, ['property_not_written']], [$refused['status'], array_column($refused['body'], 'code')], json_encode($unit).' : '.json_encode($refused['body']));
+			$this->assertEquals('Cette requête n\'écrit pas la propriété unit, retirez-la du corps, ou nommez-la dans properties si elle est modifiable', $refused['body'][0]['message'] ?? NULL);
+
+		}
+
+		$this->assertEquals($read, $this->callApi('GET', 'plantVariety/{id}', get: ['id' => $id])['body'], 'le refus n\'écrit rien');
+
+		$same = $this->callApi('PUT', 'plantVariety/{id}', body: ['properties' => ['name'], 'name' => 'Variété renommée'] + $read, get: ['id' => $id]);
+
+		$this->assertEquals([200, 'Variété renommée'], [$same['status'], $same['body']['name'] ?? NULL], json_encode($same['body']));
+
+	}
+
+	/** @return array La réponse de la route, et sous `warnings` les avertissements PHP que l'envoi a levés. */
+	private function updatePartially(int $id, array $body): array {
+
+		$warnings = \dev\ErrorPhpLib::countErrors();
+
+		$response = $this->callApi('PUT', 'plantVariety/{id}', body: ['properties' => array_keys($body)] + $body, get: ['id' => $id]);
+
+		return $response + ['warnings' => \dev\ErrorPhpLib::countErrors() - $warnings];
 
 	}
 

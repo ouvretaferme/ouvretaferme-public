@@ -271,6 +271,7 @@ class PresenceApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $delete['status'], $name);
 		$this->assertEquals('last_presence_not_deletable', $delete['body'][0]['code'] ?? NULL, $name);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE presence/{id}']['precondition']['last_presence_not_deletable'], $delete['body'][0]['message'] ?? NULL, $name);
 		$this->assertEquals(1, Presence::model()->whereStructure($this->eStructure)->whereUser($eUser)->count(), $name.' : la période reste');
 		$this->assertTrue(TeammateLib::isTeammate($this->eStructure, $eUser), $name.' : la personne reste dans l\'équipe');
 
@@ -423,6 +424,35 @@ class PresenceApiTest extends \dev\ApiTest {
 
 	}
 
+	/** Un booléen n'est pas une date : `false` ne rouvre pas la présence en effaçant son départ. */
+	public function testUpdateEndByABooleanIsRejected(): void {
+
+		$create = $this->createPresence();
+
+		$this->assertEquals(201, $create['status']);
+		$this->assertTrue($create['body']['to'] !== NULL, 'la présence a une fin');
+
+		foreach([FALSE, TRUE] as $boolean) {
+
+			$response = $this->callApi('PUT', 'presence/{id}', body: [
+				'properties' => ['to'],
+				'to' => $boolean
+			], get: ['id' => $create['body']['id']]);
+
+			$this->assertEquals(400, $response['status'], var_export($boolean, TRUE));
+			$this->assertEquals(['Presence::to.check'], array_column($response['body'], 'code'));
+
+		}
+
+		$ePresence = Presence::model()
+			->select(['to'])
+			->whereId($create['body']['id'])
+			->get();
+
+		$this->assertEquals($create['body']['to'], $ePresence['to'], 'la fin enregistrée reste');
+
+	}
+
 	/**
 	 * Un jour de départ avancé par l'API suit la règle du panneau (`PresenceLib::update()`, décidé le 06/11) : l'absence
 	 * qui le dépasse y finit, celle qui commence après s'efface.
@@ -460,6 +490,47 @@ class PresenceApiTest extends \dev\ApiTest {
 
 	}
 
+	/**
+	 * Un jour d'arrivée reculé suit la même règle que le départ avancé : l'absence qui commence avant y commence, celle
+	 * qui finit avant s'efface, et celle qui déborde des deux côtés quand les deux bornes bougent garde le milieu.
+	 */
+	public function testUpdateStartShortensAbsences(): void {
+
+		$create = $this->createPresence();
+
+		$this->assertEquals(201, $create['status']);
+
+		$eUser = new \user\User(['id' => $create['body']['user']]);
+		$from = $create['body']['from'];
+
+		$eAbsenceBefore = $this->createAbsence($eUser, date('Y-m-d', strtotime($from.' +1 day')), date('Y-m-d', strtotime($from.' +2 day')));
+		$eAbsenceAcross = $this->createAbsence($eUser, date('Y-m-d', strtotime($from.' +3 day')), date('Y-m-d', strtotime($from.' +27 day')));
+
+		$fromNew = date('Y-m-d', strtotime($from.' +5 day'));
+		$toNew = date('Y-m-d', strtotime($from.' +20 day'));
+
+		$response = $this->callApi('PUT', 'presence/{id}', body: [
+			'properties' => ['from', 'to'],
+			'from' => $fromNew,
+			'to' => $toNew
+		], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals(200, $response['status']);
+		$this->assertEquals($fromNew, $response['body']['from']);
+
+		$this->assertFalse(Absence::model()->whereId($eAbsenceBefore['id'])->exists(), 'l\'absence d\'avant la nouvelle arrivée reste');
+
+		$eAbsenceAcrossSaved = Absence::model()
+			->select(['from', 'to'])
+			->whereId($eAbsenceAcross['id'])
+			->get();
+
+		$this->assertTrue($eAbsenceAcrossSaved->notEmpty(), 'l\'absence qui déborde des deux côtés s\'efface');
+		$this->assertEquals($fromNew.' '.AbsenceLib::DAY_START, $eAbsenceAcrossSaved['from'], 'l\'absence qui déborde ne commence pas à l\'arrivée');
+		$this->assertEquals($toNew.' '.AbsenceLib::DAY_END, $eAbsenceAcrossSaved['to'], 'l\'absence qui déborde ne finit pas au départ');
+
+	}
+
 	protected function createAbsence(\user\User $eUser, string $from, string $to): Absence {
 
 		$eAbsence = new Absence([
@@ -493,6 +564,39 @@ class PresenceApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('Presence::to.consistency', $response['body'][0]['code'] ?? NULL);
+
+	}
+
+	/** L'arrivée envoyée seule ne passe pas après le départ enregistré, que le corps ne porte pas. */
+	public function testUpdateStartAfterEndIsRejected(): void {
+
+		$create = $this->createPresence();
+		$id = $create['body']['id'];
+		$to = $create['body']['to'];
+
+		$this->assertEquals(201, $create['status']);
+
+		$response = $this->callApi('PUT', 'presence/{id}', body: [
+			'properties' => ['from'],
+			'from' => date('Y-m-d', strtotime($to.' +1 day'))
+		], get: ['id' => $id]);
+
+		$this->assertEquals(400, $response['status']);
+		$this->assertEquals('Presence::to.consistency', $response['body'][0]['code'] ?? NULL);
+
+		$ePresence = Presence::model()
+			->select(['from', 'to'])
+			->whereId($id)
+			->get();
+
+		$this->assertEquals($create['body']['from'], $ePresence['from'], 'le refus a écrit l\'arrivée');
+
+		$response = $this->callApi('PUT', 'presence/{id}', body: [
+			'properties' => ['from'],
+			'from' => $to
+		], get: ['id' => $id]);
+
+		$this->assertEquals(200, $response['status'], 'une arrivée le jour du départ est refusée');
 
 	}
 

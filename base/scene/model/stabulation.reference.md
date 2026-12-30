@@ -14,6 +14,7 @@ Source : aucune photo. Une stabulation de 1 600 m² pour 110 vaches (reussir.fr)
 
 1. La barrière métallique grise qui ferme l'aire d'exercice, le long du côté ouvert.
 2. Un grand bâtiment de bardage bois clair sur un mur de béton, sous une tôle claire au faitage ouvert.
+3. Le cornadis gris sur sa murette, derrière la barrière.
 
 ## On le confond avec
 
@@ -34,4 +35,10 @@ Source : aucune photo. Une stabulation de 1 600 m² pour 110 vaches (reussir.fr)
 
 ## Modèle
 
-`stabulation.js`, engendré par le skill `3d-batiment` depuis la fiche qu'il embarque : il se retouche par elle, jamais à la main. 1024 triangles, 5 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 30,64 m avec ce qui est posé autour, 8,23 m de haut. Ancres : `porte`, `porteCoin`, `enseigne`, `faitage`.
+`stabulation.js`, généré par Blender depuis `stabulation.blend` (skill 3d). 836 triangles, 5 couleurs, plafond d'un bâtiment 1 500. Façade avant vers +Z, emprise de 30,64 m avec ce qui est posé autour, 8,23 m de haut. Ancres : `porte`, `porteCoin`, `enseigne`, `faitage`.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : le côté ouvert est un panneau noir derrière une barrière à deux lisses.
+- Trait retenu : la barrière métallique grise à quatre lisses reste le premier trait ; le côté ouvert donne sur un cornadis gris sur sa murette, la litière et le mur du fond ; poteaux bruns et contrefiches ; bois clair sur béton, faitage ouvert sous un chapeau à montants.
+- Triangles 1024 avant, 836 après, maximum 1500.
+- Source : cette fiche, aucune photo mesurée.

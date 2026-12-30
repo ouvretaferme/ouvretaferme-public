@@ -29,7 +29,7 @@ class DevObserverUi {
 				'plural' => s('justificatifs'),
 				'singular' => s('justificatif'),
 				'gender' => 'm',
-				'description' => s("Les justificatifs déposés par votre structure. Un justificatif porte un fichier PDF, ou jusqu'à 15 photos, une par page. Il est lu après son dépôt, si votre offre le permet, pour en relever le tiers, la date, le montant et la TVA. La liste ne rend un justificatif mis à la corbeille qu'avec le filtre status=deleted, et il reste lisible et téléchargeable par son identifiant. Les filtres dateFrom et dateTo portent sur la date relevée sur le document et écartent un justificatif sans date relevée. Un retrait ou une remise d'espèces à la banque (nature cash-withdrawal ou cash-deposit), ou une remise de chèques (nature cheque-deposit), n'a ni tiers, ni sens, ni TVA, ni échéance, ni mode de règlement : thirdPartyName, direction, vatByRate, vatAutoLiquidation, amountDueForPayment, dueDate et paymentMethod y valent null, même quand ils avaient été relevés ou saisis sous une autre nature. Un avis de versement (nature payment-notice), par lequel un organisme annonce une somme versée à votre structure, est une recette : direction y vaut out, et vatByRate, vatAutoLiquidation, amountDueForPayment, dueDate et paymentMethod y valent null. Un appel de cotisations sociales (nature social-contribution), par lequel un organisme de protection sociale demande le paiement de cotisations personnelles, est une charge sans TVA : direction y vaut in, et vatByRate et vatAutoLiquidation y valent null. Un paiement d'impôt (nature tax-payment), certificat ou avis par lequel l'administration fiscale constate ou demande un paiement de votre structure, est une charge sans TVA : direction y vaut in, et vatByRate, vatAutoLiquidation et amountDueForPayment y valent null. Une relance (nature reminder), par laquelle un fournisseur réclame une facture impayée, porte le numéro de cette facture et le total demandé : direction y vaut in, et vatByRate, vatAutoLiquidation, amountDueForPayment et dueDate y valent null. Un relevé de versements (nature payout-statement), par lequel une plateforme d'encaissement reverse à votre structure les paiements par carte de ses clients après en avoir retenu ses frais, est une recette : direction y vaut out, amount porte le brut des paiements et amountDueForPayment le montant versé sur votre compte, et vatByRate, vatAutoLiquidation, dueDate et paymentMethod y valent null. Un bulletin de paie (nature payslip), que votre structure remet à son salarié, est une charge : direction y vaut in, amount porte le salaire brut et amountDueForPayment le net payé au salarié, et vatByRate, vatAutoLiquidation, dueDate et paymentMethod y valent null. Un relevé bancaire (nature bank-statement), le relevé de compte que votre banque édite, part dans les imports du compte bancaire dont il imprime l'IBAN, ou attend sur sa fiche le choix du compte : il n'a ni tiers, ni sens, ni montant, ni TVA, ni échéance, ni mode de règlement.")
+				'description' => s("Les justificatifs déposés par votre structure. Un justificatif porte un fichier PDF, ou jusqu'à 15 photos, une par page. Il est lu après son dépôt, si votre offre le permet, pour en relever le tiers, la date, le montant et la TVA. La liste ne rend un justificatif mis à la corbeille qu'avec le filtre status=deleted, et il reste lisible et téléchargeable par son identifiant. Les filtres dateFrom et dateTo portent sur la date relevée sur le document et écartent un justificatif sans date relevée. Un retrait ou une remise d'espèces à la banque (nature cash-withdrawal ou cash-deposit), ou une remise de chèques (nature cheque-deposit), n'a ni tiers, ni sens, ni TVA, ni échéance, ni mode de règlement : thirdPartyName, direction, vatByRate, vatAutoLiquidation, amountDueForPayment, dueDate et paymentMethod y valent null, même quand ils avaient été relevés ou saisis sous une autre nature. Un avis de versement (nature payment-notice), par lequel un organisme annonce une somme versée à votre structure, est une recette : direction y vaut out, et vatByRate, vatAutoLiquidation, amountDueForPayment, dueDate et paymentMethod y valent null. Un appel de cotisations sociales (nature social-contribution), par lequel un organisme de protection sociale demande le paiement de cotisations personnelles, est une charge sans TVA : direction y vaut in, et vatByRate et vatAutoLiquidation y valent null. Un paiement d'impôt (nature tax-payment), certificat ou avis par lequel l'administration fiscale constate ou demande un paiement de votre structure, est une charge sans TVA : direction y vaut in, et vatByRate, vatAutoLiquidation et amountDueForPayment y valent null. Une relance (nature reminder), par laquelle un fournisseur réclame une facture impayée, porte le numéro de cette facture et le total demandé : direction y vaut in, et vatByRate, vatAutoLiquidation, amountDueForPayment et dueDate y valent null. Un relevé de versements (nature payout-statement), par lequel une plateforme d'encaissement reverse à votre structure les paiements par carte de ses clients après en avoir retenu ses frais, est une recette : direction y vaut out, amount porte le brut des paiements et amountDueForPayment le montant versé sur votre compte, et vatByRate, vatAutoLiquidation, dueDate et paymentMethod y valent null. Un bulletin de paie (nature payslip), que votre structure remet à son salarié, est une charge : direction y vaut in, amount porte le salaire brut et amountDueForPayment le net payé au salarié, et vatByRate, vatAutoLiquidation, dueDate et paymentMethod y valent null. Un relevé bancaire (nature bank-statement), le relevé de compte que votre banque édite, est importé sur le compte bancaire dont il imprime l'IBAN, ou attend sur sa fiche le choix du compte : il n'a ni tiers, ni sens, ni montant, ni TVA, ni échéance, ni mode de règlement.")
 			]
 		];
 
@@ -112,7 +112,7 @@ class DevObserverUi {
 							'position' => ['type' => 'integer', 'description' => s("Rang de la page, de 1 à 15, à passer à la route de téléchargement")],
 							'type' => ['type' => 'string', 'enum' => ['pdf', 'jpeg', 'png'], 'description' => s("Format du fichier de la page")],
 							'size' => ['type' => 'integer', 'description' => s("Poids du fichier, en octets")],
-							'available' => ['type' => 'boolean', 'description' => s("Le fichier est conservé. Une page dont le fichier a été effacé à la fin de sa conservation ne se télécharge plus.")],
+							'available' => ['type' => 'boolean', 'description' => s("Le fichier est conservé. Une page dont le fichier a été effacé à la fin de sa conservation ne peut plus être téléchargée.")],
 						],
 					],
 				],
@@ -133,9 +133,27 @@ class DevObserverUi {
 			'description' => $description,
 		];
 
+		$disabled = s("Les justificatifs ne sont pas disponibles.");
+		$tosPending = s("Acceptez les dernières conditions générales de Ouvretaferme sur la page des clés d'API, avec le compte qui a créé cette clé ou autorisé cette application, pour pouvoir déposer des justificatifs.");
+
 		return [
+			'GET proofList' => [
+				'precondition' => [
+					'accept_proof' => $disabled,
+				],
+			],
+			'GET proof/{id}' => [
+				'precondition' => [
+					'accept_proof' => $disabled,
+				],
+			],
 			// Le résumé d'une création est celui du cadriciel, « Créer un justificatif » : seul son corps se déclare
 			'POST proof' => [
+				'precondition' => [
+					'accept_create' => s("Activez la comptabilité, avec l'offre Gestion ou Pilotage, pour pouvoir déposer un justificatif."),
+					'accept_proof' => $disabled,
+					'tos_pending' => $tosPending,
+				],
 				'body' => [
 					'type' => 'object',
 					'required' => ['fileName', 'content'],
@@ -156,6 +174,10 @@ class DevObserverUi {
 			],
 			'GET proof/{id}/download' => [
 				'label' => s("Télécharger une page d'un justificatif"),
+				'precondition' => [
+					'accept_proof' => $disabled,
+					'no_content' => s("Le fichier de cette page a été effacé à la fin de sa durée de conservation."),
+				],
 				'response' => [
 					'description' => s("Le fichier de la page demandée par son rang, la première par défaut, tel qu'il a été déposé : un PDF, ou une photo en JPEG ou en PNG. La réponse porte le type du fichier."),
 					'contentType' => '*/*',
@@ -164,6 +186,11 @@ class DevObserverUi {
 			],
 			'POST proof/{id}/file' => [
 				'label' => s("Ajouter une page à un justificatif"),
+				'precondition' => [
+					'accept_create' => s("Vous pouvez ajouter une page à un justificatif photo hors de la corbeille, jusqu'à {value} pages, tant qu'il n'est rattaché à aucun exercice clôturé.", ProofSetting::MAX_FILES),
+					'accept_proof' => $disabled,
+					'tos_pending' => $tosPending,
+				],
 				'body' => [
 					'type' => 'object',
 					'required' => ['content'],

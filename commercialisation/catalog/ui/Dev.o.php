@@ -31,5 +31,35 @@ class DevObserverUi {
 
 	}
 
+	public static function apiRoutes(): array {
+
+		return [
+			'POST catalog' => [
+				'precondition' => [
+					'accept_create' => s("Activez la structure juridique pour créer un catalogue."),
+				],
+			],
+		];
+
+	}
+
+	public static function apiFields(): array {
+
+		return [
+			'catalog\Offer' => [
+				// L'exemple de promotion vaut none, avec lequel une mention est refusée
+				'promotionCustom' => [
+					'type' => 'string',
+					'minLength' => 1,
+					'maxLength' => Offer::model()->getPropertyRange('promotionCustom')[1],
+					'nullable' => TRUE,
+					'example' => NULL,
+					'description' => s("Mention personnalisée de mise en avant, avec promotion à custom seulement. Avec une autre valeur, envoyez null.")
+				]
+			]
+		];
+
+	}
+
 }
 ?>

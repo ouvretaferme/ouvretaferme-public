@@ -19,11 +19,14 @@ class FinancialYear_0_1betaApi extends \ModuleApi {
 
 		$this->create('financialYear', function(\ApiData $data, array $properties) {
 
-			$cFinancialYearOpen = FinancialYearLib::getOpenFinancialYears();
+			$refusal = fn() => new \ApiException('Cannot create a new financial year as there are already '.FinancialYearSetting::MAX_FINANCIAL_YEAR_OPEN.' financial years open', 'max_financial_year_open', 412);
 
-			if($cFinancialYearOpen->count() >= FinancialYearSetting::MAX_FINANCIAL_YEAR_OPEN) {
-				throw new \ApiException('Cannot create a new financial year as there are already '.$cFinancialYearOpen->count().' financial years open', 'max_financial_year_open', 412);
+			if(FinancialYearLib::getOpenFinancialYears()->count() >= FinancialYearSetting::MAX_FINANCIAL_YEAR_OPEN) {
+				throw $refusal();
 			}
+
+			// create() relit la limite sous verrou : deux appels simultanés passent tous deux le compte ci-dessus
+			$data->e['openLimitRefusal'] = $refusal;
 
 			$data->e->build($properties, $data->body, new \PropertyList('create', 'api'));
 
@@ -34,7 +37,13 @@ class FinancialYear_0_1betaApi extends \ModuleApi {
 			$data->e['nOperation'] = \journal\OperationLib::countByFinancialYear($data->e);
 			$data->e['eOld'] = clone $data->e;
 
-			$data->e->build($properties, $data->body, new \PropertyList('update', 'api'));
+			$l = new \PropertyList('update', 'api');
+
+			$fw = new \FailWatch();
+			$body = $this->convertProperties($data, $properties, $l);
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \ResourceApiException($fw));
+
+			$data->e->build($properties, $body, $l);
 
 		});
 

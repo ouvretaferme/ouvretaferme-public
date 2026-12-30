@@ -6,8 +6,7 @@ namespace entry;
  * son temps passé, ou à faire à la semaine dite avec son temps prévu. L'état se choisit en puce, et sans elle se
  * déduit de la phrase. L'annulation retire l'intervention.
  *
- * Aucun refus éprouvé ici ne passe par un `rollBack()`, que la transaction du test emporterait
- * (`EntryAtomicity.t.php`).
+ * Aucun refus éprouvé ici ne passe par un `rollBack()` (`EntryAtomicity.t.php`).
  */
 class InterventionIntentionTest extends EntryFixtureTest {
 

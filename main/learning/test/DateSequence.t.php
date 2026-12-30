@@ -303,6 +303,87 @@ class DateSequenceTest extends LearningDateFixtureTest {
 	}
 
 	/**
+	 * Le lieu se dit une fois quand la date se tient tout entière au même endroit, et à chaque ligne dès
+	 * qu'elle en a deux ou qu'une séance n'en a pas : une ligne muette y serait lue au lieu du dessus.
+	 */
+	public function testSinglePlaceSaidOnce(): void {
+
+		$nyons = 'Salle des fêtes, Nyons';
+		$buis = 'Maison de pays, Buis-les-Baronnies';
+
+		$days = fn(array ...$wheres): Date => $this->getDate(array_map(
+			fn(array $where, int $position): array => ['2026-11-0'.($position + 2).' 09:00:00', '2026-11-0'.($position + 2).' 1'.($position + 2).':00:00', ...$where],
+			$wheres,
+			array_keys($wheres)
+		));
+
+		$this->assertEquals([
+			'Lundi 2 · 09:00 à 12:00 · '.$nyons,
+			'Mardi 3 · 09:00 à 13:00',
+			'Mercredi 4 · 09:00 à 14:00',
+		], DateUi::getLines($days([DateSequence::ONSITE, $nyons], [DateSequence::ONSITE, $nyons], [DateSequence::ONSITE, $nyons])), 'trois jours au même endroit');
+
+		$this->assertEquals([
+			'Lundi 2 · 09:00 à 12:00 · '.$nyons,
+			'Mardi 3 · 09:00 à 13:00 · '.$nyons,
+			'Mercredi 4 · 09:00 à 14:00 · '.$buis,
+		], DateUi::getLines($days([DateSequence::ONSITE, $nyons], [DateSequence::ONSITE, $nyons], [DateSequence::ONSITE, $buis])), 'deux lieux : chaque jour garde le sien');
+
+		$this->assertEquals([
+			'Lundi 2 · 09:00 à 12:00 · '.s("En visio"),
+			'Mardi 3 · 09:00 à 13:00',
+		], DateUi::getLines($days([DateSequence::REMOTE, NULL], [DateSequence::REMOTE, NULL])), 'deux jours en visio');
+
+		$this->assertEquals([
+			'Lundi 2 · 09:00 à 12:00 · '.$nyons,
+			'Mardi 3 · 09:00 à 13:00',
+			'Mercredi 4 · 09:00 à 14:00 · '.$nyons,
+		], DateUi::getLines($days([DateSequence::ONSITE, $nyons], [DateSequence::ONSITE, NULL], [DateSequence::ONSITE, $nyons])), 'une séance sans lieu : les autres gardent le leur');
+
+	}
+
+	/**
+	 * Un jour ou une heure qui n'est pas un texte est refusé sur son champ, à la création de la date comme à
+	 * sa modification, et rien ne s'écrit.
+	 */
+	public function testForgedDays(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eCourse] = $this->seedCourse(quiz: FALSE);
+		$eDate = $this->createDate($eCourse, 12);
+
+		$sequences = $this->postSequences([
+			[$this->day(10), '09:00', '17:00', DateSequence::ONSITE, 'Salle des fêtes, Crest'],
+		]);
+
+		$forged = [
+			'un jour en liste' => ['startAt', ['date' => ['zztest'], 'time' => '09:00'], 'DateSequence::startAt.check'],
+			'une heure de début en liste' => ['startAt', ['date' => $this->day(10), 'time' => ['zztest']], 'DateSequence::startAt.check'],
+			'un jour sans date' => ['startAt', ['time' => '09:00'], 'DateSequence::startAt.check'],
+			'une heure de fin en liste' => ['endAt', ['time' => ['zztest']], 'DateSequence::endAt.check'],
+		];
+
+		$before = $this->readSequences($eDate);
+
+		foreach($forged as $case => [$property, $value, $fail]) {
+
+			$input = [$property => [$value]] + $sequences;
+
+			$this->assertEquals([\FailAction::class, $fail], $this->executePage('learning/date:doCreate', ['course' => (string)$eCourse['id'], 'seats' => ''] + $input), $case.', nouvelle date');
+			$this->assertEquals([\FailAction::class, $fail], $this->postDate($eDate, $input), $case.', date modifiée');
+
+		}
+
+		$this->assertEquals([1, $before], [Date::model()->whereCourse($eCourse)->count(), $this->readSequences($eDate)], 'aucune date de plus, et les séances d\'avant');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/date:doCreate', ['course' => (string)$eCourse['id'], 'seats' => ''] + $sequences), 'le même envoi, bien rempli, crée la date');
+
+	}
+
+	/**
 	 * Une date construite sans être écrite, planifiée, sans lien.
 	 *
 	 * @param array<int, array{0: string, 1: string, 2: string, 3: ?string}> $sequences

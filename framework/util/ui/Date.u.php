@@ -85,31 +85,6 @@ class DateUi {
 	const AGO = 2;
 
 	/**
-	 * Default timeZone
-	 *
-	 * @var string
-	 */
-	protected static ?string $timeZone = NULL;
-
-	/**
-	 * Change default timeZone
-	 *
-	 * @param string $timeZone
-	 */
-	public static function setTimeZone($timeZone) {
-		self::$timeZone = $timeZone;
-	}
-
-	/**
-	 * Get default timeZone
-	 *
-	 * @return mixed A string or NULL
-	 */
-	public static function getTimeZone() {
-		return self::$timeZone;
-	}
-
-	/**
 	 * Get date order
 	 *
 	 * @return string
@@ -156,11 +131,8 @@ class DateUi {
 	 */
 	public static function numeric(string $date, int $format = self::DATE_TIME, ?string $timeZone = NULL): string {
 
-		if(strlen($date) === 19) {
-			$timeZone = is_null($timeZone) ? self::$timeZone : $timeZone;
-			if($timeZone !== NULL) {
-				$date = getDateTime($date, $timeZone)->format('Y-m-d H:i:s');
-			}
+		if(strlen($date) === 19 and $timeZone !== NULL) {
+			$date = getDateTime($date, $timeZone)->format('Y-m-d H:i:s');
 		}
 
 		$day = (int)substr($date, 8, 2);
@@ -304,11 +276,8 @@ class DateUi {
 			$date = date('Y-m-d H:i:s', $date);
 		}
 
-		if(strlen($date) === 19) {
-			$timeZone = is_null($timeZone) ? self::$timeZone : $timeZone;
-			if($timeZone !== NULL) {
-				$date = getDateTime($date, $timeZone)->format('Y-m-d H:i:s');
-			}
+		if(strlen($date) === 19 and $timeZone !== NULL) {
+			$date = getDateTime($date, $timeZone)->format('Y-m-d H:i:s');
 		}
 
 		$day = (int)substr($date, 8, 2);
@@ -2562,10 +2531,6 @@ class DateUi {
 	 */
 	public static function dayMonthShort(string $date): string {
 
-		if(strlen($date) === 19 and self::$timeZone !== NULL) {
-			$date = getDateTime($date, self::$timeZone)->format('Y-m-d H:i:s');
-		}
-
 		$day = (int)substr($date, 8, 2);
 		$month = (int)substr($date, 5, 2);
 
@@ -2880,83 +2845,6 @@ class DateUi {
 			default :
 				return 'd/m'.($hasYear ? '/Y' : '');
 		}
-
-	}
-
-	/**
-	 * Return a regex to check date format (PCRE)
-	 * without delimiters
-	 *
-	 * @see preg_match
-	 * @return String Regex for the current lang (ex: mm/dd/YYYY)
-	 */
-	public static function getDatePattern(): string {
-		$dayRegex = '(0[1-9]|[12][0-9]|3[01])';
-		$monthRegex = '(0[1-9]|1[012])';
-		$yearRegex = '(19|20)\d\d';
-
-		switch(\L::getLang()) {
-
-			case 'ar_AE' :
-			case 'hu_HU' :
-			case 'en' :
-				return $yearRegex.'-'.$monthRegex.'-'.$dayRegex;
-
-			case 'en_US' :
-				return $monthRegex.'/'.$dayRegex.'/'.$yearRegex;
-
-			case 'de_DE' :
-			case 'tr_TR' :
-			case 'pl_PL' :
-			case 'fi_FI' :
-			case 'da_DK' :
-			case 'cs_CZ' :
-				return $dayRegex.'.'.$monthRegex.'.'.$yearRegex;
-
-			case 'es_ES' :
-				return $dayRegex.'-'.$monthRegex.'-'.$yearRegex;
-
-			case 'ru_RU' :
-				return $monthRegex.'.'.$dayRegex.'.'.$yearRegex;
-
-			case 'fr_FR' :
-			case 'it_IT' :
-			case 'nl_NL' :
-			case 'pt_PT' :
-			case 'pt_BR' :
-			case 'sv_SE' :
-			case 'el_GR' :
-			case 'no_NO' :
-			case 'en_GB' :
-			case 'en_CA' :
-			case 'he_IL' :
-			case 'ro_RO' :
-			default :
-				return $dayRegex.'/'.$monthRegex.'/'.$yearRegex;
-		}
-
-	}
-
-	/**
-	 * Return offset between two time-zone in seconds
-	 *
-	 * @param string $fromTZ TimeZone from wich to convert
-	 * @param string $toTZ TimeZone to convert
-	 * @return int Offset in seconds between the two time-zone
-	 * @example getTimeZoneOffset('Europe/Paris', 'America/Guatemala') ===> return 28800
-	 */
-	public static function getTimeZoneOffset(string $fromTZ, ?string $toTZ = NULL): string {
-
-		if($toTZ === NULL) {
-			$toTZ = date_default_timezone_get();
-		}
-
-		$toDTZ = new DateTimeZone($toTZ);
-		$fromDTZ = new DateTimeZone($fromTZ);
-
-		$now = \Clock::now();
-
-		return $fromDTZ->getOffset($now) - $toDTZ->getOffset($now);
 
 	}
 

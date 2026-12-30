@@ -47,13 +47,21 @@ jobs:
 
       # Rien de la pull request ne s'exécute ici : `liste_blanche.py` lit ses jetons sans les inclure. Un fichier que le
       # diff montre en binaire, vrai binaire ou texte masqué par un `.gitattributes`, est refusé comme tel.
+      # `fonctions.php` demande le PHP du projet (`docker/php-fpm/Dockerfile`), et Ubuntu 24.04 n'a que le 8.3 : le
+      # script tourne dans l'image officielle de cette version, figée par son empreinte, avec python3 et git pris dans
+      # l'archive signée de Debian. Le dépôt monté appartient à l'utilisateur du runner, d'où `safe.directory`.
       - name: 'Liste blanche et fichiers refusés'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           git -C pr diff --no-color --no-renames "$BASE...$HEAD" > pr.patch
-          python3 -I base/.claude/revue-pr/liste_blanche.py juger pr.patch pr
+          docker build -q -t otf-liste-blanche - <<'IMAGE'
+          FROM php:8.6-cli-bookworm@sha256:3afec3b5a1050347a82a9eeaafe48c707a1e877c4413f6d2867120e58b209df8
+          RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 git && rm -rf /var/lib/apt/lists/*
+          IMAGE
+          docker run --rm --network none -v "$GITHUB_WORKSPACE":/w -w /w otf-liste-blanche \
+            sh -c "git config --global --add safe.directory '*' && python3 -I base/.claude/revue-pr/liste_blanche.py juger pr.patch pr"
 
       # Le paquet d'Ubuntu, signé par son archive, plutôt qu'une action tierce. `gitleaks.toml` décrit comment
       # cette version lit son allowlist : une autre version se valide d'abord sur les valeurs de décor des tests.
@@ -95,9 +103,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # L'installation de INSTALL.md : base de démonstration de l'archive du dépôt, clés tirées sur la machine.
+      # L'installation de INSTALL.md : base de démonstration de l'archive du dépôt, clés tirées sur la machine. Elle pose
+      # aussi les colonnes et les tables de la pull request, et retire celles que ses modules ne déclarent plus : la base
+      # est jetable. Une donnée perdue ainsi se juge à la migration, que l'équipe écrit.
       - name: 'Installation'
+        env:
+          OTF_SCHEMA_REMOVE: all
         run: bash docker/install.sh
+
+      # L'installation ne voit ni un type, ni un index, ni une nullabilité, ni une valeur par défaut changés, ni une valeur
+      # d'enum retirée : chaque module dont le `.m.php` change se reconstruit. `< /dev/null` : la commande lirait sinon la suite de la liste.
+      - name: 'Schéma des modules changés'
+        run: |
+          git diff --name-only --no-renames --diff-filter=d origin/main...HEAD -- '*/*/module/*.m.php' > "$RUNNER_TEMP/modules"
+          while IFS=/ read -r application package dossier fichier; do
+            docker compose -f docker/compose.yml exec -T -w /var/www/otf php-fpm-otf php framework/lime.php -e dev data/schema package="$package" module="${fichier%.m.php}" write=1 remove=all < /dev/null
+          done < "$RUNNER_TEMP/modules"
 
       - name: 'dev/try'
         run: docker compose -f docker/compose.yml exec -T -w /var/www/otf php-fpm-otf php framework/lime.php -e dev dev/try base=origin/main

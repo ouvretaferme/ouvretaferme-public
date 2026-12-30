@@ -9,7 +9,7 @@ namespace preaccounting;
  *
  * Au livre des recettes, le formulaire ne propose pas le compte (`ItemUi::create()`) et la vente se range
  * au compte 70 : un compte posté n'est alors pas lu, comme en modification. La création par l'API ne
- * le lit pas non plus.
+ * l'écrit pas non plus, et le refuse.
  *
  * Sur F8, comptabilité complète, exercice 2026 ouvert.
  *
@@ -68,20 +68,36 @@ class ItemCreateAccountTest extends \account\AccountingTest {
 
 	}
 
-	/** La création par l'API garde son contrat publié, qui ne porte pas le compte. */
-	public function testApiCreationIgnoresAccount(): void {
+	/**
+	 * La création par l'API garde son contrat publié, qui ne porte pas le compte : un compte posté est refusé, au lieu de se
+	 * perdre derrière un succès, et le même article sans lui est accepté.
+	 */
+	public function testApiCreationRefusesAccount(): void {
 
 		$this->setRegime(\financialYear\FinancialYear::ACCOUNTING, FALSE);
 
 		$eSale = $this->createSale(FALSE);
 
+		// La ligne du formulaire, avec le prix avant remise que l'API reçoit à la place de la remise
+		$line = array_diff_key($this->getLine(FALSE, '7011'), ['unitPriceDiscount' => TRUE]) + ['unitPriceInitial' => NULL];
+
+		$refused = NULL;
+
+		try {
+			\selling\ItemLib::buildFromInput($eSale, ['productsList' => [$line]], TRUE, 'api');
+		} catch(\ApiException $e) {
+			$refused = [$e->getStatusCode(), $e->getCode(), str_contains($e->getOutputMessage(), 'productsList[0].accountNumber')];
+		}
+
+		$this->assertEquals([400, 'property_not_written', TRUE], $refused, 'compte posté par l\'API');
+
 		$fw = new \FailWatch();
-		$cItem = \selling\ItemLib::buildFromInput($eSale, ['productsList' => [$this->getLine(FALSE, '7011')]], TRUE, 'api');
+		$cItem = \selling\ItemLib::buildFromInput($eSale, ['productsList' => [array_diff_key($line, ['accountNumber' => TRUE])]], TRUE, 'api');
 		$this->assertTrue($fw->ok(), 'article refusé : '.json_encode($fw->get()));
 
 		\selling\ItemLib::createCollection($eSale, $cItem);
 
-		$this->assertEquals(NULL, $this->getAccountNumberStored($cItem->first()), 'compte posté par l\'API');
+		$this->assertEquals(NULL, $this->getAccountNumberStored($cItem->first()), 'article créé par l\'API, sans compte');
 
 	}
 

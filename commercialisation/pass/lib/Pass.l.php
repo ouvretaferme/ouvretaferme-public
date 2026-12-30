@@ -3,8 +3,6 @@ namespace pass;
 
 class PassLib extends PassCrud {
 
-	private static int $failDepth = 0;
-
 	/**
 	 * Les ventes d'abonnement de chaque structure, avec ce que `getAccountProducts()` en lit (`getSaleForAccount()`),
 	 * vidées par `clearCache()`.
@@ -16,27 +14,314 @@ class PassLib extends PassCrud {
 	}
 
 	/**
-	 * Les abonnements du client à l'offre qui courent encore (`Pass::isRunning()`) : un abonnement à qui il ne reste
+	 * Les abonnements du client à l'offre qui courent encore (`findRunning()`) : un abonnement à qui il ne reste
 	 * qu'une livraison se renouvelle sans être un doublon.
 	 */
 	public static function countRunningByCustomer(Offer $eOffer, \selling\Customer $eCustomer): int {
 
-		return self::getActiveWithCounts($eOffer)
+		$cPass = self::getActiveWithCounts($eOffer)
 			->whereCustomer($eCustomer)
-			->getCollection()
-			->find(fn(Pass $e) => $e->isRunning())
-			->count();
+			->getCollection();
+
+		return self::findRunning($cPass)->count();
 
 	}
 
-	// Les clients du lot déjà abonnés à l'offre, que le panneau du groupe annote sans les proposer.
-	public static function getRunningCustomers(Offer $eOffer): \Collection {
+	/**
+	 * L'étape de `Pass::customer` qui refuse au client une seconde souscription à l'offre, ou NULL quand rien ne la
+	 * refuse : `canceled` quand le seul abonnement qui court encore est résilié, que les écrans disent Résilié
+	 * (`Pass::getStatusShown()`), `duplicate` sinon. `$ePassFrom` est l'abonnement d'où part la souscription
+	 * (`Pass::acceptFrom()`).
+	 */
+	public static function getRunningRefusal(Offer $eOffer, \selling\Customer $eCustomer, Pass $ePassFrom = new Pass()): ?string {
+		return self::getRefusalAmong(self::getRunningCustomers($eOffer, $eCustomer, $ePassFrom), $eCustomer);
+	}
 
-		return self::getActiveWithCounts($eOffer)
-			->select(['customer'])
-			->getCollection()
-			->find(fn(Pass $e) => $e->isRunning())
-			->getColumnCollection('customer');
+	// Le même refus, lu parmi les clients déjà abonnés à l'offre (`getRunningCustomers()`)
+	public static function getRefusalAmong(\Collection $cCustomerRunning, \selling\Customer $eCustomer): ?string {
+
+		if($cCustomerRunning->offsetExists($eCustomer['id']) === FALSE) {
+			return NULL;
+		}
+
+		return $cCustomerRunning[$eCustomer['id']]['passCanceled'] ? 'canceled' : 'duplicate';
+
+	}
+
+	/**
+	 * Le client qui regarde les offres d'une boutique, et le refus de l'abonner ou NULL (`getShopCustomerRefusal()`) : la page
+	 * de la boutique ne lui montre alors aucune offre, celle de l'offre et l'envoi lui disent ce refus. À défaut de la fiche
+	 * `$eCustomer` de son compte, le client est la fiche de son adresse e-mail, que l'envoi rattache au compte
+	 * (`\selling\CustomerLib::getOrAttachByStructure()`). Sans fiche, celle qui naitra du compte en prendra le type
+	 * (`\selling\CustomerLib::createFromUser()`), et un visiteur sans compte voit les offres.
+	 *
+	 * @return array{0: \selling\Customer, 1: ?string}
+	 */
+	public static function getShopCustomer(\selling\Customer $eCustomer, \user\User $eUser, \structure\Structure $eStructure): array {
+
+		if($eCustomer->empty()) {
+			$eCustomer = \selling\CustomerLib::getByUserOrEmailAndStructure($eUser, $eStructure);
+		}
+
+		if($eCustomer->empty()) {
+			return [$eCustomer, ($eUser['type'] === \user\User::PRIVATE) ? NULL : 'pass\Pass::customer.shopPrivate'];
+		}
+
+		return [$eCustomer, self::getShopCustomerRefusal($eCustomer)];
+
+	}
+
+	/**
+	 * Le refus d'abonner ce client par une boutique, ou NULL : celui de toute commande en ligne d'un client que la structure a
+	 * désactivé, puis celui d'un client qui n'est pas un particulier.
+	 */
+	private static function getShopCustomerRefusal(\selling\Customer $eCustomer): ?string {
+
+		if($eCustomer->acceptShopOrder() === FALSE) {
+			return 'shop\Sale::customer.refused';
+		}
+
+		return Pass::acceptCustomer($eCustomer) ? NULL : 'pass\Pass::customer.shopPrivate';
+
+	}
+
+	/**
+	 * Le client qui ouvre un lien d'abonnement, et le refus de l'abonner ou NULL, ceux d'une boutique
+	 * (`getShopCustomer()`) dits sans elle (`getLinkRefusal()`).
+	 *
+	 * @return array{0: \selling\Customer, 1: ?string}
+	 */
+	public static function getLinkCustomer(\user\User $eUser, \structure\Structure $eStructure): array {
+
+		[$eCustomer, $refusal] = self::getShopCustomer(new \selling\Customer(), $eUser, $eStructure);
+
+		return [$eCustomer, self::getLinkRefusal($eCustomer, $refusal)];
+
+	}
+
+	/**
+	 * Le refus d'une boutique, qui la nomme et renvoie vers le producteur, ou qui dit professionnel un point de vente, laisse
+	 * place à un refus qui ne dit rien de la fiche. Celui d'un professionnel reste.
+	 */
+	private static function getLinkRefusal(\selling\Customer $eCustomer, ?string $refusal): ?string {
+
+		if(
+			$refusal === NULL or
+			($refusal === 'pass\Pass::customer.shopPrivate' and ($eCustomer->empty() or $eCustomer->isPro()))
+		) {
+			return $refusal;
+		}
+
+		return 'pass\Pass::customer.linkRefused';
+
+	}
+
+	/**
+	 * Le téléphone que le compte n'a pas, lu dans `$input` et posé sur lui pour une souscription en ligne, avec son adresse
+	 * quand la souscription la demande et qu'il ne l'a pas : `$failAddress` est alors le refus d'une adresse absente, NULL
+	 * sinon. Ce que le compte porte déjà ne se lit pas dans la requête. Rend les propriétés à enregistrer, une fois les refus
+	 * écartés.
+	 */
+	public static function buildUser(\user\User $eUser, ?string $failAddress, array $input): array {
+
+		$phoneMissing = ($eUser['phone'] === NULL);
+
+		if(
+			($phoneMissing or $failAddress !== NULL) and
+			\user\UserSetting::$accountOpen === FALSE
+		) {
+			throw new \FailAction('user\User::account.closed');
+		}
+
+		// Sans numéro posté, le refus est celui de la commande et non celui du compte, qui s'afficherait en plus
+		$properties = ($phoneMissing and var_filter($input['phone'] ?? NULL, '?string') !== NULL) ? ['phone'] : [];
+
+		if($failAddress !== NULL) {
+			array_push($properties, 'deliveryStreet1', 'deliveryStreet2', 'deliveryPostcode', 'deliveryCity', 'deliveryCountry');
+		}
+
+		$fw = new \FailWatch();
+		$l = new \PropertyList('update');
+
+		$eUser->build($properties, $input, $l);
+
+		// Un compte privé accepte un numéro vide, que `build()` tire aussi d'un envoi qui ne porte que des espaces
+		if(
+			$phoneMissing and
+			$eUser['phone'] === NULL and
+			$l->isInvalid('phone') === FALSE
+		) {
+			\selling\Sale::fail('phone.check');
+		}
+
+		// Une adresse à moitié saisie a déjà son refus, sur les champs qui manquent
+		if(
+			$failAddress !== NULL and
+			$eUser->hasDeliveryAddress() === FALSE and
+			$fw->has('User::deliveryAddress.empty') === FALSE
+		) {
+			\Fail::log($failAddress);
+		}
+
+		return $properties;
+
+	}
+
+	/**
+	 * Le poste a-t-il dépassé son plafond de souscriptions par un lien. Le plafond protège ce qu'un envoi écrit et fait
+	 * partir : la fiche chez le producteur, l'abonnement et les e-mails. Un envoi refusé avant d'écrire ne compte pas. Le
+	 * compteur s'incrémente avant d'être comparé, deux envois simultanés liraient sinon la même valeur.
+	 */
+	public static function isLinkThrottled(): bool {
+		return (\user\ThrottleLib::increment('pass-link-ip', getIp(), PassSetting::LINK_WINDOW) > PassSetting::LINK_LIMIT_IP);
+	}
+
+	/**
+	 * Les clients déjà abonnés à l'offre, ou `$eCustomer` seul : le panneau du groupe les annote sans les proposer, et
+	 * l'ajout du groupe les refuse. `passCanceled` dit que leur abonnement qui court encore (`findRunning()`) est résilié.
+	 *
+	 * L'abonnement `$ePassFrom` d'où part la souscription ne compte pas quand il arrive à sa fin (`Pass::isEnding()`),
+	 * résilié ou non, même s'il court encore : c'est la règle qui a ouvert le geste (`Pass::acceptFrom()`). Clos, il n'est
+	 * pas parmi les abonnements lus.
+	 */
+	public static function getRunningCustomers(Offer $eOffer, \selling\Customer $eCustomer = new \selling\Customer(), Pass $ePassFrom = new Pass()): \Collection {
+
+		$cPass = self::getActiveWithCounts($eOffer)
+			->whereCustomer($eCustomer, if: $eCustomer->notEmpty())
+			->getCollection();
+
+		$cCustomer = new \Collection();
+
+		foreach(self::findRunning($cPass) as $ePass) {
+
+			if($ePass->is($ePassFrom)) {
+
+				$ePass['offer'] = $eOffer;
+				$ePass['lastDate'] = self::getLastDate($ePass);
+
+				if($ePass->isEnding()) {
+					continue;
+				}
+
+			}
+
+			$eCustomerRunning = $cCustomer[$ePass['customer']['id']] ?? $ePass['customer'];
+			$eCustomerRunning['passCanceled'] = (($eCustomerRunning['passCanceled'] ?? TRUE) and $ePass['canceledAt'] !== NULL);
+
+			$cCustomer[$eCustomerRunning['id']] = $eCustomerRunning;
+
+		}
+
+		return $cCustomer;
+
+	}
+
+	/**
+	 * L'abonnement du client à l'offre qui court encore et qu'aucun autre ne suit (`findRunning()`), un au plus : celui qui
+	 * lui refuse une seconde souscription (`getRunningRefusal()`), pour la page de la boutique qui l'affiche. Vide quand
+	 * rien ne la refuse. `subscribeAfter` porte la date de la livraison après laquelle il ne court plus
+	 * (`Pass::isRunning()`), ou NULL sans date à venir.
+	 */
+	public static function getRunningByCustomer(Offer $eOffer, \selling\Customer $eCustomer): Pass {
+
+		$cPass = self::getActiveWithCounts($eOffer)
+			->select([
+				'sale',
+				'cDelivery' => Delivery::model()
+					->select(['id', 'date'])
+					->whereStatus(Delivery::PLANNED)
+					->sort(['date' => SORT_ASC, 'position' => SORT_ASC])
+					->delegateCollection('pass')
+			])
+			->whereCustomer($eCustomer)
+			->getCollection();
+
+		$ePass = self::findRunning($cPass)->first() ?? new Pass();
+
+		if($ePass->empty()) {
+			return $ePass;
+		}
+
+		$ePass['customer'] = $eCustomer;
+
+		// L'abonnement cesse de courir quand il ne reste que la dernière livraison, ou à la première faite quand il n'en
+		// reste qu'une
+		$dates = $ePass['cDelivery']->getColumn('date');
+		$date = $dates[max(count($dates) - 2, 0)] ?? NULL;
+
+		$ePass['subscribeAfter'] = ($date !== NULL and $date >= \Clock::date()) ? $date : NULL;
+
+		return $ePass;
+
+	}
+
+	/**
+	 * Ce que la souscription en ligne propose de l'offre à un client reconnu, en boutique comme par le lien : ses premières
+	 * livraisons commencent après sa dernière livraison à l'offre (`getLastDateByCustomer()`), et `$start` est cochée si elle
+	 * en est. Rien ne change sur l'offre pour un compte sans fiche, ni quand la souscription est refusée : la page en montre
+	 * alors le contenu.
+	 *
+	 * Rend l'abonnement du client qui refuse la souscription et son refus, un abonnement vide et NULL sinon : celui en cours
+	 * (`getRunningByCustomer()`), ou, quand l'offre n'a plus de date à lui proposer, celui de sa dernière livraison (`last`),
+	 * dont `subscribeAfter` porte la date. Un client refusé pour une autre raison, `$customerRefusal`, ne lit pas ce second
+	 * refus : sa page reste celle de l'offre.
+	 *
+	 * @return array{0: Pass, 1: ?string}
+	 */
+	public static function fillPublicByCustomer(Offer $eOffer, \selling\Customer $eCustomer, ?string $start, ?string $customerRefusal = NULL): array {
+
+		if($eCustomer->empty()) {
+			return [new Pass(), NULL];
+		}
+
+		$ePass = self::getRunningByCustomer($eOffer, $eCustomer);
+
+		if($ePass->notEmpty()) {
+			return [$ePass, $ePass->getRefusal()];
+		}
+
+		if($customerRefusal !== NULL) {
+			return [new Pass(), NULL];
+		}
+
+		$after = $eOffer->isCount() ? NULL : self::getLastDateByCustomer($eOffer, $eCustomer);
+
+		// Passée, elle ne repousse rien
+		if($after === NULL or $after <= \Clock::date()) {
+			return [new Pass(), NULL];
+		}
+
+		if(OfferLib::getPublicStarts($eOffer, $after) === []) {
+
+			$ePass = self::getByDateAndCustomer($eOffer, $eCustomer, $after);
+			$ePass['customer'] = $eCustomer;
+			$ePass['subscribeAfter'] = $after;
+
+			return [$ePass, 'last'];
+
+		}
+
+		OfferLib::fillPublic($eOffer, $after);
+		OfferLib::fillPublicStart($eOffer, $start);
+
+		return [new Pass(), NULL];
+
+	}
+
+	// L'abonnement du client à l'offre qui a une livraison non annulée à cette date, le plus récent s'ils sont plusieurs
+	private static function getByDateAndCustomer(Offer $eOffer, \selling\Customer $eCustomer, string $date): Pass {
+
+		return Pass::model()
+			->select(['id', 'sale', 'status', 'canceledAt'])
+			->whereOffer($eOffer)
+			->whereCustomer($eCustomer)
+			->whereId('IN', new DeliveryModel()
+				->select('pass')
+				->whereDate($date)
+				->whereStatus('!=', Delivery::CANCELED)
+				->getSql())
+			->sort(['id' => SORT_DESC])
+			->get();
 
 	}
 
@@ -50,7 +335,7 @@ class PassLib extends PassCrud {
 
 		return Pass::model()
 			->select([
-				'id', 'status',
+				'id', 'offer', 'customer', 'status', 'canceledAt',
 				'planned' => $count(Delivery::PLANNED),
 				'done' => $count(Delivery::DONE),
 			])
@@ -60,18 +345,86 @@ class PassLib extends PassCrud {
 	}
 
 	/**
-	 * Ce que `Pass::acceptRenew()` lit : les livraisons à faire et faites, la dernière date des livraisons non
-	 * annulées, un abonnement plus récent du même client sur l'offre, et les premières livraisons du carnet suivant.
+	 * Parmi les abonnements lus par `getActiveWithCounts()`, ceux qui courent encore (`Pass::isRunning()`) et qu'aucun autre
+	 * ne suit (`getNexts()`). Le dernier abonnement dit seul si le client est abonné : celui d'avant peut garder des
+	 * livraisons jamais marquées livrées.
+	 */
+	private static function findRunning(\Collection $cPass): \Collection {
+
+		$cPassRunning = $cPass->find(fn(Pass $e) => $e->isRunning());
+		$cPassNext = self::getNexts($cPassRunning);
+
+		return $cPassRunning->find(fn(Pass $e) => $cPassNext->offsetExists($e['id']) === FALSE);
+
+	}
+
+	/**
+	 * L'abonnement qui suit chacun de ceux de `$cPass`, par identifiant d'abonnement : le premier que le même client a pris
+	 * ensuite à la même offre. Un abonnement résilié qui n'a plus rien à livrer ne compte pas, celui d'avant reste à
+	 * renouveler (`Pass::acceptRenew()`). Un abonnement sans suivant n'a pas de clé. `$cPassOther` porte les abonnements de
+	 * ces clients à ces offres quand l'appelant les a lus, par identifiant croissant.
+	 */
+	private static function getNexts(\Collection $cPass, ?\Collection $cPassOther = NULL): \Collection {
+
+		$cPassNext = new \Collection();
+
+		if($cPass->empty()) {
+			return $cPassNext;
+		}
+
+		$cPass->expects(['offer', 'customer']);
+
+		$cPassOther ??= Pass::model()
+			->select(['id', 'offer', 'customer', 'startAt', 'status'])
+			->whereOffer('IN', $cPass->getColumnCollection('offer'))
+			->whereCustomer('IN', $cPass->getColumnCollection('customer'))
+			->sort(['id' => SORT_ASC])
+			->getCollection();
+
+		$othersByCustomer = [];
+
+		foreach($cPassOther as $ePassOther) {
+
+			if($ePassOther['status'] !== Pass::CANCELED) {
+				$othersByCustomer[$ePassOther['offer']['id']][$ePassOther['customer']['id']][] = $ePassOther;
+			}
+
+		}
+
+		foreach($cPass as $ePass) {
+
+			foreach($othersByCustomer[$ePass['offer']['id']][$ePass['customer']['id']] ?? [] as $ePassOther) {
+
+				if($ePassOther['id'] > $ePass['id']) {
+					$cPassNext[$ePass['id']] = $ePassOther;
+					break;
+				}
+
+			}
+
+		}
+
+		return $cPassNext;
+
+	}
+
+	/**
+	 * Ce que `Pass::acceptRenew()` et `Pass::acceptResume()` lisent : les livraisons à faire et faites, la dernière date
+	 * des livraisons non annulées, un abonnement qui suit celui-ci (`getNexts()`), et les premières livraisons d'un
+	 * abonnement suivant, après `renewAfter`, la dernière livraison non annulée du client à l'offre. `otherRunning` dit
+	 * qu'un autre abonnement du client à l'offre court encore, lu comme à l'envoi (`getRunningCustomers()`) pour un résilié
+	 * dont un autre abonnement est en cours, le seul que cette lecture peut fermer.
 	 * Pose aussi les abonnements voisins du même client sur l'offre, dans l'ordre de souscription, que la fiche lie :
-	 * `ePassPrevious` et `ePassNext`, résiliés compris, et ce que « Remettre à livrer » lit sur un abonnement résilié
-	 * (`fillUndoCanceled()`).
+	 * `ePassPrevious`, celui d'avant, résilié compris, et `ePassNext`, le premier d'après qui n'est pas résilié, ou le
+	 * premier d'après quand ils le sont tous.
+	 * Pose enfin ce que « Remettre à livrer » lit sur un abonnement résilié (`fillUndoCanceled()`).
 	 */
 	public static function fillRenew(Pass $e): void {
 
-		$e->expects(['id', 'offer', 'customer']);
+		$e->expects(['id', 'offer', 'customer', 'canceledAt']);
 
 		$cDelivery = Delivery::model()
-			->select(['id', 'status', 'doneAt', 'position'])
+			->select(['id', 'status', 'date', 'doneAt', 'position'])
 			->wherePass($e)
 			->whereStatus('!=', Delivery::CANCELED)
 			->getCollection();
@@ -79,10 +432,11 @@ class PassLib extends PassCrud {
 		$e['planned'] = $cDelivery->find(fn(Delivery $eDelivery) => $eDelivery['status'] === Delivery::PLANNED)->count();
 		$e['done'] = $cDelivery->find(fn(Delivery $eDelivery) => $eDelivery['status'] === Delivery::DONE)->count();
 
-		$e['lastDate'] = self::getLastDate($e);
+		$dates = $cDelivery->getColumn('date');
+		$e['lastDate'] = ($dates === []) ? NULL : max($dates);
 
 		$cPass = Pass::model()
-			->select(['id', 'status', 'createdAt'])
+			->select(['id', 'offer', 'customer', 'status', 'canceledAt', 'createdAt'])
 			->whereOffer($e['offer'])
 			->whereCustomer($e['customer'])
 			->sort(['id' => SORT_ASC])
@@ -92,21 +446,61 @@ class PassLib extends PassCrud {
 		$cPassAfter = $cPass->find(fn(Pass $ePass) => $ePass['id'] > $e['id']);
 
 		$e['ePassPrevious'] = $cPassBefore->empty() ? new Pass() : $cPassBefore->last();
-		$e['ePassNext'] = $cPassAfter->empty() ? new Pass() : $cPassAfter->first();
+		$e['ePassNext'] = $cPassAfter->find(
+			fn(Pass $ePass) => $ePass['canceledAt'] === NULL,
+			limit: 1,
+			default: $cPassAfter->empty() ? new Pass() : $cPassAfter->first()
+		);
 
-		// Un carnet résilié ne renouvelle pas celui d'avant, qui reste à renouveler (`Pass::acceptRenew()`)
-		$e['renewed'] = $cPassAfter->find(fn(Pass $ePass) => $ePass['status'] !== Pass::CANCELED)->notEmpty();
+		$e['renewed'] = self::getNexts(new \Collection([$e]), $cPass)->notEmpty();
 
-		$e['renewStarts'] = OfferLib::getStarts($e['offer'], $e['lastDate']);
+		$e['otherRunning'] = (
+			$e['canceledAt'] !== NULL and
+			$cPass->contains(fn(Pass $ePass) => $ePass->is($e) === FALSE and $ePass['status'] === Pass::ACTIVE) and
+			self::getRunningCustomers($e['offer'], $e['customer'], $e)->notEmpty()
+		);
+
+		$e['renewAfter'] = self::getLastDateByCustomer($e['offer'], $e['customer']);
+		$e['renewStarts'] = OfferLib::getStarts($e['offer'], $e['renewAfter']);
 
 		self::fillUndoCanceled($e, $cDelivery->find(fn(Delivery $eDelivery) => $eDelivery['status'] === Delivery::DONE));
 
 	}
 
 	/**
+	 * Ce qu'il reste à livrer (`planned`) des abonnements d'avant et d'après celui de la fiche, que `fillRenew()` a posés :
+	 * une requête, aucune pour un client qui n'en a pas d'autre à la même offre.
+	 */
+	public static function fillNeighbors(Pass $e): void {
+
+		$e->expects(['ePassPrevious', 'ePassNext']);
+
+		$cPass = new \Collection([$e['ePassPrevious'], $e['ePassNext']])->find(fn(Pass $ePass) => $ePass->notEmpty(), clone: FALSE);
+
+		if($cPass->empty()) {
+			return;
+		}
+
+		$cDelivery = Delivery::model()
+			->select([
+				'pass',
+				'planned' => new \Sql('COUNT(*)', 'int'),
+			])
+			->wherePass('IN', $cPass)
+			->whereStatus(Delivery::PLANNED)
+			->group('pass')
+			->getCollection(index: 'pass');
+
+		foreach($cPass as $ePass) {
+			$ePass['planned'] = $cDelivery->offsetExists($ePass['id']) ? $cDelivery[$ePass['id']]['planned'] : 0;
+		}
+
+	}
+
+	/**
 	 * Ce que `Delivery::acceptUndo()` lit sur chacun des abonnements de `$cPass`, comme `fillRenew()` le pose sur un
-	 * seul : les livraisons à faire `planned` et faites `done`, `renewed`, un abonnement plus récent du même client
-	 * sur l'offre, non résilié, et ce que la remise d'un résilié lit (`fillUndoCanceled()`). Deux lectures quel que soit
+	 * seul : les livraisons à faire `planned` et faites `done`, `renewed`, un abonnement qui suit celui-ci
+	 * (`getNexts()`), et ce que la remise d'un résilié lit (`fillUndoCanceled()`). Deux lectures quel que soit
 	 * le nombre d'abonnements, pour la liste d'une date, et celles du réglé d'un résilié que le geste laisse ouvert.
 	 */
 	public static function fillRenewedByPasses(\Collection $cPass): void {
@@ -123,25 +517,12 @@ class PassLib extends PassCrud {
 			->whereStatus('!=', Delivery::CANCELED)
 			->getCollection();
 
-		$cPassOther = Pass::model()
-			->select(['id', 'offer', 'customer'])
-			->whereOffer('IN', $cPass->getColumnCollection('offer'))
-			->whereCustomer('IN', $cPass->getColumnCollection('customer'))
-			->whereStatus('!=', Pass::CANCELED)
-			->getCollection();
+		$cPassNext = self::getNexts($cPass);
 
 		foreach($cPass as $ePass) {
-
 			$ePass['planned'] = 0;
 			$ePass['done'] = 0;
-
-			// Un carnet résilié ne renouvelle pas celui d'avant (`fillRenew()`)
-			$ePass['renewed'] = $cPassOther->find(fn(Pass $ePassOther) => (
-				$ePassOther['id'] > $ePass['id'] and
-				$ePassOther['offer']->is($ePass['offer']) and
-				$ePassOther['customer']->is($ePass['customer'])
-			))->notEmpty();
-
+			$ePass['renewed'] = $cPassNext->offsetExists($ePass['id']);
 		}
 
 		$byPass = [];
@@ -165,6 +546,26 @@ class PassLib extends PassCrud {
 		foreach($cPass as $ePass) {
 			self::fillUndoCanceled($ePass, $byPass[$ePass['id']] ?? new \Collection());
 		}
+
+	}
+
+	/**
+	 * Le jour où commence l'abonnement qui suit chacun de ceux de `$cPass` (`getNexts()`), par identifiant d'abonnement :
+	 * `DeliveryLib::getMoveDates()` et `DeliveryLib::move()` gardent avant ce jour la livraison que retient
+	 * `DeliveryLib::isReachingNext()`. Un abonnement sans suivant n'a pas de clé, et celui d'un carnet, qui n'a pas de
+	 * première date, vaut NULL.
+	 *
+	 * @return array<int, ?string>
+	 */
+	public static function getNextStarts(\Collection $cPass): array {
+
+		$nextStarts = [];
+
+		foreach(self::getNexts($cPass) as $id => $ePassNext) {
+			$nextStarts[$id] = $ePassNext['startAt'];
+		}
+
+		return $nextStarts;
 
 	}
 
@@ -219,21 +620,12 @@ class PassLib extends PassCrud {
 			return;
 		}
 
-		// La somme des règlements payés, comme `invoiceOnPayment()` la passe à la règle : celle-ci ajoute elle-même ce que
-		// les avoirs ont rendu, que `PaymentLib::getPaid()` compterait une seconde fois
-		$mPayment = \payment\Payment::model()
-			->whereStructure($e['structure'])
-			->whereSale($e['sale'])
-			->whereStatus(\payment\Payment::PAID);
-
-		if(Pass::model()->inTransaction()) {
-			$mPayment->option('for-update');
-		}
-
-		$paid = (float)$mPayment->getValue(new \Sql('SUM(amountIncludingVat)', 'float'));
-
 		$eSale = clone $e['sale'];
+		$eSale['structure'] = $e['structure'];
 		$eSale['pass'] = $e;
+
+		// Sans les avoirs : la règle ajoute elle-même ce qu'ils ont rendu, qui compterait sinon deux fois
+		$paid = PaymentLib::getPaid($eSale, new \Collection(), Pass::model()->inCallerTransaction());
 
 		$e['paidAcceptedActive'] = PaymentLib::getPaidAmountAccepted($eSale, Pass::ACTIVE)($paid);
 
@@ -250,7 +642,27 @@ class PassLib extends PassCrud {
 
 	}
 
-	// Les abonnés en cours de chaque offre, avec ce qu'il leur reste à livrer.
+	// La même, sur tous les abonnements du client à l'offre : celui qui en suit un autre commence après elle. NULL pour un
+	// compte sans fiche client
+	public static function getLastDateByCustomer(Offer $eOffer, \selling\Customer $eCustomer): ?string {
+
+		if($eCustomer->empty()) {
+			return NULL;
+		}
+
+		return Delivery::model()
+			->select(['last' => new \Sql('MAX(date)')])
+			->wherePass('IN', new PassModel()
+				->select('id')
+				->whereOffer($eOffer)
+				->whereCustomer($eCustomer)
+				->getSql())
+			->whereStatus('!=', Delivery::CANCELED)
+			->get()['last'] ?? NULL;
+
+	}
+
+	// Les abonnés en cours de chaque offre
 	public static function getByOffers(\Collection $cOffer): \Collection {
 
 		if($cOffer->empty()) {
@@ -258,16 +670,7 @@ class PassLib extends PassCrud {
 		}
 
 		return Pass::model()
-			->select(Pass::getSelection() + [
-				'planned' => Delivery::model()
-					->whereStatus(Delivery::PLANNED)
-					->group('pass')
-					->delegateProperty('pass', new \Sql('COUNT(*)', 'int'), fn($value) => $value ?? 0),
-				'next' => Delivery::model()
-					->whereStatus(Delivery::PLANNED)
-					->group('pass')
-					->delegateProperty('pass', new \Sql('MIN(date)'), fn($value) => $value),
-			])
+			->select(Pass::getSelection())
 			->whereOffer('IN', $cOffer)
 			->whereStatus(Pass::ACTIVE)
 			->sort(['createdAt' => SORT_ASC])
@@ -275,81 +678,319 @@ class PassLib extends PassCrud {
 
 	}
 
-	/**
-	 * Le filtre « Reste dû » de la console : les offres `$cOffer` ne gardent que leurs abonnés en cours `$ccPass` qui ont
-	 * un reste dû (`PaymentLib::fillLate()`), et une offre sans aucun ne se garde pas. Les terminés et résiliés de la
-	 * structure qui en ont un viennent à part, ceux qui ont une échéance en retard d'abord, puis du plus dû au moins dû.
-	 * Les uns et les autres passent par une seule lecture du reste dû, que la console sans filtre ne fait que sur les
-	 * abonnés en cours.
-	 *
-	 * @return array{0: \Collection, 1: \Collection, 2: \Collection, 3: float} les offres, leurs abonnés, les terminés et
-	 * résiliés, et le reste dû de tous
-	 */
-	public static function getOwed(\structure\Structure $eStructure, \Collection $cOffer, \Collection $ccPass): array {
+	// Combien la structure a d'abonnements en cours, sur toutes ses offres, comme `getByOffers()` les rend
+	public static function countActive(\structure\Structure $eStructure): int {
 
-		$cPassEnded = Pass::model()
+		return Pass::model()
+			->whereStructure($eStructure)
+			->whereStatus(Pass::ACTIVE)
+			->count();
+
+	}
+
+	// La structure a au moins un abonnement, en cours, terminé ou résilié
+	public static function hasAny(\structure\Structure $eStructure): bool {
+
+		return Pass::model()
+			->whereStructure($eStructure)
+			->exists();
+
+	}
+
+	// Combien des offres de `$cOffer` ont un abonné en cours, comme `getByOffers()` les rend
+	public static function countOffers(\structure\Structure $eStructure, \Collection $cOffer): int {
+
+		if($cOffer->empty()) {
+			return 0;
+		}
+
+		return Pass::model()
+			->whereStructure($eStructure)
+			->whereOffer('IN', $cOffer)
+			->whereStatus(Pass::ACTIVE)
+			->getValue(new \Sql('COUNT(DISTINCT offer)', 'int'));
+
+	}
+
+	// Les abonnements terminés et résiliés de la structure, par offre
+	public static function getEnded(\structure\Structure $eStructure): \Collection {
+
+		return Pass::model()
 			->select(Pass::getSelection())
 			->whereStructure($eStructure)
 			->whereStatus('IN', [Pass::CLOSED, Pass::CANCELED])
-			->getCollection(index: 'id');
+			->sort(['createdAt' => SORT_ASC])
+			->getCollection(NULL, NULL, ['offer', 'id']);
 
-		$ccPassAll = new \Collection();
+	}
 
-		foreach($ccPass as $cPass) {
-			$ccPassAll[] = $cPass;
+	/**
+	 * Les livraisons de chacun des abonnements de `$cPass`, en une requête : `planned` celles à faire, `done` les faites,
+	 * `next` la date de la prochaine à faire, et `lastDate` celle de la dernière qui n'est pas annulée. Une livraison sans
+	 * date se compte et n'en donne aucune.
+	 */
+	public static function fillDeliveriesByPasses(\Collection $cPass): void {
+
+		if($cPass->empty()) {
+			return;
 		}
 
-		$ccPassAll[] = $cPassEnded;
+		$planned = 'status = '.Delivery::model()->format(Delivery::PLANNED);
 
-		PaymentLib::fillLate($ccPassAll);
+		$cDelivery = Delivery::model()
+			->select([
+				'pass',
+				'planned' => new \Sql('SUM('.$planned.')', 'int'),
+				'done' => new \Sql('SUM(status = '.Delivery::model()->format(Delivery::DONE).')', 'int'),
+				'next' => new \Sql('MIN(IF('.$planned.', date, NULL))'),
+				'lastDate' => new \Sql('MAX(date)'),
+			])
+			->wherePass('IN', $cPass)
+			->whereStatus('!=', Delivery::CANCELED)
+			->group('pass')
+			->getCollection(index: 'pass');
 
-		$ccPassOwed = new \Collection();
-		$owed = 0.0;
+		foreach($cPass as $ePass) {
 
-		foreach($ccPass as $offerId => $cPass) {
+			$eDelivery = $cDelivery[$ePass['id']] ?? new Delivery(['planned' => 0, 'done' => 0, 'next' => NULL, 'lastDate' => NULL]);
 
-			$cPassOwed = $cPass->find(fn(Pass $e) => $e['owed'] > 0.0);
-
-			if($cPassOwed->notEmpty()) {
-				$ccPassOwed[$offerId] = $cPassOwed;
-				$owed += $cPassOwed->sum('owed');
+			foreach(['planned', 'done', 'next', 'lastDate'] as $property) {
+				$ePass[$property] = $eDelivery[$property];
 			}
 
 		}
 
-		$cPassEndedOwed = $cPassEnded
-			->find(fn(Pass $e) => $e['owed'] > 0.0)
-			->sort(fn(Pass $a, Pass $b) => [$a['paymentLate'] === NULL, $b['owed'], $a['customer']->getName()] <=> [$b['paymentLate'] === NULL, $a['owed'], $b['customer']->getName()]);
+	}
 
-		$owed += $cPassEndedOwed->sum('owed');
+	/**
+	 * Ce que `Pass::acceptRenew()` lit sur chacun des abonnements de la console, comme `fillRenew()` le pose sur celui de la
+	 * fiche, sans aucune requête : `$cPass` porte tous les abonnements de la structure, en cours, terminés et résiliés, avec
+	 * leur dernière livraison (`fillDeliveriesByPasses()`). Se joue donc avant tout tri de la liste, qui lui cacherait le
+	 * suivant d'un abonnement.
+	 */
+	public static function fillEnding(\Collection $cPass): void {
+
+		$cPass->expects(['offer', 'customer', 'lastDate']);
+
+		$cPassOther = new \Collection()
+			->mergeCollection($cPass, reindex: FALSE)
+			->sort(['id' => SORT_ASC]);
+		$cPassNext = self::getNexts($cPass, $cPassOther);
+
+		$lastDates = [];
+
+		foreach($cPassOther as $ePass) {
+			$lastDate = $lastDates[$ePass['offer']['id']][$ePass['customer']['id']] ?? NULL;
+			$lastDates[$ePass['offer']['id']][$ePass['customer']['id']] = max($lastDate, $ePass['lastDate']);
+		}
+
+		foreach($cPass as $ePass) {
+			$ePass['renewed'] = $cPassNext->offsetExists($ePass['id']);
+			$ePass['renewAfter'] = $lastDates[$ePass['offer']['id']][$ePass['customer']['id']];
+			$ePass['renewStarts'] = OfferLib::getStarts($ePass['offer'], $ePass['renewAfter']);
+		}
+
+	}
+
+	/**
+	 * La vue « Reste dû » de la console, rangée sur ce que `PaymentLib::fillLate()` a posé sur les abonnements de `$cPass`,
+	 * en cours, terminés et résiliés : `cPass` ceux qui ont une échéance en retard, de la plus ancienne à la plus récente, puis
+	 * ceux qui doivent une somme sans échéance passée (`Pass::getOwedNotLate()`), dans l'ordre de leurs échéances
+	 * (`Pass::getPaymentDue()`), la souscription datant celui qui n'en a pas ; `cPaymentNext` les échéances des jours suivants.
+	 * Un abonnement en retard qui doit aussi une échéance du jour est une seule fois dans `cPass`, que `passes` compte, et dans
+	 * `totalLate` comme dans `totalDue`. `total` réunit ces deux-là : une échéance à venir n'est pas encore une dette.
+	 *
+	 * Avec `$date`, la vue ne garde que les abonnés de la liste de cette date (`DeliveryLib::getByDate()`), ceux que compte
+	 * la rangée « Reste dû » de sa page, avec ce qu'ils devront ce jour-là (`Pass::getOwedOn()`), sans ce qui vient après.
+	 *
+	 * @return array{cPass: \Collection, cPaymentNext: \Collection, passes: int, total: float, totalLate: float, totalDue: float, totalNext: float}
+	 */
+	public static function getOwed(\structure\Structure $eStructure, \Collection $cPass, ?string $date = NULL): array {
+
+		if($date !== NULL) {
+
+			$passIds = Delivery::model()
+				->select('pass')
+				->whereStructure($eStructure)
+				->whereDate($date)
+				->whereStatus('!=', Delivery::CANCELED)
+				->getColumn('pass')
+				->getIds();
+
+			$cPass = $cPass->find(fn(Pass $e) => in_array($e['id'], $passIds, TRUE));
+
+		}
+
+		$cPassLate = $cPass
+			->find(fn(Pass $e) => $e['owedLate'] > 0.0)
+			->sort(fn(Pass $e1, Pass $e2) => ($e1['paymentLate'] <=> $e2['paymentLate']) ?: self::compareByCustomer($e1, $e2));
+
+		$cPassDue = $cPass
+			->find(fn(Pass $e) => $e->getOwedNotLate($date) > 0.0)
+			->sort(fn(Pass $e1, Pass $e2) => (
+				($e1->getPaymentDue($date) ?? substr($e1['createdAt'], 0, 10)) <=>
+				($e2->getPaymentDue($date) ?? substr($e2['createdAt'], 0, 10))
+			) ?: self::compareByCustomer($e1, $e2));
+
+		$cPaymentNext = new \Collection();
+
+		if($date === NULL) {
+
+			foreach($cPass as $ePass) {
+				$cPaymentNext->mergeCollection($ePass['cPaymentNext']);
+			}
+
+			$cPaymentNext->sort(fn(Payment $e1, Payment $e2) => ($e1['dueAt'] <=> $e2['dueAt']) ?: self::compareByCustomer($e1['pass'], $e2['pass']));
+
+		}
+
+		$cPassOwed = new \Collection()
+			->mergeCollection($cPassLate, reindex: FALSE)
+			->mergeCollection($cPassDue, reindex: FALSE);
+
+		$totalLate = round($cPassLate->sum('owedLate'), 2);
+		$totalDue = round($cPassDue->sum(fn(Pass $e) => $e->getOwedNotLate($date)), 2);
 
 		return [
-			$cOffer->find(fn(Offer $e) => $ccPassOwed->offsetExists($e['id'])),
-			$ccPassOwed,
-			$cPassEndedOwed,
-			round($owed, 2),
+			'cPass' => $cPassOwed,
+			'cPaymentNext' => $cPaymentNext,
+			'passes' => $cPassOwed->count(),
+			'total' => round($totalLate + $totalDue, 2),
+			'totalLate' => $totalLate,
+			'totalDue' => $totalDue,
+			'totalNext' => round($cPaymentNext->sum('missing'), 2),
 		];
+
+	}
+
+	// Les abonnements en cours, puis les terminés et les résiliés, chacun par nom de client, puis d'offre
+	public static function getFound(\Collection $cPass): \Collection {
+
+		return $cPass
+			->find()
+			->sort(fn(Pass $e1, Pass $e2) => (($e2['status'] === Pass::ACTIVE) <=> ($e1['status'] === Pass::ACTIVE))
+				?: \L::getCollator(TRUE)->compare($e1['customer']->getName(), $e2['customer']->getName())
+				?: \L::getCollator(TRUE)->compare($e1['offer']['name'], $e2['offer']['name'])
+				?: ($e1['id'] <=> $e2['id']));
+
+	}
+
+	/**
+	 * La recherche des abonnés telle que l'adresse la porte, pour la page et pour la fiche qui y ramène : `search` le nom du
+	 * client, `filter` l'état, `due` le règlement, `offers` l'offre. Une valeur inconnue ne cherche rien, sauf une offre, qui
+	 * ne se juge que contre celles que la page a lues (`getBySearch()`). Ses critères se lisent par `PassSetting::getCriteria()`.
+	 */
+	public static function getSearch(): \Search {
+
+		$name = mb_substr(GET('search', default: ''), 0, PassSetting::SEARCH_LENGTH_MAX);
+
+		return new \Search([
+			// Sans lettre ni chiffre, comme « ?? », le nom répondrait à tous les clients
+			'search' => (toFqn($name) === '') ? '' : $name,
+			'filter' => GET('filter', PassSetting::FILTERS),
+			'due' => GET('due', PassSetting::DUES),
+			'offers' => GET('offers', 'pass\Offer'),
+		]);
+
+	}
+
+	/**
+	 * Les abonnements de `$cPass` qui répondent à tous les critères de `getSearch()`, et ceux en cours quand elle n'en a aucun.
+	 * Ils gardent l'ordre de la liste du règlement cherché, sinon celui de la liste de l'état. Le nom se compare sans accent
+	 * ni casse, comme `PassSearch` le compare dans le navigateur.
+	 *
+	 * @param array<string, \Collection> $states Les abonnements de chaque état (`PassSetting::FILTERS`)
+	 * @param array<string, \Collection> $dues Les abonnements de chaque règlement (`PassSetting::DUES`)
+	 */
+	public static function getBySearch(\Search $search, \Collection $cPass, array $states, array $dues): \Collection {
+
+		$filter = (PassSetting::getCriteria($search) === []) ? 'running' : $search->get('filter');
+		$due = $search->get('due');
+
+		$cPassState = ($filter === NULL) ? $cPass : $states[$filter];
+		$cPassFrom = ($due === NULL) ? $cPassState : $dues[$due];
+
+		$eOffer = $search->get('offers');
+		$name = toFqn($search->get('search'));
+
+		return $cPassFrom->find(fn(Pass $e) => (
+			$cPassState->offsetExists($e['id']) and
+			($eOffer->empty() or $e['offer']->is($eOffer)) and
+			($name === '' or str_contains(toFqn($e['customer']->getName()), $name))
+		));
+
+	}
+
+	// Les listes de la console se rangent par nom de client à égalité de date, et par abonnement pour un même client
+	private static function compareByCustomer(Pass $e1, Pass $e2): int {
+		return \L::getCollator(TRUE)->compare($e1['customer']->getName(), $e2['customer']->getName()) ?: ($e1['id'] <=> $e2['id']);
+	}
+
+	/**
+	 * Les abonnements à renouveler (`Pass::isRenewDue()`), de la dernière livraison la plus proche à la plus lointaine, ceux
+	 * d'un carnet à la fin, qui n'a pas de date.
+	 */
+	public static function getRenewDue(\Collection $cPass): \Collection {
+
+		return $cPass
+			->find(fn(Pass $e) => $e->isRenewDue())
+			->sort(fn(Pass $e1, Pass $e2) => ([$e1['lastDate'] === NULL, $e1['lastDate']] <=> [$e2['lastDate'] === NULL, $e2['lastDate']]) ?: self::compareByCustomer($e1, $e2));
+
+	}
+
+	// Les abonnements qu'il faut rembourser (`Pass::isOverpaid()`), en cours comme résiliés, par nom de client
+	public static function getOverpaid(\Collection $cPass): \Collection {
+
+		return $cPass
+			->find(fn(Pass $e) => $e->isOverpaid())
+			->sort(self::compareByCustomer(...));
+
+	}
+
+	// Les abonnements dont un débit est à vérifier chez le prestataire (`Payment::isCardToConfirm()`), par nom de client
+	public static function getDebitsToConfirm(\Collection $cPass): \Collection {
+
+		return $cPass
+			->find(fn(Pass $e) => $e['ePaymentToConfirm']->notEmpty())
+			->sort(self::compareByCustomer(...));
 
 	}
 
 	/**
 	 * Une livraison à faire restée sur une date que son offre a fermée, que la console signale (`nextClosed`, la plus
 	 * proche, ou NULL) : fermer la date déplace les livraisons qui y tombent (`DeliveryLib::closeDate()`), et une
-	 * livraison qui y reste est à annuler. Elle ne compte plus comme prochaine livraison (`next`), qui passe à la
-	 * suivante, ou à NULL. Une requête sur les seuls abonnés des offres qui ont fermé une date.
+	 * livraison qui y reste est à décaler ou à annuler (`Delivery::isToMove()`). Elle ne compte plus comme prochaine
+	 * livraison (`next`), qui passe à la suivante, ou à NULL. `nextClosedMove` dit si elle se décale, comme la page de sa
+	 * date le dit, et `plannedClosed` combien l'abonné en a, que `planned` compte aussi. Une requête sur les seuls abonnés
+	 * des offres qui ont fermé une date, et celles de `DeliveryLib::fillMoveDates()` quand une livraison y est restée.
+	 *
+	 * Rend, par date, le nombre des livraisons restées à décaler et à annuler : ensemble, le `closed` de la date
+	 * (`DeliveryLib::getNextDates()`). `$ccPass` porte donc tous les abonnés des offres, avant qu'une vue n'en écarte.
+	 *
+	 * @return array<string, array{move: int, cancel: int}>
 	 */
-	public static function fillNextClosed(\Collection $cOffer, \Collection $ccPass): void {
+	public static function fillNextClosed(\Collection $cOffer, \Collection $ccPass): array {
 
 		$cPassClosed = new \Collection();
+		$cPassOffer = new \Collection();
 
 		foreach($ccPass as $offerId => $cPass) {
 
 			foreach($cPass as $ePass) {
 
 				$ePass['nextClosed'] = NULL;
+				$ePass['nextClosedMove'] = FALSE;
+				$ePass['plannedClosed'] = 0;
 
 				if($cOffer[$offerId]->getClosedDates() !== []) {
+
 					$cPassClosed[$ePass['id']] = $ePass;
+
+					// Les dates fermées se lisent sur l'offre de `$cOffer`, et l'abonnement de la console garde la sienne
+					$ePassOffer = clone $ePass;
+					$ePassOffer['offer'] = $cOffer[$offerId];
+					$cPassOffer[$ePass['id']] = $ePassOffer;
+
 				}
 
 			}
@@ -357,26 +998,43 @@ class PassLib extends PassCrud {
 		}
 
 		if($cPassClosed->empty()) {
-			return;
+			return [];
 		}
 
 		$cDelivery = Delivery::model()
-			->select(['pass', 'date'])
+			->select(['id', 'pass', 'date', 'status'])
 			->wherePass('IN', $cPassClosed)
 			->whereStatus(Delivery::PLANNED)
 			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
 
+		foreach($cDelivery as $eDelivery) {
+			$eDelivery['pass'] = $cPassOffer[$eDelivery['pass']['id']];
+		}
+
+		DeliveryLib::fillMoveDates($cDelivery);
+
 		$next = [];
+		$closed = [];
 
 		foreach($cDelivery as $eDelivery) {
 
 			$ePass = $cPassClosed[$eDelivery['pass']['id']];
 
-			if($cOffer[$ePass['offer']['id']]->isClosedDate($eDelivery['date'])) {
+			if($eDelivery->isOnClosedDate()) {
+
+				$move = $eDelivery->isToMove();
+
 				if($ePass['nextClosed'] === NULL) {
 					$ePass['nextClosed'] = $eDelivery['date'];
+					$ePass['nextClosedMove'] = $move;
 				}
+
+				$ePass['plannedClosed']++;
+
+				$closed[$eDelivery['date']] ??= ['move' => 0, 'cancel' => 0];
+				$closed[$eDelivery['date']][$move ? 'move' : 'cancel']++;
+
 			} else {
 				$next[$ePass['id']] ??= $eDelivery['date'];
 			}
@@ -389,17 +1047,28 @@ class PassLib extends PassCrud {
 			}
 		}
 
+		return $closed;
+
 	}
 
 	/**
 	 * L'abonnement d'une liste de ventes, sous `ePassSource` : celui que souscrit une vente de souscription, et celui
-	 * qu'une vente de livraison livre. La liste des ventes y lit le nom de l'offre, et ce que doit encore la souscription
-	 * qui règle une livraison (`PaymentLib::fillSettledByPasses()`). Aucune requête quand la liste n'a aucune vente
-	 * d'abonnement.
+	 * qu'une vente de livraison livre. Celui dont un avoir annule des livraisons est sous `ePassCredited`. La liste
+	 * des ventes y lit le nom de l'offre, ce que la souscription a réglé
+	 * (`PaymentLib::fillSettledByPasses()`), et le reste dû que compte la console : celui des échéances du jour et
+	 * passées (`PaymentLib::fillLate()`), ou, réglé par la cagnotte, celui des livraisons faites qu'elle n'a pas réglées
+	 * (`PaymentLib::fillWalletDueByPasses()`). La cagnotte des clients ne se lit que quand un abonnement se règle par elle.
+	 * Chaque vente dit aussi ce qui la ferme à la facture (`fillInvoiceRefusals()`). Aucune requête quand la liste n'a
+	 * aucune vente d'abonnement.
 	 */
 	public static function fillBySales(\Collection $cSale): void {
 
-		$select = ['id', 'structure', 'status', 'offer' => ['name', 'paymentMode'], 'sale' => ['document', 'priceIncludingVat', 'paymentStatus', 'invoice']];
+		$select = [
+			'id', 'structure', 'status', 'price', 'deliveries', 'cardExternalId', 'cardConsentAt', 'cardStoppedAt',
+			'offer' => ['name', 'paymentMode'],
+			'customer',
+			'sale' => ['document', 'priceIncludingVat', 'paymentStatus', 'invoice' => ['paymentStatus']]
+		];
 
 		$cSalePass = $cSale->find(fn(\selling\Sale $eSale) => $eSale->isPass());
 		// La souscription et son avoir portent leur abonnement, dont `\selling\Sale::acceptManualPayment()` lit le mode de règlement
@@ -421,6 +1090,18 @@ class PassLib extends PassCrud {
 			->whereId('IN', array_unique($passes))
 			->getCollection(index: 'id');
 
+		// Le solde que lit `Pass::getWalletMissing()`, des seuls abonnés réglés par la cagnotte
+		$cPassWallet = $cPass->find(fn(Pass $ePass) => $ePass['offer']->isWallet(), clone: FALSE);
+
+		$cCustomerWallet = $cPassWallet->empty() ? new \Collection() : \selling\Customer::model()
+			->select(['id', 'wallet'])
+			->whereId('IN', $cPassWallet->getColumnCollection('customer'))
+			->getCollection(index: 'id');
+
+		foreach($cPassWallet as $ePass) {
+			$ePass['customer'] = $cCustomerWallet[$ePass['customer']['id']];
+		}
+
 		PaymentLib::setPaymentMode($cSaleWithPass, $cPass);
 
 		foreach($cSale as $eSale) {
@@ -433,9 +1114,15 @@ class PassLib extends PassCrud {
 				$eSale['ePassSource'] = new Pass();
 			}
 
+			// À part, un avoir ayant son propre règlement
+			$eSale['ePassCredited'] = $eSale->isPassCreditNote() ? $cPass[$eSale['pass']['id']] : new Pass();
+
 		}
 
-		PaymentLib::fillSettledByPasses($cPass);
+		// Le reste dû que compte la console, celui d'une cagnotte sur ses livraisons faites
+		PaymentLib::fillLate(new \Collection([$cPass]));
+
+		self::fillInvoiceRefusals($cSale);
 
 	}
 
@@ -453,7 +1140,7 @@ class PassLib extends PassCrud {
 		));
 
 		$cPass = $cSaleSubscription->empty() ? new \Collection() : Pass::model()
-			->select(['id', 'status'])
+			->select(['id', 'status', 'canceledAt'])
 			->whereId('IN', $cSaleSubscription->getColumnCollection('pass'))
 			->getCollection(index: 'id');
 
@@ -509,8 +1196,8 @@ class PassLib extends PassCrud {
 	/**
 	 * Les livraisons de la fiche d'un abonnement et de sa commande côté client : toutes, annulées comprises et chacune
 	 * avec son avoir (`PaymentLib::fillCreditNotes()`, sur les avoirs `$cSaleCredit` que l'appelant a lus), les prévues,
-	 * les faites, la prochaine d'un nombre de livraisons, la dernière à faire, celle à marquer (`eDeliveryDue`) et l'état
-	 * de chaque jour du calendrier d'une offre à dates.
+	 * les faites, la prochaine d'un nombre de livraisons, la dernière à faire et l'état de chaque jour du calendrier d'une
+	 * offre à dates.
 	 * Sans `$rankCanceled`, les annulées restent sans rang (`DeliveryLib::getByPass()`). `cDeliveryCanceledWithPass` porte
 	 * les livraisons que la résiliation a annulées (`getCanceledWithPass()`).
 	 */
@@ -536,16 +1223,6 @@ class PassLib extends PassCrud {
 		// La dernière livraison à faire, où finit un abonnement résilié à une livraison à venir (`cancel()`)
 		$e['eDeliveryLast'] = $e['cDeliveryPlanned']->notEmpty() ? $e['cDeliveryPlanned']->last() : new Delivery();
 
-		// La livraison que la tête de la fiche donne à marquer : celle d'un nombre de livraisons, ou la plus ancienne dont
-		// la date est venue, `getByPass()` les rangeant par date
-		$cDeliveryDue = $e['cDeliveryPlanned']->find(fn(Delivery $eDelivery) => $eDelivery->isDue());
-
-		if($e['offer']->isCount()) {
-			$e['eDeliveryDue'] = $e['eDeliveryNext'];
-		} else {
-			$e['eDeliveryDue'] = $cDeliveryDue->notEmpty() ? $cDeliveryDue->first() : new Delivery();
-		}
-
 		$e['calendar'] = $e['offer']->isCount() ?
 			[] :
 			DeliveryLib::getCalendar($e['cDelivery']->find(fn(Delivery $eDelivery) => $eDelivery['status'] !== Delivery::CANCELED));
@@ -557,8 +1234,8 @@ class PassLib extends PassCrud {
 	 * annulées à l'unité avant elle, dès la résiliation, y compris quand l'abonnement court jusqu'à sa dernière livraison
 	 * prise (`canceledAt`, `updateStatus()`). Les premières partagent l'avoir de la résiliation quand elle en a un. Sans
 	 * avoir partagé, ce sont les annulées sans avoir qui suivent la dernière livraison faite ou à faire : la résiliation
-	 * annule toutes les livraisons après la dernière prise, et une annulée à l'unité d'un abonnement facturé a son propre
-	 * avoir. Aucune donnée ne marque une livraison annulée par la résiliation, d'où deux limites sans avoir, réglé par la
+	 * annule toutes les livraisons après la dernière prise, et une annulée à l'unité hors cagnotte a son propre avoir.
+	 * Aucune donnée ne marque une livraison annulée par la résiliation, d'où deux limites sans avoir, réglé par la
 	 * cagnotte : une livraison annulée à l'unité placée après la dernière prise rejoint celles de la résiliation, et
 	 * d'un nombre de livraisons, une livraison remise à livrer avant une faite puis annulée par la résiliation garde sa
 	 * rangée.
@@ -1043,8 +1720,9 @@ class PassLib extends PassCrud {
 	/**
 	 * Ce que désigne l'avoir de livraisons annulées (`refund()`) : les produits qu'il retire, en quantités et en montants
 	 * négatifs, sous la forme de `getInvoiceContent()`, et ces livraisons, `cDeliveryCanceled`, dans l'ordre de leurs
-	 * dates. L'avoir est une facture, qui porte les mêmes mentions que celle qu'il corrige (CGI, art. 289, I, 5) ; sa
-	 * vente n'a qu'une ligne par taux, au nom de l'offre. Un taux que l'avoir ne rend pas n'a pas de ligne.
+	 * dates. L'avoir est une facture, qui porte les mêmes mentions que celle qu'il corrige (CGI, art. 289, I, 5 ; repris au
+	 * 1er janvier 2027 par CIBS, art. L216-25) ; sa vente n'a qu'une ligne par taux, au nom de l'offre. Un taux que l'avoir
+	 * ne rend pas n'a pas de ligne.
 	 *
 	 * Le prix unitaire est celui de la facture finale tant que quantité × prix tombe à un centime au plus du montant du
 	 * produit. Au-delà, la ligne ne se recalculerait plus, et le prix est celui que l'avoir rend (décidé le 2026-12-10).
@@ -1516,7 +2194,7 @@ class PassLib extends PassCrud {
 	 *
 	 * Un produit du contenu sorti du catalogue reste dans l'offre jusqu'à ce que le producteur le décoche, sans prix
 	 * particulier peut-être : il est figé à zéro et ne compte pas dans la valeur du contenu qui répartit le prix
-	 * (`getTotals()`), comme le panneau « Modifier l'abonnement ».
+	 * (`getTotals()`), comme le panneau « Modifier l'offre ».
 	 */
 	public static function buildProducts(Pass $e): \Collection {
 
@@ -1549,9 +2227,23 @@ class PassLib extends PassCrud {
 
 	}
 
+	// Les parts `$totals` des produits (`getTotals()`), réunies par taux (`getProductVatRates()`)
+	private static function getTotalsByRate(bool $hasVat, \Collection $cPassProduct, array $totals): array {
+
+		$rates = [];
+
+		foreach(self::getProductVatRates($hasVat, $cPassProduct) as $position => $vatRate) {
+			$key = (string)$vatRate;
+			$rates[$key] = round(($rates[$key] ?? 0.0) + $totals[$position], 2);
+		}
+
+		return $rates;
+
+	}
+
 	/**
 	 * La vente de la souscription, livrée du jour : une ligne par taux sur le produit de l'offre, la somme des parts
-	 * des produits de ce taux (`getTotals()`), et une seule à zéro sous une vente sans TVA (`getProductVatRates()`).
+	 * des produits de ce taux (`getTotalsByRate()`), et une seule à zéro sous une vente sans TVA (`getProductVatRates()`).
 	 * `$input` l'emporte sur la livraison du jour.
 	 */
 	private static function buildSale(Pass $e, \Collection $cPassProduct, array $input = []): \selling\Sale {
@@ -1563,6 +2255,7 @@ class PassLib extends PassCrud {
 			'structure' => $eStructure,
 			'customer' => $e['customer'],
 			'profile' => \selling\Sale::SALE,
+			'eOffer' => $e['offer'],
 		]);
 
 		$fw = new \FailWatch();
@@ -1578,16 +2271,9 @@ class PassLib extends PassCrud {
 		// Le prix de l'abonnement est celui de l'offre : la remise du client ne s'y applique pas
 		$eSale['discountPercent'] = 0;
 
-		$rates = [];
-
-		foreach(self::getProductVatRates($eSale['hasVat'], $cPassProduct) as $position => $vatRate) {
-			$key = (string)$vatRate;
-			$rates[$key] = round(($rates[$key] ?? 0.0) + $e['totals'][$position], 2);
-		}
-
 		$eSale['cItemCreate'] = new \Collection();
 
-		foreach($rates as $rate => $amount) {
+		foreach(self::getTotalsByRate($eSale['hasVat'], $cPassProduct, $e['totals']) as $rate => $amount) {
 
 			$eSale['cItemCreate'][] = new \selling\Item([
 				'sale' => $eSale,
@@ -1612,11 +2298,8 @@ class PassLib extends PassCrud {
 	}
 
 	/**
-	 * Le moyen et la date d'un règlement noté à la souscription, facultatifs : sans moyen, la vente reste à régler et
-	 * n'a pas encore de facture (`invoiceOnPayment()`). La facture d'un règlement noté prend sa date, que la
-	 * numérotation n'admet pas avant celle de la dernière facture de la structure : ici la date se refuse et se corrige
-	 * dans le même formulaire, alors qu'un règlement noté après coup prend la date de la dernière facture
-	 * (`invoiceOnPayment()`).
+	 * Le moyen et la date d'un règlement noté à la souscription, facultatifs : sans moyen, la vente reste à régler. La
+	 * date est libre jusqu'à aujourd'hui, aucune facture ne la prend.
 	 */
 	public static function buildPayment(Pass $e, array $input): void {
 
@@ -1663,29 +2346,15 @@ class PassLib extends PassCrud {
 			return;
 		}
 
-		$lastDate = \selling\InvoiceLib::getLastDate($e['structure']);
-
-		if(
-			$lastDate !== NULL and
-			$paidAt < $lastDate
-		) {
-			Pass::fail('paidAt.invoice', ['date' => $lastDate]);
-			return;
-		}
-
 		$e['paidAt'] = $paidAt;
 
 	}
 
 	/**
 	 * Ce que la souscription écrit, tout construit avant la transaction : la vente livrée du jour, son règlement si un
-	 * moyen est posté, l'abonnement, son contenu figé, ses livraisons, et la facture de la vente quand le règlement est
-	 * noté. Sans règlement, la facture attend qu'il le soit (`invoiceOnPayment()`) : la TVA d'un bien payé d'avance est
-	 * exigible à l'encaissement (CGI, art. 269, 2, a). Réglé en plusieurs fois, l'abonnement reçoit ses échéances
-	 * (`PaymentLib::build()`), et le mode noté règle la première, que sa facture d'acompte suit (`invoiceOnPayment()`).
-	 *
-	 * La facture se construit dans la transaction, la vente devant exister. Refusée, elle ne défait ni l'abonné ni son
-	 * règlement : l'argent est reçu, et la facture suit la règle de `invoiceOnPayment()`.
+	 * moyen est posté, l'abonnement, son contenu figé, ses livraisons et ses échéances. Le mode noté règle l'abonnement
+	 * entier quand il se règle en une fois, et la première échéance (`createOnSale()`) en plusieurs fois. Réglée ou non, la
+	 * souscription n'a pas de facture : le producteur la crée.
 	 */
 	public static function subscribe(Pass $e): void {
 
@@ -1719,20 +2388,21 @@ class PassLib extends PassCrud {
 				Pass::fail('offer.paymentMode');
 			}
 
-			if(self::countRunningByCustomer($e['offer'], $e['customer']) > 0) {
-				Pass::fail('customer.duplicate');
+			$refusal = self::getRunningRefusal($e['offer'], $e['customer'], $e->getFrom());
+
+			if($refusal !== NULL) {
+				Pass::fail('customer.'.$refusal);
 			}
 
 			if($e['offer']->isCount() === FALSE) {
 
-				// Le carnet renouvelé (`from`) a pu recevoir, d'un décalage, une livraison après la première du carnet neuf
-				$ePassFrom = $e->getFrom();
-
+				// Un décalage a pu porter une livraison du client après la première date choisie dans le panneau ouvert depuis
+				// son abonnement (`from`)
 				if(
 					$e['offer']->isClosedDate($e['startAt']) or
 					(
-						$ePassFrom->notEmpty() and
-						$e['startAt'] <= self::getLastDate($ePassFrom)
+						$e->getFrom()->notEmpty() and
+						$e['startAt'] <= self::getLastDateByCustomer($e['offer'], $e['customer'])
 					)
 				) {
 					Pass::fail('startAt.offered');
@@ -1769,13 +2439,11 @@ class PassLib extends PassCrud {
 
 			\selling\SaleLib::create($eSale);
 
-			$e['cPayment'] = PaymentLib::build($e, $e['payments'], $dates);
-
-			// Le règlement est noté avant que la vente ne porte son abonnement (`updatePass()`) : `invoiceOnPayment()`, appelé
-			// par la vente réglée, l'ignore alors, et la facture est créée plus bas, une seule fois, dans cette transaction
+			// Le règlement entier est noté avant que la vente ne porte son abonnement (`updatePass()`) : les échéances, que la
+			// garde des règlements d'une souscription lit (`PaymentLib::getPaidAmountAccepted()`), n'existent pas encore
 			if(
 				$e['method']->notEmpty() and
-				$e['cPayment']->empty()
+				$e['payments'] === 1
 			) {
 
 				\selling\Sale::model()
@@ -1791,35 +2459,21 @@ class PassLib extends PassCrud {
 
 			self::createOnSale($e, $eSale, $cPassProduct, $dates);
 
-			foreach($e['cPayment'] as $ePayment) {
-				$ePayment['pass'] = $e;
-				PaymentLib::create($ePayment);
-			}
+			// La vente porte déjà son abonnement et ses échéances : la garde de la souscription accepte la première
+			if(
+				$e['method']->notEmpty() and
+				$e['payments'] > 1
+			) {
 
-			if($e['method']->notEmpty()) {
-
-				if($e['cPayment']->empty()) {
-
-					$eInvoice = self::buildInvoiceOrRefuse($eSale, 'history', self::getNewInvoice($e['structure'], $e['customer']), new \PropertyList('create', 'pass'), fn(\selling\Invoice $eInvoice, \PropertyList $l) => self::buildFinal($eInvoice, $eSale, $e['paidAt'], $l));
-
-					if($eInvoice->notEmpty()) {
-						\selling\InvoiceLib::create($eInvoice);
-					}
-
-				} else {
-
-					// La vente porte déjà son abonnement et ses échéances : la garde de la souscription accepte la première
-					\payment\PaymentTransactionLib::addCollection($eSale, new \Collection([
-						new \payment\Payment([
-							'structure' => $e['structure'],
-							'method' => $e['method'],
-							'amountIncludingVat' => $e['cPayment']->first()['amount'],
-							'status' => \payment\Payment::PAID,
-							'paidAt' => $e['paidAt'],
-						])
-					]));
-
-				}
+				\payment\PaymentTransactionLib::addCollection($eSale, new \Collection([
+					new \payment\Payment([
+						'structure' => $e['structure'],
+						'method' => $e['method'],
+						'amountIncludingVat' => $e['cPayment']->first()['amount'],
+						'status' => \payment\Payment::PAID,
+						'paidAt' => $e['paidAt'],
+					])
+				]));
 
 			}
 
@@ -1852,27 +2506,20 @@ class PassLib extends PassCrud {
 
 	}
 
-	// La souscription d'une offre réglée par la cagnotte (`Offer::isWallet()`)
-	private static function isWalletBySale(\selling\Sale $eSale): bool {
-
-		return Pass::model()
-			->join(Offer::model(), 'm1.offer = m2.id')
-			->where('m1.sale', $eSale)
-			->where('m2.paymentMode', Offer::WALLET)
-			->exists();
-
-	}
-
 	/**
 	 * Débite de la cagnotte du client la part des livraisons faites d'un abonnement réglé par elle, que la cagnotte n'a
 	 * pas encore réglée : le prix des positions faites (`DeliveryLib::getCumulatedByPositions()`), lu comme la clôture
 	 * le lit (`DeliveryLib::getSharesAt()`), moins le réglé de la souscription. Une livraison annulée sort du décompte
-	 * sans décaler la part des suivantes. Appelé à chaque livraison faite (`DeliveryLib::done()`) et à chaque crédit de
-	 * la cagnotte (`PaymentObserverLib::walletCreated()`). Rend vrai quand une part est débitée.
+	 * sans décaler la part des suivantes. Appelé à chaque livraison faite (`DeliveryLib::done()`), une fois un crédit de la
+	 * cagnotte validé (`PaymentObserverLib::walletCreated()`), et chaque matin (`PaymentLib::resumeWallet()`). Rend vrai
+	 * quand une part est débitée.
 	 *
 	 * Le réglé et les livraisons faites se relisent en lectures verrouillantes, après la fiche puis l'abonnement : sous
 	 * REPEATABLE READ, une lecture simple reverrait l'instantané d'avant une livraison validée, et la même part partirait
-	 * deux fois. Rien n'est débité quand la part est nulle, après un règlement noté à la main. Une livraison remise à
+	 * deux fois. Les livraisons se verrouillent par leur identifiant, sans arrêter une souscription voisine
+	 * (`DeliveryLib::getPositionsDoneForUpdate()`), et les règlements de même, sans arrêter le débit d'une vente voisine
+	 * (`\payment\PaymentTransactionLib::getPaidForUpdate()`).
+	 * Rien n'est débité quand la part est nulle, après un règlement noté à la main. Une livraison remise à
 	 * livrer a rendu sa part (`DeliveryLib::undo()`), qu'elle redébite refaite. Un solde libre qui ne couvre pas toutes
 	 * les parts dues en règle autant de parts entières qu'il peut, les plus anciennes : les autres restent dues, et le
 	 * prochain crédit les rattrape.
@@ -1884,10 +2531,7 @@ class PassLib extends PassCrud {
 
 		Pass::model()->beginTransaction();
 
-			\selling\Customer::model()
-				->select('id')
-				->whereId($e['customer'])
-				->getForUpdate();
+			\selling\Customer::model()->lockForUpdate($e['customer']);
 
 			$ePass = Pass::model()
 				->select(['id', 'sale', 'customer', 'price', 'deliveries', 'status', 'offer' => ['paymentMode']])
@@ -1902,20 +2546,9 @@ class PassLib extends PassCrud {
 				return FALSE;
 			}
 
-			$positions = Delivery::model()
-				->wherePass($ePass)
-				->whereStatus(Delivery::DONE)
-				->sort(['position' => SORT_ASC])
-				->option('for-update')
-				->getColumn('position');
+			$positions = DeliveryLib::getPositionsDoneForUpdate($ePass);
 
-			$paid = \payment\Payment::model()
-				->select(['id', 'amountIncludingVat'])
-				->whereSale($ePass['sale'])
-				->whereStatus(\payment\Payment::PAID)
-				->option('for-update')
-				->getCollection()
-				->sum('amountIncludingVat');
+			$paid = \payment\PaymentTransactionLib::getPaidForUpdate($ePass['sale']);
 
 			$ePass['sale']['customer'] = $ePass['customer'];
 
@@ -1942,6 +2575,19 @@ class PassLib extends PassCrud {
 	}
 
 	/**
+	 * Le débit des parts dues de chaque abonnement (`debitWallet()`), chacun dans sa transaction : ce que l'un lève se
+	 * journalise, et les suivants gardent leur tour (`runIsolated()`). Sa part reste due, et la passe du matin la reprend
+	 * (`PaymentLib::resumeWallet()`).
+	 */
+	public static function debitWalletCollection(\Collection $cPass): void {
+
+		foreach($cPass as $ePass) {
+			self::runIsolated('Wallet parts of pass #'.$ePass['id'], 'not settled', fn() => self::debitWallet($ePass));
+		}
+
+	}
+
+	/**
 	 * Ce que la cagnotte a réglé au-delà des parts des livraisons faites : la part d'une livraison qui n'est plus faite.
 	 * « Remettre à livrer » la rend tout de suite (`DeliveryLib::undo()`), et il n'en reste que sur une livraison remise à
 	 * livrer avant que ce geste la rende.
@@ -1961,8 +2607,9 @@ class PassLib extends PassCrud {
 	 * de l'opposé de l'excédent, comme pour une vente de distribution de l'AMAP (`\amap\SaleLib::refundWallet()`). Le
 	 * réglé revient aux parts des livraisons faites, un palier que la souscription accepte (`PaymentLib::getStepsByPass()`).
 	 *
-	 * Sous le verrou de la fiche puis de l'abonnement, pris par l'appelant dans l'ordre du débit : le réglé et les
-	 * livraisons faites se relisent en lectures verrouillantes, comme dans `debitWallet()`.
+	 * Sous le verrou de la fiche puis de l'abonnement, pris par l'appelant dans l'ordre du débit : les livraisons faites et
+	 * le réglé se relisent en lectures verrouillantes, comme dans `debitWallet()`. La vente se tient avant ses règlements,
+	 * l'ordre de `debitWallet()` et des annulations (`DeliveryLib::cancel()`, `cancel()`).
 	 */
 	public static function refundWallet(Pass $e): void {
 
@@ -1972,19 +2619,9 @@ class PassLib extends PassCrud {
 			return;
 		}
 
-		$positions = Delivery::model()
-			->wherePass($e)
-			->whereStatus(Delivery::DONE)
-			->option('for-update')
-			->getColumn('position');
+		$positions = DeliveryLib::getPositionsDoneForUpdate($e);
 
-		$paid = \payment\Payment::model()
-			->select(['id', 'amountIncludingVat'])
-			->whereSale($e['sale'])
-			->whereStatus(\payment\Payment::PAID)
-			->option('for-update')
-			->getCollection()
-			->sum('amountIncludingVat');
+		$paid = \payment\PaymentTransactionLib::getPaidForUpdate($e['sale']);
 
 		$overpaid = self::getWalletOverpaid($e, $positions, $paid);
 
@@ -2034,93 +2671,125 @@ class PassLib extends PassCrud {
 	 */
 	public static function lock(Pass $e): void {
 
-		Pass::model()
-			->select('id')
-			->whereId($e)
-			->getForUpdate();
+		Pass::model()->lockForUpdate($e);
 
 	}
 
 	/**
-	 * L'adresse où le client d'un abonnement écrit à la structure (`contactEmail`) : pour une souscription en boutique,
-	 * celle où répond la confirmation de sa commande (`\shop\SaleLib::getStructureEmail()`), l'adresse de la boutique
-	 * ou à défaut l'adresse légale ; sinon l'adresse légale de la structure, que toute structure déclare et où répondent
-	 * les e-mails d'échéance et de cagnotte (`PaymentLib::send()`).
+	 * Le mode de règlement de l'abonnement, relu des règlements de sa vente comme celui d'une commande (décidé le
+	 * 2026-12-24) : `paymentWay`, le virement, la carte en ligne ou `Offer::DIRECT`, est celui de la ligne encore à régler,
+	 * sinon du dernier règlement reçu. Tout autre moyen, espèces ou chèque, se règle avec le producteur. Tant qu'il reste à
+	 * régler, la carte enregistrée passe devant : elle prend les échéances, qu'un virement ferait payer deux fois. NULL quand
+	 * le producteur a ajouté l'abonné lui-même : seul un virement attendu y dit un mode.
+	 *
+	 * `transferAwaited` dit si le client a encore à virer : l'abonnement au virement, ni soldé ni résilié, sauf quand des
+	 * livraisons gardées le laissent en cours. Lui seul ouvre les coordonnées bancaires de la structure, dans
+	 * `transferAccount`, NULL quand elle ne les a pas remplies.
 	 */
-	public static function fillContact(Pass $e, \selling\Sale $eSale): void {
+	public static function fillPaymentWay(Pass $e): void {
 
-		$eSale->expects(['shop', 'structure' => ['legalEmail']]);
+		$e->expects(['structure', 'status', 'sale' => ['shop', 'paymentStatus', 'invoice']]);
 
-		$e['contactEmail'] = $eSale['shop']->notEmpty() ?
-			\shop\SaleLib::getStructureEmail($eSale) :
-			$eSale['structure']['legalEmail'];
+		$eSale = $e['sale'];
+		$cPayment = \payment\PaymentTransactionLib::getAll($eSale);
+
+		$cPaymentRead = $cPayment->find(fn(\payment\Payment $ePayment) => $ePayment['status'] === \payment\Payment::NOT_PAID);
+
+		if(
+			$cPaymentRead->empty() and
+			$eSale['shop']->notEmpty()
+		) {
+			// Un remboursement ne dit pas comment le client règle
+			$cPaymentRead = $cPayment->find(fn(\payment\Payment $ePayment) => (
+				$ePayment['status'] === \payment\Payment::PAID and
+				$ePayment['amountIncludingVat'] > 0.0
+			));
+		}
+
+		$eMethod = $cPaymentRead->empty() ? new \payment\Method() : $cPaymentRead->last()['method'];
+		$fqn = $eMethod->empty() ? NULL : $eMethod['fqn'];
+
+		$isOwed = (
+			$e->isNeverPaid() === FALSE and
+			in_array($eSale['paymentStatus'], [\selling\Sale::PAID, \selling\Sale::OVERPAID], TRUE) === FALSE
+		);
+
+		$isDebited = ($isOwed and $e->hasCard());
+
+		if($fqn === \payment\MethodLib::TRANSFER and $isDebited === FALSE) {
+			$e['paymentWay'] = \payment\MethodLib::TRANSFER;
+		} else if($eSale['shop']->empty()) {
+			$e['paymentWay'] = NULL;
+		} else {
+			$e['paymentWay'] = ($isDebited or $fqn === \payment\MethodLib::ONLINE_CARD) ? \payment\MethodLib::ONLINE_CARD : Offer::DIRECT;
+		}
+
+		$e['transferAwaited'] = (
+			$e['paymentWay'] === \payment\MethodLib::TRANSFER and
+			$isOwed and
+			$e['status'] !== Pass::CANCELED
+		);
+
+		$e['transferAccount'] = $e['transferAwaited'] ? $e['structure']->conf(\selling\Configuration::class)['paymentMode'] : NULL;
 
 	}
 
 	/**
-	 * Ce que la carte de l'abonnement lit pour s'enregistrer (`Pass::acceptCard()`) et pour se dire : `cPaymentCard`, les
-	 * échéances à venir et non réglées, que l'accord liste avec leur montant ; `cardProcessing`, un débit en cours ;
-	 * `cardUnlinked`, la structure sans connexion qui débite une carte ; `cardChargesPending`, le nom du prestataire
-	 * qui ne l'autorise pas à encaisser, que l'échéancier dit sous un débit non abouti, ou NULL ; `cardStoppedFailed`,
-	 * la carte retirée après deux refus de suite. Les échéances viennent de `PaymentLib::fill()`, posé ici sur l'abonnement.
+	 * Ce que la carte de l'abonnement lit pour s'enregistrer (`Pass::acceptCard()`) et pour se dire : `cardLink`, le lien de
+	 * paiement actif de la vente ou de sa facture (`\payment\LinkLib::getActiveBySales()`) ; `cPaymentCard`, les
+	 * échéances à venir et non réglées, que l'accord liste avec leur montant, aucune en une fois (`Pass::isPaidOnce()`), où
+	 * la carte ne débite rien (`Payment::acceptCardDebit()`) ; `cPaymentHeld`, celles que la carte ne prendra pas, que le
+	 * lien de paiement actif ne couvre pas et qui retiennent les suivantes ; `cPaymentUnconfirmed`,
+	 * celles dont le débit reste sans réponse du prestataire ; `cardRequestable`, une échéance que la carte
+	 * règlerait, celles que la carte ne prendra pas et le lien de paiement réglés, sans débit à confirmer que le client
+	 * règlerait deux fois ; `cardSuspended`, le lien de paiement actif qui retient une échéance que la carte prendrait ;
+	 * `cardProcessing`, un débit en cours ; `cardUnlinked`, la structure sans connexion qui débite une carte ;
+	 * `cardChargesPending`, le nom du prestataire qui ne l'autorise pas à encaisser, que l'échéancier dit sous un débit non
+	 * abouti, ou NULL ; `cardStoppedFailed`, la carte retirée après deux refus de suite ; sur chaque échéance,
+	 * `cardRetained`, celle que la carte enregistrée prendrait, retenue derrière un débit à confirmer. Les échéances
+	 * viennent de `PaymentLib::fill()`, posé ici sur l'abonnement.
 	 */
 	public static function fillCard(Pass $e): void {
 
-		$e->expects(['structure', 'sale', 'price', 'cardExternalId', 'cardConsentAt', 'cardStoppedAt']);
+		$e->expects(['structure', 'sale', 'price', 'payments', 'offer' => ['paymentMode'], 'cardExternalId', 'cardConsentAt', 'cardStoppedAt']);
 
 		PaymentLib::fill($e);
 
-		// Le jour du débit de chaque échéance non réglée que la carte prendra, et le prochain, comme le débit les choisit
-		// (`Payment::acceptCardDebit()`) : jamais tentée, sans e-mail parti, qui se règle alors comme il le dit, à venir
-		// ou due depuis l'accord, les précédentes réglées ou débitées avant elle, et sans lien de paiement actif sur la
-		// vente. Une carte enregistrée après le débit du matin ne règle l'échéance du jour que le lendemain. Les autres
-		// restent à régler, sans date de débit
-		$e['cardNextAt'] = NULL;
+		$e['cardLink'] = \payment\LinkLib::getActiveBySales($e['structure'], new \Collection([$e['sale']]))->first() ?? new \payment\Link();
 
-		$consentDate = ($e['cardExternalId'] !== NULL and $e['cardStoppedAt'] === NULL) ? substr($e['cardConsentAt'], 0, 10) : \Clock::date();
-
-		$e['cardLink'] = \payment\Link::model()
-			->select(['url', 'validUntil'])
-			->whereStructure($e['structure'])
-			->whereSale($e['sale'])
-			->whereStatus(\payment\Link::ACTIVE)
-			->get();
-
-		$debitable = $e['cardLink']->empty();
-
-		foreach($e['cPayment'] as $ePayment) {
-
-			$ePayment['cardDebitAt'] = NULL;
-
-			if($ePayment['paid']) {
-				continue;
-			}
-
-			if(
-				$debitable and
-				$ePayment['card'] === NULL and
-				$ePayment['emailedAt'] === NULL and
-				$ePayment['dueAt'] >= $consentDate
-			) {
-				$ePayment['cardDebitAt'] = PaymentLib::getCardDebitDate($ePayment['dueAt']);
-			} else {
-				// Une échéance que la carte ne prend pas retient les suivantes, que le débit ne prend qu'après elle
-				$debitable = FALSE;
-			}
-
-			if(
-				$e['cardNextAt'] === NULL and
-				$ePayment['cardDebitAt'] !== NULL
-			) {
-				$e['cardNextAt'] = $ePayment['cardDebitAt'];
-			}
-
+		// Sans échéance, `PaymentLib::fill()` ne pose pas le réglé
+		if($e['cPayment']->notEmpty()) {
+			PaymentLib::fillCardDebits($e, $e['cPayment'], $e['cardLink'], $e['paymentPaid']);
 		}
 
-		$e['cPaymentCard'] = $e['cPayment']->find(fn(Payment $ePayment) => (
+		// Le prochain débit : `getColumn()` saute les échéances sans jour de débit et garde l'ordre des autres
+		$e['cardNextAt'] = $e['cPayment']->getColumn('cardDebitAt')[0] ?? NULL;
+		$e['cardSuspended'] = $e['cPayment']->contains(fn(Payment $ePayment) => $ePayment['cardSuspended']);
+
+		$consentDate = $e->getCardConsentDate();
+
+		$e['cPaymentCard'] = $e->isPaidOnce() ? new \Collection() : $e['cPayment']->find(fn(Payment $ePayment) => (
 			$ePayment['paid'] === FALSE and
 			$ePayment['dueAt'] >= \Clock::date()
 		));
+
+		$e['cPaymentHeld'] = $e['cPayment']->find(fn(Payment $ePayment) => (
+			$ePayment['paid'] === FALSE and
+			$ePayment['cardDebitAt'] === NULL and
+			$ePayment['cardLinked'] === FALSE and
+			($ePayment['dueAt'] < $consentDate or $ePayment['emailedAt'] !== NULL or $ePayment['card'] !== NULL)
+		));
+
+		$e['cPaymentUnconfirmed'] = $e['cPayment']->find(fn(Payment $ePayment) => $ePayment->isCardUnconfirmed());
+
+		$e['cardRequestable'] = (
+			$e['cPaymentCard']->contains(fn(Payment $ePayment) => (
+				$ePayment['card'] === NULL and
+				$ePayment['emailedAt'] === NULL and
+				$ePayment['cardLinked'] === FALSE
+			)) and
+			$e['cPaymentUnconfirmed']->empty()
+		);
 
 		// Le dernier débit refusé d'une échéance qui reste à régler, que la commande du client dit avec le lien de repli
 		$cPaymentRefused = $e['cPayment']->find(fn(Payment $ePayment) => (
@@ -2134,10 +2803,13 @@ class PassLib extends PassCrud {
 		$e['cardUnlinked'] = PassCardLib::isUnlinked($e['structure']);
 		$e['cardChargesPending'] = PassCardLib::isChargesPending($e['structure']) ? PassCardLib::getProviderName() : NULL;
 
+		// Les débits de la carte retirée, tentés depuis son accord, comme `PaymentLib::isCardFailedTwice()` les compte. Une
+		// date vide vient d'un retrait qui l'effaçait encore : toutes les tentatives comptent alors
 		$cPaymentTried = $e['cPayment']->find(fn(Payment $ePayment) => (
 			$ePayment['card'] !== NULL and
 			$e['cardStoppedAt'] !== NULL and
-			$ePayment['cardAt'] <= $e['cardStoppedAt']
+			$ePayment['cardAt'] <= $e['cardStoppedAt'] and
+			($e['cardConsentAt'] === NULL or $ePayment['cardAt'] >= $e['cardConsentAt'])
 		));
 
 		// Les deux dernières tentatives avant le retrait
@@ -2250,8 +2922,8 @@ class PassLib extends PassCrud {
 
 		self::lockCard($e, function(Pass $ePass) {
 
-			if($ePass->hasCard()) {
-				Pass::fail('card.refused');
+			if($ePass->acceptRequestCard() === FALSE) {
+				Pass::fail('cardRequested.refused');
 				return;
 			}
 
@@ -2294,11 +2966,11 @@ class PassLib extends PassCrud {
 	 * Retire la carte de l'abonnement : plus aucune échéance ne se débite, un débit en cours libère sa part au lieu de
 	 * la débiter (code monétaire et financier, art. L133-7), et l'historique de la vente le dit. Sous le verrou, dans la transaction de
 	 * l'appelant s'il en a une (la résiliation) : rien ne part chez le prestataire ici, c'est `forgetCard()` qui le
-	 * fait, après. Rend vrai quand une carte était posée. `$ifCanceled` vrai, la carte ne se retire que d'un abonnement
-	 * encore résilié, relu sous le verrou : la passe de nuit l'a lu résilié sans verrou, et une livraison remise à livrer
-	 * entre-temps l'a rendu en cours (`updateStatus()`), dont la carte reste.
+	 * fait, après. Rend vrai quand une carte a été retirée. `$ifUnused` vrai, la carte qui sert encore reste
+	 * (`isCardUsed()`), jugée sous le verrou que prend tout règlement de l'abonnement : un règlement retiré ou une livraison
+	 * remise à livrer pendant la passe de nuit rouvre une échéance que la carte doit encore débiter.
 	 */
-	public static function stopCard(Pass $e, bool $ifCanceled = FALSE): bool {
+	public static function stopCard(Pass $e, bool $ifUnused = FALSE): bool {
 
 		Pass::model()->beginTransaction();
 
@@ -2307,13 +2979,13 @@ class PassLib extends PassCrud {
 			self::lock($e);
 
 			$ePass = Pass::model()
-				->select(['id', 'structure', 'status', 'sale' => ['structure'], 'cardExternalId', 'cardStoppedAt'])
+				->select(['id', 'structure', 'status', 'price', 'sale' => ['structure', 'invoice', 'priceIncludingVat'], 'cardExternalId', 'cardStoppedAt'])
 				->whereId($e)
 				->get();
 
 			if(
 				$ePass->hasCard() === FALSE or
-				($ifCanceled and $ePass['status'] !== Pass::CANCELED)
+				($ifUnused and self::isCardUsed($ePass))
 			) {
 				Pass::model()->commit();
 				return FALSE;
@@ -2337,11 +3009,25 @@ class PassLib extends PassCrud {
 
 	}
 
+	// La carte sert encore : l'abonnement n'est pas résilié et une de ses échéances reste à régler (`PaymentLib::fill()`)
+	private static function isCardUsed(Pass $e): bool {
+
+		if($e['status'] === Pass::CANCELED) {
+			return FALSE;
+		}
+
+		PaymentLib::fill($e);
+
+		return $e['cPayment']->contains(fn(Payment $ePayment) => $ePayment['paid'] === FALSE);
+
+	}
+
 	/**
 	 * Retire chez le prestataire une carte retirée de l'abonnement (`stopCard()`), hors de toute transaction, puis en
-	 * vide l'identifiant et l'accord sous le verrou. Tant qu'une échéance est en cours de débit, la carte reste : la
-	 * reprise du débit en a besoin. Un retrait différé ou échoué garde l'identifiant, et la passe de nuit le reprend
-	 * (`forgetCards()`). Rend vrai quand plus aucune carte n'attend son retrait.
+	 * vide l'identifiant sous le verrou. La date de l'accord reste : elle dit quels débits sont ceux de cette carte
+	 * (`fillCard()`). Tant qu'une échéance est en cours de débit, la carte reste : la reprise du débit en a besoin. Un
+	 * retrait différé ou échoué garde l'identifiant, et la passe de nuit le reprend (`forgetCards()`). Rend vrai quand
+	 * plus aucune carte n'attend son retrait.
 	 */
 	public static function forgetCard(Pass $e): bool {
 
@@ -2394,9 +3080,8 @@ class PassLib extends PassCrud {
 			) {
 
 				$ePassLocked['cardExternalId'] = NULL;
-				$ePassLocked['cardConsentAt'] = NULL;
 
-				self::update($ePassLocked, ['cardExternalId', 'cardConsentAt']);
+				self::update($ePassLocked, ['cardExternalId']);
 
 			}
 
@@ -2413,19 +3098,16 @@ class PassLib extends PassCrud {
 	}
 
 	/**
-	 * La passe de nuit des cartes (`pass/cron/payment:cardCustomers`), pour les structures où le package est ouvert :
-	 * la carte d'un abonnement résilié ou dont toutes les échéances sont réglées est retirée, puis chaque carte retirée
-	 * l'est chez le prestataire. Un abonnement qui échoue ne prive pas les suivants de leur tour.
+	 * La passe de nuit des cartes (`pass/cron/payment:cardCustomers`), sur les abonnements qui gardent une carte : la carte
+	 * d'un abonnement résilié, ou qui n'a plus d'échéance à régler, est retirée (`stopCard()`), comme toute carte d'une
+	 * structure fermée, qui ne débite plus rien, puis chaque carte retirée l'est chez le prestataire. Un abonnement qui
+	 * échoue ne prive pas les suivants de leur tour.
 	 */
 	public static function forgetCards(): void {
 
-		if(PassSetting::$structures === []) {
-			return;
-		}
-
 		$cPass = Pass::model()
-			->select(['id', 'structure', 'sale', 'price', 'status', 'cardExternalId', 'cardStoppedAt'])
-			->whereStructure('IN', PassSetting::$structures)
+			->select(['id', 'structure' => ['status'], 'cardExternalId', 'cardStoppedAt'])
+			->whereStructure('IN', PassSetting::$structures, if: PassSetting::$structures !== NULL)
 			->whereCardExternalId('!=', NULL)
 			->getCollection();
 
@@ -2434,19 +3116,7 @@ class PassLib extends PassCrud {
 			try {
 
 				if($ePass->hasCard()) {
-
-					PaymentLib::fill($ePass);
-
-					$unpaid = $ePass['cPayment']->find(fn(Payment $ePayment) => $ePayment['paid'] === FALSE)->notEmpty();
-
-					// Une échéance non réglée : seul le statut résilié, lu sans verrou, fait entrer l'abonnement ici
-					if(
-						$ePass['status'] === Pass::CANCELED or
-						$unpaid === FALSE
-					) {
-						self::stopCard($ePass, ifCanceled: $unpaid);
-					}
-
+					self::stopCard($ePass, ifUnused: $ePass['structure']->active());
 				}
 
 				self::forgetCard($ePass);
@@ -2461,547 +3131,307 @@ class PassLib extends PassCrud {
 	}
 
 	/**
-	 * Les factures d'une souscription réglée après coup, émises quand sa vente change d'état de paiement
-	 * (`SaleLib::update()`, qui ne l'appelle que pour une souscription). Tant qu'elle n'est pas soldée, chaque règlement
-	 * payé reçoit sa facture d'acompte, du montant encaissé (CGI, art. 269, 2, a ; BOI-TVA-BASE-20-10, § 65) ; le
-	 * règlement qui la solde reçoit la facture finale, qui reprend les acomptes (`InvoiceLib::createFinal()`). La
-	 * facture d'acompte n'emprunte pas le geste manuel (`Sale::acceptGenerateDepositInvoice()`), qu'une souscription
-	 * n'ouvre pas : seul ce chemin la crée. Une vente déjà facturée, ou déjà reprise en comptabilité sans facture
-	 * (`accountingHash`), n'est pas touchée : elle y serait comptée deux fois.
+	 * Le tour d'une échéance, d'une vente ou d'un abonnement dans une passe (`PaymentLib::debitCards()`,
+	 * `PaymentLib::resumeCards()`, `PaymentLib::resumeWallet()`), ou après un crédit de la cagnotte
+	 * (`PaymentObserverLib::walletCreated()`). Son échec est signalé sans arrêter la passe, et la transaction qu'il laisse
+	 * ouverte est défaite avant le suivant, comme `\queue\QueueLib::run()` le fait après chaque tâche : le débit suivant,
+	 * que la carte paie, y écrirait son règlement, et rien ne la validerait. Un tour qui finit sans exception est vérifié
+	 * aussi, `PaymentLib::fallBackCard()` pouvant garder l'échec pour elle.
 	 *
-	 * La vente se relit sous verrou : deux règlements notés ensemble, par le panneau de règlement et par le
-	 * rapprochement bancaire, ne font qu'une facture chacun.
+	 * La transaction est défaite avant les avertissements, écrits en base, qui partiraient avec elle. Sous la transaction
+	 * d'un appelant, rien n'est défait : la sienne partirait avec (`\structure\StructureLib::runInPass()`).
 	 *
-	 * La facture finale attend que les acomptes de la vente soient générés, la finale ne reprenant qu'un acompte
-	 * généré (`InvoiceLib::handleDepositsBeforeCreate()`). Le règlement qui solde est validé sans elle, et la
-	 * génération du dernier acompte la crée (`invoiceAfterDeposit()`) : un PDF qui échoue ne refuse jamais un
-	 * règlement, noté par un geste comme par un webhook.
-	 *
-	 * Un règlement noté après coup à une date antérieure à la dernière facture de la structure prend la date de cette
-	 * facture, que la numérotation n'admet pas plus tôt. C'est un choix : refuser ici bloquerait l'encaissement dans le
-	 * panneau de règlement de la vente, alors qu'à l'ajout la date se corrige dans le même formulaire
-	 * (`buildPayment()`). À l'engagement aux débits, la TVA suit la date de la facture et peut alors passer sur la
-	 * période suivante celle de l'encaissement.
-	 *
-	 * Une facture refusée par `build()` ne défait pas le règlement qui l'appelle, l'argent étant reçu, par un lien de
-	 * paiement, le lecteur SumUp, le panneau ou le rapprochement : `$refused` dit ce que devient le refus
-	 * (`buildInvoiceOrRefuse()`).
-	 *
-	 * L'appelant qui écrit le règlement tient déjà l'abonnement (`lock()`), pris avant la vente comme dans `cancel()` :
-	 * la relecture de l'abonnement ici n'en est que la reprise.
+	 * @param string $subject ce que le tour traite, en tête de chaque avertissement
+	 * @param string $failure ce que l'échec dit de lui
 	 */
-	public static function invoiceOnPayment(\selling\Sale $eSale, string $refused = 'history'): void {
+	public static function runIsolated(string $subject, string $failure, \Closure $closure): void {
 
-		if(in_array($eSale['paymentStatus'], [\selling\Sale::PARTIAL_PAID, \selling\Sale::PAID, \selling\Sale::OVERPAID], TRUE) === FALSE) {
-			return;
-		}
+		$isolated = (Pass::model()->inTransaction() === FALSE);
 
-		// Une part débitée de la cagnotte n'a ni acompte ni facture : l'écriture de la cagnotte la porte
-		// (`\preaccounting\FecWalletLib`). Le mode se lit sans verrou, il ne change plus une fois l'offre souscrite.
-		if(self::isWalletBySale($eSale)) {
-			return;
-		}
-
-		$eSaleRead = \selling\Sale::model()
-			->select(['id', 'structure', 'customer', 'invoice', 'accountingHash', 'paidAt', 'paymentStatus', 'pass'])
-			->whereId($eSale)
-			->getForUpdate();
-
-		// Relu sous verrou : une lecture simple rendrait l'instantané de la transaction, d'avant une résiliation validée
-		$eSaleRead['pass'] = Pass::model()
-			->select(['status'])
-			->whereId($eSaleRead['pass'])
-			->getForUpdate();
-
-		// Ce qu'un abonnement résilié reçoit encore est une somme à rendre, pas un acompte (`PaymentLib::getOverpaid()`)
-		if(
-			$eSaleRead['invoice']->notEmpty() or
-			$eSaleRead['accountingHash'] !== NULL or
-			$eSaleRead['pass']['status'] === Pass::CANCELED
-		) {
-			return;
-		}
-
-		$eStructure = \structure\StructureLib::getById($eSaleRead['structure']['id']);
-
-		if($eSaleRead['paymentStatus'] === \selling\Sale::PARTIAL_PAID) {
-			self::invoiceDeposits($eStructure, $eSaleRead, $refused);
-			return;
-		}
-
-		$hasDepositWaiting = \selling\Invoice::model()
-			->whereDepositSale($eSaleRead)
-			->whereStatus('IN', [\selling\Invoice::DRAFT, \selling\Invoice::CONFIRMED])
-			->option('for-update')
-			->exists();
-
-		if($hasDepositWaiting) {
-			return;
-		}
-
-		$eInvoice = self::buildInvoiceOrRefuse($eSaleRead, $refused, self::getNewInvoice($eStructure, $eSaleRead['customer']), new \PropertyList('create', 'pass'), fn(\selling\Invoice $eInvoice, \PropertyList $l) => self::buildFinal($eInvoice, $eSaleRead, self::getInvoiceDate($eStructure, $eSaleRead['paidAt']), $l));
-
-		if($eInvoice->notEmpty()) {
-			\selling\InvoiceLib::create($eInvoice);
-		}
-
-	}
-
-	/**
-	 * La facture finale d'une souscription soldée pendant qu'un de ses acomptes attendait sa génération, appelée quand
-	 * un acompte vient d'être généré (`InvoiceLib::generate()`), par le geste, par la passe des factures ou par
-	 * « Valider ». Une facture d'acompte d'une vente qui n'est pas une souscription n'est pas touchée.
-	 */
-	public static function invoiceAfterDeposit(\selling\Sale $eSale): void {
-
-		self::invoiceRetry($eSale, 'history', FALSE);
-
-	}
-
-	/**
-	 * Les factures qui manquent à une souscription, reprises sous le verrou de l'abonnement puis de la vente, dans sa
-	 * propre transaction : deux reprises simultanées, par la tâche horaire et par le geste de la fiche, attendent l'une
-	 * l'autre, et la seconde trouve la facture de la première (`invoiceOnPayment()`). `$partial` admet une vente réglée en
-	 * partie, dont les acomptes refusés sont repris ; sans lui, une vente qui n'est pas soldée n'attend aucune finale.
-	 */
-	private static function invoiceRetry(\selling\Sale $eSale, string $refused, bool $partial): void {
-
-		$ePass = self::getBySale($eSale);
-
-		if($ePass->empty()) {
-			return;
-		}
-
-		\selling\Sale::model()->beginTransaction();
+		$warnings = [];
 
 		try {
-
-			// L'abonnement se verrouille avant la vente, dans l'ordre de `cancel()` et des règlements
-			// (`\payment\PaymentTransactionLib::lockPassSubscription()`)
-			self::lock($ePass);
-
-			$eSaleRead = \selling\Sale::model()
-				->select(['id', 'pass', 'duplicateOf', 'paymentStatus'])
-				->whereId($eSale)
-				->getForUpdate();
-
-			if(
-				$eSaleRead->isPassSubscription() and
-				($partial or $eSaleRead['paymentStatus'] !== \selling\Sale::PARTIAL_PAID)
-			) {
-				self::invoiceOnPayment($eSaleRead, $refused);
-			}
-
+			$closure();
 		}
 		catch(\Throwable $exception) {
-
-			// L'échec ne laisse aucune transaction ouverte à l'appelant, qui reçoit l'exception
-			\selling\Sale::model()->rollBack();
-			throw $exception;
-
+			$warnings[] = $failure.': '.$exception->getMessage();
 		}
 
-		\selling\Sale::model()->commit();
+		if($isolated and Pass::model()->inTransaction()) {
 
-	}
-
-	/**
-	 * Les factures qu'une souscription n'a pas reçues, reprises par une tâche horaire (`pass/cron/invoice`), là où la
-	 * passe des factures tourne toutes les deux secondes : une facture qui échoue toujours n'y laisse qu'un warning par
-	 * heure. Deux cas, chacun retenté pendant 24 heures, puis le producteur l'émet depuis la fiche (`invoiceByHand()`) :
-	 * - la finale d'une vente soldée, créée à la génération du dernier acompte, qui a échoué (`invoiceAfterDeposit()`) ;
-	 *   la vente est retenue sur la génération de l'acompte (`generationAt`), et seulement soldée : un acompte réglé
-	 *   normalement ne fait pas repasser une vente réglée en partie ;
-	 * - la facture refusée à un règlement, finale ou acompte, que l'historique de la vente note
-	 *   (`pass-invoice-missing`, `sellingHistory.date`) ; la reprise ne le note pas de nouveau, sans quoi un refus qui
-	 *   dure serait retenté sans fin.
-	 */
-	public static function invoiceMissing(): void {
-
-		$since = date('Y-m-d H:i:s', \Clock::shift('-1 day'));
-
-		$cSale = \selling\Sale::model()
-			->select(['id', 'paymentStatus'])
-			->whereStructure('IN', PassSetting::$structures)
-			->wherePass('!=', NULL)
-			->wherePaymentStatus('IN', [\selling\Sale::PARTIAL_PAID, \selling\Sale::PAID, \selling\Sale::OVERPAID])
-			->whereInvoice(NULL)
-			->whereAccountingHash(NULL)
-			->getCollection(index: 'id');
-
-		if($cSale->empty()) {
-			return;
-		}
-
-		$cSaleSettled = $cSale->find(fn(\selling\Sale $eSale) => $eSale['paymentStatus'] !== \selling\Sale::PARTIAL_PAID);
-
-		$saleIds = array_unique(array_merge(
-			$cSaleSettled->empty() ? [] : \selling\Invoice::model()
-				->whereDepositSale('IN', $cSaleSettled)
-				->whereStatus(\selling\Invoice::GENERATED)
-				->whereGenerationAt('>=', $since)
-				->getColumn('depositSale')
-				->getIds(),
-			\selling\History::model()
-				->whereSale('IN', $cSale)
-				->whereEvent(\selling\Event::model()->select('id')->whereFqn('pass-invoice-missing')->get())
-				->whereDate('>=', $since)
-				->getColumn('sale')
-				->getIds()
-		));
-
-		// Une facture qui échoue ne prive pas les suivantes de leur tour
-		foreach($saleIds as $saleId) {
-
+			// Une connexion perdue annule seule sa transaction, et la suite de la passe reste à faire
 			try {
-				self::invoiceRetry($cSale[$saleId], 'log', TRUE);
+				\ModuleModel::rollBackEverything();
 			}
-			catch(\Throwable $exception) {
-				trigger_error('Invoice of sale #'.$saleId.' not created: '.$exception->getMessage(), E_USER_WARNING);
+			catch(\Throwable) {
 			}
 
+			$warnings[] = 'left a transaction open';
+
+		}
+
+		foreach($warnings as $warning) {
+			trigger_error($subject.' '.$warning, E_USER_WARNING);
 		}
 
 	}
 
 	/**
-	 * La facture qui manque à une souscription non résiliée, sans facture ni reprise en comptabilité : la finale d'une
-	 * vente soldée dont aucun acompte n'attend sa génération, ou l'acompte d'un règlement payé qu'aucune facture ne
-	 * porte encore (`invoiceDeposits()`). Lue par la fiche et par `Pass::acceptInvoice()`. Quand elle manque,
-	 * `invoiceRefusal` porte la cause du dernier refus écrite à l'historique, `NULL` sans cause.
+	 * `eInvoiceFinal`, la facture de l'abonnement avec ce qu'en lit sa relance (`\selling\InvoiceLib::fillPassLate()`), qui
+	 * remplace celle des échéances. Vide sans facture.
 	 */
-	public static function fillInvoiceMissing(Pass $e): void {
+	public static function fillInvoiceFinal(Pass $e): void {
 
-		$e->expects(['status', 'offer' => ['paymentMode'], 'sale' => ['invoice', 'paymentStatus']]);
+		$e->expects(['sale' => ['invoice']]);
 
-		$eSale = $e['sale'];
+		$e['eInvoiceFinal'] = new \selling\Invoice();
 
-		if(
-			$e['offer']->isWallet() or
-			$e['status'] === Pass::CANCELED or
-			$eSale->empty() or
-			in_array($eSale['paymentStatus'], [\selling\Sale::PARTIAL_PAID, \selling\Sale::PAID, \selling\Sale::OVERPAID], TRUE) === FALSE or
-			$eSale['invoice']->notEmpty() or
-			\selling\Sale::model()
-				->whereId($eSale)
-				->whereAccountingHash(NULL)
-				->exists() === FALSE
-		) {
-			$e['invoiceMissing'] = FALSE;
-			return;
-		}
-
-		if($eSale['paymentStatus'] === \selling\Sale::PARTIAL_PAID) {
-
-			// Le filtre de `invoiceDeposits()` et de `\payment\Payment::acceptDeposit()`
-			$e['invoiceMissing'] = \payment\Payment::model()
-				->whereSale($eSale)
-				->whereSource(\payment\Payment::SALE)
-				->whereStatus(\payment\Payment::PAID)
-				->whereAmountIncludingVat('>', 0.0)
-				->whereAccountingHash(NULL)
-				->exists();
-
-		} else {
-
-			$e['invoiceMissing'] = (
-				\selling\Invoice::model()
-					->whereDepositSale($eSale)
-					->whereStatus('IN', [\selling\Invoice::DRAFT, \selling\Invoice::CONFIRMED])
-					->exists() === FALSE
-			);
-
-		}
-
-		// La cause du dernier refus, que `buildInvoiceOrRefuse()` a écrite à l'historique de la vente
-		if($e['invoiceMissing']) {
-
-			$e['invoiceRefusal'] = \selling\History::model()
-				->select('comment')
-				->join(\selling\Event::model(), 'm1.event = m2.id')
-				->where('m1.sale', $eSale)
-				->where('m2.fqn', 'pass-invoice-missing')
-				->sort(new \Sql('m1.id DESC'))
-				->get()['comment'] ?? NULL;
-
+		if($e['sale']['invoice']->notEmpty()) {
+			$e['eInvoiceFinal'] = \selling\InvoiceLib::getById($e['sale']['invoice']);
+			\selling\InvoiceLib::fillPassLate(new \Collection([$e['eInvoiceFinal']]));
 		}
 
 	}
 
 	/**
-	 * La facture émise par le producteur depuis la fiche, quand la tâche horaire a cessé de la retenter
-	 * (`invoiceMissing()`). Le refus de `build()` remonte au geste, pour que le producteur lise sa cause.
+	 * `ePaymentElement`, la pièce qui reçoit les règlements de l'abonnement, sa facture (`fillInvoiceFinal()`) ou sans elle sa
+	 * vente, avec ses liens de paiement et ce que le TPE en dit. Puis les gestes de règlement que la fiche propose, jugés ici
+	 * parce que les gardes d'une facture lisent la base :
+	 * - `paymentUpdatable`, « Changer le règlement », sur une pièce qui en a un ou qui est marquée « Ne sera pas payé ».
+	 *   Marqué sur sa vente puis facturé, l'abonnement n'a rien à changer sur sa facture, et « Noter le règlement » lève la
+	 *   marque (décidé le 2026-12-26) ;
+	 * - `neverPayable`, « Ne sera pas payé », que le panneau de « Noter le règlement » porte déjà quand l'abonnement se règle
+	 *   en une fois ;
+	 * - `linkCreatable`, « Créer un lien de paiement ».
+	 *
+	 * Le droit est celui de la pièce, que ses routes demandent, et non celui de l'abonnement. Un envoi qui attend la carte au
+	 * TPE les ferme tous : leurs panneaux se refusent jusqu'à son issue. Un débit de la carte sans issue connue
+	 * (`passCardAwaited`) aussi, et l'envoi au TPE avec eux (`\payment\TerminalUi::getReader()`).
 	 */
-	public static function invoiceByHand(Pass $e): void {
+	public static function fillPaymentElement(Pass $e): void {
 
-		$e->expects(['status', 'sale', 'offer' => ['paymentMode']]);
+		$e->expects(['structure', 'offer', 'sale', 'eInvoiceFinal', 'cPayment', 'settledPaid', 'settledDue']);
 
-		self::invoiceRetry($e['sale'], 'fail', TRUE);
+		PaymentLib::setPaymentMode(new \Collection([$e['sale']]), new \Collection([$e['id'] => $e]));
 
-		$ePassRead = new Pass([
-			'status' => $e['status'],
-			'offer' => $e['offer'],
-			'sale' => \selling\Sale::model()
-				->select(['invoice', 'paymentStatus'])
-				->whereId($e['sale'])
-				->get(),
-		]);
+		$eElement = $e['eInvoiceFinal']->empty() ? $e['sale'] : $e['eInvoiceFinal'];
 
-		self::fillInvoiceMissing($ePassRead);
+		// Un lien s'envoie et se supprime avec le droit d'écrire dans les ventes, celui d'une facture compris (`\payment\Link::canWrite()`)
+		$eElement['cLink'] = new \payment\Link(['structure' => $e['structure']])->canWrite() ? \payment\LinkLib::getByElement($eElement) : new \Collection();
 
-		if($ePassRead['invoiceMissing']) {
-			Pass::fail('invoice.missing');
-		}
+		\payment\TerminalLib::applyToElements(new \Collection([$eElement['id'] => $eElement]));
+
+		// La garde du lien et du TPE, comme leurs routes la jugent
+		$eElement['passCardAwaited'] = ($eElement->acceptPaymentOutsideDebit() === FALSE);
+
+		$isOpen = (
+			$eElement->canUpdatePayment() and
+			$eElement['isReaderSent'] === FALSE and
+			$eElement['passCardAwaited'] === FALSE
+		);
+		$isInvoice = ($eElement instanceof \selling\Invoice);
+
+		$e['ePaymentElement'] = $eElement;
+
+		$e['paymentUpdatable'] = (
+			$isOpen and
+			($eElement['cPayment']->notEmpty() or $eElement['paymentStatus'] === \selling\Sale::NEVER_PAID) and
+			$eElement->acceptUpdatePayment() and
+			($isInvoice ? $eElement->acceptDisplayPayment() : $eElement->acceptManualPayment())
+		);
+
+		// Marqué sur sa vente puis facturé, l'abonnement garde sa marque, que sa facture ne porte pas (`Pass::isNeverPaid()`)
+		$e['neverPayable'] = (
+			$isOpen and
+			$e->getSettledRemaining() > 0.0 and
+			$e->isPaidOnce() === FALSE and
+			$e->isNeverPaid() === FALSE and
+			$eElement->acceptNeverPaid() and
+			($isInvoice or $eElement->acceptManualPayment())
+		);
+
+		$e['linkCreatable'] = (
+			$isOpen and
+			$e->getSettledRemaining() > 0.0 and
+			$eElement->acceptDisplayPaymentLink()
+		);
 
 	}
 
 	/**
-	 * Une facture d'acompte par règlement payé que la souscription n'a pas encore facturé, celui-ci gardant sa vente
-	 * (`\payment\PaymentTransactionLib::associateDepositInvoice()`). Elle est générée dès que la transaction du geste
-	 * est validée, comme une facture d'acompte de vente générée par `InvoiceLib::create()` après son propre commit
-	 * (`selling/lib/Invoice.l.php:742-750`) : le PDF ne se rend pas sous les verrous du geste, et son échec ne défait pas
-	 * le règlement. Pas plus tard, par la passe des factures : le règlement qui solde peut suivre de peu, et la facture
-	 * finale attend alors la génération (`invoiceOnPayment()`).
+	 * Ce qui ferme chaque vente d'abonnement de `$cSale` à la facture, indexé par elle, NULL quand rien ne la ferme, sous le
+	 * nom de l'étape de `\selling\Invoice::sales` qui le dit :
+	 * - `passWallet`, réglé par la cagnotte, l'abonnement n'a ni facture ni facture d'avoir ;
+	 * - `passNotInvoiced`, un avoir attend la facture de l'abonnement, que la sienne corrige (CGI, art. 289, I, 5) ;
+	 * - `passCard`, la carte du client est enregistrée et l'abonnement doit encore (`getPassesCardUsed()`) ;
+	 * - `passCardProcessing`, un débit est déjà parti ;
+	 * - `passCanceled`, toutes les livraisons sont annulées : rien à facturer, ni pour l'abonnement ni pour son avoir, sauf
+	 *   un acompte déjà facturé que la facture reprend (décidé le 2026-12-25).
+	 *
+	 * Avec `$lock`, les abonnements se relisent sous leur verrou, pris avant celui de leurs ventes comme dans `cancel()` : la
+	 * carte du client s'enregistre sous le même (`lockCard()`). Le nombre de requêtes ne dépend pas de celui des ventes, et
+	 * une liste sans abonnement n'en fait aucune.
+	 *
+	 * @return array<int, ?string>
 	 */
-	private static function invoiceDeposits(\structure\Structure $eStructure, \selling\Sale $eSale, string $refused): void {
+	public static function getInvoiceRefusals(\Collection $cSale, bool $lock = FALSE): array {
 
-		$cPayment = \payment\Payment::model()
-			->select(['id', 'source', 'status', 'amountIncludingVat', 'paidAt', 'accountingHash'])
-			->whereSale($eSale)
-			->whereSource(\payment\Payment::SALE)
-			->whereStatus(\payment\Payment::PAID)
-			->sort(['paidAt' => SORT_ASC, 'id' => SORT_ASC])
-			->option('for-update')
-			->getCollection();
+		$cSalePass = $cSale->find(fn(\selling\Sale $eSale) => $eSale->hasPass());
 
-		if($cPayment->empty()) {
-			return;
+		if($cSalePass->empty()) {
+			return [];
 		}
 
-		$eSaleDeposit = \selling\SaleLib::getById($eSale['id']);
-		$eCustomer = \selling\CustomerLib::getById($eSale['customer']['id']);
+		$mPass = Pass::model()
+			->select([
+				'id', 'structure', 'status', 'cardExternalId', 'cardStoppedAt',
+				'offer' => ['paymentMode'],
+				'sale' => ['invoice', 'priceIncludingVat'],
+			])
+			->whereId('IN', $cSalePass->getColumnCollection('pass'));
 
-		foreach($cPayment as $ePayment) {
+		if($lock) {
+			$mPass->option('for-update');
+		}
 
-			// Un règlement déjà repris en comptabilité y est compté : une facture d'acompte le compterait deux fois
-			if(
-				$ePayment->acceptDeposit() === FALSE or
-				$ePayment['accountingHash'] !== NULL
-			) {
-				continue;
+		$cPass = $mPass->getCollection(index: 'id');
+
+		$passesCard = self::getPassesCardUsed($cPass);
+
+		$passesProcessing = Payment::model()
+			->select('pass')
+			->wherePass('IN', $cPass)
+			->whereCard(Payment::PROCESSING)
+			->getCollection()
+			->getColumnCollection('pass')
+			->getIds();
+
+		$passesDelivered = Delivery::model()
+			->select('pass')
+			->wherePass('IN', $cPass)
+			->whereStatus('!=', Delivery::CANCELED)
+			->group('pass')
+			->getCollection()
+			->getColumnCollection('pass')
+			->getIds();
+
+		$cSaleCanceled = $cPass
+			->find(fn(Pass $ePass) => in_array($ePass['id'], $passesDelivered, TRUE) === FALSE)
+			->getColumnCollection('sale');
+
+		$salesCanceled = array_diff($cSaleCanceled->getIds(), self::getSalesDepositNotCredited($cSaleCanceled));
+
+		$refusals = [];
+
+		foreach($cSalePass as $eSale) {
+
+			$ePass = $cPass[$eSale['pass']['id']];
+			$isCreditNote = $eSale->isPassCreditNote();
+
+			if($ePass['offer']->isWallet()) {
+				$refusal = 'passWallet';
+			} else if($isCreditNote and $ePass['sale']['invoice']->notEmpty()) {
+				$refusal = NULL;
+			} else if($isCreditNote === FALSE and in_array($ePass['id'], $passesCard, TRUE)) {
+				$refusal = 'passCard';
+			} else if($isCreditNote === FALSE and in_array($ePass['id'], $passesProcessing, TRUE)) {
+				$refusal = 'passCardProcessing';
+			} else if(in_array($ePass['sale']['id'], $salesCanceled, TRUE)) {
+				$refusal = 'passCanceled';
+			} else {
+				$refusal = $isCreditNote ? 'passNotInvoiced' : NULL;
 			}
 
-			$eInvoice = \selling\InvoiceLib::getNew($eStructure, \selling\Invoice::DEPOSIT)->merge([
-				'customer' => $eCustomer,
-				'generation' => \selling\Invoice::WAITING,
-				'depositSale' => $eSaleDeposit,
-				'depositPayment' => $ePayment,
-			]);
-
-			$properties = array_values(array_diff(\selling\InvoiceLib::getPropertiesCreate()($eInvoice), ['header', 'footer']));
-
-			// Un acompte refusé laisse son règlement en source vente, que la reprise retrouve
-			$eInvoice = self::buildInvoiceOrRefuse($eSale, $refused, $eInvoice, new \PropertyList(), function(\selling\Invoice $eInvoice, \PropertyList $l) use($properties, $eStructure, $ePayment): void {
-
-				$eInvoice->build($properties, [
-					'date' => self::getInvoiceDate($eStructure, $ePayment['paidAt']),
-					'status' => \selling\Invoice::CONFIRMED,
-				], $l);
-
-			});
-
-			if($eInvoice->empty()) {
-				continue;
-			}
-
-			\selling\InvoiceLib::create($eInvoice);
-
-			// Rien n'en sort en exception : le règlement est déjà validé, et une exception ferait échouer le geste
-			// (`Module::afterCommit()`), puis rejouer un webhook de lien déjà encaissé
-			\selling\Invoice::model()->afterCommit('pass-deposit-'.$eInvoice['id'], function() use($eInvoice) {
-
-				try {
-
-					$eInvoice['customer'] = \selling\CustomerLib::getById($eInvoice['customer']['id']);
-					$eInvoice['structure'] = \structure\StructureLib::getById($eInvoice['structure']['id']);
-
-					\selling\InvoiceLib::generate($eInvoice);
-
-				}
-				catch(\Throwable $exception) {
-					trigger_error('Deposit invoice #'.$eInvoice['id'].' not generated: '.$exception->getMessage(), E_USER_WARNING);
-				}
-
-			});
+			$refusals[$eSale['id']] = $refusal;
 
 		}
 
+		return $refusals;
+
 	}
 
-	private static function getInvoiceDate(\structure\Structure $eStructure, string $paidAt): string {
+	// Le refus d'une seule vente (`getInvoiceRefusals()`)
+	public static function getInvoiceRefusal(\selling\Sale $eSale, bool $lock = FALSE): ?string {
 
-		$lastDate = \selling\InvoiceLib::getLastDate($eStructure);
-
-		return ($lastDate !== NULL and $paidAt < $lastDate) ? $lastDate : $paidAt;
+		return self::getInvoiceRefusals(new \Collection([$eSale['id'] => $eSale]), $lock)[$eSale['id']] ?? NULL;
 
 	}
 
 	/**
-	 * La facture de la souscription, validée à la date du règlement comme la cotisation d'une AMAP réglée au bureau :
-	 * les conditions de paiement, l'en-tête et le pied restent ceux de la configuration de la structure.
+	 * Le refus de chaque vente d'un écran, sous `invoiceRefusal` : « Facture + » s'y tait
+	 * (`\selling\Sale::acceptGenerateInvoice()`), et la fiche de l'abonnement dit pourquoi. Une vente facturée n'est pas relue.
 	 */
-	private static function buildInvoice(\structure\Structure $eStructure, \selling\Customer $eCustomer, \selling\Sale $eSale, string $date): \selling\Invoice {
+	public static function fillInvoiceRefusals(\Collection $cSale): void {
 
-		$eInvoice = self::getNewInvoice($eStructure, $eCustomer);
+		$refusals = self::getInvoiceRefusals($cSale->find(fn(\selling\Sale $eSale) => $eSale['invoice']->empty()));
 
-		self::buildFinal($eInvoice, $eSale, $date, new \PropertyList('create', 'pass'));
-
-		return $eInvoice;
+		foreach($cSale as $eSale) {
+			$eSale['invoiceRefusal'] = $refusals[$eSale['id']] ?? NULL;
+		}
 
 	}
 
-	private static function getNewInvoice(\structure\Structure $eStructure, \selling\Customer $eCustomer): \selling\Invoice {
+	/**
+	 * Les abonnements dont une carte est enregistrée et qui doivent encore, lus en une fois pour toute une liste, quand
+	 * `isCardUsed()` lit l'échéancier d'un seul. Une échéance à régler est toujours due : la carte qu'il dit utile est donc
+	 * ici. Seul s'y ajoute l'abonnement qui doit sans qu'aucune échéance le demande (`PaymentLib::getTruncationTarget()`),
+	 * dont la facture attend le retrait de la carte, au plus tard par la passe de nuit (`forgetCards()`).
+	 *
+	 * Le débit s'écrit sur la vente (`\payment\PaymentOnlineLib::payByPaymentIntentId()`), que la facture ne compte plus
+	 * une fois créée : ce refus se lève quand il s'écrira sur la facture.
+	 */
+	private static function getPassesCardUsed(\Collection $cPass): array {
 
-		return \selling\InvoiceLib::getNew($eStructure, \selling\Invoice::FINAL)->merge([
+		$cPassCard = $cPass->find(fn(Pass $ePass) => ($ePass->hasCard() and $ePass['status'] !== Pass::CANCELED), clone: FALSE);
+
+		PaymentLib::fillSettledByPasses($cPassCard);
+
+		return $cPassCard
+			->find(fn(Pass $ePass) => $ePass['isSettled'] === FALSE)
+			->getIds();
+
+	}
+
+	/**
+	 * La facture de la souscription, ou de l'avoir de ses livraisons, validée à `$date` : les conditions de paiement,
+	 * l'en-tête et le pied restent ceux de la configuration de la structure. `$dueAt`, l'échéance de la facture de la
+	 * souscription (`PaymentLib::getFinalDueAt()`), un avoir gardant sa date.
+	 */
+	private static function buildInvoice(\structure\Structure $eStructure, \selling\Customer $eCustomer, \selling\Sale $eSale, string $date, ?string $dueAt = NULL): \selling\Invoice {
+
+		$eInvoice = \selling\InvoiceLib::getNew($eStructure, \selling\Invoice::FINAL)->merge([
 			'customer' => \selling\CustomerLib::getById($eCustomer['id']),
 		]);
-
-	}
-
-	private static function buildFinal(\selling\Invoice $eInvoice, \selling\Sale $eSale, string $date, \PropertyList $l): void {
 
 		$properties = array_values(array_diff(\selling\InvoiceLib::getPropertiesCreate()($eInvoice), ['paymentCondition', 'header', 'footer']));
 
 		$eInvoice->build($properties, [
 			'sales' => [$eSale['id']],
 			'date' => $date,
-			'dueDate' => $date,
+			'dueDate' => $dueAt ?? $date,
 			'status' => \selling\Invoice::CONFIRMED,
-		], $l);
+		], new \PropertyList('create', 'pass'));
 
 		$eInvoice['generation'] = \selling\Invoice::WAITING;
 
-	}
-
-	/**
-	 * La facture `$eInvoice` que `$build` construit dans `$l`, ou une facture vide quand `build()` la refuse. `$refused` dit
-	 * ce que devient le refus :
-	 * - `fail` le lève au geste, pour que le producteur lise la cause (`invoiceByHand()`), et `invoiceRetry()`, qui a
-	 *   ouvert la transaction, la défait ;
-	 * - `history` garde le règlement qui appelle, l'argent étant reçu, et pose « Facture d'abonnement non émise » à
-	 *   l'historique de la vente, avec le message du refus, d'où la tâche horaire compte ses 24 heures (`invoiceMissing()`) ;
-	 * - `log`, celui de la tâche horaire, garde le règlement sans reposer l'historique.
-	 * Le refus est journalisé par un warning dans les deux derniers cas. Il sort de `build()` en exception (`failThrows()`)
-	 * et non par un `FailWatch` : `Fail::log()` compte un refus pour tous les `FailWatch` vivants, et celui du geste qui
-	 * règle (panneau, rapprochement) échouerait sur la facture alors que le règlement est gardé. La levée prend aussi le
-	 * refus que `build()` ne note pas dans `$l`, celui de l'annuaire de la facturation électronique injoignable
-	 * (`selling\Invoice::properties()`, `PlatformUnreachableException`), qu'une coupure par `Fail::disable()` taisait en
-	 * laissant écrire la facture. `Fail::log()` lit la coupure avant la levée : sous un `Fail::disable()` ouvert par un
-	 * appelant (aucun aujourd'hui), la levée se tait, `$l` relue en second rattrape les refus de propriété, pas celui de
-	 * l'annuaire, et la facture s'écrit.
-	 */
-	private static function buildInvoiceOrRefuse(\selling\Sale $eSale, string $refused, \selling\Invoice $eInvoice, \PropertyList $l, \Closure $build): \selling\Invoice {
-
-		if($refused === 'fail') {
-
-			$fw = new \FailWatch();
-
-			$build($eInvoice, $l);
-
-			$fw->validate();
-
-			return $eInvoice;
-
-		}
-
-		$failName = NULL;
-
-		try {
-			self::failThrows(fn() => $build($eInvoice, $l));
-		}
-		catch(\Exception $exception) {
-
-			// `Fail::bazooka()` lève une `\Exception` nue dont le message est le nom du refus, toute autre remonte
-			if(
-				$exception::class !== \Exception::class or
-				preg_match('/^([a-z][a-zA-Z0-9]*\\\\)?[A-Z][a-zA-Z0-9]*::[a-zA-Z0-9.]+$/', $exception->getMessage()) === 0
-			) {
-				throw $exception;
-			}
-
-			$failName = $exception->getMessage();
-
-		}
-
-		if($failName === NULL and $l->getInvalid() === []) {
-			return $eInvoice;
-		}
-
-		trigger_error('Invoice of pass sale #'.$eSale['id'].' refused: '.($failName ?? implode(', ', $l->getInvalidMessages())), E_USER_WARNING);
-
-		if($refused === 'history') {
-			\selling\HistoryLib::createByElement($eSale, 'pass-invoice-missing', $failName === NULL ? NULL : self::getRefusalMessage($eInvoice, $failName));
-		}
-
-		return new \selling\Invoice();
-
-	}
-
-	/**
-	 * Le message du refus, celui que le geste afficherait, pour l'historique de la vente. Un refus de propriété arrive à
-	 * `Fail::log()` avec la facture en premier argument (`\Element::build()`), que `date.past` lit pour dire la date de la
-	 * dernière facture ; la levée ne garde que le nom du refus, la facture est donc redonnée ici. Sans namespace, le nom
-	 * est celui d'un refus du module de la facture. Le texte est gardé sans balise, l'historique l'échappant à l'affichage.
-	 */
-	private static function getRefusalMessage(\selling\Invoice $eInvoice, string $failName): ?string {
-
-		if(str_contains($failName, '\\')) {
-			[$package, $failName] = explode('\\', $failName, 2);
-		} else {
-			$package = strstr($eInvoice->getModule(), '\\', TRUE);
-		}
-
-		// Sans entrée dans l'alerte, `getMessage()` rend NULL, et l'entrée reste sans commentaire
-		return html_entity_decode(strip_tags(new \FailWatch()->getMessage($package, $failName, [$eInvoice]) ?? '')) ?: NULL;
-
-	}
-
-	/**
-	 * Exécute `$callback` en levant au premier refus, sans l'écrire dans la pile des fails (`Fail::bazooka()`). Seule la
-	 * sortie de la première coupure rend la main à `Fail::dove()`, d'où le compteur, qu'une coupure imbriquée ne rouvre
-	 * pas trop tôt. Forme de `\pdp\SuperpdpLib::withoutFail()`.
-	 */
-	private static function failThrows(\Closure $callback): mixed {
-
-		if(self::$failDepth++ === 0) {
-			\Fail::bazooka();
-		}
-
-		try {
-			return $callback();
-		} finally {
-
-			if(--self::$failDepth === 0) {
-				\Fail::dove();
-			}
-
-		}
+		return $eInvoice;
 
 	}
 
 	/**
 	 * Ce que le panneau « Résilier » propose et annonce, sur un abonnement dont les échéances sont lues
-	 * (`PaymentLib::fill()`). `planned`, les livraisons à faire ; `done`, les faites ; `refunded`, ce que rendraient les
-	 * avoirs d'acompte d'un arrêt sans livraison prise. `cCancelEnd`, les « Dernière livraison prise » proposées
-	 * (`getCancelEnds()`), chacune avec `effects`, ce que la résiliation ferait (`getCancelEffects()`) ; `cancelEnd`,
-	 * la première, choisie d'avance.
+	 * (`PaymentLib::fill()`). `planned`, les livraisons à faire ; `done`, les faites ; `cInvoiceRefunded`, les factures
+	 * d'acompte qu'un arrêt sans livraison prise corrigerait, un avoir chacune, et `refunded`, ce qu'il rendrait au client,
+	 * tout ce qu'il a réglé ; `saleKept`, si la vente resterait, corrigée d'un avoir (`isSaleKept()`). `cCancelEnd`, les
+	 * « Dernière livraison prise » proposées (`getCancelEnds()`), chacune avec `effects`, ce que la résiliation ferait
+	 * (`getCancelEffects()`) ; `cancelEnd`, la première, choisie d'avance.
 	 */
 	public static function fillCancel(Pass $e): void {
 
 		$e->expects(['price', 'sale', 'cPayment', 'offer' => ['paymentMode']]);
 
 		$eSale = \selling\Sale::model()
-			->select(['id', 'structure', 'invoice', 'priceIncludingVat'])
+			->select(['id', 'structure', 'invoice', 'priceIncludingVat', 'accountingHash'])
 			->whereId($e['sale'])
 			->get();
 
@@ -3016,9 +3446,17 @@ class PassLib extends PassCrud {
 
 		$e['done'] = $cDeliveryDone->count();
 		$e['positionsDone'] = $cDeliveryDone->getColumn('position');
-		$cInvoiceRefunded = ($e['done'] === 0 and $e['offer']->isWallet() === FALSE) ? self::getDepositsRefunded($eSale) : new \Collection();
-		$e['refunded'] = $cInvoiceRefunded->sum('priceIncludingVat');
-		$e['refundedDeposits'] = $cInvoiceRefunded->count();
+
+		$cSaleCredit = PaymentLib::getCreditNotes($eSale);
+		$paid = PaymentLib::getPaid($eSale, $cSaleCredit);
+
+		// Avec une facture finale, le trop-perçu se rembourse après la résiliation (`refundOverpaid()`)
+		$isRefunded = ($e['done'] === 0 and $e['offer']->isWallet() === FALSE and $eSale['invoice']->empty());
+
+		$e['cInvoiceRefunded'] = $isRefunded ? self::getDepositsRefunded($eSale) : new \Collection();
+		$e['refunded'] = $isRefunded ? max(0.0, $paid) : 0.0;
+		$e['saleKept'] = ($isRefunded and self::isSaleKept($eSale, $cSaleCredit));
+
 		$e['cCancelEnd'] = self::getCancelEnds($cDelivery);
 		$e['cancelEnd'] = $e['cCancelEnd']->empty() ? 0 : $e['cCancelEnd']->first()['id'];
 
@@ -3026,8 +3464,8 @@ class PassLib extends PassCrud {
 			return;
 		}
 
-		$due = ($eSale['invoice']->empty()) ? $eSale['priceIncludingVat'] : PaymentLib::getDue($e, $eSale);
-		$paid = PaymentLib::getPaid($eSale);
+		// La résiliation écrit un avoir : la souscription se lira après lui, donc sur son prix (`PaymentLib::getDue()`)
+		$due = PaymentLib::getPriceCredited($eSale, $cSaleCredit);
 
 		// L'écart qu'un avoir ancien a laissé, que l'avoir de chaque résiliation proposée retient (`getRefundRates()`)
 		$e['refundGap'] = self::getRefundGap($e);
@@ -3036,7 +3474,7 @@ class PassLib extends PassCrud {
 
 			$cDeliveryCanceled = $cDeliveryPlanned->find(fn(Delivery $eDelivery) => $eDelivery['rank'] > $eDeliveryEnd['rank']);
 
-			$eDeliveryEnd['effects'] = self::getCancelEffects($e, $eSale, $cDeliveryCanceled, $cDeliveryPlanned->count() - $cDeliveryCanceled->count(), $due, $paid);
+			$eDeliveryEnd['effects'] = self::getCancelEffects($e, $eSale, $cDeliveryCanceled, $cDeliveryPlanned->count() - $cDeliveryCanceled->count(), $due, $paid, $cSaleCredit);
 
 		}
 
@@ -3075,15 +3513,18 @@ class PassLib extends PassCrud {
 	}
 
 	/**
-	 * Ce que ferait la résiliation qui annule `$cDeliveryCanceled` et en laisse `$kept`
-	 * à faire, comme `cancel()` :
-	 * `credit`, l'avoir de leur prix, ou rien quand aucune livraison n'est prise et que la souscription n'a pas sa
-	 * finale, ses acomptes étant alors rendus ; `cPaymentRemoved` et `paymentsRemoved`, les échéances pas encore payées
-	 * que `PaymentLib::truncate()` retirerait ou réduirait (`paymentsReduced`), et de combien, une échéance payée
-	 * restant en place (`PaymentLib::getTruncationTarget()`) ; `overpaid`, ce que le
-	 * client a réglé au-delà de ce qu'il devra, à lui rendre (`PaymentLib::getOverpaid()`).
+	 * Ce que ferait la résiliation qui annule `$cDeliveryCanceled` et en laisse `$kept` à faire, comme `cancel()` :
+	 * `taken`, si une livraison est prise ou que la souscription a sa facture finale, sans rien rendre elle-même ;
+	 * `final`, la finale qu'elle émet, au prix de tout l'abonnement, quand un acompte est facturé sans elle
+	 * (`Pass::isDepositInvoiced()`) ; `credit`, l'avoir de leur prix, ou rien quand la vente s'annule (`isSaleKept()`) ;
+	 * `cPaymentRemoved` et `paymentsRemoved`, les échéances pas encore payées que `PaymentLib::truncate()` retirerait ou
+	 * réduirait (`paymentsReduced`), et de combien, une échéance payée restant en place
+	 * (`PaymentLib::getTruncationTarget()`) ; `overpaid`, ce que le client a réglé au-delà de ce qu'il devra, à lui rendre
+	 * ensuite (`PaymentLib::getOverpaid()`), rien quand la résiliation le rend elle-même (`refunded`, `fillCancel()`), ou
+	 * `remaining`, ce qu'il devra encore, le reste dû de sa fiche une fois résilié (`Pass::getSettledRemaining()`).
+	 * `$paid` est le réglé net de ce que ses avoirs de livraisons `$cSaleCredit` ont rendu.
 	 */
-	private static function getCancelEffects(Pass $e, \selling\Sale $eSale, \Collection $cDeliveryCanceled, int $kept, float $due, float $paid): array {
+	private static function getCancelEffects(Pass $e, \selling\Sale $eSale, \Collection $cDeliveryCanceled, int $kept, float $due, float $paid, \Collection $cSaleCredit): array {
 
 		$taken = ($e['done'] > 0 or $kept > 0 or $eSale['invoice']->notEmpty());
 
@@ -3096,26 +3537,24 @@ class PassLib extends PassCrud {
 				'taken' => $taken,
 				'kept' => $kept,
 				'cDeliveryCanceled' => $cDeliveryCanceled,
+				'final' => 0.0,
 				'credit' => 0.0,
 				'cPaymentRemoved' => new \Collection(),
 				'paymentsRemoved' => 0.0,
 				'paymentsReduced' => FALSE,
 				'overpaid' => 0.0,
+				'remaining' => 0.0,
 				'walletDue' => max(0.0, round(DeliveryLib::getCumulatedByPositions($e, $e['positionsDone']) - $paid, 2)),
 				'walletRefunded' => self::getWalletOverpaid($e, $e['positionsDone'], $paid),
 			];
 
 		}
 
-		$credit = 0.0;
-
-		if($taken) {
-
+		if($taken or $e['saleKept']) {
 			$credit = round(array_sum(self::getRefundRates($e, $cDeliveryCanceled, $e['refundGap'])), 2);
-
 			$dueAfter = round($due - $credit, 2);
-
 		} else {
+			$credit = 0.0;
 			$dueAfter = 0.0;
 		}
 
@@ -3124,58 +3563,154 @@ class PassLib extends PassCrud {
 		if($e['cPayment']->empty()) {
 			$received = NULL;
 		} else {
-			$received = $taken ? $e['paymentPaid'] : max(0.0, round($e['paymentPaid'] - $e['refunded'], 2));
+			$received = $taken ? $e['paymentPaid'] : max(0.0, round($e['paymentPaid'] - $e['cInvoiceRefunded']->sum('priceIncludingVat'), 2));
 		}
 
-		$truncation = PaymentLib::getTruncation($e['cPayment'], PaymentLib::getTruncationTarget($e['price'], $dueAfter, $received));
+		$refunded = abs(PaymentLib::getRefundedOnCreditNotes($cSaleCredit));
+
+		$truncation = PaymentLib::getTruncation($e['cPayment'], PaymentLib::getTruncationTarget($e['price'], $dueAfter, $received, $refunded));
+
+		// Sans livraison prise, tout est rendu ou rien n'a été réglé, et la vente ne demande plus rien
+		$advance = $taken ? round($paid - $dueAfter, 2) : 0.0;
 
 		return [
 			'taken' => $taken,
 			'kept' => $kept,
 			'cDeliveryCanceled' => $cDeliveryCanceled,
+			'final' => ($taken and $e->isDepositInvoiced()) ? $eSale['priceIncludingVat'] : 0.0,
 			'credit' => $credit,
 			'cPaymentRemoved' => $truncation['cPaymentUnpaid'],
 			'paymentsRemoved' => $truncation['unpaid'],
 			'paymentsReduced' => $truncation['reduced'],
-			'overpaid' => $taken ? max(0.0, round($paid - $dueAfter, 2)) : 0.0,
+			'overpaid' => max(0.0, $advance),
+			'remaining' => max(0.0, -$advance),
 		];
 
 	}
 
 	/**
-	 * Les factures d'acompte que rendent les avoirs d'une résiliation sans livraison prise, quand la souscription n'a
-	 * pas sa finale. Sinon la finale reprend les acomptes, et l'avoir des livraisons annulées la
-	 * corrige (`refund()`).
+	 * Résilier sans livraison prise ni facture finale garde la vente, livrée et corrigée d'un avoir, dès qu'elle a reçu un
+	 * règlement, même rendu depuis, qu'un avoir la corrige déjà ou que la comptabilité l'a reprise. Annulée, elle perdrait le
+	 * rapprochement bancaire de ses règlements (`\bank\SellingObserverLib`), que l'import en comptabilité écarterait, son
+	 * avoir resterait seul, et ses écritures garderaient une créance qu'aucune pièce ne solderait. Jamais réglée ni entrée en
+	 * comptabilité, elle s'annule.
 	 */
-	private static function getDepositsRefunded(\selling\Sale $eSale): \Collection {
+	private static function isSaleKept(\selling\Sale $eSale, \Collection $cSaleCredit): bool {
+
+		$eSale->expects(['accountingHash']);
+
+		return (
+			$cSaleCredit->notEmpty() or
+			$eSale['accountingHash'] !== NULL or
+			\payment\Payment::model()
+				->whereStructure($eSale['structure'])
+				->whereSale($eSale)
+				->whereStatus(\payment\Payment::PAID)
+				->exists()
+		);
+
+	}
+
+	/**
+	 * Les factures d'acompte que rendent les avoirs d'une résiliation sans livraison prise, quand la souscription n'a pas sa
+	 * finale. Sinon la finale reprend les acomptes, et l'avoir des livraisons annulées la corrige (`refund()`).
+	 */
+	public static function getDepositsRefunded(\selling\Sale $eSale, ?array $properties = NULL): \Collection {
 
 		if($eSale['invoice']->notEmpty()) {
 			return new \Collection();
 		}
 
-		return self::getDepositsToCredit($eSale);
+		return self::getDepositsToCredit($eSale, $properties);
 
 	}
 
 	// Les factures d'acompte de la souscription qu'aucun avoir d'acompte ne corrige encore, entières pour en écrire l'avoir
 	private static function getDepositsToCredit(\selling\Sale $eSale, ?array $properties = NULL): \Collection {
 
-		return \selling\Invoice::model()
+		return self::whereDepositNotCredited(new \Collection([$eSale]))
 			->select($properties ?? \selling\Invoice::getSelection())
-			->whereDepositSale($eSale)
-			->whereCreditNoteOf(NULL)
 			->whereStatus(\selling\Invoice::GENERATED)
-			->where('NOT '.new \selling\InvoiceModel()
-				->where('s1.creditNoteOf', new \Sql('m1.id'))
-				->where('s1.status', '!=', \selling\Invoice::CANCELED)
-				->existsSql())
 			->sort(['id' => SORT_ASC])
 			->getCollection();
 
 	}
 
+	// Une facture d'acompte de la souscription n'a pas d'avoir, déjà générée ou en attente de l'être (`Pass::isDepositInvoiced()`)
+	public static function hasDepositNotCredited(\selling\Sale $eSale): bool {
+
+		return self::whereDepositNotCredited(new \Collection([$eSale]))
+			->whereStatus('!=', \selling\Invoice::CANCELED)
+			->exists();
+
+	}
+
+	/**
+	 * `hasDepositNotCredited()` pour les livraisons d'une liste dont l'écran propose l'annulation : celles à faire d'un
+	 * abonnement résilié, ou restées sur une date fermée. Leurs abonnements reçoivent `depositInvoiced`, que
+	 * `Pass::isDepositInvoiced()` lirait sinon un par un. Une requête, aucune quand aucun n'attend de facture. Avec `$all`, toutes
+	 * celles à faire, que le geste d'une date entière propose d'annuler (`DeliveryLib::fillCancelRefusals()`).
+	 */
+	public static function fillDepositInvoiced(\Collection $cDelivery, bool $all = FALSE): void {
+
+		$cSale = $cDelivery
+			->find(fn(Delivery $eDelivery) => (
+				$eDelivery['status'] === Delivery::PLANNED and
+				($all or $eDelivery['pass']['canceledAt'] !== NULL or $eDelivery->isOnClosedDate()) and
+				$eDelivery['pass']['offer']->isWallet() === FALSE and
+				$eDelivery['pass']['sale']['invoice']->empty()
+			))
+			->getColumnCollection('pass')
+			->getColumnCollection('sale', 'sale');
+
+		if($cSale->empty()) {
+			return;
+		}
+
+		$sales = self::getSalesDepositNotCredited($cSale);
+
+		foreach($cDelivery as $eDelivery) {
+
+			$ePass = $eDelivery['pass'];
+
+			if($cSale->offsetExists($ePass['sale']['id'])) {
+				$ePass['depositInvoiced'] = in_array($ePass['sale']['id'], $sales, TRUE);
+			}
+
+		}
+
+	}
+
+	// Les souscriptions de `$cSale` que retient `hasDepositNotCredited()`
+	private static function getSalesDepositNotCredited(\Collection $cSale): array {
+
+		if($cSale->empty()) {
+			return [];
+		}
+
+		return self::whereDepositNotCredited($cSale)
+			->select(['id', 'depositSale'])
+			->whereStatus('!=', \selling\Invoice::CANCELED)
+			->getCollection()
+			->getColumnCollection('depositSale')
+			->getIds();
+
+	}
+
+	private static function whereDepositNotCredited(\Collection $cSale): \selling\InvoiceModel {
+
+		return \selling\Invoice::model()
+			->whereDepositSale('IN', $cSale)
+			->whereCreditNoteOf(NULL)
+			->where('NOT '.new \selling\InvoiceModel()
+				->where('s1.creditNoteOf', new \Sql('m1.id'))
+				->where('s1.status', '!=', \selling\Invoice::CANCELED)
+				->existsSql());
+
+	}
+
 	// Une facture d'acompte de la souscription attend encore sa génération : la finale ou un avoir la compteraient avant elle
-	private static function hasDepositWaiting(\selling\Sale $eSale): bool {
+	public static function hasDepositWaiting(\selling\Sale $eSale): bool {
 
 		return \selling\Invoice::model()
 			->whereDepositSale($eSale)
@@ -3185,190 +3720,82 @@ class PassLib extends PassCrud {
 	}
 
 	/**
-	 * « Annuler un règlement » : les factures d'acompte dont le règlement, noté à la main, peut encore être annulé
-	 * (chèque revenu impayé, saisie fausse), dans `cInvoiceDepositCancel`, indexées par ce règlement (`depositPayment`),
-	 * chacune avec `cPaymentDue`, les échéances qui redeviendraient à régler. L'abonnement a ses échéances lues
-	 * (`PaymentLib::fill()`).
+	 * Aucun paiement n'attend au TPE sur la souscription, la garde de « Résilier » et d'« Annuler la livraison »
+	 * (`DeliveryLib::cancel()`), sous les verrous de l'abonnement et de la vente. Le refus nomme la pièce envoyée : l'envoi
+	 * d'une facture se voit et s'annule sur la page de la facture, jamais sur celle de sa vente. La facture se lit sans
+	 * verrou : un envoi prend l'abonnement avant elle, aucun ne nait pendant le geste.
 	 */
-	public static function fillDepositsToCancel(Pass $e): void {
+	public static function checkNotSentToTerminal(\selling\Sale $eSale): bool {
 
-		$e->expects(['status', 'canceledAt', 'sale', 'cPayment']);
-
-		$eSale = \selling\Sale::model()
-			->select(['id', 'structure', 'pass', 'duplicateOf', 'invoice', 'priceIncludingVat'])
-			->whereId($e['sale'])
-			->get();
-
-		// La fiche n'en montre que le numéro, le montant et le règlement
-		$cInvoice = self::getDepositsToCancel($e, $eSale, ['id', 'number', 'priceIncludingVat', 'depositPayment']);
-
-		foreach($cInvoice as $eInvoice) {
-
-			$eInvoice['cPaymentDue'] = new \Collection();
-
-			// `PaymentLib::fill()` ne pose le reçu qu'avec des échéances : sans elles, aucune ne redevient à régler
-			if($e['cPayment']->empty()) {
-				continue;
-			}
-
-			// Le reçu sans cet acompte, sur les échéances dans leur ordre, comme `PaymentLib::fill()` les dit réglées
-			$received = round($e['paymentPaid'] - $eInvoice['priceIncludingVat'], 2);
-			$due = 0.0;
-
-			foreach($e['cPayment'] as $ePayment) {
-
-				$due = round($due + $ePayment['amount'], 2);
-
-				if(
-					$ePayment['paid'] and
-					$received < $due
-				) {
-					$eInvoice['cPaymentDue'][] = $ePayment;
-				}
-
-			}
-
-		}
-
-		$e['cInvoiceDepositCancel'] = $cInvoice;
-
-	}
-
-	/**
-	 * Les factures d'acompte de la souscription qu'aucun avoir ne corrige encore, indexées par leur règlement, avec
-	 * celui-ci. Aucune sur un abonnement résilié, dont la résiliation a rendu ou gardé les acomptes, sur une
-	 * souscription qui a sa finale, que l'avoir seul d'un acompte laisserait fausse (CGI, art. 283, 4), ou dont un
-	 * acompte attend sa génération (`hasDepositWaiting()`). Écartés : un règlement que le prestataire atteste
-	 * (`isExternallyLinked()`), qui se rembourse chez lui, et un acompte dont le retrait laisserait un réglé que la
-	 * souscription refuse (`\payment\PaymentTransactionLib::acceptAmountAdded()`, la garde même d'`addCollection()`).
-	 * Les factures portent `$properties`, entières par défaut.
-	 */
-	private static function getDepositsToCancel(Pass $ePass, \selling\Sale $eSale, ?array $properties = NULL): \Collection {
+		$eInvoice = $eSale['invoice'];
 
 		if(
-			$ePass['status'] === Pass::CANCELED or
-			$ePass['canceledAt'] !== NULL or
-			$eSale['invoice']->notEmpty() or
-			self::hasDepositWaiting($eSale)
+			$eInvoice->notEmpty() and
+			\payment\TerminalLib::isSentByElement($eInvoice)
 		) {
-			return new \Collection();
+			\selling\Invoice::fail('readerCheckoutSent', [$eInvoice]);
+			return FALSE;
 		}
 
-		$cInvoiceDeposit = self::getDepositsToCredit($eSale, $properties);
-
-		if($cInvoiceDeposit->empty()) {
-			return new \Collection();
-		}
-
-		$cPayment = \payment\Payment::model()
-			->select(['id', 'method' => ['fqn', 'name'], 'amountIncludingVat', 'paidAt', 'externalId', 'status'])
-			->whereId('IN', $cInvoiceDeposit->getColumnCollection('depositPayment'))
-			->getCollection(index: 'id');
-
-		// La garde d'`addCollection()` (`\payment\PaymentTransactionLib::acceptAmountAdded()`) sur le réglé de la vente
-		// moins chaque acompte, lue une fois pour tous
-		$paid = (float)\payment\Payment::model()
-			->whereStructure($eSale['structure'])
-			->whereSale($eSale)
-			->whereStatus(\payment\Payment::PAID)
-			->getValue(new \Sql('SUM(amountIncludingVat)', 'float'));
-
-		$accept = PaymentLib::getPaidAmountAccepted($eSale);
-
-		$cInvoice = new \Collection();
-
-		foreach($cInvoiceDeposit as $eInvoiceDeposit) {
-
-			$ePayment = $cPayment[$eInvoiceDeposit['depositPayment']['id']] ?? new \payment\Payment();
-
-			if(
-				$ePayment->empty() or
-				$ePayment['status'] !== \payment\Payment::PAID or
-				$ePayment['method']->empty() or
-				$ePayment->isExternallyLinked() or
-				$accept(round($paid - $eInvoiceDeposit['priceIncludingVat'], 2)) === FALSE
-			) {
-				continue;
-			}
-
-			$eInvoiceDeposit['depositPayment'] = $ePayment;
-
-			$cInvoice[$ePayment['id']] = $eInvoiceDeposit;
-
-		}
-
-		return $cInvoice;
+		return \payment\TerminalLib::checkNotSentByElement($eSale);
 
 	}
 
 	/**
-	 * « Annuler un règlement » noté sur la souscription, `$ePayment`, l'un de ceux de `fillDepositsToCancel()` : l'avoir
-	 * de sa facture d'acompte, daté du jour, porte un règlement négatif du même montant au mode du règlement annulé,
-	 * noté le même jour, et `$comment` en commentaire. Aucun argent n'est rendu au client, l'avoir annule la facture
-	 * d'acompte (CGI, art. 283, 3 ; TVA retirée sur la période du geste). Les échéances ne
-	 * changent pas : celle que le règlement couvrait redevient à régler (`PaymentLib::fill()`).
-	 *
-	 * Verrous dans l'ordre de `cancel()` : l'abonnement, puis la vente, sous lesquels la liste se relit. Rend FALSE, le
-	 * refus levé, quand le règlement n'est plus de ceux qui s'annulent : déjà annulé, abonnement résilié entretemps.
+	 * Le règlement négatif de l'avoir d'un acompte a-t-il été noté sans argent rendu, l'abonnement continuant, et non par
+	 * une résiliation (`cancel()`), qui rembourse ? Aucun geste n'écrit un tel règlement : la méthode sert aux avoirs déjà
+	 * enregistrés, que rien d'autre ne distingue de ceux d'une résiliation, même avoir et même règlement au jour du geste.
+	 * La résiliation pose `canceledAt` avant ses avoirs, et aucun acompte ne se corrige après elle : un règlement noté avant
+	 * elle, ou sans elle, n'a rien rendu.
 	 */
-	public static function cancelPayment(Pass $e, \payment\Payment $ePayment, ?string $comment): bool {
+	public static function isPaymentCanceled(\selling\Invoice $eInvoiceDeposit, \payment\Payment $ePaymentRefund): bool {
 
-		$date = \Clock::date();
+		$eInvoiceDeposit->expects(['depositSale']);
+		$ePaymentRefund->expects(['createdAt']);
 
-		Pass::model()->beginTransaction();
+		$ePass = Pass::model()
+			->select(['canceledAt'])
+			->whereSale($eInvoiceDeposit['depositSale'])
+			->get();
 
-			$ePass = Pass::model()
-				->select(Pass::getSelection())
-				->whereId($e)
-				->getForUpdate();
-
-			$eSale = \selling\Sale::model()
-				->select(['id', 'structure', 'pass', 'duplicateOf', 'invoice', 'priceIncludingVat'])
-				->whereId($ePass['sale'])
-				->getForUpdate();
-
-			$cInvoice = self::getDepositsToCancel($ePass, $eSale);
-
-			if($cInvoice->offsetExists($ePayment['id']) === FALSE) {
-				Pass::model()->commit();
-				Pass::fail('cancelPayment');
-				return FALSE;
-			}
-
-			$eInvoiceDeposit = $cInvoice[$ePayment['id']];
-
-			\selling\InvoiceLib::createDepositCreditNote($eInvoiceDeposit, new \payment\Payment([
-				'structure' => $ePass['structure'],
-				'method' => $eInvoiceDeposit['depositPayment']['method'],
-				'paidAt' => $date,
-			]), $date, $comment);
-
-		Pass::model()->commit();
-
-		return TRUE;
+		return (
+			$ePass->notEmpty() and
+			($ePass['canceledAt'] === NULL or $ePaymentRefund['createdAt'] < $ePass['canceledAt'])
+		);
 
 	}
 
 	/**
 	 * « Résilier » après la livraison `cancelEnd`, la « Dernière livraison prise » (`getCancelEnds()`) : la dernière
 	 * faite, ou une livraison à faire, qui reste alors à livrer avec celles d'avant elle. Les livraisons à faire d'après
-	 * sont annulées, et le client remboursé de ce qu'il ne recevra pas, selon ce que la souscription a déjà facturé :
-	 * - une livraison prise, faite ou laissée à faire, ou la facture finale émise : la finale, émise du jour si elle
-	 *   manque, puis l'avoir des livraisons annulées (`refund()`), daté du même jour. Ce que le client a réglé
-	 *   au-delà devient un trop-perçu (`PaymentLib::getOverpaid()`) ;
-	 * - aucune livraison prise, des acomptes encaissés : l'avoir de chaque facture d'acompte et son remboursement, noté
-	 *   le même jour, avec le mode de `$ePaymentRefund` : la TVA de l'acompte reste due jusqu'au remboursement
-	 *   (CGI, art. 272, 1 ; BOI-TVA-DED-40-10-20, § 30). La vente de la souscription est annulée ;
-	 * - rien de pris ni de facturé : la vente est annulée.
+	 * sont annulées, et le client remboursé de ce qu'il ne recevra pas :
+	 * - une livraison prise, faite ou laissée à faire, ou la facture finale émise : l'avoir des livraisons annulées
+	 *   (`refund()`), daté du jour. Ce que le client a réglé au-delà devient un trop-perçu
+	 *   (`PaymentLib::getOverpaid()`). Un acompte facturé sans la finale (`Pass::isDepositInvoiced()`) la fait émettre du
+	 *   même jour avant l'avoir : elle seule reprend l'acompte ;
+	 * - aucune livraison prise, la vente réglée, déjà corrigée ou entrée en comptabilité (`isSaleKept()`) : l'avoir de
+	 *   chaque facture d'acompte, puis celui de tout l'abonnement, et tout ce que le client a réglé est noté remboursé le
+	 *   même jour, avec le mode de `$ePaymentRefund` : la TVA encaissée reste due jusqu'au remboursement (CGI, art. 272,
+	 *   1 ; BOI-TVA-DED-40-10-20, § 30) ;
+	 * - rien de pris, de réglé ni d'entré en comptabilité : la vente est annulée.
 	 * L'abonnement est résilié tout de suite, ou à sa dernière livraison prise (`updateStatus()`) quand il en reste à
-	 * faire. Les échéances sont ramenées à ce qui reste dû, et le lien de paiement de la souscription retiré.
+	 * faire. Les échéances sont ramenées à ce qui reste dû. Le lien de paiement de la pièce qui se règle encore, la facture
+	 * finale ou la vente sans facture, est retiré s'il demande plus que ce qui reste dû
+	 * (`\payment\LinkLib::deleteOverpaidByElement()`), et celui d'une vente facturée ou annulée l'est toujours.
+	 * Un paiement qui attend au TPE refuse la résiliation, et une vente qui refuse de s'annuler la défait : le client
+	 * pourrait encore la payer. L'appelant relit d'abord l'envoi chez le prestataire, hors de cette transaction
+	 * (`\payment\TerminalLib::synchronizeBySale()`).
+	 *
+	 * `$amountSeen` est ce que le panneau annonçait rendre au client, en centimes, 0 quand il ne rendait rien et NULL pour
+	 * un appelant sans écran (`isRefundChanged()`).
 	 *
 	 * Verrous dans l'ordre de `DeliveryLib` : la fiche en cagnotte, l'abonnement, puis la vente. Rend FALSE, le refus
 	 * levé, quand l'abonnement n'a plus rien à résilier, que la dernière livraison prise n'est pas l'une de celles
-	 * proposées, que le mode du remboursement manque, ou qu'un acompte attend encore sa génération : la finale ou
-	 * l'avoir le compteraient avant lui (`\selling\InvoiceLib::handleDepositsBeforeCreate()`).
+	 * proposées, que le montant à rendre n'est plus celui du panneau, que le mode du remboursement manque,
+	 * ou qu'un acompte attend encore sa génération : la finale ou l'avoir le compteraient avant lui
+	 * (`\selling\InvoiceLib::handleDepositsBeforeCreate()`).
 	 */
-	public static function cancel(Pass $e, \payment\Payment $ePaymentRefund = new \payment\Payment()): bool {
+	public static function cancel(Pass $e, \payment\Payment $ePaymentRefund = new \payment\Payment(), ?int $amountSeen = NULL): bool {
 
 		$e->expects(['canceledReason', 'cancelEnd']);
 
@@ -3386,10 +3813,7 @@ class PassLib extends PassCrud {
 			// qu'elle a réglé au-delà des livraisons faites l'écrit (`refundWallet()`)
 			if($ePassWallet['offer']->isWallet()) {
 
-				\selling\Customer::model()
-					->select('id')
-					->whereId($ePassWallet['customer'])
-					->getForUpdate();
+				\selling\Customer::model()->lockForUpdate($ePassWallet['customer']);
 
 			}
 
@@ -3432,8 +3856,18 @@ class PassLib extends PassCrud {
 				return FALSE;
 			}
 
+			// La carte passée après la résiliation réglerait la vente annulée, ou la finale au montant d'avant son avoir.
+			// Un envoi prend l'abonnement avant sa pièce : il attend la fin de la transaction et se rejuge après elle
+			if(self::checkNotSentToTerminal($eSale) === FALSE) {
+				Pass::model()->commit();
+				return FALSE;
+			}
+
 			$cDeliveryCanceled = $cDeliveryPlanned->find(fn(Delivery $eDelivery) => $eDelivery['rank'] > $endRank);
 			$kept = $cDeliveryPlanned->count() - $cDeliveryCanceled->count();
+
+			$cSaleCredit = PaymentLib::getCreditNotes($eSale);
+			$paid = PaymentLib::getPaid($eSale, $cSaleCredit);
 
 			$taken = (
 				$eSale['invoice']->notEmpty() or
@@ -3446,7 +3880,17 @@ class PassLib extends PassCrud {
 			// au-delà des livraisons faites lui revient (`refundWallet()`)
 			$isWallet = $ePass['offer']->isWallet();
 
-			$refunded = ($taken or $isWallet) ? 0.0 : self::getDepositsRefunded($eSale)->sum('priceIncludingVat');
+			$saleKept = ($taken or $isWallet or self::isSaleKept($eSale, $cSaleCredit));
+
+			$refunded = ($taken or $isWallet) ? 0.0 : max(0.0, $paid);
+
+			// Plus rien à rendre là où le panneau l'annonçait est un écart aussi : facturé entretemps, l'abonnement garde un
+			// trop-perçu, et le remboursement lu par le producteur ne serait noté nulle part
+			if(self::isRefundChanged($refunded, $amountSeen)) {
+				Pass::model()->commit();
+				Pass::fail('refund.changed');
+				return FALSE;
+			}
 
 			if(
 				$refunded > 0.0 and
@@ -3458,8 +3902,7 @@ class PassLib extends PassCrud {
 			}
 
 			// Résilié d'abord, quand rien ne reste à livrer : les règlements écrits ensuite se jugent sur ce qui reste dû
-			// (`PaymentLib::acceptPaidAmount()`), et aucun ne reçoit plus de facture d'acompte (`invoiceOnPayment()`).
-			// Avec des livraisons laissées à faire, l'abonnement court jusqu'à la dernière, sa finale émise.
+			// (`PaymentLib::acceptPaidAmount()`). Avec des livraisons laissées à faire, l'abonnement court jusqu'à la dernière.
 			$ePass->merge([
 				'status' => ($kept > 0) ? Pass::ACTIVE : Pass::CANCELED,
 				'canceledAt' => new \Sql('NOW()'),
@@ -3476,29 +3919,43 @@ class PassLib extends PassCrud {
 				$eSaleCreditNote = new \selling\Sale();
 
 				if($taken === FALSE) {
+
+					$fw = new \FailWatch();
+
 					\selling\SaleLib::updatePreparationStatus($eSale, \selling\Sale::CANCELED);
+
+					$fw->validate(onKo: fn() => Pass::model()->rollBack());
+
 				}
 
 			} else if($taken) {
 
-				if($eSale['invoice']->empty()) {
+				if($ePass->isDepositInvoiced()) {
 
 					$fw = new \FailWatch();
 
-					$eInvoice = self::buildInvoice($ePass['structure'], $eSale['customer'], $eSale, $date);
+					$eInvoice = self::buildInvoice($ePass['structure'], $eSale['customer'], $eSale, $date, PaymentLib::getFinalDueAt($ePass, $eSale));
 
 					$fw->validate(onKo: fn() => Pass::model()->rollBack());
 
-					\selling\InvoiceLib::create($eInvoice);
+					\selling\InvoiceLib::create($eInvoice, pass: TRUE);
+
+					$fw->validate(onKo: fn() => Pass::model()->rollBack());
+
+					// `create()` ne lève pas sur un refus : elle referme sa transaction sans rien écrire
+					if($eInvoice->exists() === FALSE) {
+						Pass::model()->rollBack();
+						throw new \Exception('Pass #'.$ePass['id'].' not invoiced');
+					}
 
 				}
 
 				$eSaleCreditNote = self::refund($ePass, $cDeliveryCanceled, $date);
 
-			} else {
+			} else if($saleKept) {
 
-				$eSaleCreditNote = new \selling\Sale();
-
+				// Avant l'avoir de la vente : le remboursement d'un acompte se juge sur ses acomptes sans avoir
+				// (`PaymentLib::getPaidAmountAccepted()`), et celui de la vente ne rend que le reste
 				foreach(self::getDepositsToCredit($eSale) as $eInvoiceDeposit) {
 
 					\selling\InvoiceLib::createDepositCreditNote($eInvoiceDeposit, new \payment\Payment([
@@ -3509,14 +3966,19 @@ class PassLib extends PassCrud {
 
 				}
 
-				// Relue après les remboursements : l'annulation recalcule l'état de paiement depuis le réglé de la vente
-				// (`SaleLib::recalculatePayment()`), qui vient de changer
-				$eSale = \selling\Sale::model()
-					->select(\selling\Sale::getSelection())
-					->whereId($eSale)
-					->get();
+				$eSaleCreditNote = self::refund($ePass, $cDeliveryCanceled, $date);
+
+				self::addRefunds($ePass, $eSale, $ePaymentRefund, PaymentLib::getOverpaid($ePass, $eSale));
+
+			} else {
+
+				$eSaleCreditNote = new \selling\Sale();
+
+				$fw = new \FailWatch();
 
 				\selling\SaleLib::updatePreparationStatus($eSale, \selling\Sale::CANCELED);
+
+				$fw->validate(onKo: fn() => Pass::model()->rollBack());
 
 			}
 
@@ -3529,7 +3991,7 @@ class PassLib extends PassCrud {
 				self::refundWallet($ePass);
 			}
 
-			// Réglée par la cagnotte, la souscription n'a qu'une échéance, que la fiche ne lit pas (`PaymentLib::getStepsByPass()`)
+			// Réglée par la cagnotte, la souscription n'a aucune échéance (`PaymentLib::build()`)
 			if($isWallet === FALSE) {
 
 				$eSaleDue = \selling\Sale::model()
@@ -3543,16 +4005,21 @@ class PassLib extends PassCrud {
 				// jamais de cette transaction
 				self::stopCard($ePass);
 
-				// L'avoir des livraisons annulées réduit ce que doit la finale : un lien créé avant lui ferait payer ce que
-				// l'avoir couvre, et une finale soldée n'en reçoit plus (`\selling\Invoice::acceptUpdatePaymentUnsettled()`).
-				// Sans avoir, le vendeur crée un autre lien sur ce qui reste dû
-				if($eSaleDue['invoice']->notEmpty()) {
-					\payment\LinkLib::deleteByElement(\selling\InvoiceLib::getById($eSaleDue['invoice']['id']));
+				// L'avoir vient de réduire ce que doit la pièce : un lien créé avant lui ferait payer ce qu'il couvre
+				if($saleKept) {
+					\payment\LinkLib::deleteOverpaidByElement($eSaleDue['invoice']->notEmpty() ? $eSaleDue['invoice'] : $eSale);
 				}
 
 			}
 
-			\payment\LinkLib::deleteByElement($eSale);
+			// Sans facture, la vente gardée se règle encore, et son lien reste s'il ne demande que son reste dû
+			if(
+				$isWallet or
+				$saleKept === FALSE or
+				$eSaleDue['invoice']->notEmpty()
+			) {
+				\payment\LinkLib::deleteByElement($eSale);
+			}
 
 		Pass::model()->commit();
 
@@ -3597,6 +4064,29 @@ class PassLib extends PassCrud {
 		}
 
 		return array_filter($rates, fn(float $amount) => $amount > 0.0);
+
+	}
+
+	/**
+	 * Le montant de l'avoir de la livraison seule, et l'écart qu'il laisse à l'avoir d'après, celui que `getRefundGap()` lirait
+	 * une fois la livraison annulée : ce que l'avoir ne rend pas de la part y reste.
+	 *
+	 * @return array{0: float, 1: array}
+	 */
+	public static function getRefundNext(Pass $e, Delivery $eDelivery, array $gap): array {
+
+		$cDelivery = new \Collection([$eDelivery]);
+
+		$shares = self::getRefundRates($e, $cDelivery, ['rates' => []] + $gap);
+		$rates = self::getRefundRates($e, $cDelivery, $gap);
+
+		foreach($shares as $key => $share) {
+			$gap['rates'][$key] = round(($gap['rates'][$key] ?? 0.0) + $share - ($rates[$key] ?? 0.0), 2);
+		}
+
+		$gap['planned'] = array_diff($gap['planned'], [$eDelivery['id']]);
+
+		return [round(array_sum($rates), 2), $gap];
 
 	}
 
@@ -3671,8 +4161,9 @@ class PassLib extends PassCrud {
 	 * - hors taxes, sa base est son montant, et sa taxe la taxe de son montant cumulé, arrondie au centime, moins celles
 	 *   des avoirs d'avant ;
 	 * - l'avoir dont le cumul atteint le montant de la souscription prend comme cumul la base et la taxe de celle-ci.
-	 * Les avoirs mis ensemble rendent donc la base et la taxe de la facture qu'ils corrigent (CGI, art. 272 et 283),
-	 * et le dernier la ferme au centime. Le montant de chaque avoir ne change pas, toutes taxes comprises.
+	 * Les avoirs mis ensemble rendent donc la base et la taxe de la facture qu'ils corrigent (CGI, art. 272 et 283 ; ce
+	 * dernier repris au 1er janvier 2027 par CIBS, art. L215-11), et le dernier la ferme au centime. Le montant de chaque
+	 * avoir ne change pas, toutes taxes comprises.
 	 *
 	 * Chaque avoir reste une facture dont la taxe correspond à sa base (CGI, annexe II, art. 242 nonies A, I, 11°), à un
 	 * centime près : la base exacte d'un montant toutes taxes comprises n'est pas un montant en centimes, et aucun texte
@@ -3782,14 +4273,39 @@ class PassLib extends PassCrud {
 	}
 
 	/**
+	 * Le compte de la ligne d'avoir qui rend `$vatRate`, pris sur les articles de la souscription `$cItem`, dans l'ordre
+	 * de leur création : le premier compte posé à ce taux, ou, quand la souscription n'a aucun article à ce taux, le
+	 * premier posé sur un article du même produit. Un taux dont aucun article n'a de compte reste sans compte.
+	 * Aujourd'hui, `getRefundRates()` écarte un taux absent de la souscription : aucune ligne ne demande ce repli.
+	 */
+	public static function getRefundAccountNumber(\Collection $cItem, \product\Product $eProduct, float $vatRate): ?string {
+
+		$cItemRate = $cItem->find(fn(\selling\Item $eItem) => (float)$eItem['vatRate'] === $vatRate);
+
+		if($cItemRate->empty()) {
+			$cItemRate = $cItem->find(fn(\selling\Item $eItem) => $eItem['product']->is($eProduct));
+		}
+
+		foreach($cItemRate as $eItem) {
+			if($eItem['accountNumber'] !== NULL) {
+				return $eItem['accountNumber'];
+			}
+		}
+
+		return NULL;
+
+	}
+
+	/**
 	 * L'avoir qui rend au client le prix de livraisons annulées, la somme de leurs parts (`DeliveryLib::getSharesSold()`)
-	 * en une ligne par taux comme la souscription (`buildSale()`), et sa facture, datée de `$date`. Il corrige la vente
-	 * de la souscription (`duplicateOf`) et porte l'abonnement : `\selling\Sale::hasPass()` le ferme aux routes de la
-	 * vente. Appelé sous le verrou de l'abonnement et de sa vente, que la facture finale a reçue.
+	 * en une ligne par taux comme la souscription (`buildSale()`), daté de `$date`. Il corrige la vente de la souscription
+	 * (`duplicateOf`) et porte l'abonnement : `\selling\Sale::hasPass()` le ferme aux routes de la vente. Il a sa facture
+	 * d'avoir (`invoiceCreditNote()`) quand la souscription a sa facture finale ; sinon le producteur le facture après elle.
+	 * Appelé sous le verrou de l'abonnement et de sa vente.
 	 */
 	public static function refund(Pass $e, \Collection $cDelivery, string $date): \selling\Sale {
 
-		$e->expects(['structure', 'customer', 'sale', 'price', 'deliveries', 'offer' => ['product']]);
+		$e->expects(['structure', 'customer', 'sale', 'price', 'deliveries', 'offer' => ['product', 'paymentMode']]);
 
 		$eStructure = \structure\StructureLib::getById($e['structure']['id']);
 		$eProduct = \product\ProductLib::getById($e['offer']['product']['id'], \product\Product::getSelection());
@@ -3802,16 +4318,28 @@ class PassLib extends PassCrud {
 			return new \selling\Sale();
 		}
 
+		// L'avoir rend ce qui a été vendu et garde son client, même désactivé depuis, comme l'avoir ordinaire
+		// (`\selling\SaleLib::buildCreditNote()`) : l'étape `customer` d'une vente neuve le refuserait
+		$eCustomer = \selling\Customer::model()
+			->select(\selling\CustomerElement::getSelection())
+			->whereStructure($eStructure)
+			->whereId($e['customer'])
+			->get();
+
+		if($eCustomer->empty()) {
+			Pass::model()->rollBack();
+			throw new \Exception('Customer of pass #'.$e['id'].' not found in its structure');
+		}
+
 		$eSale = new \selling\Sale([
 			'structure' => $eStructure,
-			'customer' => $e['customer'],
+			'customer' => $eCustomer,
 			'profile' => \selling\Sale::SALE,
 		]);
 
 		$fw = new \FailWatch();
 
-		$eSale->build(\selling\SaleLib::getPropertiesCreate()($eSale), [
-			'customer' => $e['customer']['id'],
+		$eSale->build(array_values(array_diff(\selling\SaleLib::getPropertiesCreate()($eSale), ['customer'])), [
 			'deliveredAt' => $date,
 			'preparationStatus' => \selling\Sale::DELIVERED,
 		], new \PropertyList('create'));
@@ -3822,6 +4350,7 @@ class PassLib extends PassCrud {
 		$eSale->merge([
 			'duplicateOf' => $e['sale'],
 			'pass' => $e,
+			'eOffer' => $e['offer'],
 			'discountPercent' => 0,
 			'discountValue' => 0.0,
 			'shipping' => NULL,
@@ -3836,11 +4365,19 @@ class PassLib extends PassCrud {
 		// (`\selling\SaleLib::acceptCreditNoteRemaining()`)
 		$properties = ['type', 'taxes', 'hasVat', 'vatApplication'];
 
-		$eSale->merge(\selling\Sale::model()
-			->select($properties)
+		$eSaleOrigin = \selling\Sale::model()
+			->select([...$properties, 'invoice'])
 			->whereId($e['sale'])
-			->get()
-			->extracts($properties));
+			->get();
+
+		$eSale->merge($eSaleOrigin->extracts($properties));
+
+		$cItemOrigin = \selling\Item::model()
+			->select(['product', 'vatRate', 'accountNumber'])
+			->whereSale($e['sale'])
+			->whereIngredientOf(NULL)
+			->sort(['id' => SORT_ASC])
+			->getCollection();
 
 		foreach($rates as $rate => $amount) {
 
@@ -3854,6 +4391,7 @@ class PassLib extends PassCrud {
 				'number' => 1,
 				'price' => NULL,
 				'vatRate' => (float)$rate,
+				'accountNumber' => self::getRefundAccountNumber($cItemOrigin, $eProduct, (float)$rate),
 				'organic' => \selling\Item::NO,
 				'qualities' => new \Set(),
 				'locked' => \selling\Item::PRICE,
@@ -3876,7 +4414,7 @@ class PassLib extends PassCrud {
 		}
 
 		// La ventilation de l'avoir naît du recalcul de sa vente, que `creditNote()` ne rend pas : la règle la relit en base,
-		// et la facture relit d'elle-même la vente que la règle a réécrite (`buildFinal()`)
+		// et la facture relit d'elle-même la vente que la règle a réécrite (`buildInvoice()`)
 		$eSaleCredit = \selling\Sale::model()
 			->select(['id', 'taxes', 'duplicateOf', 'pass', 'vatByRate'])
 			->whereId($eSale['id'])
@@ -3884,9 +4422,23 @@ class PassLib extends PassCrud {
 
 		self::updateCreditNoteVat($eSaleCredit);
 
+		if($eSaleOrigin['invoice']->notEmpty()) {
+			self::invoiceCreditNote($e, $eSale, $date);
+		}
+
+		return $eSale;
+
+	}
+
+	/**
+	 * La facture d'avoir de l'avoir de livraisons `$eSaleCredit`, datée de `$date`, dont elle reprend les prix nets et la
+	 * taxe. La souscription a sa facture finale, que celle-ci corrige. Un refus défait la transaction de l'appelant.
+	 */
+	private static function invoiceCreditNote(Pass $e, \selling\Sale $eSaleCredit, string $date): void {
+
 		$fw = new \FailWatch();
 
-		$eInvoice = self::buildInvoice($eStructure, $e['customer'], $eSale, $date);
+		$eInvoice = self::buildInvoice(\structure\StructureLib::getById($e['structure']['id']), $e['customer'], $eSaleCredit, $date);
 
 		$fw->validate(onKo: fn() => Pass::model()->rollBack());
 
@@ -3898,19 +4450,33 @@ class PassLib extends PassCrud {
 
 		\selling\InvoiceLib::create($eInvoice);
 
-		return $eSale;
+		$fw->validate(onKo: fn() => Pass::model()->rollBack());
+
+		// `create()` ne lève pas sur un refus : elle referme sa transaction sans rien écrire
+		if($eInvoice->exists() === FALSE) {
+			Pass::model()->rollBack();
+			throw new \Exception('Credit note #'.$eSaleCredit['id'].' of pass #'.$e['id'].' not invoiced');
+		}
+
+	}
+
+	// La date du dernier avoir de livraisons de la souscription, NULL sans avoir : son remboursement ne la précède pas
+	public static function getLastCreditNoteDate(Pass $e): ?string {
+
+		return \selling\SaleLib::whereCreditNote(\selling\Sale::model(), 'm')
+			->whereDuplicateOf($e['sale'])
+			->wherePass($e)
+			->getValue(new \Sql('MAX(m1.deliveredAt)'));
 
 	}
 
 	/**
 	 * « Noter le remboursement » du trop-perçu, l'abonnement résilié ou en cours : des règlements négatifs dont la somme
-	 * est le trop-perçu relu sous les verrous, avec le mode et la date de `$ePayment`. Le remboursement est noté sur les
-	 * factures d'avoir des livraisons qui le fondent, du plus ancien au plus récent, chacune à concurrence de ce qui n'y
-	 * est pas encore rendu. Ce qu'aucun avoir ne fonde, un encaissement arrivé après la
-	 * résiliation, est rendu sur la pièce qui l'a reçu : la facture finale quand elle existe, sinon la vente.
-	 * Rend FALSE, le refus levé, quand il ne reste rien à rembourser.
+	 * est le trop-perçu relu sous les verrous, avec le mode et la date de `$ePayment` (`addRefunds()`).
+	 * `$amountSeen` est le montant du panneau, en centimes, NULL pour un appelant sans écran (`isRefundChanged()`).
+	 * Rend FALSE, le refus levé, quand il ne reste rien à rembourser ou que le trop-perçu n'est plus celui du panneau.
 	 */
-	public static function refundOverpaid(Pass $e, \payment\Payment $ePayment): bool {
+	public static function refundOverpaid(Pass $e, \payment\Payment $ePayment, ?int $amountSeen = NULL): bool {
 
 		$ePayment->expects(['method', 'paidAt']);
 
@@ -3936,28 +4502,13 @@ class PassLib extends PassCrud {
 				return FALSE;
 			}
 
-			$remaining = $ePass['overpaid'];
-
-			foreach(PaymentLib::getCreditNotesRefund($eSale, $ePass['overpaid']) as $eSaleCredit) {
-
-				if($eSaleCredit['refund'] <= 0.0) {
-					continue;
-				}
-
-				self::addRefund(\selling\InvoiceLib::getById($eSaleCredit['invoice']['id']), $ePass, $ePayment, $eSaleCredit['refund']);
-				$remaining = round($remaining - $eSaleCredit['refund'], 2);
-
+			if(self::isRefundChanged($ePass['overpaid'], $amountSeen)) {
+				Pass::model()->commit();
+				Pass::fail('refund.changed');
+				return FALSE;
 			}
 
-			if($remaining > 0.0) {
-
-				$eElement = $eSale['invoice']->notEmpty() ?
-					\selling\InvoiceLib::getById($eSale['invoice']['id']) :
-					$eSale;
-
-				self::addRefund($eElement, $ePass, $ePayment, $remaining);
-
-			}
+			self::addRefunds($ePass, $eSale, $ePayment, $ePass['overpaid']);
 
 		}
 		catch(\Throwable $exception) {
@@ -3972,6 +4523,53 @@ class PassLib extends PassCrud {
 		Pass::model()->commit();
 
 		return TRUE;
+
+	}
+
+	/**
+	 * Le remboursement à noter diffère-t-il de celui que le panneau annonçait ? Un règlement arrivé entre l'ouverture du
+	 * panneau et sa confirmation le change, et le producteur n'a rendu au client que ce qu'il a lu : noter l'autre montant
+	 * laisserait une somme rendue à tort, ou due que plus aucun écran ne dirait. `$amountSeen` vient du client : il se
+	 * compare, en centimes et sous les verrous de l'appelant, et ne s'écrit jamais. « Payé » sur un avoir le compare de même
+	 * (`\payment\PaymentTransactionLib::updatePaid()`).
+	 */
+	public static function isRefundChanged(float $refund, ?int $amountSeen): bool {
+
+		return (
+			$amountSeen !== NULL and
+			(int)round($refund * 100) !== $amountSeen
+		);
+
+	}
+
+	/**
+	 * Note `$overpaid` rendu au client, avec le mode et la date de `$ePayment` : sur les avoirs de livraisons qui le
+	 * fondent, du plus ancien au plus récent, chacun à concurrence de ce qui n'y est pas encore rendu, puis sur la
+	 * souscription pour ce qu'aucun avoir ne fonde, un encaissement arrivé après la résiliation. La facture d'une vente
+	 * porte ses règlements, la vente elle-même quand elle n'en a pas. Sous les verrous de l'abonnement et de sa vente.
+	 */
+	private static function addRefunds(Pass $ePass, \selling\Sale $eSale, \payment\Payment $ePayment, float $overpaid): void {
+
+		$getPayable = fn(\selling\Sale $e): \selling\Sale|\selling\Invoice => $e['invoice']->notEmpty() ?
+			\selling\InvoiceLib::getById($e['invoice']['id']) :
+			\selling\SaleLib::getById($e['id']);
+
+		$remaining = $overpaid;
+
+		foreach(PaymentLib::getCreditNotesRefund($eSale, $overpaid) as $eSaleCredit) {
+
+			if($eSaleCredit['refund'] <= 0.0) {
+				continue;
+			}
+
+			self::addRefund($getPayable($eSaleCredit), $ePass, $ePayment, $eSaleCredit['refund']);
+			$remaining = round($remaining - $eSaleCredit['refund'], 2);
+
+		}
+
+		if($remaining > 0.0) {
+			self::addRefund($getPayable($eSale), $ePass, $ePayment, $remaining);
+		}
 
 	}
 
@@ -4211,7 +4809,8 @@ class PassLib extends PassCrud {
 	/**
 	 * La souscription en ligne d'un client à une offre vendue par une boutique : la vente au panier, sans date de la
 	 * boutique, que la carte paie (`createCardPayment()`) et dont l'avis de paiement fait naître l'abonnement
-	 * (`subscribeFromSale()`). Le client n'en a qu'une par offre (`getBasket()`).
+	 * (`subscribeFromSale()`), ou que le client confirme sans carte (`confirmBasket()`). Le client n'en a qu'une par offre
+	 * et par boutique.
 	 */
 	public static function getBasket(Offer $eOffer, \shop\Shop $eShop, \selling\Customer $eCustomer): \selling\Sale {
 
@@ -4225,8 +4824,8 @@ class PassLib extends PassCrud {
 
 	}
 
-	// La dernière souscription en ligne du client à l'offre `$offer` de la structure de la boutique, au panier ou payée,
-	// et avec `$withCanceled` annulée
+	// La dernière souscription en ligne du client à l'offre `$offer` de la structure de la boutique, au panier, expirée ou
+	// confirmée, et avec `$withCanceled` annulée
 	public static function getLastFromShop(int $offer, \shop\Shop $eShop, \selling\Customer $eCustomer, bool $withCanceled = FALSE): \selling\Sale {
 
 		$eOffer = Offer::model()
@@ -4244,8 +4843,8 @@ class PassLib extends PassCrud {
 
 		return self::whereFromShop($eOffer, $eShop, $eCustomer)
 			->wherePreparationStatus('IN', $withCanceled ?
-				[\selling\Sale::BASKET, \selling\Sale::CONFIRMED, \selling\Sale::DELIVERED, \selling\Sale::CANCELED] :
-				[\selling\Sale::BASKET, \selling\Sale::CONFIRMED, \selling\Sale::DELIVERED])
+				[\selling\Sale::BASKET, \selling\Sale::EXPIRED, \selling\Sale::CONFIRMED, \selling\Sale::DELIVERED, \selling\Sale::CANCELED] :
+				[\selling\Sale::BASKET, \selling\Sale::EXPIRED, \selling\Sale::CONFIRMED, \selling\Sale::DELIVERED])
 			->get();
 
 	}
@@ -4276,11 +4875,15 @@ class PassLib extends PassCrud {
 	 */
 	public static function createBasket(Pass $e, \shop\Shop $eShop, \shop\Point $ePoint, \user\User $eUser): \selling\Sale {
 
-		$e->expects(['structure', 'offer' => ['product', 'cOfferProduct'], 'customer', 'startAt']);
+		$e->expects(['structure', 'offer' => ['product'], 'customer', 'startAt']);
 
 		$dates = $e['offer']->isCount() ? [] : OfferLib::getDates($e['offer'], $e['startAt']);
 		$e['deliveries'] = $e['offer']->isCount() ? $e['offer']['deliveries'] : count($dates);
 		$e['price'] = OfferLib::getProratedPrice($e['offer'], $e['deliveries']);
+
+		// Le dernier produit prend le reste de l'arrondi (`getTotals()`) : lu dans un autre ordre que celui où `checkBasket()`
+		// le relira, un contenu inchangé porterait d'autres parts à un centime près
+		$e['offer']['cOfferProduct'] = OfferProductLib::getByOffer($e['offer']);
 
 		$cPassProduct = self::buildProducts($e);
 		$e['totals'] = self::getTotals($e, $cPassProduct);
@@ -4362,28 +4965,183 @@ class PassLib extends PassCrud {
 	}
 
 	/**
-	 * La page de carte Stripe du panier de la souscription en ligne, au type `pass` que lit `ShopObserverLib::salePaid()`.
-	 * Ni la cagnotte ni un autre mode : le client souscrit par la seule carte, et le serveur fixe le prestataire. Rend
-	 * NULL quand la vente a quitté le panier ou qu'une page ouverte sur elle a été payée.
+	 * Les modes de règlement que la souscription au panier `$eSale` propose à son client, ceux d'une commande de la
+	 * boutique au même point (`\shop\ShopLib::getPaymentsForSale()`) sans la cagnotte ni la carte d'un autre prestataire
+	 * que Stripe, puis le minimum de la carte quand la vente est dessous. Le règlement auprès du producteur est
+	 * `Offer::DIRECT`, seul mode d'une boutique qui ne demande pas le règlement à la commande.
+	 *
+	 * @param \shop\Shop $eShop La boutique avec ses points (`ccPoint`)
 	 */
-	public static function createCardPayment(\selling\Sale $eSale, string $successUrl, string $cancelUrl): ?string {
+	public static function getShopPayments(\shop\Shop $eShop, \selling\Sale $eSale): array {
+
+		$eShop->expects(['hasPayment', 'structure', 'ccPoint']);
+		$eSale->expects(['shopPoint', 'customer', 'priceIncludingVat']);
+
+		if($eShop['hasPayment'] === FALSE) {
+			return [[Offer::DIRECT], NULL];
+		}
+
+		[$payments, $amountMin] = \shop\ShopLib::getPaymentsForSale(
+			$eShop,
+			$eShop['ccPoint']->find(fn(\shop\Point $ePoint) => $eSale['shopPoint']->is($ePoint), depth: 2, limit: 1, default: new \shop\Point()),
+			$eSale
+		);
+
+		if(
+			(
+				in_array(\payment\MethodLib::ONLINE_CARD, $payments, TRUE) or
+				$amountMin !== NULL
+			) and
+			\payment\ConfigurationLib::getCardPartner($eShop['structure']) !== \payment\Configuration::STRIPE
+		) {
+			$payments = array_filter($payments, fn(?string $payment) => $payment !== \payment\MethodLib::ONLINE_CARD);
+			$amountMin = NULL;
+		}
+
+		$payments = array_filter($payments, fn(?string $payment) => $payment !== \payment\MethodLib::WALLET);
+
+		return [
+			array_values(array_map(fn(?string $payment) => $payment ?? Offer::DIRECT, $payments)),
+			$amountMin
+		];
+
+	}
+
+	/**
+	 * Tient la vente au panier sous son verrou, dans la transaction de l'appelant, et ferme les pages de carte ouvertes sur
+	 * elle. FALSE quand elle a quitté le panier ou qu'une page a été payée : la confirmation dit au client où elle en est.
+	 */
+	private static function lockBasket(\selling\Sale $eSale): bool {
+
+		$eSaleLocked = \selling\Sale::model()
+			->select(['preparationStatus', 'paymentStatus'])
+			->whereId($eSale)
+			->getForUpdate();
+
+		return (
+			$eSaleLocked['preparationStatus'] === \selling\Sale::BASKET and
+			$eSaleLocked['paymentStatus'] !== \selling\Sale::PAID and
+			\shop\SaleLib::releasePayments($eSale)
+		);
+
+	}
+
+	/**
+	 * Ce qui ferme une souscription au panier tant que l'argent n'est pas reçu, jugé ici pour la page de carte comme pour la
+	 * confirmation sans carte : un client désactivé depuis le panier, ou qui n'est plus un particulier
+	 * (`getShopCustomerRefusal()`) ; un abonnement du client à l'offre qui court déjà, né du producteur, du lien ou d'une autre
+	 * boutique depuis le panier ; une première livraison fermée depuis, ou qui n'est plus au moins le lendemain et après la
+	 * dernière livraison du client (`OfferLib::getPublicStarts()`) ; un prix qui n'est plus celui de l'offre pour les
+	 * livraisons qui en suivent, ou qui se partage autrement entre les taux de son contenu (`isContentChanged()`). Un contenu
+	 * changé au même partage reste ouvert : la vente ne garde pas le contenu lu par le client.
+	 *
+	 * Pose sur l'offre le contenu relu, que l'abonnement fige à sa naissance. FALSE avec son refus posé quand la souscription
+	 * est fermée.
+	 */
+	private static function checkBasket(\selling\Sale $eSale, Offer $eOffer): bool {
+
+		// Lue sans verrou : `createBasket()` tient la fiche puis la vente, que l'appelant tient déjà
+		$refusal = self::getShopCustomerRefusal(\selling\CustomerLib::getById($eSale['customer']['id'], ['type', 'destination', 'status']));
+
+		if($refusal !== NULL) {
+			return \Fail::log($refusal, ['structure' => $eSale['structure'], 'shop' => $eSale['shop']]);
+		}
+
+		if(self::checkOnline($eOffer, $eSale['customer'], $eSale['deliveredAt']) === FALSE) {
+			return FALSE;
+		}
+
+		$deliveries = $eOffer->isCount() ? $eOffer['deliveries'] : count(OfferLib::getDates($eOffer, $eSale['deliveredAt']));
+
+		$eOffer['cOfferProduct'] = OfferProductLib::getByOffer($eOffer);
+
+		if(
+			round(OfferLib::getProratedPrice($eOffer, $deliveries), 2) !== round($eSale['priceIncludingVat'], 2) or
+			self::isContentChanged($eSale, $eOffer, \selling\ItemLib::getBySale($eSale))
+		) {
+			return Pass::fail('offer.changed');
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Ce qui ferme une souscription en ligne, en boutique comme par le lien : un abonnement à l'offre qui court déjà, que le
+	 * client d'un compte sans fiche ne peut pas avoir, une offre sans date après sa dernière livraison, ou une première
+	 * livraison que l'offre ne lui propose plus (`fillPublicByCustomer()`). FALSE avec son refus posé.
+	 */
+	private static function checkOnline(Offer $eOffer, \selling\Customer $eCustomer, ?string $startAt): bool {
+
+		$refusal = $eCustomer->empty() ? NULL : self::getRunningRefusal($eOffer, $eCustomer);
+
+		if($refusal !== NULL) {
+			return Pass::fail(Pass::getShopRefusal($refusal));
+		}
+
+		if($eOffer->isCount()) {
+			return TRUE;
+		}
+
+		$after = self::getLastDateByCustomer($eOffer, $eCustomer);
+		$starts = OfferLib::getPublicStarts($eOffer, $after);
+
+		if(in_array($startAt, $starts, TRUE)) {
+			return TRUE;
+		}
+
+		if($starts === [] and $eOffer->hasPublicStart()) {
+			return Pass::fail(Pass::getShopRefusal('last'), ['date' => $after]);
+		}
+
+		return Pass::fail('startAt.closed');
+
+	}
+
+	/**
+	 * Le contenu de l'offre ne partage plus le prix de la vente entre les taux comme ses lignes `$cItem` le font : un produit
+	 * a changé de prix ou de taux, ou un autre le remplace. L'abonnement figerait ce contenu à sa naissance, et chaque
+	 * livraison annulée rendrait des taux que le client n'a pas payés (`getRefundGap()`).
+	 */
+	private static function isContentChanged(\selling\Sale $eSale, Offer $eOffer, \Collection $cItem): bool {
+
+		$e = new Pass([
+			'structure' => $eSale['structure'],
+			'offer' => $eOffer,
+			'price' => $eSale['priceIncludingVat'],
+		]);
+
+		$cPassProduct = self::buildProducts($e);
+		$rates = self::getTotalsByRate($eSale['hasVat'], $cPassProduct, self::getTotals($e, $cPassProduct));
+
+		foreach($cItem as $eItem) {
+			$key = (string)(float)$eItem['vatRate'];
+			$rates[$key] = round(($rates[$key] ?? 0.0) - $eItem['price'], 2);
+		}
+
+		return array_any($rates, fn(float $gap) => $gap !== 0.0);
+
+	}
+
+	/**
+	 * La page de carte Stripe du panier de la souscription en ligne, au type `pass` que lit `ShopObserverLib::salePaid()`,
+	 * pour tout l'abonnement en une fois. Rend NULL quand la vente a quitté le panier ou qu'une page ouverte sur elle a été
+	 * payée, et NULL avec un refus quand la souscription est fermée (`checkBasket()`).
+	 */
+	public static function createCardPayment(\selling\Sale $eSale, Offer $eOffer, string $successUrl, string $cancelUrl): ?string {
 
 		// Un refus de Stripe marqué pendant la transaction s'annule avec elle, et se marque de nouveau après
-		return \payment\PartnerLib::keepRefusal($eSale['structure'], \payment\Link::STRIPE, function() use($eSale, $successUrl, $cancelUrl): ?string {
+		return \payment\PartnerLib::keepRefusal($eSale['structure'], \payment\Link::STRIPE, function() use($eSale, $eOffer, $successUrl, $cancelUrl): ?string {
 
 			\selling\Sale::model()->beginTransaction();
 
 			try {
 
-				$eSaleLocked = \selling\Sale::model()
-					->select(['preparationStatus', 'paymentStatus'])
-					->whereId($eSale)
-					->getForUpdate();
-
+				// Le refus vient après la fermeture de la page de carte ouverte plus tôt sur ce panier, et se valide avec le
+				// règlement qu'elle a retiré : une exception le remettrait sur la vente alors que la page est fermée
 				if(
-					$eSaleLocked['preparationStatus'] !== \selling\Sale::BASKET or
-					$eSaleLocked['paymentStatus'] === \selling\Sale::PAID or
-					\shop\SaleLib::releasePayments($eSale) === FALSE
+					self::lockBasket($eSale) === FALSE or
+					self::checkBasket($eSale, $eOffer) === FALSE
 				) {
 					\selling\Sale::model()->commit();
 					return NULL;
@@ -4410,32 +5168,385 @@ class PassLib extends PassCrud {
 	}
 
 	/**
+	 * La souscription en ligne que le client confirme sans carte, réglée par virement ou directement avec le producteur
+	 * (`$payment`), en `$number` échéances, le nombre que sa page de règlement lui a montré : l'abonnement nait sans
+	 * facture, le client et le producteur sont prévenus. Rend un abonnement vide quand la vente a quitté le panier ou qu'une
+	 * page de carte ouverte sur elle a été payée, et vide avec un refus quand la souscription est fermée. Lève
+	 * `PartnerCheckoutUnknownException` quand Stripe ne dit pas si une page a été payée.
+	 *
+	 * Deux transactions, pour ne pas tenir l'offre pendant que Stripe répond : la première ferme les pages de carte de la
+	 * vente, la seconde rejuge tout et fait naitre l'abonnement (`subscribeFromBasket()`). Une page de carte ouverte entre les
+	 * deux se voit à son règlement : rien n'est écrit, et la confirmation reprend au début pour la fermer. `$retry` borne à
+	 * une cette reprise, comme `\shop\SaleLib::attemptPayment()`.
+	 */
+	public static function confirmBasket(\selling\Sale $eSale, Offer $eOffer, string $payment, int $number, bool $retry = TRUE): Pass {
+
+		// Un refus de Stripe marqué pendant la transaction s'annule avec elle, et se marque de nouveau après
+		$cPayment = \payment\PartnerLib::keepRefusal($eSale['structure'], \payment\Link::STRIPE, function() use($eSale): ?\Collection {
+
+			\selling\Sale::model()->beginTransaction();
+
+			try {
+
+				// Les règlements qui restent se lisent sous le verrou : lus après lui, ils compteraient ceux d'une page de carte
+				// ouverte depuis, que la seconde transaction tiendrait pour fermée
+				$cPayment = self::lockBasket($eSale) ? \payment\PaymentTransactionLib::getAll($eSale) : NULL;
+
+			} catch(\Throwable $exception) {
+
+				\selling\Sale::model()->rollBack();
+
+				throw $exception;
+
+			}
+
+			\selling\Sale::model()->commit();
+
+			return $cPayment;
+
+		});
+
+		if($cPayment === NULL) {
+			return new Pass();
+		}
+
+		$e = new Pass([
+			'structure' => $eSale['structure'],
+			'offer' => $eOffer,
+			'customer' => $eSale['customer'],
+			'sale' => $eSale,
+			// Lus par `fillPaymentWay()`
+			'status' => Pass::ACTIVE,
+			'cardExternalId' => NULL,
+			'cardStoppedAt' => NULL,
+		]);
+
+		if(self::subscribeFromBasket($e, $payment, $number, $cPayment) === FALSE) {
+
+			if($retry === FALSE) {
+				throw new \Exception('Payments of sale #'.$eSale['id'].' changed twice while confirming a pass');
+			}
+
+			return self::confirmBasket($eSale, $eOffer, $payment, $number, retry: FALSE);
+
+		}
+
+		if($e->exists() === FALSE) {
+			return new Pass();
+		}
+
+		self::announce($e, $eSale);
+
+		return $e;
+
+	}
+
+	/**
+	 * L'abonnement `$e`, construit sur sa vente au panier et son offre, né dans la transaction qui les tient toutes deux,
+	 * l'offre d'abord comme dans `subscribe()`. Tout se juge sur l'offre et la vente relues sous leur verrou, et rien ne
+	 * s'écrit quand la vente a quitté le panier ou qu'un refus est posé. FALSE quand la vente porte d'autres règlements que
+	 * `$cPaymentRead`, dont les pages n'ont pas été fermées.
+	 */
+	private static function subscribeFromBasket(Pass $e, string $payment, int $number, \Collection $cPaymentRead): bool {
+
+		$eOffer = $e['offer'];
+		$eSale = $e['sale'];
+
+		Pass::model()->beginTransaction();
+
+		try {
+
+			$exists = self::reloadOfferForUpdate($eOffer);
+
+			\selling\Sale::model()->reloadForUpdate($eSale, ['preparationStatus', 'paymentStatus', 'priceIncludingVat', 'deliveredAt']);
+
+			if(
+				$eSale['preparationStatus'] !== \selling\Sale::BASKET or
+				$eSale['paymentStatus'] === \selling\Sale::PAID
+			) {
+				Pass::model()->commit();
+				return TRUE;
+			}
+
+			if(\payment\PaymentTransactionLib::getAll($eSale)->getIds() !== $cPaymentRead->getIds()) {
+				Pass::model()->commit();
+				return FALSE;
+			}
+
+			$accepted = (
+				$exists and
+				$eOffer['status'] === Offer::ACTIVE and
+				$eOffer['sales'] === Offer::OPEN and
+				$eOffer->isWallet() === FALSE and
+				in_array($eSale['shop']['id'], $eOffer['shops'], TRUE)
+			) ? self::checkBasket($eSale, $eOffer) : Pass::fail('offer.unavailable');
+
+			if($accepted === FALSE) {
+				Pass::model()->commit();
+				return TRUE;
+			}
+
+			$dates = self::fillFromSale($e);
+			$e['payments'] = PaymentLib::getNumber($eOffer, $e['deliveries'], $e['price']);
+
+			if($e['payments'] !== $number) {
+				Pass::fail('payments.changed');
+				Pass::model()->commit();
+				return TRUE;
+			}
+
+			// Le règlement attendu se note comme celui d'une commande (`\shop\SaleLib::createDirectPayment()`), avant que la vente
+			// porte son abonnement : la garde d'une souscription ne le juge pas. Réglée avec le producteur, la vente n'en a pas
+			if($payment === \payment\MethodLib::TRANSFER) {
+
+				\payment\PaymentTransactionLib::replaceCollection($eSale, new \Collection([
+					new \payment\Payment([
+						'method' => \payment\MethodLib::getByFqn($eSale['structure'], \payment\MethodLib::TRANSFER),
+						'amountIncludingVat' => NULL,
+						'status' => \payment\Payment::NOT_PAID,
+					])
+				]));
+
+			}
+
+			// La vente passe par l'état confirmé, comme celle que la carte paie : la commande reçue s'annonce à cet état
+			// (`\shop\SaleLib::emitByStatus()`)
+			\selling\SaleLib::updatePreparationStatus($eSale, \selling\Sale::CONFIRMED);
+
+			self::createFromSale($e, $dates);
+
+		} catch(\Throwable $exception) {
+
+			Pass::model()->rollBack();
+
+			throw $exception;
+
+		}
+
+		Pass::model()->commit();
+
+		return TRUE;
+
+	}
+
+	/**
+	 * L'offre d'une souscription en ligne, relue sous son verrou avec ce que son prix, ses livraisons et ses échéances
+	 * demandent. La première requête de la transaction : une lecture simple avant elle figerait l'instantané, et la suite
+	 * jugerait l'offre d'avant l'attente. `$properties` s'ajoute à ce qui se relit.
+	 */
+	private static function reloadOfferForUpdate(Offer $eOffer, array $properties = []): bool {
+
+		return Offer::model()->reloadForUpdate($eOffer, [
+			'status', 'sales', 'shops', 'paymentMode', 'payments', 'price',
+			'type', 'deliveries', 'frequency', 'weekday', 'dates', 'closedDates',
+			'startsStartAt', 'startsEndAt', 'startsDelay',
+			...$properties
+		]);
+
+	}
+
+	/**
+	 * L'abonnement qu'un client souscrit par le lien de l'offre, `$e` construit avec sa structure, son offre, son client et
+	 * sa première livraison : il nait à l'envoi, à régler avec le producteur, puis s'annonce. Tout se juge sur l'offre relue
+	 * sous son verrou, et rien ne s'écrit quand un refus est posé. `$conditions` est ce que le client a lu avant de s'engager
+	 * (`fillConditions()`).
+	 */
+	public static function subscribeFromLink(Pass $e, array $conditions): void {
+
+		$e->expects(['structure', 'offer' => ['key'], 'customer', 'startAt']);
+
+		$key = $e['offer']['key'];
+
+		Pass::model()->beginTransaction();
+
+		try {
+
+			if(
+				self::reloadOfferForUpdate($e['offer'], ['key']) and
+				$e['offer']['key'] === $key and
+				$e['offer']->acceptShare()
+			) {
+				$e['offer']['cOfferProduct'] = OfferProductLib::getByOffer($e['offer']);
+				$accepted = (self::checkLinkCustomer($e['customer']) and self::checkLink($e, $conditions));
+			} else {
+				$accepted = Pass::fail('offer.unavailable');
+			}
+
+			if($accepted) {
+				self::subscribe($e);
+			}
+
+		} catch(\Throwable $exception) {
+
+			Pass::model()->rollBack();
+
+			throw $exception;
+
+		}
+
+		Pass::model()->commit();
+
+		if($accepted === FALSE) {
+			return;
+		}
+
+		$e['sale'] = \selling\SaleLib::getById($e['sale']['id']);
+
+		// Lus par `fillPaymentWay()`
+		$e->merge([
+			'status' => Pass::ACTIVE,
+			'cardExternalId' => NULL,
+			'cardStoppedAt' => NULL,
+		]);
+
+		self::announce($e, $e['sale']);
+
+	}
+
+	// Le client relu sous le verrou de l'offre : désactivé, ou plus un particulier, depuis que la page a lu sa fiche. FALSE avec
+	// son refus posé
+	private static function checkLinkCustomer(\selling\Customer $eCustomer): bool {
+
+		$eCustomer = \selling\CustomerLib::getById($eCustomer['id'], ['type', 'destination', 'status']);
+
+		$refusal = self::getLinkRefusal($eCustomer, self::getShopCustomerRefusal($eCustomer));
+
+		if($refusal !== NULL) {
+			return \Fail::log($refusal);
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Ce qui ferme une souscription par le lien une fois le client accepté : `checkOnline()`, ou des conditions qui ne sont
+	 * plus `$conditions`, celles que le client a lues. L'envoi la joue avant d'écrire sur le compte et la fiche, puis sous le
+	 * verrou de l'offre : seul ce qui change entre les deux laisse une fiche sans abonnement. Pose sur l'abonnement ce que
+	 * `subscribe()` écrit. FALSE avec son refus posé.
+	 */
+	public static function checkLink(Pass $e, array $conditions): bool {
+
+		if(self::checkOnline($e['offer'], $e['customer'], $e['startAt']) === FALSE) {
+			return FALSE;
+		}
+
+		self::fillConditions($e);
+
+		if($conditions !== $e['conditions']) {
+			return Pass::fail('offer.changed');
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * L'abonnement `$e` tel que son offre et sa première livraison le donnent, à régler avec le producteur : le prix, les
+	 * livraisons et les échéances. `conditions` en est ce que la page de règlement poste, et que l'envoi compare à l'offre du
+	 * moment (`checkLink()`). Elles ne servent qu'à refuser une page périmée : ce qui s'écrit se recalcule depuis l'offre.
+	 *
+	 * L'empreinte porte le contenu, les dates des livraisons, et les dates et montants des échéances. Un produit y entre par
+	 * son identifiant et sa quantité : un nom corrigé ou des lignes rangées autrement ne changent pas ce que le client a
+	 * accepté.
+	 */
+	public static function fillConditions(Pass $e): void {
+
+		$e->expects(['structure', 'offer' => ['cOfferProduct'], 'startAt']);
+
+		$eOffer = $e['offer'];
+
+		$dates = $eOffer->isCount() ? [] : OfferLib::getDates($eOffer, $e['startAt']);
+		$deliveries = $eOffer->isCount() ? $eOffer['deliveries'] : count($dates);
+		$price = round(OfferLib::getProratedPrice($eOffer, $deliveries), 2);
+
+		$e->merge([
+			'price' => $price,
+			'deliveries' => $deliveries,
+			'payments' => PaymentLib::getNumber($eOffer, $deliveries, $price),
+			'method' => new \payment\Method(),
+			'paidAt' => NULL,
+		]);
+
+		$e['cPayment'] = PaymentLib::build($e, $e['payments'], $dates);
+
+		$numbers = [];
+
+		foreach($eOffer['cOfferProduct'] as $eOfferProduct) {
+			$numbers[$eOfferProduct['product']['id']] = $eOfferProduct['number'];
+		}
+
+		ksort($numbers);
+
+		$e['conditions'] = $e->extracts(['price', 'deliveries', 'payments']) + [
+			'fingerprint' => hash('sha256', json_encode([
+				$numbers,
+				$dates,
+				$e['cPayment']->makeArray(fn(Payment $ePayment) => $ePayment->extracts(['dueAt', 'amount'])),
+			])),
+		];
+
+	}
+
+	// Le dernier abonnement du client à l'offre, que montre la confirmation d'une souscription par le lien
+	public static function getLastByCustomer(Offer $eOffer, \selling\Customer $eCustomer): Pass {
+
+		return Pass::model()
+			->select(Pass::getSelection())
+			->whereOffer($eOffer)
+			->whereCustomer($eCustomer)
+			->sort(['id' => SORT_DESC])
+			->get();
+
+	}
+
+	/**
 	 * Le client renonce à sa souscription en ligne : la vente au panier s'annule, sauf si une page de carte ouverte sur
-	 * elle a été payée. FALSE dans ce cas, l'avis fera naître l'abonnement.
+	 * elle a été payée, ou si l'abonnement est déjà né dans un autre onglet. FALSE dans ces cas. Lève
+	 * `PartnerCheckoutUnknownException` quand Stripe ne dit pas si la page a été payée : la vente reste au panier, avec son
+	 * règlement.
 	 */
 	public static function cancelBasket(\selling\Sale $eSale): bool {
 
 		\selling\Sale::model()->beginTransaction();
 
-			$eSaleLocked = \selling\Sale::model()
-				->select(['preparationStatus', 'paymentStatus'])
-				->whereId($eSale)
-				->getForUpdate();
+			// Comme dans `createCardPayment()` : la transaction qui porte le verrou ne survit pas à l'erreur, que la page
+			// consigne ensuite
+			try {
 
-			if($eSaleLocked['preparationStatus'] !== \selling\Sale::BASKET) {
-				\selling\Sale::model()->commit();
-				return ($eSaleLocked['preparationStatus'] !== \selling\Sale::CONFIRMED);
+				$eSaleLocked = \selling\Sale::model()
+					->select(['preparationStatus', 'paymentStatus', 'pass'])
+					->whereId($eSale)
+					->getForUpdate();
+
+				if($eSaleLocked['preparationStatus'] !== \selling\Sale::BASKET) {
+
+					\selling\Sale::model()->commit();
+
+					return (
+						$eSaleLocked['preparationStatus'] !== \selling\Sale::CONFIRMED and
+						$eSaleLocked['pass']->empty()
+					);
+
+				}
+
+				if(
+					$eSaleLocked['paymentStatus'] === \selling\Sale::PAID or
+					\shop\SaleLib::releasePayments($eSale) === FALSE
+				) {
+					\selling\Sale::model()->commit();
+					return FALSE;
+				}
+
+				\selling\SaleLib::updatePreparationStatus($eSale, \selling\Sale::CANCELED);
+
+			} catch(\Throwable $exception) {
+
+				\selling\Sale::model()->rollBack();
+
+				throw $exception;
+
 			}
-
-			if(
-				$eSaleLocked['paymentStatus'] === \selling\Sale::PAID or
-				\shop\SaleLib::releasePayments($eSale) === FALSE
-			) {
-				\selling\Sale::model()->commit();
-				return FALSE;
-			}
-
-			\selling\SaleLib::updatePreparationStatus($eSale, \selling\Sale::CANCELED);
 
 		\selling\Sale::model()->commit();
 
@@ -4444,7 +5555,7 @@ class PassLib extends PassCrud {
 	}
 
 	/**
-	 * Les souscriptions en ligne d'un utilisateur qui attendent leur paiement, pour son espace client, chacune avec son
+	 * Les souscriptions en ligne d'un utilisateur qui attendent sa confirmation, pour son espace client, chacune avec son
 	 * offre `eOffer`. Une vente au panier expire une heure après le dernier geste (`\shop\SaleLib::cancelExpired()`) et
 	 * quitte alors la liste.
 	 */
@@ -4465,7 +5576,7 @@ class PassLib extends PassCrud {
 
 	/**
 	 * Les ventes au panier des fiches de particulier de l'utilisateur, sans date de boutique, dont le premier article
-	 * porte le produit d'une offre de la structure : la vente que paie la souscription en ligne (`subscribeFromSale()`),
+	 * porte le produit d'une offre de la structure : la vente que porte la souscription en ligne (`createBasket()`),
 	 * qu'aucun panier ordinaire de la boutique n'imite. Seules restent celles des structures où le package est ouvert,
 	 * que leur page de paiement sert.
 	 */
@@ -4527,8 +5638,9 @@ class PassLib extends PassCrud {
 	}
 
 	/**
-	 * L'abonnement, ses produits et ses livraisons, posés sur la vente qui le porte : la fin commune de la souscription
-	 * par le producteur (`subscribe()`) et de la souscription en ligne (`subscribeFromSale()`), dans leur transaction.
+	 * L'abonnement, ses produits, ses livraisons et ses échéances (`PaymentLib::build()`, rendues dans `cPayment`), posés sur
+	 * la vente qui le porte : la fin commune de la souscription par le producteur (`subscribe()`) et de la souscription en
+	 * ligne (`createFromSale()`), dans leur transaction. `$dates`, les dates des livraisons, vides à la demande.
 	 */
 	private static function createOnSale(Pass $e, \selling\Sale $eSale, \Collection $cPassProduct, array $dates): void {
 
@@ -4555,17 +5667,28 @@ class PassLib extends PassCrud {
 
 		}
 
+		$e['cPayment'] = PaymentLib::build($e, $e['payments'], $dates);
+
+		foreach($e['cPayment'] as $ePayment) {
+			$ePayment['pass'] = $e;
+			PaymentLib::create($ePayment);
+		}
+
 	}
 
 	/**
 	 * L'abonnement que fait naître le paiement par carte d'une souscription en ligne, sous le verrou de la vente que tient
 	 * `\shop\SaleLib::paymentSucceeded()`. L'argent est reçu : rien ne refuse plus le client (aucun `Pass::fail()`). Une
-	 * date fermée depuis le panier passe à la livraison ouverte suivante (`OfferLib::getDates()`), un abonnement déjà
-	 * en cours pour ce client se trace sans arrêter le second. Une vente qui n'a pas la forme d'une souscription en ligne,
-	 * ou dont le règlement ne couvre pas le prix, ne fait rien naître et se signale : l'avis a pu être réécrit.
+	 * date fermée depuis le panier passe à la livraison ouverte suivante (`OfferLib::getDates()`), lue sous le verrou de
+	 * l'offre que prend aussi la fermeture (`DeliveryLib::closeDate()`). Ce que `checkBasket()` refuserait encore se trace sans
+	 * arrêter la naissance : un client désactivé ou qui n'est plus un particulier, un contenu changé, un abonnement déjà en
+	 * cours ou livré à cette date ou après, sauf celui ajouté pendant que le paiement attend l'offre, que l'instantané de la
+	 * transaction ne montre pas. Le client garde la date qu'il a payée, même s'il reçoit deux paniers le même jour (décidé le
+	 * 2026-12-28). Une vente qui n'a pas la forme d'une souscription en ligne, ou dont le règlement ne couvre pas le prix, ne
+	 * fait rien naître et se signale avec son client, à rembourser ou à abonner : l'avis a pu être réécrit.
 	 *
-	 * Le prix, les lignes et la facture sont ceux de la vente payée. La première livraison est la date que la vente porte
-	 * depuis le panier, lue avant que la vente passe livrée du jour.
+	 * Le prix et les lignes sont ceux de la vente payée, sans facture tant que le producteur ne la crée pas. La première
+	 * livraison est la date que la vente porte depuis le panier, lue avant que la vente passe livrée du jour.
 	 *
 	 * Rend l'abonnement né, vide quand rien ne naît : seul un abonnement né prévient la structure
 	 * (`ShopObserverLib::salePaid()`).
@@ -4584,13 +5707,7 @@ class PassLib extends PassCrud {
 			->sum('amountIncludingVat'), 2);
 
 		$eOffer = $cItem->empty() ? new Offer() : Offer::model()
-			->select(Offer::getSelection() + [
-				'cOfferProduct' => OfferProduct::model()
-					->select(OfferProduct::getSelection() + [
-						'product' => \product\Product::getSelection()
-					])
-					->delegateCollection('offer', 'id')
-			])
+			->select(Offer::getSelection())
 			->whereStructure($eSale['structure'])
 			->whereProduct($cItem->first()['product'])
 			->get();
@@ -4605,7 +5722,7 @@ class PassLib extends PassCrud {
 			$cItem->find(fn(\selling\Item $eItem) => $eItem['product']->is($eOffer['product']) === FALSE)->notEmpty() or
 			$paid !== round($eSale['priceIncludingVat'], 2)
 		) {
-			trigger_error('Sale #'.$eSale['id'].' paid as a pass without a pass to create', E_USER_WARNING);
+			trigger_error('Sale #'.$eSale['id'].' of customer #'.$eSale['customer']['id'].' paid as a pass without a pass to create', E_USER_WARNING);
 			return new Pass();
 		}
 
@@ -4614,49 +5731,146 @@ class PassLib extends PassCrud {
 			'offer' => $eOffer,
 			'customer' => $eSale['customer'],
 			'sale' => $eSale,
-			'price' => $eSale['priceIncludingVat'],
 			'payments' => 1,
+			// Lus par `fillPaymentWay()`
+			'status' => Pass::ACTIVE,
+			'cardExternalId' => NULL,
+			'cardStoppedAt' => NULL,
 		]);
-
-		if($eOffer->isCount()) {
-			$dates = [];
-			$e['startAt'] = NULL;
-			$e['deliveries'] = $eOffer['deliveries'];
-		} else {
-			$dates = OfferLib::getDates($eOffer, $eSale['deliveredAt']);
-			$e['startAt'] = $dates[0] ?? $eSale['deliveredAt'];
-			$e['deliveries'] = count($dates);
-		}
-
-		if($e['deliveries'] === 0) {
-			trigger_error('Sale #'.$eSale['id'].' paid as a pass without a delivery left', E_USER_WARNING);
-			return new Pass();
-		}
-
-		if(self::countRunningByCustomer($eOffer, $eSale['customer']) > 0) {
-			trigger_error('Sale #'.$eSale['id'].' subscribes customer #'.$eSale['customer']['id'].' twice to offer #'.$eOffer['id'], E_USER_NOTICE);
-		}
-
-		$cPassProduct = self::buildProducts($e);
 
 		Pass::model()->beginTransaction();
 
-			$eSale['preparationStatus'] = \selling\Sale::DELIVERED;
-			$eSale['deliveredAt'] = \Clock::date();
+			$exists = Offer::model()->reloadForUpdate($eOffer, ['paymentMode', 'type', 'deliveries', 'frequency', 'weekday', 'dates', 'closedDates']);
 
-			\selling\SaleLib::update($eSale, ['preparationStatus', 'deliveredAt']);
-
-			self::createOnSale($e, $eSale, $cPassProduct, $dates);
-
-			$eInvoice = self::buildInvoiceOrRefuse($eSale, 'history', self::getNewInvoice($e['structure'], $e['customer']), new \PropertyList('create', 'pass'), fn(\selling\Invoice $eInvoice, \PropertyList $l) => self::buildFinal($eInvoice, $eSale, \Clock::date(), $l));
-
-			if($eInvoice->notEmpty()) {
-				\selling\InvoiceLib::create($eInvoice);
+			// Une offre sans abonné a pu passer à la cagnotte pendant l'attente (`OfferLib::update()`) : chaque livraison annulée
+			// d'un abonnement payé par carte y verserait alors un crédit que le client n'a pas déposé
+			if($exists === FALSE or $eOffer->isWallet()) {
+				trigger_error('Sale #'.$eSale['id'].' of customer #'.$eSale['customer']['id'].' paid as a pass without a pass to create', E_USER_WARNING);
+				Pass::model()->commit();
+				return new Pass();
 			}
+
+			$dates = self::fillFromSale($e);
+
+			if($e['deliveries'] === 0) {
+				trigger_error('Sale #'.$eSale['id'].' of customer #'.$eSale['customer']['id'].' paid as a pass without a delivery left', E_USER_WARNING);
+				Pass::model()->commit();
+				return new Pass();
+			}
+
+			$eOffer['cOfferProduct'] = OfferProductLib::getByOffer($eOffer);
+
+			$refusal = self::getShopCustomerRefusal($eSale['customer']);
+
+			if($refusal !== NULL) {
+				trigger_error('Sale #'.$eSale['id'].' subscribes customer #'.$eSale['customer']['id'].' despite '.$refusal, E_USER_WARNING);
+			}
+
+			if(self::isContentChanged($eSale, $eOffer, $cItem)) {
+				trigger_error('Sale #'.$eSale['id'].' subscribes customer #'.$eSale['customer']['id'].' to a changed content of offer #'.$eOffer['id'], E_USER_WARNING);
+			}
+
+			// Un nombre de livraisons n'a pas de date qu'un autre abonnement prendrait
+			$last = $eOffer->isCount() ? NULL : self::getLastDateByCustomer($eOffer, $eSale['customer']);
+
+			if(
+				($last !== NULL and $e['startAt'] <= $last) or
+				self::countRunningByCustomer($eOffer, $eSale['customer']) > 0
+			) {
+				trigger_error('Sale #'.$eSale['id'].' subscribes customer #'.$eSale['customer']['id'].' twice to offer #'.$eOffer['id'].($last === NULL ? '' : ', paid from '.$eSale['deliveredAt'].' with a last delivery on '.$last), E_USER_NOTICE);
+			}
+
+			self::createFromSale($e, $dates);
 
 		Pass::model()->commit();
 
 		return $e;
+
+	}
+
+	/**
+	 * Le prix, la première livraison et le nombre de livraisons d'une souscription en ligne, lus sur sa vente au panier : la
+	 * date qu'elle porte est la première livraison choisie, une date fermée depuis passant à la suivante. Rend les dates des
+	 * livraisons, aucune pour une offre au nombre de livraisons.
+	 */
+	private static function fillFromSale(Pass $e): array {
+
+		$eOffer = $e['offer'];
+		$eSale = $e['sale'];
+
+		$e['price'] = $eSale['priceIncludingVat'];
+
+		if($eOffer->isCount()) {
+			$e['startAt'] = NULL;
+			$e['deliveries'] = $eOffer['deliveries'];
+			return [];
+		}
+
+		$dates = OfferLib::getDates($eOffer, $eSale['deliveredAt']);
+
+		$e['startAt'] = $dates[0] ?? $eSale['deliveredAt'];
+		$e['deliveries'] = count($dates);
+
+		return $dates;
+
+	}
+
+	// La naissance commune aux deux souscriptions en ligne, payée ou à régler, dans leur transaction : la vente livrée du
+	// jour, puis l'abonnement posé sur elle. Sa première livraison est lue avant sur la vente (`fillFromSale()`)
+	private static function createFromSale(Pass $e, array $dates): void {
+
+		$eSale = $e['sale'];
+		$cPassProduct = self::buildProducts($e);
+
+		$eSale['preparationStatus'] = \selling\Sale::DELIVERED;
+		$eSale['deliveredAt'] = \Clock::date();
+
+		\selling\SaleLib::update($eSale, ['preparationStatus', 'deliveredAt']);
+
+		self::createOnSale($e, $eSale, $cPassProduct, $dates);
+
+	}
+
+	/**
+	 * Annonce un abonnement né en ligne : la notification à la structure, l'e-mail au client, que l'observateur de la
+	 * boutique n'envoie qu'à une commande, et celui des commandes de la boutique au producteur quand elle le demande. Par le
+	 * lien, aucune boutique ne porte ce réglage ni une autre adresse : le producteur reçoit toujours le sien, à celle de la
+	 * structure.
+	 *
+	 * @param \selling\Sale $eSale La vente qui porte sa boutique et sa structure (`\shop\SaleLib::getStructureEmail()`)
+	 */
+	public static function announce(Pass $e, \selling\Sale $eSale): void {
+
+		NotificationLib::subscribed($e);
+
+		$eSale['shopPoint'] = \shop\PointLib::getById($eSale['shopPoint']);
+
+		self::fillPaymentWay($e);
+
+		$emailStructure = $eSale['shop']->empty() ? $eSale['structure']['legalEmail'] : \shop\SaleLib::getStructureEmail($eSale);
+
+		if($eSale['customer']['email'] !== NULL) {
+
+			new \mail\SendLib()
+				->setStructure($eSale['structure'])
+				->setCustomer($eSale['customer'])
+				->setFromName($eSale['structure']['name'])
+				->setTo($eSale['customer']['email'])
+				->setReplyTo($emailStructure)
+				->setContent(...MailUi::getSubscribedMail($e, $eSale))
+				->send();
+
+		}
+
+		if($eSale['shop']->empty() or $eSale['shop']['emailNewSale']) {
+
+			new \mail\SendLib()
+				->setTo($emailStructure)
+				->setReplyTo($eSale['customer']['email'])
+				->setContent(...MailUi::getNewStructurePass($e, $eSale))
+				->send();
+
+		}
 
 	}
 
@@ -4669,7 +5883,7 @@ class PassLib extends PassCrud {
 		$cPass = Pass::model()
 			->select([
 				'id', 'structure' => ['name', 'logo'],
-				'offer' => ['name'], 'sale', 'deliveries', 'status'
+				'offer' => ['name'], 'sale', 'deliveries', 'status', 'canceledAt'
 			])
 			->whereCustomer('IN', \selling\Customer::model()
 				->select('id')

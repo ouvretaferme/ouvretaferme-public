@@ -17,3 +17,9 @@ Touffe installée, au printemps, avant la cueillette. Le pied cueilli est un aut
 
 ## Couleurs (celles du module, reprises de l'ancien module)
 - `#c9283d`, `#e8607a` les pétioles · `#4f9a34`, `#2f7030` les feuilles.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des plaques plates, avec un grand chapeau.
+- Trait retenu : la feuille en coeur au bord en vagues, pliée en deux verts, la côte rouge qui entre dans le limbe.
+- Triangles 207 avant, 209 après, maximum 310.
+- Source : cette fiche, aucune photo mesurée.

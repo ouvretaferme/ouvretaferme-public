@@ -14,11 +14,19 @@ namespace taxReturn;
  */
 class ControlUi {
 
+	/**
+	 * Les phrases des contrôles se composent dans des méthodes que le PDF et le panneau de dépôt appellent aussi : le droit
+	 * de la page y descend par l'objet, que seul get() pose pour l'écran de la liasse, et getGesture() le lit.
+	 */
+	protected bool $isWritable = TRUE;
+
 	public function __construct() {
 		\Asset::js('taxReturn', 'control.js');
 	}
 
 	public function get(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $controls, bool $isToFillOpen, array $descriptions, bool $isWritable): string {
+
+		$this->isWritable = $isWritable;
 
 		// Le bloc reste dans la page même vide : chaque saisie le remplace par son id
 		$h = '<div id="tax-return-controls"'.(($controls !== []) ? ' class="mb-2"' : '').'>';
@@ -225,7 +233,7 @@ class ControlUi {
 			'sharesResult', 'sharesCompensation', 'sharesCorporateTax' => ['t', '#tax-return-shares'],
 			'unpriced', 'undated', 'disposals', 'disposalNature', 'disposalDeferred', 'disposalStartReal', 'disposalIndemnityDeposited', 'titleProvisions' => ['c', '#tax-return-disposals'],
 			'dotations' => ['c', '#tax-return-fixed-assets-total'],
-			'priceIncrease', 'cows', 'cowsReduction', 'cowsCeiling', 'cowsClosed', 'cowsDeduction', 'excess' => ['d', '#tax-return-provisions'],
+			'priceIncrease', 'cows', 'cowsReduction', 'cowsCeiling', 'cowsUnchecked', 'cowsClosed', 'cowsDeduction', 'excess' => ['d', '#tax-return-provisions'],
 			'generalExpenses', 'travelExpenses' => ['t', '#tax-return-general-expenses'],
 			default => $this->getCaseAnchor($case, $control['key']),
 		};
@@ -281,9 +289,9 @@ class ControlUi {
 			'cashAccounting', 'cashAccountingUnclosed' => s("2139-A, cases BC et CK"),
 			'unclassified', 'bondPremium', 'corporateTax' => s("Comptes non classés"),
 			'register' => s("Registre des immobilisations"),
-			'priceIncrease', 'cows', 'cowsReduction', 'cowsCeiling', 'cowsClosed', 'cowsDeduction' => s("2139-E, provisions réglementées"),
+			'priceIncrease', 'cows', 'cowsReduction', 'cowsCeiling', 'cowsUnchecked', 'cowsClosed', 'cowsDeduction' => s("2139-E, provisions réglementées"),
 			'excess' => s("2139-E, amortissements dérogatoires"),
-			'declarationTotals', 'dep', 'depCeiling', 'youngFarmer', 'youngFarmerAncillary' => s("2139, cadre B"),
+			'declarationTotals', 'dep', 'depCeiling', 'depUnchecked', 'youngFarmer', 'youngFarmerAncillary' => s("2139, cadre B"),
 			'generalExpenses', 'travelExpenses' => s("2139-Ter, cadre G"),
 			'sharesProfitShare', 'sharesCapitalShare', 'sharesGaec' => s("2139-Ter, fiches des associés"),
 			'sharesYoungFarmerExcess' => s("2139-Ter, fiche de l'associé"),
@@ -318,6 +326,10 @@ class ControlUi {
 
 	}
 
+	protected function getGesture(string $text): string {
+		return TaxReturnUi::getGesture($text, $this->isWritable);
+	}
+
 	/**
 	 * La phrase d'un contrôle, sans son montant, qui s'affiche à droite (planche i5, point 1).
 	 */
@@ -326,17 +338,24 @@ class ControlUi {
 		$gap = $control['gap'];
 
 		return match($control['code']) {
-			'result' => s("Aucun résultat n'est déclaré, ni bénéfice en FS ni déficit en FT."),
+			'result' => s("Aucun résultat n'est déclaré, ni bénéfice en FS ni déficit en FT.").$this->getGesture(s("Saisissez le bénéfice en FS ou le déficit en FT.")),
 			'associate' => $this->getAssociateText($control['associate'], $gap),
 			'associateSiren' => s("Le SIREN {siren} de {name} n'est pas valide, sa clé est fausse.", ['siren' => encode($gap), 'name' => encode($control['associate']['legalName'])]),
 			'associateSirenMissing' => s("Le SIREN de {name} n'est pas renseigné.", ['name' => encode($control['associate']['legalName'])]),
-			'associateBornAbroad' => s("Le lieu de naissance de {name} est hors de France. La 2139-Ter demande tout de même un département de naissance, et cette case n'est pas remplie. Demandez la valeur à votre service des impôts des entreprises avant de déposer.", ['name' => encode($control['associate']->getName())]),
-			'cessationDate' => s("La cessation est datée du {date}, hors de l'exercice du {start} au {end}.", [
+			'associateBornAbroad' => s("Le lieu de naissance de {name} est hors de France. La 2139-Ter demande tout de même un département de naissance, et cette case n'est pas remplie.", ['name' => encode($control['associate']->getName())]).$this->getGesture(s("Demandez la valeur à votre service des impôts des entreprises avant de déposer.")),
+			'openingDate' => s("La date d'ouverture déclarée, le {date}, est hors du mois d'ouverture de l'exercice, qui commence le {limit}.", $this->getPeriodArguments($gap)).$this->getGesture(s("Saisissez une date de ce mois, ou revenez au calcul.")),
+			'closingDate' => s("La date de clôture déclarée, le {date}, est hors du mois de clôture de l'exercice, qui finit le {limit}.", $this->getPeriodArguments($gap)).$this->getGesture(s("Saisissez une date de ce mois, ou revenez au calcul.")),
+			'periodOrder' => s("La date d'ouverture ne peut pas suivre la date de clôture."),
+			'openingOperations' => s("Vous déclarez une ouverture le {date}, et la première écriture de l'exercice est datée du {operation}.", $this->getPeriodArguments($gap)).$this->getGesture(s("Vérifiez la date déclarée et celle de vos écritures.")),
+			'closingOperations' => s("Vous déclarez une clôture le {date}, et une écriture de l'exercice est datée du {operation}.", $this->getPeriodArguments($gap)).$this->getGesture(s("Vérifiez la date déclarée et celle de vos écritures.")),
+			'openingPeriod' => s("L'ouverture est déclarée au {date}, et « Création ou cessation en cours d'année » est à « Non ».", $this->getPeriodArguments($gap)).$this->getGesture(s("Si votre activité a commencé ce jour-là, choisissez « Oui ».")),
+			'closingPeriod' => s("La clôture est déclarée au {date}, et « Création ou cessation en cours d'année » est à « Non ».", $this->getPeriodArguments($gap)).$this->getGesture(s("Si la cessation a eu lieu ce jour-là, choisissez « Oui », puis renseignez « Cessation » et « Date de la cessation ».")),
+			'cessationDate' => s("La cessation est datée du {date}, hors de la période déclarée du {start} au {end}.", [
 				'date' => \util\DateUi::numeric($gap['date'], \util\DateUi::DATE),
 				'start' => \util\DateUi::numeric($gap['start'], \util\DateUi::DATE),
 				'end' => \util\DateUi::numeric($gap['end'], \util\DateUi::DATE),
-			]),
-			'cessationPeriod' => $this->getCessationPeriodText($gap),
+			]).$this->getGesture(s("Vérifiez la date de cessation et les dates de la période déclarée.")),
+			'cessationPeriod' => $this->getCessationPeriodText($control['case'], $gap),
 			'siret' => ($gap === NULL) ?
 				s("Le numéro SIRET de la structure n'est pas renseigné.") :
 				s("Le numéro SIRET {value} n'est pas valide.", encode($gap)),
@@ -347,55 +366,45 @@ class ControlUi {
 				$gap
 			),
 			'undated' => p(
-				"{value} cession du registre n'a ni date d'acquisition ni date de mise en service. Sa durée de détention ne se calcule pas, et sa plus-value ou sa moins-value n'est donc pas classée dans le cadre E.",
-				"{value} cessions du registre n'ont ni date d'acquisition ni date de mise en service. Leur durée de détention ne se calcule pas, et leur plus-value ou leur moins-value n'est donc pas classée dans le cadre E.",
+				"{value} cession du registre n'a ni date d'acquisition ni date de mise en service. Sa durée de détention ne peut pas être calculée, et sa plus-value ou sa moins-value n'est donc pas classée dans le cadre E.",
+				"{value} cessions du registre n'ont ni date d'acquisition ni date de mise en service. Leur durée de détention ne peut pas être calculée, et leur plus-value ou leur moins-value n'est donc pas classée dans le cadre E.",
 				$gap
 			),
 			'balance' => $this->getBalanceText($gap, $descriptions),
 			'balanceRounding' => s("L'actif et le passif diffèrent d'un écart d'arrondi ({assets} contre {liabilities}).", $this->getBalanceArguments($gap)),
-			'cropAdvances' => s("Des variations d'avances aux cultures (comptes 3114 ou 3115) sont passées au compte 603 sur cet exercice. La 2139 les attend en production stockée, case EG, au compte 7135. Extournez ces écritures, puis passez-les de nouveau au compte 7135."),
-			'sales' => s("Des ventes ou des rabais sont restés aux comptes 701 ou 709 et n'entrent dans aucune case de EA à ED. Ils sont comptés dans EP, qui ne se retrouve donc pas en additionnant les cases affichées. Ventilez-les entre 7011 et 7014."),
+			'cropAdvances' => s("Des variations d'avances aux cultures (comptes 3114 ou 3115) sont passées au compte 603 sur cet exercice. Sur la 2139, elles vont en production stockée, case EG, au compte 7135.").$this->getGesture(s("Extournez ces écritures, puis passez-les de nouveau au compte 7135.")),
+			'sales' => s("Des ventes ou des rabais sont restés aux comptes 701 ou 709 et n'entrent dans aucune case de EA à ED. Ils sont comptés dans EP, qui est donc différent de la somme des cases affichées.").$this->getGesture(s("Ventilez-les entre 7011 et 7014.")),
 			'unclassified' => (count($gap) === 1) ?
-				s("Le compte {account} porte un solde et n'entre dans aucune case.", ['account' => encode(trim(array_key_first($gap).' '.$descriptions[(string)array_key_first($gap)]))]) :
-				s("{value} comptes portent un solde et n'entrent dans aucune case.", count($gap)),
-			'bondPremium' => p(
-				"Le compte {accounts} porte un solde. Les primes de remboursement des emprunts n'ont aucune case au 2139-A. Demandez à votre service des impôts des entreprises où les déclarer.",
-				"Les comptes {accounts} portent un solde. Les primes de remboursement des emprunts n'ont aucune case au 2139-A. Demandez à votre service des impôts des entreprises où les déclarer.",
+				s("Le compte {account} n'est pas soldé et n'entre dans aucune case.", ['account' => encode(trim(array_key_first($gap).' '.$descriptions[(string)array_key_first($gap)]))]) :
+				s("{value} comptes ne sont pas soldés et n'entrent dans aucune case.", count($gap)),
+			'bondPremium' => p("Le compte {accounts} n'est pas soldé. Les primes de remboursement des emprunts n'ont aucune case au 2139-A.", "Les comptes {accounts} ne sont pas soldés. Les primes de remboursement des emprunts n'ont aucune case au 2139-A.",
 				count($gap),
 				['accounts' => $this->getAccounts(array_keys($gap), $descriptions)]
-			),
-			'corporateTax' => p(
-				"Le compte {accounts} porte un solde, alors que l'exercice est à l'impôt sur le revenu. Ce compte n'a aucune case sur la 2139, et le bilan de la liasse ne peut pas s'équilibrer.",
-				"Les comptes {accounts} portent un solde, alors que l'exercice est à l'impôt sur le revenu. Ces comptes n'ont aucune case sur la 2139, et le bilan de la liasse ne peut pas s'équilibrer.",
+			).$this->getGesture(s("Demandez à votre service des impôts des entreprises où les déclarer.")),
+			'corporateTax' => p("Le compte {accounts} n'est pas soldé, alors que l'exercice est à l'impôt sur le revenu. Ce compte n'a aucune case sur la 2139, et le bilan de la liasse ne peut pas être équilibré.", "Les comptes {accounts} ne sont pas soldés, alors que l'exercice est à l'impôt sur le revenu. Ces comptes n'ont aucune case sur la 2139, et le bilan de la liasse ne peut pas être équilibré.",
 				count($gap),
 				['accounts' => $this->getAccounts(array_keys($gap), $descriptions)]
-			),
-			'bare' => p(
-				"Le compte {accounts} n'est pas ventilé par nature de bien, son solde est donc compté en {case}, la case des autres immobilisations corporelles. Ventilez-le pour que chaque montant aille à la case de son bien, incorporel ou corporel.",
-				"Les comptes {accounts} ne sont pas ventilés par nature de bien, leur solde est donc compté en {case}, la case des autres immobilisations corporelles. Ventilez-les pour que chaque montant aille à la case de son bien, incorporel ou corporel.",
+			).$this->getGesture(p("Soldez-le, ou vérifiez l'impôt choisi pour l'exercice.", "Soldez-les, ou vérifiez l'impôt choisi pour l'exercice.", count($gap))),
+			'bare' => p("Le compte {accounts} n'est pas ventilé par nature de bien, son solde est donc compté en {case}, la case des autres immobilisations corporelles.", "Les comptes {accounts} ne sont pas ventilés par nature de bien, leur solde est donc compté en {case}, la case des autres immobilisations corporelles.",
 				count($gap),
 				['accounts' => $this->getList($gap), 'case' => $control['case']]
-			),
-			'chargeTransfer' => p(
-				"Le solde du compte {accounts} est compté en {case}. Les transferts de charges ne figurent plus au plan comptable pour les exercices ouverts depuis le 1er janvier 2025. Reclassez ce montant selon sa nature, le plus souvent en diminution de la charge qu'il transférait.",
-				"Le solde des comptes {accounts} est compté en {case}. Les transferts de charges ne figurent plus au plan comptable pour les exercices ouverts depuis le 1er janvier 2025. Reclassez ces montants selon leur nature, le plus souvent en diminution de la charge qu'ils transféraient.",
+			).$this->getGesture(p("Ventilez-le pour que chaque montant aille à la case de son bien, incorporel ou corporel.", "Ventilez-les pour que chaque montant aille à la case de son bien, incorporel ou corporel.", count($gap))),
+			'chargeTransfer' => p("Le solde du compte {accounts} est compté en {case}. Les transferts de charges ne figurent plus au plan comptable pour les exercices ouverts depuis le 1er janvier 2025.", "Le solde des comptes {accounts} est compté en {case}. Les transferts de charges ne figurent plus au plan comptable pour les exercices ouverts depuis le 1er janvier 2025.",
 				count($gap),
 				['accounts' => $this->getList($gap), 'case' => $control['case']]
-			),
-			'liaison' => p(
-				"Le compte de liaison {accounts} porte un solde, compté en CS avec les emprunts et dettes assimilées. Un compte de liaison se solde avant les comptes annuels.",
-				"Les comptes de liaison {accounts} portent un solde, compté en CS avec les emprunts et dettes assimilées. Un compte de liaison se solde avant les comptes annuels.",
+			).$this->getGesture(p("Reclassez ce montant selon sa nature, le plus souvent en diminution de la charge qu'il transférait.", "Reclassez ces montants selon leur nature, le plus souvent en diminution de la charge qu'ils transféraient.", count($gap))),
+			'liaison' => p("Le compte de liaison {accounts} n'est pas soldé, et son solde est compté en CS avec les emprunts et dettes assimilées.", "Les comptes de liaison {accounts} ne sont pas soldés, et leur solde est compté en CS avec les emprunts et dettes assimilées.",
 				count($gap),
 				['accounts' => $this->getList(array_map(strval(...), array_keys($gap)))]
-			),
+			).$this->getGesture(p("Soldez ce compte avant d'établir les comptes annuels.", "Soldez ces comptes avant d'établir les comptes annuels.", count($gap))),
 			'register' => $this->getRegisterText($gap),
 			'grantsAccounts' => $gap['isEmpty'] ?
-				s("Vos comptes 13 montrent {value} de subventions d'équipement au {date}, mais aucune fiche de subvention ne les décrit au registre des immobilisations. Créez une fiche par subvention reçue, ou saisissez vous-même le montant de la ligne des subventions.", [
+				s("Vous avez {value} de subventions d'équipement aux comptes 13 au {date}, mais aucune fiche de subvention au registre des immobilisations.", [
 					'value' => \util\TextUi::money($gap['accounts']),
 					'date' => \util\DateUi::numeric($gap['date']),
-				]) :
-				s("Vos fiches de subvention et vos comptes 13 ne donnent pas le même montant. Vérifiez au registre des immobilisations qu'il y a une fiche par subvention reçue, avec son bon montant, ou corrigez vous-même le montant de la ligne des subventions."),
-			'depLeft' => s("Vous passez au micro-BA en {next}. Les sommes déduites au titre de l'épargne de précaution et pas encore utilisées s'ajoutent au résultat de {year}, la dernière année imposée au réel. Reportez-les dans les réintégrations.", ['next' => (int)mb_substr($gap, 0, 4) + 1, 'year' => (int)mb_substr($gap, 0, 4)]),
+				]).$this->getGesture(s("Créez une fiche par subvention reçue, ou saisissez vous-même le montant de la ligne des subventions.")) :
+				s("Vos fiches de subvention et vos comptes 13 ne donnent pas le même montant.").$this->getGesture(s("Vérifiez au registre des immobilisations qu'il y a une fiche par subvention reçue, avec son bon montant, ou corrigez vous-même le montant de la ligne des subventions.")),
+			'depLeft' => s("Vous passez au micro-BA en {next}. Les sommes déduites au titre de l'épargne de précaution et pas encore utilisées sont réintégrées au résultat de {year}, la dernière année imposée au réel.", ['next' => (int)mb_substr($gap, 0, 4) + 1, 'year' => (int)mb_substr($gap, 0, 4)]).$this->getGesture(s("Reportez-les dans les réintégrations.")),
 			'dotations' => s("Le total de la colonne 8 du cadre D ({column}) et les dotations aux amortissements du compte 6811 ({charge}) diffèrent.", [
 					'column' => \util\TextUi::money($gap['column'], precision: 0),
 					'charge' => \util\TextUi::money($gap['charge'], precision: 0),
@@ -405,43 +414,44 @@ class ControlUi {
 				),
 			'titleProvisions' => $this->getTitleProvisionText($control['key'], $gap),
 			'disposals' => p(
-				"{value} cession de l'exercice, au compte {accounts}, n'a pas de fiche au registre des immobilisations, sa plus-value ou sa moins-value n'est donc pas classée dans le cadre E.",
-				"{value} cessions de l'exercice, au compte {accounts}, n'ont pas de fiche au registre des immobilisations, leur plus-value ou leur moins-value n'est donc pas classée dans le cadre E.",
+				"{value} cession de l'exercice, écrite en {accounts}, n'a pas de fiche au registre des immobilisations, sa plus-value ou sa moins-value n'est donc pas classée dans le cadre E.",
+				"{value} cessions de l'exercice, écrites en {accounts}, n'ont pas de fiche au registre des immobilisations, leur plus-value ou leur moins-value n'est donc pas classée dans le cadre E.",
 				$gap['count'],
 				['accounts' => $this->getList($gap['accounts'])]
 			),
-			'disposalNature' => p(
-				"{value} cession de l'exercice porte sur un bien {accounts}, dont le compte ne dit pas s'il est amortissable. Elle est classée d'après sa fiche. Créez les prochains biens de ce type sur le compte 2121 s'ils sont amortissables, ou sur le compte 2125 s'ils ne le sont pas.",
-				"{value} cessions de l'exercice portent sur des biens {accounts}, dont le compte ne dit pas s'ils sont amortissables. Elles sont classées d'après leur fiche. Créez les prochains biens de ce type sur le compte 2121 s'ils sont amortissables, ou sur le compte 2125 s'ils ne le sont pas.",
+			'disposalNature' => p("{value} cession de l'exercice porte sur un bien {accounts}, dont le compte ne précise pas s'il est amortissable. Elle est classée d'après sa fiche.", "{value} cessions de l'exercice portent sur des biens {accounts}, dont le compte ne précise pas s'ils sont amortissables. Elles sont classées d'après leur fiche.",
 				$gap['count'],
 				['accounts' => p("du compte {list}", "des comptes {list}", count($gap['accounts']), ['list' => $this->getList($gap['accounts'])])]
-			),
+			).$this->getGesture(s("Créez les prochains biens de ce type sur le compte 2121 s'ils sont amortissables, ou sur le compte 2125 s'ils ne le sont pas.")),
 			'disposalDeferred' => p(
-				"{value} cession de l'exercice dégage une moins-value à court terme sur un bien amortissable qui n'a jamais été amorti. Des amortissements différés la diminueraient, et se saisissent dans le détail de la cession.",
-				"{value} cessions de l'exercice dégagent une moins-value à court terme sur un bien amortissable qui n'a jamais été amorti. Des amortissements différés la diminueraient, et se saisissent dans le détail de chaque cession.",
+				"{value} cession de l'exercice dégage une moins-value à court terme sur un bien amortissable qui n'a jamais été amorti. Des amortissements différés la diminueraient, et vous pouvez les saisir dans le détail de la cession.",
+				"{value} cessions de l'exercice dégagent une moins-value à court terme sur un bien amortissable qui n'a jamais été amorti. Des amortissements différés la diminueraient, et vous pouvez les saisir dans le détail de chaque cession.",
 				$gap['count']
 			),
 			'disposalStartReal' => $this->getStartRealText($gap),
 			'disposalIndemnityDeposited' => $this->getIndemnityDepositedText($gap),
 			'priceIncrease' => p(
-				"Le compte {accounts} porte une provision pour hausse des prix, que l'article 72 C du code général des impôts interdit aux exploitants agricoles. Elle figure au 2139-E telle qu'elle est écrite.",
-				"Les comptes {accounts} portent une provision pour hausse des prix, que l'article 72 C du code général des impôts interdit aux exploitants agricoles. Elle figure au 2139-E telle qu'elle est écrite.",
+				"Il y a au compte {accounts} une provision pour hausse des prix, que l'article 72 C du code général des impôts interdit aux exploitants agricoles. Elle figure au 2139-E telle qu'elle est écrite.",
+				"Il y a aux comptes {accounts} une provision pour hausse des prix, que l'article 72 C du code général des impôts interdit aux exploitants agricoles. Elle figure au 2139-E telle qu'elle est écrite.",
 				count($gap),
 				['accounts' => $this->getList($gap)]
 			),
-			'cows' => s("La provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes saisie au 2139-E dépasse ce que portent les comptes de provisions réglementées. Cette provision s'écrit en comptabilité, au compte 148."),
+			'cows' => s("La provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes saisie au 2139-E dépasse le solde des comptes de provisions réglementées.").$this->getGesture(s("Passez cette provision en comptabilité, au compte 148.")),
 			'cowsReduction' => $this->getCowsReductionText($gap),
 			'cowsCeiling' => $this->getCowsCeilingText($gap),
-			'cowsClosed' => s("L'article 73 A du code général des impôts ouvre la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes aux seuls exercices clos du 1er janvier {first} au 31 décembre {last}. Pour un exercice clos en {year}, il ne permet aucune dotation, et vous retirez les {dotation} saisis.", [
+			'cowsUnchecked' => s("La dotation de {dotation} à la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes n'est pas comparée à son plafond (article 73 A du code général des impôts). Ce plafond dépend du nombre d'associés exploitants, qui n'est pas renseigné sur l'exercice.", [
+				'dotation' => \util\TextUi::money($gap['dotation'], precision: 0),
+			]).$this->getGesture(s("Renseignez ce nombre en modifiant l'exercice comptable.")),
+			'cowsClosed' => s("Une dotation de {dotation} à la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes est saisie pour un exercice clos en {year}. Cette provision n'est ouverte qu'aux exercices clos du 1er janvier {first} au 31 décembre {last} (article 73 A du code général des impôts).", [
 				'first' => ProvisionLib::COWS_YEARS[0],
 				'last' => ProvisionLib::COWS_YEARS[1],
 				'year' => $gap['year'],
 				'dotation' => \util\TextUi::money($gap['dotation'], precision: 0),
-			]),
-			'cowsDeduction' => s("Pour un exercice clos en {year}, l'article 73 A du code général des impôts rend la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes exclusive de la déduction de 150 € par vache de l'article 70 de la loi de finances pour 2024. L'exploitant qui pratique cette déduction pour l'exercice retire la dotation de {dotation}, celui qui ne la pratique pas la garde.", [
+			]).$this->getGesture(s("Retirez cette dotation.")),
+			'cowsDeduction' => s("Une dotation de {dotation} à la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes est saisie pour un exercice clos en {year}. Pour un même exercice, cette provision ne peut pas être cumulée avec la déduction de 150 € par vache de l'article 70 de la loi de finances pour 2024 (article 73 A du code général des impôts).", [
 				'year' => $gap['year'],
 				'dotation' => \util\TextUi::money($gap['dotation'], precision: 0),
-			]),
+			]).$this->getGesture(s("Retirez la dotation si vous pratiquez cette déduction, et gardez-la sinon.")),
 			'excess' => $this->getExcessText($control['key'], $gap),
 			'totals' => $this->getTotalsText($control['case'], $gap),
 			'declarationTotals' => s("{label} est saisi manuellement à {value}, alors que le calcul donne {computed}.", [
@@ -460,44 +470,41 @@ class ControlUi {
 				'before' => \util\TextUi::money($gap['before'], precision: 0),
 			]),
 			'depCeiling' => $this->getDepCeilingText($gap),
+			'depUnchecked' => $this->getDepUncheckedText($gap),
 			'youngFarmer' => $this->getYoungFarmerText($gap),
 			'generalExpenses' => $this->getGeneralExpensesText($control['case'], $gap),
-			'travelExpenses' => s("Les voyages et missions des comptes 6251 et 6256 ({travels}) et les frais de réception du compte 6257 ({receptions}) dépassent ensemble le seuil de {threshold}. La part de ces voyages et missions qui relève de réceptions se reporte dans la case des frais de réception du cadre G.", [
+			'travelExpenses' => s("Les voyages et missions des comptes 6251 et 6256 ({travels}) et les frais de réception du compte 6257 ({receptions}) dépassent ensemble le seuil de {threshold}.", [
 				'travels' => \util\TextUi::money($gap['travels'], precision: 0),
 				'receptions' => \util\TextUi::money($gap['receptions'], precision: 0),
 				'threshold' => \util\TextUi::money($gap['threshold'], precision: 0),
-			]),
+			]).$this->getGesture(s("Reportez la part de ces voyages et missions qui relève de réceptions dans la case des frais de réception du cadre G.")),
 			'parts' => s("{part} ({value}) dépasse {line} ({lineValue}), dont elle n'est qu'une partie.", [
 				'part' => $control['case'],
 				'value' => $gap['isAmount'] ? \util\TextUi::money($gap['value'], precision: 0) : \util\TextUi::number($gap['value']),
 				'line' => $gap['line'],
 				'lineValue' => $gap['isAmount'] ? \util\TextUi::money($gap['lineValue'], precision: 0) : \util\TextUi::number($gap['lineValue']),
 			]),
-			'compensationCredit' => p(
-				"Le compte {accounts} porte un solde créditeur. Une réintégration ne peut pas être négative, FM est donc portée à 0. Vérifiez les écritures de ce compte.",
-				"Les comptes {accounts} portent ensemble un solde créditeur. Une réintégration ne peut pas être négative, FM est donc portée à 0. Vérifiez les écritures de ces comptes.",
+			'compensationCredit' => p("Le solde du compte {accounts} est créditeur. Une réintégration ne peut pas être négative, FM est donc portée à 0.", "Le solde des comptes {accounts}, pris ensemble, est créditeur. Une réintégration ne peut pas être négative, FM est donc portée à 0.",
 				count($gap['accounts']),
 				['accounts' => $this->getAccounts(array_keys($gap['accounts']), $descriptions)]
-			),
-			'replacementIncome' => p(
-				"{amount} de produits sont enregistrés sur le compte {accounts}. S'il s'agit d'indemnités journalières ou d'autres revenus de remplacement, ils s'ajoutent en HN.",
-				"{amount} de produits sont enregistrés sur les comptes {accounts}. S'il s'agit d'indemnités journalières ou d'autres revenus de remplacement, ils s'ajoutent en HN.",
+			).$this->getGesture(p("Vérifiez les écritures de ce compte.", "Vérifiez les écritures de ces comptes.", count($gap['accounts']))),
+			'replacementIncome' => p("{amount} de produits sont enregistrés sur le compte {accounts}. S'il s'agit d'indemnités journalières ou d'autres revenus de remplacement, ajoutez-les en HN.", "{amount} de produits sont enregistrés sur les comptes {accounts}. S'il s'agit d'indemnités journalières ou d'autres revenus de remplacement, ajoutez-les en HN.",
 				count($gap['accounts']),
 				['accounts' => $this->getAccounts(array_keys($gap['accounts']), $descriptions), 'amount' => \util\TextUi::money($gap['amount'], precision: 0)]
 			),
 			'penalties' => $this->getPenaltiesText($gap, $descriptions, 'FP'),
-			'youngFarmerAncillary' => s("Des recettes accessoires de l'article 75 du CGI sont rattachées au bénéfice agricole, et un abattement en faveur des jeunes agriculteurs de {allowance} est saisi. La part du bénéfice que produisent ces recettes n'a pas droit à l'abattement, et se retire du bénéfice auquel il s'applique.", [
+			'youngFarmerAncillary' => s("Des recettes accessoires de l'article 75 du CGI sont rattachées au bénéfice agricole, et un abattement en faveur des jeunes agriculteurs de {allowance} est saisi. La part du bénéfice que produisent ces recettes n'a pas droit à l'abattement.", [
 				'allowance' => \util\TextUi::money($gap['allowance'], precision: 0),
-			]),
-			'areas' => s("La superficie totale HC ({hc}) ne vaut pas la somme de HB, HD, HE et HF ({sum}).", [
+			]).$this->getGesture(s("Si vous avez calculé l'abattement avec cette part, recalculez-le sans elle.")),
+			'areas' => s("La superficie totale HC ({hc}) est différente de la somme de HB, HD, HE et HF ({sum}).", [
 				'hc' => new ResultUi()->getValue('HC', $gap['HC']),
 				'sum' => new ResultUi()->getValue('HC', $gap['sum']),
 			]),
-			'sharesProfitShare' => s("Les droits dans les bénéfices des associés font {value} %.", $this->getPercent($gap['sum'])),
-			'sharesCapitalShare' => s("Les parts du capital des associés font {value} %.", $this->getPercent($gap['sum'])),
+			'sharesProfitShare' => s("Le total des droits dans les bénéfices des associés est de {value} % au lieu de 100 %.", $this->getPercent($gap['sum'])),
+			'sharesCapitalShare' => s("Le total des parts du capital des associés est de {value} % au lieu de 100 %.", $this->getPercent($gap['sum'])),
 			'sharesResult' => $this->getSharesResultText($gap),
 			'sharesCompensation' => $this->getCompensationText($gap),
-			'sharesInterest' => s("Les intérêts statutaires des associés font {interests}, et aucune ligne libre n'est saisie en FP. S'ils sont passés en charge, ils se réintègrent en FP sur une ligne libre.", ['interests' => \util\TextUi::money($gap['interests'], precision: 0)]),
+			'sharesInterest' => s("Les intérêts statutaires des associés sont de {interests}, et aucune ligne libre n'est saisie en FP.", ['interests' => \util\TextUi::money($gap['interests'], precision: 0)]).$this->getGesture(s("S'ils sont passés en charge, réintégrez-les en FP sur une ligne libre.")),
 			'sharesYoungFarmerExcess' => s("L'abattement en faveur des jeunes agriculteurs de {name} ({allowance}) dépasse sa part du résultat avant abattement ({before}), alors qu'il ne peut pas créer de déficit.", [
 				'name' => encode($control['associate']->getName()),
 				'allowance' => \util\TextUi::money($gap['allowance'], precision: 0),
@@ -510,7 +517,7 @@ class ControlUi {
 				['expected' => $gap['expected'], 'value' => $gap['count']]
 			),
 			'sharesCorporateTax' => s("Si l'associé {name} est soumis à l'impôt sur les sociétés, sa part est à redéterminer selon les règles de cet impôt (article 238 bis K, I du CGI).", ['name' => encode($control['associate']['legalName'])]),
-			'cashAccounting' => s("Vous tenez cette comptabilité en trésorerie, vos créances et vos dettes ne seront donc constatées qu'à la clôture. D'ici là, les cases des clients (BC), des fournisseurs (CK) et des autres créances et dettes ne sont pas justes, et la liasse ne se dépose pas."),
+			'cashAccounting' => s("Vous tenez cette comptabilité en trésorerie, et vous saisirez vos créances et vos dettes à la date de clôture. D'ici là, les cases des clients (BC), des fournisseurs (CK) et des autres créances et dettes ne sont pas justes, et vous ne pouvez pas déposer la liasse."),
 			'cashAccountingUnclosed' => s("Vous tenez cette comptabilité en trésorerie et l'exercice n'est pas clos. Avant de déposer, saisissez vos créances et vos dettes à la date de clôture, sans lesquelles les cases des clients (BC), des fournisseurs (CK) et des autres créances et dettes ne sont pas justes."),
 			// Le titre du deck dit déjà que la case est à renseigner
 			'toFill' => in_array($control['case'], ResultLib::SPLIT, TRUE) ?
@@ -550,7 +557,7 @@ class ControlUi {
 			'birthCountry' => s("son pays de naissance"),
 		}, $missing);
 
-		return s("La fiche de {name} ne dit pas {list}.", ['name' => $name, 'list' => $this->getList($items)]);
+		return s("Il manque {list} sur la fiche de {name}.", ['name' => $name, 'list' => $this->getList($items)]);
 
 	}
 
@@ -563,35 +570,52 @@ class ControlUi {
 		$overlaps = array_filter($gap, fn(array $missing) => $missing['type'] === VatLib::OVERLAP);
 
 		if($overlaps === []) {
-			return s("La TVA collectée n'est pas renseignée, et {siteName} ne peut pas la calculer car vos déclarations de TVA ne couvrent pas tout l'exercice.");
+			return s("La TVA collectée ne peut pas être calculée, car vos déclarations de TVA ne couvrent pas tout l'exercice.").$this->getGesture(s("Saisissez-la en GA."));
 		}
 
 		$texts = array_map(fn(array $missing) => new ResultUi()->getOverlap($missing), $overlaps);
 
-		return s("La TVA collectée n'est pas renseignée, et {siteName} ne la calcule pas. {overlaps}.", ['overlaps' => implode('. ', $texts)]);
+		return s("La TVA collectée n'est pas calculée. {overlaps}.", ['overlaps' => implode('. ', $texts)]).$this->getGesture(s("Saisissez-la en GA."));
 
 	}
 
 	/**
-	 * Une cessation dans le dernier mois de l'exercice se transmet avec la liasse. Plus tôt, c'est la date de fin de
-	 * l'exercice qui ne suit pas la cessation.
+	 * Les dates d'un écart de la période déclarée (PeriodLib::getGaps()), telles qu'elles s'affichent.
 	 */
-	protected function getCessationPeriodText(array $gap): string {
+	protected function getPeriodArguments(array $gap): array {
+		return array_map(fn(string $date) => \util\DateUi::numeric($date, \util\DateUi::DATE), $gap);
+	}
 
-		if($gap['monthEnd'] !== $gap['end']) {
+	/**
+	 * La période imposée finit le jour de la cessation (BOI-BIC-CESS-30-10 § 1). La clôture que la liasse déclare y va
+	 * quand elle se corrige et que la cessation tombe dans le dernier mois de l'exercice : le contrôle vise alors sa case.
+	 * Dans un mois antérieur, ou quand un exercice suit, seule la date de cessation reste à vérifier. Une société liquidée
+	 * cesse à l'approbation des comptes du liquidateur, et non à l'arrêt de son activité : les trois cas le lui disent, avant
+	 * le geste, dont la réponse peut en changer.
+	 */
+	protected function getCessationPeriodText(string $case, array $gap): string {
 
-			return s("La cessation est datée du {date}, mais l'exercice court jusqu'au {end}. Un exercice qui se termine par une cessation prend fin le {monthEnd}, dernier jour du mois de la cessation, et c'est sa date de fin qui est à corriger.", [
-				'date' => \util\DateUi::numeric($gap['date'], \util\DateUi::DATE),
-				'end' => \util\DateUi::numeric($gap['end'], \util\DateUi::DATE),
-				'monthEnd' => \util\DateUi::numeric($gap['monthEnd'], \util\DateUi::DATE),
-			]);
-
-		}
-
-		return s("La cessation est datée du {date}, et la liasse couvre l'exercice jusqu'au {end}, dernier jour du mois. {siteName} ne clôt pas un exercice en cours de mois, et la date de cessation est transmise avec la liasse, ce que l'administration accepte.", [
+		$arguments = [
 			'date' => \util\DateUi::numeric($gap['date'], \util\DateUi::DATE),
 			'end' => \util\DateUi::numeric($gap['end'], \util\DateUi::DATE),
-		]);
+		];
+
+		if($gap['isEndCopied']) {
+			$text = s("La cessation est datée du {date}, mais un autre exercice suit celui-ci. La date de clôture peut être corrigée seulement sur le dernier exercice.", $arguments);
+			$gesture = s("Si la date de cessation est fausse, corrigez-la.");
+		} else if($case === DeclarationLib::END) {
+			$text = s("La cessation est datée du {date}, mais la liasse couvre l'exercice jusqu'au {end}. La période déclarée doit prendre fin le jour de la cessation.", $arguments);
+			$gesture = s("Corrigez la date de clôture, ou la date de cessation si elle est fausse.");
+		} else {
+			$text = s("La cessation est datée du {date}, mais la liasse couvre l'exercice jusqu'au {end}. La période déclarée doit prendre fin le jour de la cessation. Dans {siteName}, la date de clôture ne peut pas sortir du dernier mois de l'exercice.", $arguments);
+			$gesture = s("Si la date de cessation est fausse, corrigez-la.");
+		}
+
+		if($gap['isCompany']) {
+			$text .= ' '.s("Après une liquidation, la cessation a lieu le jour où les associés approuvent les comptes du liquidateur, et non le jour où l'activité s'arrête.");
+		}
+
+		return $text.$this->getGesture($gesture);
 
 	}
 
@@ -600,16 +624,27 @@ class ControlUi {
 	 * à un engagement contractuel pluriannuel de vente, et si la dotation saisie est déjà minorée, seul le déclarant le
 	 * sait (ProvisionLib::getCowsGaps()). La phrase dit donc ce que la case attend, puis la dotation que donnerait une
 	 * hausse de valeur saisie avant minoration, sans affirmer l'une ou l'autre lecture.
+	 * Quand le nombre d'associés exploitants manque, elle ne donne aucun plafond.
 	 */
 	protected function getCowsReductionText(array $gap): string {
 
-		return s("Pour un exercice clos en {year}, l'article 73 A du code général des impôts minore de {reduction} % la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes, et son plafond, quand l'exploitant n'est partie à la clôture à aucun engagement contractuel pluriannuel de vente, au sens des articles L. 631-24 à L. 631-26 du code rural et de la pêche maritime. Sans cet engagement, la dotation à saisir est la provision minorée, dans la limite de {reducedCeiling}. Si les {dotation} saisis sont la hausse de valeur avant minoration, la dotation à saisir est de {reduced}.", [
+		$text = s("Sans engagement contractuel pluriannuel de vente à la clôture (articles L. 631-24 à L. 631-26 du code rural et de la pêche maritime), la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes et son plafond sont réduits de {reduction} % pour un exercice clos en {year} (article 73 A du code général des impôts).", [
 			'year' => $gap['year'],
 			'reduction' => $gap['reduction'],
+		]).' ';
+
+		$values = [
 			'dotation' => \util\TextUi::money($gap['dotation'], precision: 0),
-			'reducedCeiling' => \util\TextUi::money($gap['reducedCeiling'], precision: 0),
 			'reduced' => \util\TextUi::money($gap['reduced'], precision: 0),
-		]);
+		];
+
+		if($gap['reducedCeiling'] === NULL) {
+			$text .= s("Si vous avez saisi {dotation} sans appliquer cette réduction, la dotation est de {reduced}, dans la limite du plafond réduit.", $values);
+		} else {
+			$text .= s("La dotation est alors de {reducedCeiling} au plus. Si vous avez saisi {dotation} sans appliquer cette réduction, la dotation est de {reduced}.", $values + ['reducedCeiling' => \util\TextUi::money($gap['reducedCeiling'], precision: 0)]);
+		}
+
+		return $text.$this->getGesture(s("Sans cet engagement, corrigez la dotation si elle n'a pas encore été réduite."));
 
 	}
 
@@ -628,16 +663,17 @@ class ControlUi {
 		];
 
 		if($gap['dotation'] <= $gap['ceiling']) {
-			return s("La dotation de {dotation} à la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes dépasse {reducedCeiling}, le plafond de l'article 73 A du code général des impôts minoré de {reduction} % pour un exercice clos en {year} quand l'exploitant n'est partie à la clôture à aucun engagement contractuel pluriannuel de vente. Avec un tel engagement, le plafond reste de {ceiling}.", $values + ['year' => $gap['year']]);
+			return s("Sans engagement contractuel pluriannuel de vente à la clôture, le plafond de la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes est réduit de {reduction} % pour un exercice clos en {year}, à {reducedCeiling} (article 73 A du code général des impôts). La dotation de {dotation} le dépasse. Avec un tel engagement, le plafond est de {ceiling}.", $values + ['year' => $gap['year']]).$this->getGesture(s("Sans cet engagement, ramenez la dotation à {reducedCeiling} au plus.", $values));
 		}
 
-		$text = s("La dotation de {dotation} à la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes dépasse le plafond de {ceiling} de l'article 73 A du code général des impôts. L'article fixe ce plafond à {base} par exercice, multiplié par le nombre d'associés exploitants d'un GAEC ou d'une EARL, quatre au plus.", $values);
+		$text = s("La dotation de {dotation} à la provision pour augmentation de la valeur des stocks de vaches laitières et allaitantes dépasse le plafond de {ceiling} (article 73 A du code général des impôts). Ce plafond est de {base} par exercice, multiplié par le nombre d'associés exploitants d'un GAEC ou d'une EARL, quatre au plus.", $values);
 
 		if($gap['reduction'] > 0) {
-			$text .= ' '.s("Sans engagement contractuel pluriannuel de vente à la clôture, l'article le minore de {reduction} %, à {reducedCeiling}.", $values);
+			$text .= ' '.s("Sans engagement contractuel pluriannuel de vente à la clôture, il est réduit de {reduction} %, à {reducedCeiling}.", $values);
+			return $text.$this->getGesture(s("Ramenez la dotation à {ceiling} au plus, ou à {reducedCeiling} sans cet engagement.", $values));
 		}
 
-		return $text;
+		return $text.$this->getGesture(s("Ramenez la dotation à {ceiling} au plus.", $values));
 
 	}
 
@@ -647,21 +683,21 @@ class ControlUi {
 	 */
 	protected function getStartRealText(array $gap): string {
 
-		return s("L'achat de {description} date du {acquisitionDate}, pendant un exercice au micro ou au livre des recettes, et sa mise en service du {startDate}, pendant un exercice au réel. Aucun amortissement réputé n'est compté avant la mise en service, dont la date se relit sur la fiche.", [
+		return s("L'achat de {description} date du {acquisitionDate}, pendant un exercice au micro ou au livre des recettes, et sa mise en service du {startDate}, pendant un exercice au réel. Aucun amortissement réputé n'est compté avant la mise en service.", [
 			'description' => encode($gap['description']),
 			'acquisitionDate' => \util\DateUi::numeric($gap['acquisitionDate'], \util\DateUi::DATE),
 			'startDate' => \util\DateUi::numeric($gap['startDate'], \util\DateUi::DATE),
-		]);
+		]).$this->getGesture(s("Vérifiez sa date sur la fiche."));
 
 	}
 
 	protected function getIndemnityDepositedText(array $gap): string {
 
-		return s("L'indemnité du sinistre de {description}, survenu le {lossDate}, a été accordée par l'assureur le {date}. La liasse déposée de l'exercice de la sortie porte déjà une cession pour ce bien, alors que la cession entière se constate à l'accord. Elle figure donc dans cette liasse, et la liasse de l'exercice de la sortie est à rectifier pour ne plus porter que la valeur nette en FP.", [
+		return s("L'indemnité du sinistre de {description}, survenu le {lossDate}, a été accordée par l'assureur le {date}. La cession entière de ce bien est constatée à cette date, donc dans cette liasse, alors que la liasse déposée pour l'exercice de la sortie comporte déjà une cession de ce bien.", [
 			'description' => encode($gap['description']),
 			'date' => \util\DateUi::numeric($gap['date'], \util\DateUi::DATE),
 			'lossDate' => \util\DateUi::numeric($gap['lossDate'], \util\DateUi::DATE),
-		]);
+		]).$this->getGesture(s("Rectifiez la liasse de l'exercice de la sortie pour n'y déclarer que la valeur nette en FP."));
 
 	}
 
@@ -671,8 +707,8 @@ class ControlUi {
 
 		if($gap['isEmpty']) {
 			return p(
-				"Les écritures portent un montant au compte {accounts}, où le registre des immobilisations n'a aucune fiche. Les cases de l'actif immobilisé suivent les écritures.",
-				"Les écritures portent un montant aux comptes {accounts}, où le registre des immobilisations n'a aucune fiche. Les cases de l'actif immobilisé suivent les écritures.",
+				"Il y a un montant au compte {accounts}, mais le registre des immobilisations n'a aucune fiche sur ce compte. Les cases de l'actif immobilisé suivent les écritures.",
+				"Il y a un montant aux comptes {accounts}, mais le registre des immobilisations n'a aucune fiche sur ces comptes. Les cases de l'actif immobilisé suivent les écritures.",
 				count($gap['classes']),
 				$arguments
 			);
@@ -695,8 +731,8 @@ class ControlUi {
 		];
 
 		return match($key) {
-			FixedAssetLib::PROVISION_DOTATION => s("Les dotations pour dépréciation inscrites sur les fiches des immobilisations financières ({register}) et le compte 6866 ({account}) diffèrent.", $arguments).' '.s("Le cadre E compte la dotation d'un titre dès que sa fiche l'inscrit, le compte de résultat seulement quand la clôture l'écrit. La moins-value à long terme réintégrée en FP et la charge financière de FG se répondront une fois la clôture faite."),
-			FixedAssetLib::PROVISION_RECOVERY => s("Les reprises de dépréciation inscrites sur les fiches des immobilisations financières ({register}) et le compte 7866 ({account}) diffèrent.", $arguments).' '.s("Le cadre E compte la reprise d'un titre dès que sa fiche l'inscrit, le compte de résultat seulement quand la clôture l'écrit. La plus-value à long terme déduite en FR et le produit financier de FE se répondront une fois la clôture faite."),
+			FixedAssetLib::PROVISION_DOTATION => s("Les dotations pour dépréciation inscrites sur les fiches des immobilisations financières ({register}) et le compte 6866 ({account}) diffèrent.", $arguments).' '.s("L'écart disparaîtra une fois la clôture faite, quand la dotation sera passée au compte 6866. La dotation sera alors comptée à la fois dans la moins-value à long terme réintégrée en FP et dans les charges financières de FG."),
+			FixedAssetLib::PROVISION_RECOVERY => s("Les reprises de dépréciation inscrites sur les fiches des immobilisations financières ({register}) et le compte 7866 ({account}) diffèrent.", $arguments).' '.s("L'écart disparaîtra une fois la clôture faite, quand la reprise sera passée au compte 7866. La reprise sera alors comptée à la fois dans la plus-value à long terme déduite en FR et dans les produits financiers de FE."),
 		};
 
 	}
@@ -739,7 +775,7 @@ class ControlUi {
 	protected function getResultTotalText(array $arguments, ?int $fiscal): string {
 
 		if($fiscal === NULL) {
-			return s("{code} est saisie manuellement à {value}, alors que l'exercice ne porte aucune écriture.", $arguments);
+			return s("{code} est saisie manuellement à {value}, alors que l'exercice n'a aucune écriture.", $arguments);
 		} else if($fiscal > 0) {
 			return s("{code} est saisie manuellement à {value}, alors que le calcul donne un bénéfice de {fiscal}.", $arguments + ['fiscal' => \util\TextUi::money($fiscal, precision: 0)]);
 		} else if($fiscal < 0) {
@@ -775,9 +811,9 @@ class ControlUi {
 		if($gap['compensations'] === 0) {
 			return s("Les appointements statutaires des associés ne sont pas saisis, alors que FM réintègre {fm}.", $arguments);
 		} else if($gap['fm'] === 0) {
-			return s("Les appointements statutaires des associés font {compensations}, alors que FM ne réintègre rien.", $arguments);
+			return s("Les appointements statutaires des associés sont de {compensations}, alors que FM ne réintègre rien.", $arguments);
 		} else {
-			return s("Les appointements statutaires des associés font {compensations}, alors que FM réintègre {fm}.", $arguments);
+			return s("Les appointements statutaires des associés sont de {compensations}, alors que FM réintègre {fm}.", $arguments);
 		}
 
 	}
@@ -795,7 +831,7 @@ class ControlUi {
 		]);
 
 		if($gap['associates'] !== NULL) {
-			$h .= ' '.p("Ce plafond est calculé pour {value} associé exploitant.", "Ce plafond est calculé pour {value} associés exploitants.", $gap['associates']).' '.s("Vérifiez ce nombre en modifiant l'exercice comptable.");
+			$h .= ' '.p("Ce plafond est calculé pour {value} associé exploitant.", "Ce plafond est calculé pour {value} associés exploitants.", $gap['associates']).$this->getGesture(s("Vérifiez ce nombre en modifiant l'exercice comptable."));
 		}
 
 		if($gap['months'] !== 12) {
@@ -807,13 +843,29 @@ class ControlUi {
 	}
 
 	/**
+	 * Une DEP dont le plafond annuel ne se calcule pas (DeclarationLib::getDepUncheckedGap()). La phrase vaut pour une
+	 * année passée comme pour une année dont les montants ne sont pas parus : elle ne dit donc pas « pas encore ».
+	 */
+	protected function getDepUncheckedText(array $gap): string {
+
+		$dep = \util\TextUi::money($gap['dep'], precision: 0);
+
+		if($gap['isYearMissing']) {
+			return s("La déduction pour épargne de précaution ({dep}) n'est pas comparée à son plafond annuel. Les montants applicables à un exercice clos en {year} ne sont pas enregistrés dans {siteName}.", ['dep' => $dep, 'year' => $gap['year']])
+				.$this->getGesture(s("Vérifiez ce plafond à l'article 73 du code général des impôts, dans sa version applicable aux exercices clos en {year}.", ['year' => $gap['year']]));
+		}
+
+		return s("La déduction pour épargne de précaution ({dep}) n'est pas comparée à son plafond annuel. Ce plafond dépend du nombre d'associés exploitants, qui n'est pas renseigné sur l'exercice.", ['dep' => $dep])
+			.$this->getGesture(s("Renseignez ce nombre en modifiant l'exercice comptable."));
+
+	}
+
+	/**
 	 * Au plan agricole, le compte 658 porte aussi d'autres charges, déductibles : la phrase reste au conditionnel.
 	 */
 	protected function getPenaltiesText(array $gap, array $descriptions, string $case): string {
 
-		return p(
-			"{amount} de charges sont enregistrées sur le compte {accounts}. S'il s'agit d'amendes ou de pénalités, elles ne sont pas déductibles et se réintègrent en {case} (article 39, 2 du CGI).",
-			"{amount} de charges sont enregistrées sur les comptes {accounts}. S'il s'agit d'amendes ou de pénalités, elles ne sont pas déductibles et se réintègrent en {case} (article 39, 2 du CGI).",
+		return p("{amount} de charges sont enregistrées sur le compte {accounts}. S'il s'agit d'amendes ou de pénalités, non déductibles, réintégrez-les en {case} (article 39, 2 du CGI).", "{amount} de charges sont enregistrées sur les comptes {accounts}. S'il s'agit d'amendes ou de pénalités, non déductibles, réintégrez-les en {case} (article 39, 2 du CGI).",
 			count($gap['accounts']),
 			['accounts' => $this->getAccounts(array_keys($gap['accounts']), $descriptions), 'amount' => \util\TextUi::money($gap['amount'], precision: 0), 'case' => $case]
 		);
@@ -871,9 +923,9 @@ class ControlUi {
 			$arguments['name'] = encode($control['associate']->getName());
 
 			if($gap['from'] === NULL) {
-				return s("La case « {label} » de {name} est saisie manuellement à {value}, et son calcul a changé depuis (il ne donnait rien lors de la saisie).", $arguments);
+				return s("La case « {label} » de {name} est saisie manuellement à {value}, et son calcul a changé depuis (il était vide lors de la saisie).", $arguments);
 			} else if($gap['to'] === NULL) {
-				return s("La case « {label} » de {name} est saisie manuellement à {value}, et son calcul ne donne plus rien ({from} lors de la saisie).", $arguments);
+				return s("La case « {label} » de {name} est saisie manuellement à {value}, et le calcul est maintenant vide ({from} lors de la saisie).", $arguments);
 			} else {
 				return s("La case « {label} » de {name} est saisie manuellement à {value}, et son calcul a changé depuis ({from} lors de la saisie).", $arguments);
 			}
@@ -881,9 +933,9 @@ class ControlUi {
 		}
 
 		if($gap['from'] === NULL) {
-			return s("La case « {label} » est saisie manuellement à {value}, et son calcul a changé depuis (il ne donnait rien lors de la saisie).", $arguments);
+			return s("La case « {label} » est saisie manuellement à {value}, et son calcul a changé depuis (il était vide lors de la saisie).", $arguments);
 		} else if($gap['to'] === NULL) {
-			return s("La case « {label} » est saisie manuellement à {value}, et son calcul ne donne plus rien ({from} lors de la saisie).", $arguments);
+			return s("La case « {label} » est saisie manuellement à {value}, et le calcul est maintenant vide ({from} lors de la saisie).", $arguments);
 		} else {
 			return s("La case « {label} » est saisie manuellement à {value}, et son calcul a changé depuis ({from} lors de la saisie).", $arguments);
 		}
@@ -922,13 +974,13 @@ class ControlUi {
 		if($to === NULL) {
 
 			if($value < 0 and $from < 0) {
-				return s("La case « {label} » de {name} est saisie manuellement à un déficit de {value}, alors que la page 1 ne porte plus ni bénéfice ni déficit à répartir, et que son calcul donnait un déficit de {from} lors de la saisie.", $arguments);
+				return s("La case « {label} » de {name} est saisie manuellement à un déficit de {value}, alors qu'il n'y a plus de bénéfice ni de déficit à répartir en page 1, et que son calcul donnait un déficit de {from} lors de la saisie.", $arguments);
 			} else if($value < 0) {
-				return s("La case « {label} » de {name} est saisie manuellement à un déficit de {value}, alors que la page 1 ne porte plus ni bénéfice ni déficit à répartir, et que son calcul donnait un bénéfice de {from} lors de la saisie.", $arguments);
+				return s("La case « {label} » de {name} est saisie manuellement à un déficit de {value}, alors qu'il n'y a plus de bénéfice ni de déficit à répartir en page 1, et que son calcul donnait un bénéfice de {from} lors de la saisie.", $arguments);
 			} else if($from < 0) {
-				return s("La case « {label} » de {name} est saisie manuellement à un bénéfice de {value}, alors que la page 1 ne porte plus ni bénéfice ni déficit à répartir, et que son calcul donnait un déficit de {from} lors de la saisie.", $arguments);
+				return s("La case « {label} » de {name} est saisie manuellement à un bénéfice de {value}, alors qu'il n'y a plus de bénéfice ni de déficit à répartir en page 1, et que son calcul donnait un déficit de {from} lors de la saisie.", $arguments);
 			} else {
-				return s("La case « {label} » de {name} est saisie manuellement à un bénéfice de {value}, alors que la page 1 ne porte plus ni bénéfice ni déficit à répartir, et que son calcul donnait un bénéfice de {from} lors de la saisie.", $arguments);
+				return s("La case « {label} » de {name} est saisie manuellement à un bénéfice de {value}, alors qu'il n'y a plus de bénéfice ni de déficit à répartir en page 1, et que son calcul donnait un bénéfice de {from} lors de la saisie.", $arguments);
 			}
 
 		}
@@ -936,13 +988,13 @@ class ControlUi {
 		if($from === NULL) {
 
 			if($value < 0 and $to < 0) {
-				return s("La case « {label} » de {name} est saisie manuellement à un déficit de {value}, alors que son calcul donne aujourd'hui un déficit de {to} (la page 1 ne portait ni bénéfice ni déficit lors de la saisie).", $arguments);
+				return s("La case « {label} » de {name} est saisie manuellement à un déficit de {value}, alors que son calcul donne aujourd'hui un déficit de {to} (il n'y avait ni bénéfice ni déficit en page 1 lors de la saisie).", $arguments);
 			} else if($value < 0) {
-				return s("La case « {label} » de {name} est saisie manuellement à un déficit de {value}, alors que son calcul donne aujourd'hui un bénéfice de {to} (la page 1 ne portait ni bénéfice ni déficit lors de la saisie).", $arguments);
+				return s("La case « {label} » de {name} est saisie manuellement à un déficit de {value}, alors que son calcul donne aujourd'hui un bénéfice de {to} (il n'y avait ni bénéfice ni déficit en page 1 lors de la saisie).", $arguments);
 			} else if($to < 0) {
-				return s("La case « {label} » de {name} est saisie manuellement à un bénéfice de {value}, alors que son calcul donne aujourd'hui un déficit de {to} (la page 1 ne portait ni bénéfice ni déficit lors de la saisie).", $arguments);
+				return s("La case « {label} » de {name} est saisie manuellement à un bénéfice de {value}, alors que son calcul donne aujourd'hui un déficit de {to} (il n'y avait ni bénéfice ni déficit en page 1 lors de la saisie).", $arguments);
 			} else {
-				return s("La case « {label} » de {name} est saisie manuellement à un bénéfice de {value}, alors que son calcul donne aujourd'hui un bénéfice de {to} (la page 1 ne portait ni bénéfice ni déficit lors de la saisie).", $arguments);
+				return s("La case « {label} » de {name} est saisie manuellement à un bénéfice de {value}, alors que son calcul donne aujourd'hui un bénéfice de {to} (il n'y avait ni bénéfice ni déficit en page 1 lors de la saisie).", $arguments);
 			}
 
 		}
@@ -993,12 +1045,10 @@ class ControlUi {
 			return $text;
 		}
 
-		return $text.' '.p(
-			"Le solde du compte {accounts} n'entre dans aucune case. Ventilez-le sur un compte plus précis, qui a sa case.",
-			"Les soldes des comptes {accounts} n'entrent dans aucune case. Ventilez-les sur des comptes plus précis, qui ont chacun leur case.",
+		return $text.' '.p("Le solde du compte {accounts} n'entre dans aucune case.", "Les soldes des comptes {accounts} n'entrent dans aucune case.",
 			count($gap['accounts']),
 			['accounts' => $this->getAccountBalances($gap['accounts'], $descriptions)]
-		);
+		).$this->getGesture(p("Ventilez-le sur un compte plus précis, qui a sa case.", "Ventilez-les sur des comptes plus précis, qui ont chacun leur case.", count($gap['accounts'])));
 
 	}
 
@@ -1024,13 +1074,13 @@ class ControlUi {
 			if($gap['total'] > 0) {
 				return s("Les parts des associés font un bénéfice de {total}, pour un déficit de {base} en ligne 5 de la page 1.", $arguments);
 			} else {
-				return s("Les parts du déficit des associés font {total}, pour un déficit de {base} en ligne 5 de la page 1.", $arguments);
+				return s("Les parts du déficit des associés sont de {total}, pour un déficit de {base} en ligne 5 de la page 1.", $arguments);
 			}
 
 		} else if($gap['total'] < 0) {
 			return s("Les parts des associés font un déficit de {total}, pour un bénéfice de {base} en ligne 5 de la page 1.", $arguments);
 		} else {
-			return s("Les parts du bénéfice des associés font {total}, pour un bénéfice de {base} en ligne 5 de la page 1.", $arguments);
+			return s("Les parts du bénéfice des associés sont de {total}, pour un bénéfice de {base} en ligne 5 de la page 1.", $arguments);
 		}
 
 	}

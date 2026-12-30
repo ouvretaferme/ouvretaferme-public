@@ -154,19 +154,29 @@ class SuggestionLib extends SuggestionCrud {
 	 * reviendrait à lui faire saisir des chiffres qui ne comptent nulle part.
 	 */
 	public static function isCovered(\structure\Structure $eStructure): bool {
+		return (QuotationSetting::getCountry(self::getCountryCode($eStructure)) !== NULL);
+	}
 
-		// Le pays est relu depuis la structure et non depuis l'élément reçu : la
-		// sélection courante ne ramène pas toujours le code, et un code illisible
-		// retomberait sur le défaut français — une structure suisse passerait alors
-		// pour couverte.
+	/**
+	 * Le code du pays de cette structure, NULL quand elle n'en déclare pas.
+	 *
+	 * Relu depuis la structure et non depuis l'élément reçu : `StructureLib::getById()`
+	 * ne ramène que l'identifiant du pays, et un code absent retomberait sur le défaut
+	 * français. Une structure suisse passerait alors pour couverte, une structure belge
+	 * verrait les prix de France.
+	 */
+	public static function getCountryCode(\structure\Structure $eStructure): ?string {
+
 		$eStructureCountry = \structure\Structure::model()
 			->select(['legalCountry' => ['id', 'code']])
 			->whereId($eStructure)
 			->get();
 
-		$code = $eStructureCountry['legalCountry']['code'] ?? NULL;
+		if($eStructureCountry->empty() or $eStructureCountry['legalCountry']->empty()) {
+			return NULL;
+		}
 
-		return (QuotationSetting::getCountry($code) !== NULL);
+		return $eStructureCountry['legalCountry']['code'];
 
 	}
 
@@ -245,36 +255,57 @@ class SuggestionLib extends SuggestionCrud {
 
 		$fw = new \FailWatch();
 
-		// Écartés avant build(), qui refuserait la chaîne vide sur des colonnes à
-		// longueur minimale : l'absence se dit ensuite par un fail nommé, rattaché au
-		// champ, plutôt que par une erreur de format qui parlerait de longueur.
-		$posted = array_values(array_filter(
-			$properties,
-			fn(string $property) => trim((string)($input[$property] ?? '')) !== ''
-		));
-
-		$eStructure->build($posted, $input);
-
-		// Le code postal est nullable au schéma parce que d'autres écrans s'en
-		// passent, mais les relevés de prix ne peuvent rien faire d'une structure sans zone :
-		// ses prix n'alimenteraient ni département, ni région, ni pays. La
-		// contrainte est donc posée ici, où elle a un sens, et pas sur la colonne.
-		// Le code postal n'est demandé qu'en France (`getIdentity()`), où il doit désigner un
-		// département : un code qui n'en désigne aucun ne situerait les prix qu'au pays.
-		if(in_array('legalPostcode', $properties, TRUE) and ($eStructure['legalPostcode'] ?? '') === '') {
-			\Fail::log('quotation\Suggestion::postcodeRequired', wrapper: 'legalPostcode');
-		} else if(in_array('legalPostcode', $properties, TRUE) and QuotationSetting::getDepartment($eStructure['legalPostcode']) === NULL) {
-			\Fail::log('quotation\Suggestion::postcodeUnknown', wrapper: 'legalPostcode');
+		if(in_array('legalPostcode', $properties, TRUE)) {
+			self::buildPostcode($eStructure, $input);
 		}
 
-		if(in_array('siret', $properties, TRUE) and ($eStructure['siret'] ?? '') === '') {
-			\Fail::log('quotation\Suggestion::siretRequired', wrapper: 'siret');
+		if(in_array('siret', $properties, TRUE)) {
+
+			// Écarté avant build(), qui refuserait la chaîne vide sur une colonne à
+			// longueur minimale : l'absence se dit par un fail nommé, rattaché au
+			// champ, plutôt que par une erreur de format qui parlerait de longueur.
+			if(self::isFilled($input, 'siret')) {
+				$eStructure->build(['siret'], $input);
+			}
+
+			if(($eStructure['siret'] ?? '') === '') {
+				\Fail::log('quotation\Suggestion::siretRequired', wrapper: 'siret');
+			}
+
 		}
 
 		$fw->validate();
 
-		\structure\StructureLib::update($eStructure, $posted);
+		\structure\StructureLib::update($eStructure, $properties);
 
+	}
+
+	/**
+	 * Le code postal d'une ferme en France, qui range ses prix dans une zone.
+	 *
+	 * Il est nullable au schéma parce que d'autres écrans s'en passent, mais les relevés de prix ne
+	 * peuvent rien faire d'une structure sans zone : ses prix n'alimenteraient ni département, ni
+	 * région, ni pays. La contrainte est donc posée ici, où elle a un sens, et pas sur la colonne. Il
+	 * doit désigner un département : un code qui n'en désigne aucun ne situerait les prix qu'au pays.
+	 */
+	public static function buildPostcode(\structure\Structure $eStructure, array $input): void {
+
+		// Écarté avant build(), pour la même raison que le SIRET (`updateIdentity()`)
+		if(self::isFilled($input, 'legalPostcode') === FALSE) {
+			\Fail::log('quotation\Suggestion::postcodeRequired', wrapper: 'legalPostcode');
+			return;
+		}
+
+		$eStructure->build(['legalPostcode'], $input);
+
+		if(QuotationSetting::getDepartment($eStructure['legalPostcode'] ?? NULL) === NULL) {
+			\Fail::log('quotation\Suggestion::postcodeUnknown', wrapper: 'legalPostcode');
+		}
+
+	}
+
+	private static function isFilled(array $input, string $property): bool {
+		return trim((string)($input[$property] ?? '')) !== '';
 	}
 
 	/**
@@ -427,8 +458,6 @@ class SuggestionLib extends SuggestionCrud {
 
 	public static function getByStructure(\structure\Structure $eStructure): \Collection {
 
-		$today = \Clock::date();
-
 		// L'unité est affichée en toutes lettres dans le formulaire : sans cette
 		// surcharge, getSelection() n'en rend que l'id. Assignation explicite, car
 		// l'opérateur + ne remplace pas une clé déjà présente.
@@ -462,31 +491,11 @@ class SuggestionLib extends SuggestionCrud {
 				continue;
 			}
 
-			$eQuotation['eQuotationSuggestionPrivate'] = new Suggestion();
-			$eQuotation['eQuotationSuggestionPro'] = new Suggestion();
-
 			$cQuotation[$eQuotation['id']] = $eQuotation;
 
 		}
 
-		if($cQuotation->notEmpty()) {
-
-			$cSuggestion = Suggestion::model()
-				->select(['id', 'quotation', 'type', 'price', 'startsAt', 'endsAt', 'updatedAt'])
-				->whereStructure($eStructure)
-				->whereQuotation('IN', $cQuotation->getIds())
-				->whereStartsAt('<=', $today)
-				->whereEndsAt('>=', $today)
-				->sort(['startsAt' => SORT_ASC, 'id' => SORT_ASC])
-				->getCollection();
-
-			foreach($cSuggestion as $eSuggestion) {
-				// Le tri place la ligne la plus récente en dernier : elle écrase.
-				$property = ($eSuggestion['type'] === Suggestion::PRIVATE) ? 'eQuotationSuggestionPrivate' : 'eQuotationSuggestionPro';
-				$cQuotation[$eSuggestion['quotation']['id']][$property] = $eSuggestion;
-			}
-
-		}
+		self::fillOpen($eStructure, $cQuotation);
 
 		self::addProducts($cQuotation, $eStructure);
 		self::addProposals($cQuotation, $eStructure);
@@ -503,6 +512,156 @@ class SuggestionLib extends SuggestionCrud {
 		// affiche deux fois le même en-tête — la fleur de courgette classée à F, loin
 		// de la courgette, paraissait ne pas lui être rattachée.
 		return self::sortByPlant($cQuotation);
+
+	}
+
+	/**
+	 * Les cotations dont le champ porte déjà un prix, et avant elles celles dont un prix est périmé, qui attendent un geste.
+	 * Une cotation en pause n'a pas de champ à remplir et reste dans sa filière.
+	 *
+	 * Suppose `TrackingLib::addTracked()` déjà passé sur la collection : sous suivi automatique, un prix périmé ne se lit
+	 * plus comme tel, le champ porte celui des produits.
+	 */
+	public static function getKnown(\Collection $cQuotation): \Collection {
+
+		$isTracked = fn(Quotation $eQuotation) => ($eQuotation['tracked'] and $eQuotation['trackable']);
+
+		$isExpired = fn(Quotation $eQuotation) => (
+			$isTracked($eQuotation) === FALSE and (
+				($eQuotation['statePrivate']['state'] ?? NULL) === 'expired' or
+				($eQuotation['statePro']['state'] ?? NULL) === 'expired'
+			)
+		);
+
+		$cQuotationActive = $cQuotation->find(fn(Quotation $eQuotation) => $eQuotation['paused'] === FALSE);
+
+		$cQuotationFilled = $cQuotationActive->find(fn(Quotation $eQuotation) => (
+			$isExpired($eQuotation) === FALSE and (
+				$isTracked($eQuotation) or
+				$eQuotation['eQuotationSuggestionPrivate']->notEmpty() or
+				$eQuotation['eQuotationSuggestionPro']->notEmpty()
+			)
+		));
+
+		return $cQuotationActive->find($isExpired)->mergeCollection($cQuotationFilled, reindex: FALSE);
+
+	}
+
+	/**
+	 * Pose sur chaque cotation d'une grille les prix en cours de la structure, vides quand elle n'en a pas. Un prix
+	 * périmé n'est pas repris.
+	 */
+	public static function fillOpen(\structure\Structure $eStructure, \Collection $cQuotation): void {
+
+		foreach($cQuotation as $eQuotation) {
+			$eQuotation['eQuotationSuggestionPrivate'] = new Suggestion();
+			$eQuotation['eQuotationSuggestionPro'] = new Suggestion();
+		}
+
+		// Le plus récent d'une case doublée, celui que la grille enregistrera.
+		foreach(self::getOpenByStructure($eStructure, $cQuotation->getIds()) as $suggestions) {
+			$eSuggestion = $suggestions[array_key_last($suggestions)];
+			$property = ($eSuggestion['type'] === Suggestion::PRIVATE) ? 'eQuotationSuggestionPrivate' : 'eQuotationSuggestionPro';
+			$cQuotation[$eSuggestion['quotation']['id']][$property] = $eSuggestion;
+		}
+
+	}
+
+	/**
+	 * Les prix ouverts de la structure pour chaque cotation et circuit, indexés `<cotation>_<circuit>`
+	 * comme les champs de la grille, du plus ancien au plus récent. Une case n'en porte qu'un, sauf
+	 * celles qu'une course d'avant le verrou de la structure a doublées (`closeOlder()`).
+	 *
+	 * Avec `$withExpired`, les prix périmés que rien n'a clos y sont aussi, et une case peut en porter plusieurs.
+	 */
+	private static function getOpenByStructure(\structure\Structure $eStructure, array $quotations, bool $withExpired = FALSE): array {
+
+		if($quotations === []) {
+			return [];
+		}
+
+		$today = \Clock::date();
+
+		$cSuggestion = Suggestion::model()
+			->select(['id', 'quotation', 'type', 'price', 'startsAt', 'endsAt', 'updatedAt'])
+			->whereStructure($eStructure)
+			->whereQuotation('IN', $quotations)
+			->whereStartsAt('<=', $today)
+			->whereEndsAt('>=', $today, if: $withExpired === FALSE)
+			->sort(['startsAt' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+		$suggestions = [];
+
+		foreach($cSuggestion as $eSuggestion) {
+
+			if(self::isClosedByCorrection($eSuggestion)) {
+				continue;
+			}
+
+			$suggestions[$eSuggestion['quotation']['id'].'_'.$eSuggestion['type']][] = $eSuggestion;
+
+		}
+
+		return $suggestions;
+
+	}
+
+	/**
+	 * Parmi des cotations au prix périmé, celles dont le champ le montrait : sous suivi automatique, il porte le prix des
+	 * produits, et l'effacer ne dit rien du prix périmé.
+	 *
+	 * @param Quotation[] $quotations Les cotations, indexées par case
+	 */
+	private static function getExpiredShown(\structure\Structure $eStructure, array $quotations): array {
+
+		$isTrackable = fn(Quotation $eQuotation) => $eQuotation['cQuotationProduct']->notEmpty();
+
+		if(array_any($quotations, $isTrackable) === FALSE) {
+			return $quotations;
+		}
+
+		$tracked = TrackingLib::getByStructure($eStructure);
+
+		return array_filter($quotations, fn(Quotation $eQuotation) => ($isTrackable($eQuotation) and isset($tracked[$eQuotation['id']])) === FALSE);
+
+	}
+
+	/**
+	 * Clôt les prix ouverts d'une case sauf le plus récent, qu'elle rend (vide pour une case
+	 * sans prix). Une case ne devrait en porter qu'un, mais des écritures concurrentes d'avant
+	 * le verrou de la structure en ont laissé deux sur certaines, et le plus ancien reviendrait
+	 * dans la grille quand la ferme vide le champ. Appelée sous ce verrou par chaque geste qui
+	 * touche la case, elle résorbe ces doublons au premier passage, sans reprise de données. `updateGrid()` lui passe
+	 * aussi les prix périmés, qui se closent de même.
+	 */
+	private static function closeOlder(array $suggestions, string $date): Suggestion {
+
+		$eSuggestionLatest = array_pop($suggestions) ?? new Suggestion();
+
+		foreach($suggestions as $eSuggestion) {
+			self::close($eSuggestion, $date);
+		}
+
+		return $eSuggestionLatest;
+
+	}
+
+	/**
+	 * Sérialise les écritures de prix d'une structure : la grille, le suivi de nuit et
+	 * l'application d'un suivi ferment le prix ouvert d'une case puis en ouvrent un autre,
+	 * et deux gestes qui le liraient ensemble laisseraient deux prix ouverts. Aucune ligne
+	 * de prix n'existe encore pour une case vide : la ligne de la structure porte le verrou.
+	 * Il se prend avant toute lecture de la transaction, pour que les prix relus derrière
+	 * lui soient ceux qu'un geste concurrent a validés. Les confirmations de la structure
+	 * se sérialisent sur lui aussi (`SubmissionLib::push()`), dans le même ordre.
+	 */
+	public static function lock(\structure\Structure $eStructure): void {
+
+		\structure\Structure::model()
+			->select('id')
+			->whereId($eStructure)
+			->getForUpdate();
 
 	}
 
@@ -616,6 +775,18 @@ class SuggestionLib extends SuggestionCrud {
 		$changed = FALSE;
 		$extended = FALSE;
 
+		// Une écriture juge les prix ouverts sous le verrou de la structure, pas sur ceux
+		// que les propositions ont lus : la grille de la ferme a pu les changer entre-temps.
+		if($write) {
+
+			Suggestion::model()->beginTransaction();
+
+			self::lock($eStructure);
+
+			$suggestionsOpen = self::getOpenByStructure($eStructure, [$eQuotation['id']]);
+
+		}
+
 		foreach([Suggestion::PRIVATE => 'proposalPrivate', Suggestion::PRO => 'proposalPro'] as $type => $key) {
 
 			$proposal = $eQuotation[$key];
@@ -624,7 +795,9 @@ class SuggestionLib extends SuggestionCrud {
 				continue;
 			}
 
-			$eSuggestion = $eQuotation[($type === Suggestion::PRIVATE) ? 'eQuotationSuggestionPrivate' : 'eQuotationSuggestionPro'];
+			$eSuggestion = $write ?
+				self::closeOlder($suggestionsOpen[$eQuotation['id'].'_'.$type] ?? [], $today) :
+				$eQuotation[($type === Suggestion::PRIVATE) ? 'eQuotationSuggestionPrivate' : 'eQuotationSuggestionPro'];
 
 			// Le prix n'a pas bougé : on le **prolonge** au lieu de le réécrire. Sortir
 			// ici sans rien faire, comme avant, laissait expirer les prix suivis d'une
@@ -677,7 +850,11 @@ class SuggestionLib extends SuggestionCrud {
 		// tarif est resté le même.
 		if(($changed or $extended) and $write) {
 			SubmissionLib::confirmQuotation($eStructure, $eQuotation);
-			\structure\FeatureLib::updateFeature($eStructure, 'hasQuotation', TRUE);
+			SubmissionLib::enter($eStructure);
+		}
+
+		if($write) {
+			Suggestion::model()->commit();
 		}
 
 		return $changed;
@@ -1071,7 +1248,7 @@ class SuggestionLib extends SuggestionCrud {
 
 				$eQuotation[$key] = ($eSuggestion['endsAt'] >= $today) ?
 					['state' => 'valid', 'age' => self::getDays($eSuggestion['updatedAt']), 'remaining' => self::getDays($today, $eSuggestion['endsAt'])] :
-					['state' => 'expired', 'age' => self::getDays($eSuggestion['endsAt'])];
+					['state' => 'expired', 'age' => self::getDays($eSuggestion['endsAt']), 'price' => (float)$eSuggestion['price']];
 
 			}
 
@@ -1082,7 +1259,7 @@ class SuggestionLib extends SuggestionCrud {
 	/**
 	 * Le nombre de jours entre deux dates, jamais négatif.
 	 */
-	private static function getDays(string $from, ?string $until = NULL): int {
+	public static function getDays(string $from, ?string $until = NULL): int {
 
 		$from = mb_substr($from, 0, 10);
 		$until = ($until === NULL) ? \Clock::date() : mb_substr($until, 0, 10);
@@ -1299,7 +1476,16 @@ class SuggestionLib extends SuggestionCrud {
 	}
 
 	/**
-	 * Enregistre les prix saisis pour un mois.
+	 * Enregistre les prix saisis sur la page de prix de la structure.
+	 */
+	public static function updateFromInput(\structure\Structure $eStructure, array $input): int {
+		return self::updateGrid($eStructure, self::getByStructure($eStructure), $input);
+	}
+
+	/**
+	 * Enregistre les prix saisis sur une grille, celle de la page de la structure (`getByStructure()`) ou celle d'une
+	 * collecte (`ResponseLib::answerStructure()`), qui porte ses prix en cours (`fillOpen()`). Un prix posté hors
+	 * d'elle ne s'écrit pas.
 	 *
 	 * Les valeurs passent par build(), donc par les contraintes du schéma : rien
 	 * n'entre ici qui n'entrerait par l'API. Un champ vidé efface le prix plutôt
@@ -1307,15 +1493,16 @@ class SuggestionLib extends SuggestionCrud {
 	 *
 	 * Ce qui reste à la charge du code, c'est ce que build() ne peut pas savoir :
 	 * que la cotation postée appartient bien aux relevés de prix servis.
+	 *
+	 * `$minimum` est le nombre de prix exigé, nul quand l'appelant l'a déjà jugé (`ResponseLib::checkPrices()`).
 	 */
-	public static function updateFromInput(\structure\Structure $eStructure, array $input): int {
-
-		$cQuotation = self::getByStructure($eStructure);
+	public static function updateGrid(\structure\Structure $eStructure, \Collection $cQuotation, array $input, int $minimum = QuotationSetting::MINIMUM_PRICES): int {
 
 		$fw = new \FailWatch();
 
 		$suggestionsToSave = [];
-		$cSuggestionToClose = new \Collection();
+		$keysToClose = [];
+		$quotationsExpired = [];
 
 		foreach((array)($input['price'] ?? []) as $key => $value) {
 
@@ -1330,21 +1517,29 @@ class SuggestionLib extends SuggestionCrud {
 			}
 
 			$eQuotation = $cQuotation[(int)$quotationId];
-			$property = ($type === Suggestion::PRIVATE) ? 'eQuotationSuggestionPrivate' : 'eQuotationSuggestionPro';
-			$eSuggestion = $eQuotation[$property];
 
+			// La case que le champ désigne, où se relit le prix ouvert au moment d'écrire.
+			$keyOpen = $eQuotation['id'].'_'.$type;
+
+			// Un champ vidé ne passe pas par build(), qui refuserait un circuit inconnu :
+			// un tel circuit ne désigne aucune case, et ne clôt donc rien.
 			if(trim((string)$value) === '') {
 
-				if($eSuggestion->notEmpty()) {
-					$cSuggestionToClose[] = $eSuggestion;
+				if(in_array($type, [Suggestion::PRIVATE, Suggestion::PRO], TRUE)) {
+
+					$keysToClose[] = $keyOpen;
+
+					$state = $eQuotation[($type === Suggestion::PRIVATE) ? 'statePrivate' : 'statePro'] ?? NULL;
+
+					if(($state['state'] ?? NULL) === 'expired') {
+						$quotationsExpired[$keyOpen] = $eQuotation;
+					}
+
 				}
 
 				continue;
 
 			}
-
-			$before = $eSuggestion->notEmpty() ? (float)$eSuggestion['price'] : NULL;
-			$closing = $eSuggestion->notEmpty() ? $eSuggestion : NULL;
 
 			// Une ligne neuve à chaque fois : la table est temporelle, on n'écrase
 			// jamais un prix, on clôt le précédent et on en ouvre un autre.
@@ -1372,12 +1567,7 @@ class SuggestionLib extends SuggestionCrud {
 				continue;
 			}
 
-			// Confirmer sans rien changer reste une confirmation : le prix repart pour
-			// toute sa validité. C'est même le cas courant, et le seul geste qu'on demande à
-			// une structure qui n'a pas délégué la mise à jour.
-			$unchanged = ($before !== NULL and abs($before - (float)$eSuggestionNew['price']) < 0.005);
-
-			$suggestionsToSave[] = [$eSuggestionNew, $closing, $unchanged];
+			$suggestionsToSave[] = [$keyOpen, $eSuggestionNew];
 
 		}
 
@@ -1405,7 +1595,7 @@ class SuggestionLib extends SuggestionCrud {
 
 		}
 
-		if(count($suggestionsToSave) + $kept < QuotationSetting::MINIMUM_PRICES) {
+		if(count($suggestionsToSave) + $kept < $minimum) {
 			\Fail::log('Suggestion::prices.minimum');
 		}
 
@@ -1415,19 +1605,61 @@ class SuggestionLib extends SuggestionCrud {
 		// producteur verrait la moitié de sa saisie enregistrée sans le savoir.
 		$fw->validate();
 
+		$quotationsExpired = self::getExpiredShown($eStructure, $quotationsExpired);
+
 		$today = \Clock::date();
 		$endsAt = self::getValidUntil();
+		$written = 0;
 
-		foreach($cSuggestionToClose as $eSuggestion) {
-			self::close($eSuggestion, $today);
+		// Chaque correction ferme une ligne et en ouvre une autre : interrompue entre les
+		// deux, la grille garderait des prix fermés sans leur remplaçant. Les prix à clore
+		// se relisent sous le verrou de la structure et non sur la grille lue plus haut,
+		// qu'un envoi concurrent ou le suivi de nuit a pu changer depuis.
+		Suggestion::model()->beginTransaction();
+
+		self::lock($eStructure);
+
+		// Les prix périmés de la case se closent avec le prix en cours, comme pour une réponse sans compte
+		// (`ResponseLib::updatePrices()`) : effacé le jour même, le prix en cours se supprime, et le périmé
+		// reviendrait dans le champ.
+		$suggestionsOpen = self::getOpenByStructure($eStructure, $cQuotation->getIds(), withExpired: TRUE);
+		$isValid = fn(Suggestion $eSuggestion) => ($eSuggestion['endsAt'] >= $today);
+
+		foreach($keysToClose as $keyOpen) {
+
+			$suggestions = $suggestionsOpen[$keyOpen] ?? [];
+
+			// La case était déjà vide à l'écran : la collecte d'un réseau ne montre pas un prix périmé, et l'y
+			// laisser vide n'efface rien
+			if(isset($quotationsExpired[$keyOpen]) === FALSE and array_any($suggestions, $isValid) === FALSE) {
+				continue;
+			}
+
+			$eSuggestionOld = self::closeOlder($suggestions, $today);
+
+			if($eSuggestionOld->notEmpty()) {
+				self::close($eSuggestionOld, $today);
+				$written++;
+			}
+
 		}
 
-		foreach($suggestionsToSave as [$eSuggestionNew, $eSuggestionOld, $unchanged]) {
+		foreach($suggestionsToSave as [$keyOpen, $eSuggestionNew]) {
+
+			$eSuggestionOld = self::closeOlder($suggestionsOpen[$keyOpen] ?? [], $today);
+			$written++;
 
 			// Un prix inchangé ne mérite pas une ligne de plus dans l'historique : on
 			// repousse simplement son échéance. C'est ce qui garde la table petite,
-			// une ligne par changement et non une par confirmation.
-			if($unchanged and $eSuggestionOld !== NULL) {
+			// une ligne par changement et non une par confirmation. Confirmer sans rien
+			// changer reste une confirmation : le prix repart pour toute sa validité.
+			// C'est même le cas courant, et le seul geste qu'on demande à une structure
+			// qui n'a pas délégué la mise à jour.
+			if(
+				$eSuggestionOld->notEmpty() and
+				$isValid($eSuggestionOld) and
+				abs((float)$eSuggestionOld['price'] - (float)$eSuggestionNew['price']) < 0.005
+			) {
 
 				// Confirmer sans corriger reste un geste du producteur : l'échéance
 				// repart, et la date de dernière modification aussi. C'est elle qui
@@ -1441,7 +1673,7 @@ class SuggestionLib extends SuggestionCrud {
 
 			}
 
-			if($eSuggestionOld !== NULL) {
+			if($eSuggestionOld->notEmpty()) {
 				self::close($eSuggestionOld, $today);
 			}
 
@@ -1452,13 +1684,13 @@ class SuggestionLib extends SuggestionCrud {
 
 		}
 
-		// La ferme a désormais des prix dans les relevés de prix : c'est ce que lit la
-		// promotion du menu pour cesser de la lui proposer.
 		if($suggestionsToSave !== []) {
-			\structure\FeatureLib::updateFeature($eStructure, 'hasQuotation', TRUE);
+			SubmissionLib::enter($eStructure);
 		}
 
-		return count($suggestionsToSave) + $cSuggestionToClose->count();
+		Suggestion::model()->commit();
+
+		return $written;
 
 	}
 

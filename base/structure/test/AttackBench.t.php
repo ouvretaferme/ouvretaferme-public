@@ -22,7 +22,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 	/**
 	 * `structure:doCreate` reste non jugée, et le restera : une structure se crée sans parent, sur le compte connecté
-	 * seul, donc ni `getCreateRoutes()` ni `EXCEPTIONS` ne la prennent, comme `betaAmap:doCreate`.
+	 * seul, donc ni `getCreateRoutes()` ni `EXCEPTIONS` ne la prennent.
 	 */
 	const MODULES = [
 		Member::class,
@@ -38,7 +38,6 @@ class AttackBenchTest extends \dev\TransactionTest {
 	];
 
 	const UNCOVERED = [
-		BetaAmap::class => 'la candidature à l\'AMAP du compte connecté, bâtie sur lui seul (getCreateElement()) : ni élément ni parent qu\'une autre structure désigne, et B qui candidate pour lui-même ne touche rien de A ; une création n\'entre dans EXCEPTIONS que rejouée par getCreateRoutes(), qui demande un parent',
 		ProducerSurvey::class => 'le questionnaire du compte connecté, rendu par getElement() sans lire l\'identifiant posté : ses deux routes sont dans EXCEPTIONS',
 	];
 
@@ -47,11 +46,11 @@ class AttackBenchTest extends \dev\TransactionTest {
 	 * (`canUpdateRole`). La période du récapitulatif ne se règle que sur une ferme qui tient la RH (`acceptUpdatePeriod()`).
 	 *
 	 * Les écrans d'un groupe se lisent sur G2, dont le témoin devient administrateur, et non sur G3, dont B est membre. La
-	 * météo se lit sur A1, où le témoin entre de même, posée en un lieu : B lit F1 par G3, et `canRead` lui en ouvre la
+	 * météo se lit sur A1, où le témoin entre de même, posée en un lieu : B lit F1 par G4, comme conseiller, et `canRead` lui en ouvre la
 	 * météo. Seule une AMAP se ferme par le panneau. Le pays ne se change que sur une structure dont il n'est pas encore
 	 * vérifié, A1 posée dans cet état, et les données légales ne s'ouvrent que sur une structure qui ne les a pas. La
 	 * fermeture se joue sur G2, dont les écrans passent avant elle : jouée sur F1, elle en sortirait le témoin pour les
-	 * routes suivantes de la transaction.
+	 * routes suivantes de la transaction. La durée et le nombre d'usages ne se règlent que sur le lien d'un réseau, G7.
 	 */
 	const ELEMENTS = [
 		'structure/member:doUpdate' => 'memberOther',
@@ -80,6 +79,8 @@ class AttackBenchTest extends \dev\TransactionTest {
 		'structure/structure:doClose' => 'structureCommunity',
 		'structure/structure:doUpdateCountry' => 'structureCountry',
 		'structure/structure:doEnableLegal' => 'structureNotLegal',
+		'structure/invite:updateLimits' => 'inviteLink',
+		'structure/invite:doUpdateLimits' => 'inviteLink',
 	];
 
 	/**
@@ -96,8 +97,9 @@ class AttackBenchTest extends \dev\TransactionTest {
 	 * application se révoque par son client et par la personne qui l'a autorisée. Un groupe désigne la ferme qu'on y
 	 * partage, retire, exclut ou duplique, F1, que le témoin administre ; un droit se règle sur un public qui existe,
 	 * éteint pour n'écrire à aucune ferme ; la mise en route reçoit une présentation, une promotion et une adresse à
-	 * inviter ; la duplication s'arrête sur l'absence de famille cochée, avant de créer une structure, dont la base
-	 * sortirait de la transaction. Un sous-groupe se crée et se renomme sous un nom, se clôt, et range le témoin.
+	 * inviter ; la duplication s'arrête sur un nom vide, avant de créer une structure, dont la base sortirait de la
+	 * transaction. Un sous-groupe se crée et se renomme sous un nom, se clôt, et range le témoin. Le lien d'un réseau se
+	 * crée pour un de ses rôles.
 	 */
 	const INPUTS = [
 		'structure/member:doUpdate' => ['role' => 'roleOther'],
@@ -105,9 +107,11 @@ class AttackBenchTest extends \dev\TransactionTest {
 		'structure/feature:doUpdateBeta' => ['beta' => 'betaDashboard', 'value' => '0'],
 		'structure/feature:doUpdateStart' => ['origin' => 'settings', 'hasStart' => '0'],
 		'structure/invite:doCreateCollection' => ['audience' => 'admin', 'emails' => 'banc.collection@example.org'],
+		'structure/invite:doCreateLink' => ['memberRole' => 'roleNetwork'],
 		'structure/configuration:updateVatHistory' => ['field' => 'hasVat'],
 		'structure/configuration:vatWeigh' => ['field' => 'hasVat', 'value' => '1'],
 		'structure/configuration:doDeleteVatHistory' => ['field' => 'hasVat', 'date' => '2026-01-01'],
+		'structure/configuration:doIgnoreVatSales' => ['date' => '2026-01-01', 'direction' => \selling\VatChangeLib::EXCESS, 'number' => '1'],
 		'structure/interstitial:/ferme/{id}/interstitiel/{name}' => ['name' => InterstitialLib::SIGNUP_QUOTATION],
 		'structure/structure:doUpdateCountry' => ['legalCountry' => \user\UserSetting::FR, 'verifiedCountry' => '1'],
 		'structure/structure:doRemoveCommunity' => ['community' => 'structureNetworkShared'],
@@ -120,15 +124,13 @@ class AttackBenchTest extends \dev\TransactionTest {
 		'structure/community:doRemoveStructure' => ['structureProducer' => FixtureLib::F1],
 		'structure/community:breakMember' => ['member' => 'memberWitnessNetwork'],
 		'structure/community:queryDepartments' => ['query' => 'Puy'],
-		'structure/community:doUpdateShare' => ['right' => 'shareProduction', 'audience' => Community::MEMBER, 'value' => '0'],
+		'structure/community:doUpdateShare' => ['right' => 'shareProduction', 'audience' => Community::STAFF, 'value' => '0'],
 		'structure/community:doStartDescription' => ['description' => 'Le réseau du banc'],
 		'structure/community:doStartSections' => ['name' => [1 => 'Promotion du banc']],
 		'structure/community:doStartInvites' => ['audience' => 'member', 'emails' => 'banc.reseau@example.org'],
 		'structure/community:doUpdateRules' => ['rules' => 'Les règles du banc'],
 		'structure/community:doUpdateFeature' => ['feature' => 'hasCommunityVegetable', 'value' => '0'],
 		'structure/community:doExcludeStructure' => ['structureProducer' => FixtureLib::F1],
-		'structure/community:duplicateStructure' => ['structure' => FixtureLib::F1],
-		'structure/community:doDuplicateStructure' => ['structure' => FixtureLib::F1, 'name' => 'Banc', 'copyProduction' => '0', 'copySelling' => '0'],
 		'structure/section:doCreate' => ['name' => 'Banc'],
 		'structure/section:doUpdate' => ['name' => 'Banc renommé'],
 		'structure/section:doUpdateStatus' => ['status' => Section::CLOSED],
@@ -142,14 +144,15 @@ class AttackBenchTest extends \dev\TransactionTest {
 	 *
 	 * Une clé, une application, un abonnement et son envoi se désignent par leur identifiant, cherché parmi ceux de la
 	 * structure postée ; une clé, un abonnement et une application se créent ou s'acceptent sur la structure postée.
-	 * Les gestes d'un groupe se jouent sur G7, un réseau que B ne lit pas, où le témoin entre administrateur, et la
-	 * duplication sur G5, où B est simple membre.
+	 * Les gestes d'un groupe se jouent sur G7, un réseau que B ne lit pas, où le témoin entre administrateur, la
+	 * duplication sur G5, où B est simple membre, et les règles sur G2 devenu structure comptable.
 	 */
 	const POSTS = [
 		'structure/member:doUpdatePrivate' => ['ghost', 'user'],
 		'structure/member:doDeletePrivate' => ['ghost', 'user'],
 		'structure/feature:doRevokeMarketMobile' => ['accessTokenMarketMobile', 'id'],
 		'structure/invite:doCreateCollection' => ['structureAmap', 'structure'],
+		'structure/invite:doCreateLink' => ['structureNetwork', 'structure'],
 		'structure/apiKey:doCreate' => ['structureA', 'structure'],
 		'structure/apiKey:doAcceptTos' => ['structureA', 'structure'],
 		'structure/apiKey:doRevoke' => ['accessTokenWitness', 'id'],
@@ -172,10 +175,9 @@ class AttackBenchTest extends \dev\TransactionTest {
 		'structure/community:doStartSections' => ['structureNetwork', 'id'],
 		'structure/community:doStartInvites' => ['structureNetwork', 'id'],
 		'structure/community:doStartLink' => ['structureNetwork', 'id'],
-		'structure/community:doUpdateRules' => ['structureNetwork', 'id'],
+		'structure/community:doUpdateRules' => ['structureAccounting', 'id'],
 		'structure/community:doUpdateFeature' => ['structureNetwork', 'id'],
 		'structure/community:doExcludeStructure' => ['structureNetworkShared', 'id'],
-		'structure/community:doDuplicateStructure' => ['structureNetworkJoinedShared', 'id'],
 	];
 
 	/**
@@ -187,7 +189,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 		'structure/role:doCreate' => 'le rôle se crée dans la structure postée, que canCreate et acceptRoles bornent',
 		'structure/invite:createMember' => 'l\'invitation se crée dans la structure postée, que canManage borne à l\'ouverture de la page',
 		'structure/invite:doCreateMember' => 'l\'invitation se crée dans la structure postée, que canManage borne à l\'ouverture de la page',
-		'structure/invite:doCreateCollection' => 'les invitations se créent dans l\'AMAP postée, que canManage et isAmap bornent',
+		'structure/invite:doCreateCollection' => 'les invitations se créent dans l\'AMAP ou le réseau postés, que canManage puis le type bornent',
 		'structure/survey:index' => 'l\'enquête se crée pour la structure postée, que canManage borne',
 		'structure/survey:doCreate' => 'l\'enquête se crée pour la structure postée, que canManage borne',
 		'structure/apiKey:manage' => 'les clés, les applications, l\'historique et les abonnements de la structure postée, que canManageApi borne',
@@ -199,6 +201,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 	];
 
 	const EXCEPTIONS = [
+		'structure/admin/index:get' => 'page de l\'administration du site, qui lit toutes les structures : validateSuper() la ferme à tout autre que l\'équipe, l\'administrateur de la structure compris, ce qu\'éprouve AdminGet',
 		'structure/invite:/invitation' => 'jeton ou référence signée : l\'invitation se lit par sa clé (InviteLib::getByKey()), tirée au hasard et freinée par ThrottleLib, sous tout compte ou sans compte ; la frontière est le secret, que tout porteur passe',
 		'structure/invite:join' => 'ne désigne aucun élément : le formulaire où le compte connecté colle la clé d\'une invitation',
 		'structure/invite:welcome' => 'jeton ou référence signée : l\'accueil après l\'acceptation lit l\'invitation par sa clé (InviteLib::getByKey()), et refuse une invitation d\'équipe au compte qui n\'est pas membre de sa structure ; le producteur qu\'il lit aussi (producer) est borné à l\'invitation par matchProducer() et au compte connecté par ProducerLib::getByAmapAndProducer()',
@@ -263,7 +266,6 @@ class AttackBenchTest extends \dev\TransactionTest {
 			'structure/community:breakClose' => ['structureNetworkJoined', 'id'],
 			'structure/community:breakMember' => ['structureNetwork', 'id'],
 			'structure/community:breakLeave' => ['structureNetwork', 'id'],
-			'structure/community:duplicateStructure' => ['structureNetworkJoinedShared', 'id'],
 			'structure/index:/ferme/{id}/configuration/production' => ['structureA', 'id'],
 			'structure/index:/ferme/{id}/configuration/commercialisation' => ['structureA', 'id'],
 			'structure/index:/ferme/{id}/configuration/distributions' => ['structureAmap', 'id'],
@@ -402,10 +404,6 @@ class AttackBenchTest extends \dev\TransactionTest {
 	protected Structure $eStructure;
 
 	/**
-	 * Sous un préfixe Redis propre au processus : les rôles, les ateliers et le système d'une structure se lisent dans un
-	 * cache partagé, qu'un autre processus remplit sans voir la transaction du banc. Le rôle que le banc vient de créer
-	 * y manquait alors au témoin de `role:show`, et les autres processus y lisaient un rôle jamais validé.
-	 *
 	 * Le secret d'un abonnement se chiffre par la clé de l'installation, absente d'un arbre neuf : le banc le chiffre
 	 * à sa façon, comme `framework/api/test/WebhookFixture.t.php`, et rend la sienne à l'installation en tearDown().
 	 *
@@ -427,8 +425,6 @@ class AttackBenchTest extends \dev\TransactionTest {
 		$this->openMeteoKeyPrevious = StructureSetting::$openMeteoKey;
 		StructureSetting::$openMeteoKey = 'banc';
 
-		\RedisCache::setPrefix($this->getRedisPrefix());
-
 		parent::setUp();
 
 		$this->setUpAttackers();
@@ -438,10 +434,9 @@ class AttackBenchTest extends \dev\TransactionTest {
 	}
 
 	/**
-	 * Ce que la transaction a écrit a pu entrer dans le cache du banc, qui survit à son annulation et s'efface en entier
-	 * sous son préfixe, et la configuration et les fonctionnalités de F1 dans le mémo du processus, comme les
-	 * fonctionnalités de G2 et de G7, la demande des groupes et les adhésions du témoin à A1, G2, G5 et G7, et de B à G5
-	 * et G6.
+	 * Ce que la transaction a écrit a pu entrer dans le mémo du processus : la configuration et les fonctionnalités de F1,
+	 * les fonctionnalités de G2 et de G7, la demande des groupes et les adhésions du témoin à A1, G2, G5 et G7, et de B à
+	 * G5 et G6.
 	 */
 	public function tearDown(): void {
 
@@ -452,15 +447,6 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 		parent::tearDown();
 
-		\RedisCache::setPrefix('');
-
-		$client = \Cache::redis()->getClient();
-		$keys = $client->keys($this->getRedisPrefix().'*');
-
-		if($keys !== []) {
-			$client->del(...$keys);
-		}
-
 		$eStructure = new Structure(['id' => FixtureLib::F1]);
 
 		ConfigurationLib::forget($eStructure);
@@ -470,10 +456,6 @@ class AttackBenchTest extends \dev\TransactionTest {
 		$this->forgetCommunities();
 		MemberLib::clearCache();
 
-	}
-
-	private function getRedisPrefix(): string {
-		return 'structure-attack-bench-'.getmypid().':';
 	}
 
 	public function testInventory(): void {
@@ -528,7 +510,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 	 * Les routes qui ouvrent une structure par un autre champ que `structure`, ou par `structure` quand un élément posté
 	 * s'y cherche, et y désignent en plus quelque chose de A, rejouées en (b) sur une structure que B tient
 	 * (`getStructureAimed()`) : un abonnement qui porte la clé de A, la ferme de A qu'un groupe partage, retire, exclut
-	 * ou duplique, l'adhésion du témoin à un groupe, le groupe dont A se retire.
+	 * ou duplique, l'adhésion du témoin à un groupe, le groupe dont A se retire, un rôle du réseau de A.
 	 */
 	protected static function getStructureFields(): array {
 		return [
@@ -539,8 +521,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 			'structure/community:doRemoveStructure' => 'id',
 			'structure/community:doExcludeStructure' => 'id',
 			'structure/community:breakMember' => 'id',
-			'structure/community:duplicateStructure' => 'id',
-			'structure/community:doDuplicateStructure' => 'id',
+			'structure/invite:doCreateLink' => 'structure',
 			'structure/structure:doRemoveCommunity' => 'id',
 		];
 	}
@@ -560,7 +541,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 	}
 
 	/**
-	 * B administre G6 pour les gestes d'un groupe, qui demande à ses fermes ce que G7 et G5 demandent à F1, et tient
+	 * B administre G6 pour les gestes d'un groupe, qui demande à ses fermes ce que G7 demande à F1, et tient
 	 * sur F2 une clé valable pour l'abonnement : sans elle, la page refuserait F2 avant de chercher la clé de A parmi
 	 * les siennes. La clé de B se retire après le rejeu ; l'adhésion reste le temps de la transaction, G6 n'étant joué
 	 * par aucune autre route.
@@ -574,6 +555,10 @@ class AttackBenchTest extends \dev\TransactionTest {
 			$this->join($this->eUserAttacker, $eStructure, 'admin');
 			$this->askProduction($eStructure);
 
+		}
+
+		if($key === 'structure/invite:doCreateLink') {
+			$this->join($this->eUserAttacker, StructureLib::getById(FixtureLib::G6), 'admin');
 		}
 
 		if($key !== 'structure/apiKey:doWebhookCreate') {
@@ -593,10 +578,9 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 	/**
 	 * Les gestes visés refusent l'élément de A sans le nommer : la ferme, le groupe ou la clé se relisent parmi ceux de la
-	 * structure de l'adresse, et leur absence se dit par le message du champ (`FailAction`), par un renvoi aux fermes
-	 * de B dans son groupe, ou par un refus levé sur la ligne qui compare l'adhésion au groupe ou qui cherche la ferme
-	 * dans le périmètre du groupe. Les lignes se relisent dans la page, pour que le refus reconnu reste celui-là quand
-	 * la page bouge.
+	 * structure de l'adresse, et leur absence se dit par un message (`FailAction`), par un renvoi aux fermes de B dans
+	 * son groupe, ou par un refus levé sur la ligne qui cherche la ferme dans le périmètre du groupe. La ligne se relit
+	 * dans la page, pour que le refus reconnu reste celui-là quand la page bouge.
 	 */
 	protected function isRefusedAimedResponse(string $key, \Throwable $thrown): bool {
 
@@ -611,14 +595,10 @@ class AttackBenchTest extends \dev\TransactionTest {
 				$thrown instanceof \RedirectAction and
 				new \ReflectionProperty(\RedirectAction::class, 'url')->getValue($thrown) === StructureUi::urlCommunityFarmsMine(StructureLib::getById(FixtureLib::G6))
 			),
-			'structure/community:breakMember' => (
-				$thrown instanceof \NotAllowedAction and
-				$this->isThrownAt($thrown, 'base/structure/page/community.p.php', '$data->eMember[\'structure\'][\'id\'] !== $data->eStructure[\'id\']', 2)
-			),
-			'structure/community:duplicateStructure',
-			'structure/community:doDuplicateStructure' => (
-				$thrown instanceof \NotExistsAction and
-				$this->isThrownAt($thrown, 'base/structure/page/community.p.php', 'getStructureInScope(')
+			'structure/community:breakMember' => $this->isFailed($thrown, 'Member::gone'),
+			'structure/invite:doCreateLink' => (
+				$thrown instanceof \NotExpectedAction and
+				$this->isThrownAt($thrown, 'base/structure/page/invite.p.php', 'Rôle absent de ce réseau')
 			),
 			default => FALSE,
 		};
@@ -742,6 +722,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 			Member::class => $this->getMemberF1('decor.f1.admin@example.org'),
 			'memberOther' => $this->getMemberF1('decor.f1.planning@example.org'),
 			'roleOther' => $this->getMemberF1('decor.f1.planning@example.org')['role'],
+			'roleNetwork' => RoleLib::getOne($this->createStructureNetwork(), 'member'),
 			'memberWitnessNetwork' => MemberLib::getByUserAndStructure($this->eUserWitness, $this->createStructureNetwork()),
 			Role::class => $this->createRole(),
 			System::class => SystemLib::getByStructure(StructureLib::getById(FixtureLib::F1)),
@@ -758,9 +739,9 @@ class AttackBenchTest extends \dev\TransactionTest {
 			'structureCommunity' => $this->createStructureCommunity(),
 			'structureNotLegal' => $this->createStructureNotLegal(),
 			'structureNetwork' => $this->createStructureNetwork(),
+			'structureAccounting' => $this->createStructureAccounting(),
 			'structureNetworkShared' => $this->createStructureNetworkShared(),
 			'structureNetworkJoined' => $this->createStructureNetworkJoined(),
-			'structureNetworkJoinedShared' => $this->createStructureNetworkJoinedShared(),
 			'accessTokenWitness' => $this->createAccessTokenWitness(),
 			\api\Client::class => $this->createClientApplication(),
 			\api\Log::class => $this->createLog(),
@@ -771,6 +752,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 			'webhookDisabledToken' => $this->createWebhook(\api\Webhook::DISABLED, \api\Webhook::TOKEN),
 			'webhookDeliveryFailed' => $this->createWebhookDeliveryFailed(),
 			Invite::class => $this->createInvite(),
+			'inviteLink' => InviteLib::createLinkByStructure($this->createStructureNetwork()),
 			Production::class => $this->createProduction(),
 			Survey::class => $this->createSurvey(),
 			Section::class => $this->createSection(),
@@ -780,7 +762,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 	protected function getInput(string $name, mixed $value): mixed {
 
-		if(in_array($value, ['roleOther', 'accessTokenWitness', 'memberWitnessNetwork', 'structureNetworkShared'], TRUE)) {
+		if(in_array($value, ['roleOther', 'roleNetwork', 'accessTokenWitness', 'memberWitnessNetwork', 'structureNetworkShared'], TRUE)) {
 			return $this->fabricate($value)['id'];
 		}
 
@@ -891,7 +873,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 	/**
 	 * A1 posée à Tallende, avec la prévision de sa case pour aujourd'hui et demain. Elle s'écrit par `WeatherLib::refresh()`,
-	 * comme le cron, dans le cache préfixé du banc, et un double tient lieu du service extérieur.
+	 * comme le cron, dans le cache de la méthode, et un double tient lieu du service extérieur.
 	 */
 	private function createStructureWeather(): Structure {
 
@@ -1031,8 +1013,25 @@ class AttackBenchTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * G2 devenu structure comptable le temps de la transaction, que le témoin administre : seule une structure comptable
+	 * écrit des règles (`acceptRules()`), et le décor n'en porte aucune. G2 plutôt que G7 ou G5, que d'autres routes de
+	 * `testPosts()` jouent comme réseaux, et B n'en est pas membre.
+	 */
+	private function createStructureAccounting(): Structure {
+
+		$eStructure = $this->createStructureCommunity();
+		$eStructure['communityType'] = Structure::ACCOUNTING;
+
+		// Sans build() : aucun écran ne fait d'un groupe une structure comptable, le banc pose l'état que la route ouvre
+		StructureLib::update($eStructure, ['communityType']);
+
+		return $eStructure;
+
+	}
+
+	/**
 	 * G7, auquel F1 est rattachée (`shareF1()`) : les gestes sur une ferme du groupe la cherchent parmi celles qui y sont
-	 * rattachées, et la duplication parmi celles qui l'accordent.
+	 * rattachées.
 	 */
 	private function createStructureNetworkShared(): Structure {
 		return $this->shareF1($this->createStructureNetwork());
@@ -1040,7 +1039,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 	/**
 	 * G5, un réseau du décor que le témoin administre et dont B devient simple membre, le temps de la transaction : la
-	 * garde qui refuse B y est le droit d'administrer ou de dupliquer, et non la lecture du groupe, que G7 lui refuse
+	 * garde qui refuse B y est le droit d'administrer, et non la lecture du groupe, que G7 lui refuse
 	 * déjà. Un autre groupe que G7, pour que B reste étranger à G7 dans les routes qui suivent.
 	 */
 	private function createStructureNetworkJoined(): Structure {
@@ -1054,14 +1053,9 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 	}
 
-	/** G5, auquel F1 est rattachée, comme G7 dans `createStructureNetworkShared()`. */
-	private function createStructureNetworkJoinedShared(): Structure {
-		return $this->shareF1($this->createStructureNetworkJoined());
-	}
-
 	/**
-	 * Le réseau, auquel le témoin rattache F1, et dont il demande à F1 la lecture et la duplication de sa production pour
-	 * l'équipe du réseau, que F1 accorde.
+	 * Le réseau, auquel le témoin rattache F1, et dont il demande à F1 la lecture de sa production pour l'équipe du
+	 * réseau, que F1 accorde.
 	 */
 	private function shareF1(Structure $eStructure): Structure {
 
@@ -1077,22 +1071,23 @@ class AttackBenchTest extends \dev\TransactionTest {
 			'user' => $this->eUserWitness,
 			'structureProducer' => $eStructureProducer,
 			'structureCommunity' => $eStructure,
-		]));
+		]), ['shareProduction' => [Community::STAFF]]);
 
 		return $eStructure;
 
 	}
 
-	/** Le réseau demande la lecture et la duplication de la production de ses fermes pour son équipe. */
+	/**
+	 * Le réseau demande la lecture de la production de ses fermes pour son équipe.
+	 */
 	private function askProduction(Structure $eStructure): void {
 
 		$eCommunity = CommunityLib::getByStructure($eStructure);
 		$eCommunity['shareProduction'] = \Set::fromArray([Community::STAFF]);
-		$eCommunity['shareProductionDuplicate'] = \Set::fromArray([Community::STAFF]);
 
 		// Sans build() : la demande du réseau se règle d'un droit et d'un public à la fois par doUpdateShare, que le
 		// banc rejoue de son côté ; ici elle n'est que le décor du rattachement
-		CommunityLib::update($eCommunity, ['shareProduction', 'shareProductionDuplicate']);
+		CommunityLib::update($eCommunity, ['shareProduction']);
 		$this->forgetCommunities();
 
 	}

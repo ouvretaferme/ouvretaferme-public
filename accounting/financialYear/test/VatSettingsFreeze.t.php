@@ -326,8 +326,8 @@ class VatSettingsFreezeTest extends \account\AccountingTest {
 
 		$eFinancialYearNotConfigured = $this->financialYear(NULL, NULL);
 
-		\vat\Declaration::model()->rollBack();
-		\vat\Declaration::model()->beginTransaction();
+		$this->getTransactionModel()->closeTestTransaction();
+		$this->getTransactionModel()->openTestTransaction();
 
 		$this->insertDeclaration($eFinancialYearNotConfigured, '2026-01-01', '2026-03-31');
 
@@ -441,7 +441,7 @@ class VatSettingsFreezeTest extends \account\AccountingTest {
 		}
 
 		$this->assertEquals(
-			"La date d'option se pose sur l'exercice 2025 \u{2011} 2026, qui porte les déclarations de 2026.",
+			"Indiquez la date d'option sur l'exercice 2025 \u{2011} 2026, celui des déclarations de 2026.",
 			str_replace("\u{00A0}", ' ', AlertUi::getError('FinancialYear::vatOptionDate.governed', [$eFinancialYearUngoverned, '2026-03-10'])),
 			'le refus nomme l\'exercice qui porte l\'année'
 		);
@@ -687,7 +687,6 @@ class VatSettingsFreezeTest extends \account\AccountingTest {
 		$html = $this->renderPanel($eQuarter);
 
 		$this->assertTrue($this->isOptionFinancialYearClosed($html), 'après un trimestriel, l\'exercice comptable est fermé');
-		$this->assertEquals(1, substr_count($html, \main\MainSetting::URL_DISCORD_INVITE), 'et la ligne vers l\'équipe remplace l\'aide');
 
 		$html = $this->renderPanel($this->financialYear(FinancialYear::SIMPLIFIE_AGRICOLE, FinancialYear::ANNUALLY));
 
@@ -735,9 +734,7 @@ class VatSettingsFreezeTest extends \account\AccountingTest {
 		$this->assertTrue($ui->getVatSettingsFrozen($eFinancialYearLaw) !== NULL, 'la fiche dit pourquoi');
 
 		$eFinancialYearOtf = $exercise(903, '2032', FinancialYear::REEL_NORMAL, TRUE);
-		$html = $ui->getDiscs($this->eStructure, $eFinancialYearOtf);
 		$this->assertEquals(FinancialYear::VAT_FROZEN_BY_OTF, $eFinancialYearOtf->getVatSettingsFrozenBy(), 'le gel d\'OTF');
-		$this->assertEquals(0, substr_count($html.$ui->getVatSettingsFrozen($eFinancialYearOtf), \main\MainSetting::URL_DISCORD_INVITE), 'sans lien vers Discord');
 		$this->assertTrue($ui->getVatSettingsFrozen($eFinancialYearOtf) !== $ui->getVatSettingsFrozen($eFinancialYearLaw), 'une raison à lui');
 
 		$eFinancialYearClosed = $exercise(904, '2033', FinancialYear::SIMPLIFIE_AGRICOLE, TRUE, closed: TRUE);

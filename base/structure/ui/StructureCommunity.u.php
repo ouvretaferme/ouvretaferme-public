@@ -32,9 +32,10 @@ class StructureCommunityUi implements StructureCommonUi {
 	/**
 	 * Les rubriques du groupe, que la colonne du gabarit range (`CommunityTemplate::getStructureNav()`), sur un
 	 * tableau `[clé => ['href', 'icon', 'label']]`. Les adresses portent le sous-groupe regardé, que la
-	 * rubrique garde d'un écran à l'autre.
+	 * rubrique garde d'un écran à l'autre. `$tabsEmpty` nomme celles dont la page n'a rien à montrer à la personne
+	 * (`CommunityAction::getTabsEmpty()`) : l'entrée ne parait pas, l'adresse reste ouverte.
 	 */
-	public function getNavItems(Structure $eStructure, bool $hasLearningShared, Section $eSection = new Section()): array {
+	public function getNavItems(Structure $eStructure, bool $hasLearningShared, Section $eSection = new Section(), array $tabsEmpty = []): array {
 
 		$items = [];
 
@@ -43,7 +44,7 @@ class StructureCommunityUi implements StructureCommonUi {
 		// filles — membres, paramétrage, administratif — elle est le repère de retour, et c'est
 		// là qu'elle sert.
 		$items['home'] = [
-			'href' => StructureUi::urlCommunity($eStructure, $eSection),
+			'href' => StructureUi::urlCommunity($eStructure, $eStructure->isNetwork() ? new Section() : $eSection),
 			'label' => s("Tableau de bord"),
 		];
 
@@ -67,7 +68,11 @@ class StructureCommunityUi implements StructureCommonUi {
 
 		// ⚠️ Comparer suppose des fermes à mettre en regard, et une fonctionnalité allumée. Les
 		// fermes sont structurantes, puisque tout groupe en héberge, le maraîchage ne l'est pas.
-		if($eStructure->acceptCommunityFeature('hasCommunityVegetable')) {
+		// Un producteur de réseau ne lit que sa ferme : la rubrique ne lui mène nulle part.
+		if(
+			$eStructure->acceptCommunityFeature('hasCommunityVegetable') and
+			$eStructure->canCompare()
+		) {
 
 			// ⚠️ La rubrique ne prend pas de route à elle : elle n'a rien à montrer par elle-même et
 			// pointe la route de son premier écran, dont les autres sont des onglets de la tête
@@ -75,7 +80,7 @@ class StructureCommunityUi implements StructureCommonUi {
 			// ouverte sur toutes ses routes.
 			$items['production'] = [
 				'href' => $eStructure->getMember()->isStaff() ? StructureUi::urlCommunityVegetable($eStructure, $eSection) : StructureUi::urlCommunityCompare($eStructure, $eSection),
-				'label' => s("Maraîchage"),
+				'label' => s("Maraichage"),
 			];
 
 		}
@@ -97,16 +102,22 @@ class StructureCommunityUi implements StructureCommonUi {
 		}
 
 		if($eStructure->acceptGroupQuotation()) {
-			$items['quotation'] = ['href' => \quotation\CommunityUi::url($eStructure), 'label' => s("Relevés de prix")];
+			$items['quotation'] = ['href' => \quotation\CommunityUi::url($eStructure), 'label' => s("Relevés de prix"), 'short' => s("Relevés")];
 		}
 
 		if($eStructure->acceptCommunityAid()) {
-			$items['aid'] = ['href' => StructureUi::urlCommunityAid($eStructure), 'label' => s("Aides agricoles")];
+			$items['aid'] = ['href' => StructureUi::urlCommunityAid($eStructure), 'label' => s("Aides agricoles"), 'short' => s("Aides")];
+		}
+
+		if($eStructure->acceptCommunityFeature('hasCommunityTrial')) {
+			$items['trial'] = ['href' => StructureUi::urlCommunityTrial($eStructure), 'label' => s("Essais variétaux"), 'short' => s("Essais")];
 		}
 
 		// Le profil et l'administration viennent en dernier, après les écrans qu'on ouvre tous les
 		// jours : on règle sa participation et le groupe une fois, on lit ses membres tout le temps.
 		$items += $this->getSettingsItems($eStructure);
+
+		$items = array_diff_key($items, array_flip($tabsEmpty));
 
 		foreach($items as $key => $item) {
 			$items[$key]['icon'] = \Asset::icon(StructureUi::getCommunityTabIcon($key));
@@ -228,10 +239,10 @@ class StructureCommunityUi implements StructureCommonUi {
 
 	/**
 	 * Les jetons de la barre du bas d'un réseau ou d'une AMAP au téléphone, sur les rubriques du collectif
-	 * `[clé => ['href', 'navigation', 'label', 'icon', 'pages' => [page => ['href', 'navigation', 'label']]]]`,
-	 * `navigation` et `pages` facultatives, puisque les rubriques d'un réseau (`getNavItems()`) ne sont que des
+	 * `[clé => ['href', 'navigation', 'label', 'short', 'icon', 'pages' => [page => ['href', 'navigation', 'label']]]]`,
+	 * `navigation`, `short` et `pages` facultatives, puisque les rubriques d'un réseau (`getNavItems()`) ne sont que des
 	 * liens d'une page, `$selected` étant la rubrique de l'écran et `$page` sa page. Rend
-	 * `[clé => ['href', 'navigation', 'label', 'icon', 'selected', 'rows', 'row']]` : un jeton sans `rows` mène à
+	 * `[clé => ['href', 'navigation', 'label', 'short', 'icon', 'selected', 'rows', 'row']]` : un jeton sans `rows` mène à
 	 * sa rubrique, un jeton qui en a ouvre la feuille de ses rangs, `row` étant le rang de l'écran.
 	 *
 	 * Cinq jetons au plus, la largeur d'un téléphone n'en porte pas davantage sans couper leur nom : au-delà,
@@ -306,6 +317,7 @@ class StructureCommunityUi implements StructureCommonUi {
 				'href' => '',
 				'navigation' => '',
 				'label' => s("Plus"),
+				'short' => s("Plus"),
 				'icon' => \Asset::icon('three-dots'),
 				'selected' => in_array($selected, $more, TRUE),
 				'rows' => $rows,
@@ -318,13 +330,17 @@ class StructureCommunityUi implements StructureCommonUi {
 
 	}
 
-	/** L'adresse d'une rubrique, celle de sa première page quand elle en a, et son nom. */
+	/**
+	 * L'adresse d'une rubrique, celle de sa première page quand elle en a, et son nom. `short` est celui de son jeton,
+	 * qu'une rubrique déclare quand le sien ne tient pas dans un cinquième de la barre à 360 px.
+	 */
 	private static function getBarRubric(array $tab): array {
 
 		return [
 			'href' => $tab['href'],
 			'navigation' => $tab['navigation'] ?? '',
 			'label' => $tab['label'],
+			'short' => $tab['short'] ?? $tab['label'],
 		];
 
 	}
@@ -355,7 +371,7 @@ class StructureCommunityUi implements StructureCommonUi {
 				}
 
 					$h .= '<span class="structure-nav-section-icon">'.$token['icon'].'</span>';
-					$h .= '<span class="structure-nav-section-label">'.$token['label'].'</span>';
+					$h .= '<span class="structure-nav-section-label">'.$token['short'].'</span>';
 
 				$h .= '</a>';
 
@@ -443,6 +459,12 @@ class StructureCommunityUi implements StructureCommonUi {
 			'vegetable' => [StructureUi::urlCommunityVegetable($eStructure, $eSection), s("Statistiques")]
 		];
 
+		// La bibliothèque de cultures, au réseau seul (décidé le 2026-12-16). Sa portée voyage en paramètre et non en
+		// segment : `/bibliotheque/{plant}` prend déjà le segment qui suit.
+		if($eStructure->isNetwork()) {
+			$tabs['library'] = [\plant\CommunityUi::urlLibrary($eStructure).($eSection->notEmpty() ? '?section='.$eSection['id'] : ''), s("Bibliothèque")];
+		}
+
 		$h = '';
 
 		foreach($tabs as $name => [$href, $label]) {
@@ -503,16 +525,9 @@ class StructureCommunityUi implements StructureCommonUi {
 
 		foreach($cStructureLocated as $eStructure) {
 
-			$popup = '<div><b>'.encode($eStructure['name']).'</b></div>';
-			$popup .= '<div class="util-annotation">'.encode($eStructure['eSystem']['place']).'</div>';
-
-			if($eStructure['url'] !== '') {
-				$popup .= '<div class="mt-1"><a href="'.encode($eStructure['url']).'" class="btn btn-sm btn-outline-primary">'.s("Ouvrir la ferme").'</a></div>';
-			}
-
 			$points[] = [
 				'lngLat' => $eStructure['eSystem']['placeLngLat'],
-				'popup' => $popup
+				'popup' => $this->getMapPopup($eStructure)
 			];
 
 		}
@@ -543,6 +558,19 @@ class StructureCommunityUi implements StructureCommonUi {
 
 	}
 
+	protected function getMapPopup(Structure $eStructure): string {
+
+		$h = '<div><b>'.encode($eStructure['name']).'</b></div>';
+		$h .= '<div class="util-annotation">'.encode($eStructure['eSystem']['place']).'</div>';
+
+		if($eStructure['url'] !== '') {
+			$h .= '<div class="mt-1"><a href="'.encode($eStructure['url']).'" class="btn btn-sm btn-outline-primary">'.s("Ouvrir la ferme").'</a></div>';
+		}
+
+		return $h;
+
+	}
+
 	/**
 	 * La barre de portée, qui prolonge le bandeau du groupe.
 	 *
@@ -560,13 +588,15 @@ class StructureCommunityUi implements StructureCommonUi {
 		// rôle borné à une promotion close ne voit plus qu'elle depuis qu'un clos ne se propose plus
 		// à un membre : sans cette seconde porte, l'étudiant regardait un écran filtré sans
 		// étiquette, sans rien qui dise à quoi. Clore ne retire aucun accès — le `.yml` le dit —,
-		// donc le filtre agit toujours et doit toujours se nommer.
+		// donc le filtre agit toujours et doit toujours se nommer. Un sous-groupe choisi se nomme de
+		// même, fût-il le seul : rien d'autre sur l'écran ne dit lequel on regarde.
 		$isBounding = ($choice === FALSE and $cSection->count() === 1);
 
 		if(
 			$apply === FALSE or
 			(
 				$isBounding === FALSE and
+				$eSection->empty() and
 				($cSection->count() + $cSectionClosed->count()) < 2
 			)
 		) {
@@ -728,9 +758,18 @@ class StructureCommunityUi implements StructureCommonUi {
 	/** La même adresse, portant cette fois le sous-groupe choisi. */
 	protected static function getSectionUrl(Structure $eStructure, string $base, Section $eSection): string {
 
-		$dashboard = ($base === StructureUi::urlCommunity($eStructure));
+		return ($base === StructureUi::urlCommunity($eStructure)) ?
+			self::getSectionHome($eStructure, $eSection) :
+			$base.'/'.$eSection['id'];
 
-		return $base.($dashboard ? '/section/' : '/').$eSection['id'];
+	}
+
+	/** La page d'un sous-groupe : ses membres dans un réseau, le tableau de bord qu'il borne ailleurs. */
+	protected static function getSectionHome(Structure $eStructure, Section $eSection): string {
+
+		return $eStructure->isNetwork() ?
+			StructureUi::urlCommunityMembers($eStructure, $eSection) :
+			StructureUi::urlCommunity($eStructure, $eSection);
 
 	}
 
@@ -803,14 +842,17 @@ class StructureCommunityUi implements StructureCommonUi {
 			$tabs .= \main\DesignUi::getTabItem('structure-rules', static::getText($eStructure, 'rules'));
 		}
 		$tabs .= \main\DesignUi::getTabItem('structure-features', s("Fonctionnalités"));
+		// Un lien et non un panneau : les intégrations sont une page à elles, avec ses propres onglets, dont
+		// `urlStructureApi()` donne l'adresse, qu'un autre package de l'application peut fournir.
+		if($eStructure->acceptApi() and $eStructure->canManageApi()) {
+			$tabs .= '<a href="'.StructureUi::urlStructureApi($eStructure).'" class="tab-item">'.s("Intégrations").'</a>';
+		}
 		if($roles !== '') {
 			$tabs .= \main\DesignUi::getTabItem('structure-roles', s("Rôles"));
 		}
 
-		// Pas de bloc blanc autour du partage : le tableau de périmètres porte déjà son propre cadre, et
-		// deux fonds emboîtés donnaient deux niveaux de profondeur là où il n'y a qu'un sujet.
 		$panels = '<div class="tab-panel selected" data-tab="structure-administrative">'.$administrative.$close.'</div>';
-		$panels .= '<div class="tab-panel" data-tab="structure-sharing">'.$this->getShareForm($eStructure, $eStructure->community(), $eStructure['shareCounts']).'</div>';
+		$panels .= '<div class="tab-panel" data-tab="structure-sharing">'.$this->getShareForm($eStructure, $eStructure->community()).'</div>';
 		if($rules !== '') {
 			$panels .= '<div class="tab-panel" data-tab="structure-rules">'.$rules.'</div>';
 		}
@@ -927,7 +969,7 @@ class StructureCommunityUi implements StructureCommonUi {
 		$rows = '';
 
 		foreach($cSection as $eSection) {
-			$rows .= self::getParticipationRow(StructureUi::urlCommunity($eStructure, $eSection), encode($eSection['name']).($eSection->isClosed() ? ' '.self::getSectionClosed() : ''));
+			$rows .= self::getParticipationRow(self::getSectionHome($eStructure, $eSection), encode($eSection['name']).($eSection->isClosed() ? ' '.self::getSectionClosed() : ''));
 		}
 
 		$h .= \main\DesignUi::getRows($rows, 'nav');
@@ -947,27 +989,24 @@ class StructureCommunityUi implements StructureCommonUi {
 	 * unique ne le montrait pas, et le rôle se répétait donc sur chaque carte : seize fois le même
 	 * mot là où il ne varie pas. Rendu visible en titre de section, il libère la carte, où la ferme
 	 * prend sa place.
-	 *
-	 * ⚠️ « Aucune ferme partagée » se dit, en atténué : c'est la seule chose qu'un administrateur
-	 * vient chercher ici, et un blanc ne se distingue pas d'une donnée qui n'a pas chargé.
 	 */
 	public function getMembers(Structure $eStructure, \Collection $ccMember, \Collection $cRole): string {
 
 		$h = '';
 
-		foreach(static::getMembersOrder($eStructure, $ccMember, $cRole) as [$label, $cMember, $farmExpected, $roleExpected]) {
+		foreach(static::getMembersOrder($eStructure, $ccMember, $cRole) as [$label, $cMember, $isStaff, $roleExpected]) {
+
+			$title = $label.' '.\main\DesignUi::getCounter($cMember->count());
+			$contact = $isStaff ? static::getStaffContact($eStructure) : '';
 
 			$h .= '<div class="community-members-section">';
 
-				$h .= '<h3>';
-					$h .= $label;
-					$h .= ' '.\main\DesignUi::getCounter($cMember->count());
-				$h .= '</h3>';
+				$h .= ($contact === '') ? '<h3>'.$title.'</h3>' : \main\DesignUi::getTitle('h3', $title, $contact);
 
 				$h .= '<div class="util-cards util-cards-3">';
 
 					foreach($cMember as $eMember) {
-						$h .= $this->getMemberCard($eMember, $farmExpected, $roleExpected);
+						$h .= $this->getMemberCard($eMember, $roleExpected);
 					}
 
 				$h .= '</div>';
@@ -980,9 +1019,14 @@ class StructureCommunityUi implements StructureCommonUi {
 
 	}
 
+	/** Le geste d'un membre qui veut joindre l'encadrement, sur le titre de sa section. */
+	protected static function getStaffContact(Structure $eStructure): string {
+		return '';
+	}
+
 	/**
-	 * Les sections de l'écran des membres et du rail, dans l'ordre, chacune avec les deux drapeaux
-	 * qui disent ce que la carte porte sous le nom.
+	 * Les sections de l'écran des membres et du rail, dans l'ordre, chacune avec deux drapeaux : la
+	 * section est celle de l'encadrement, et la carte y porte le rôle sous le nom.
 	 *
 	 * ⚠️ **L'encadrement tient dans une seule section**, nommée d'après le type de groupe, et non
 	 * une section par rôle. Un organisme de formation lisait « Administrateur 1 · Enseignant 1 ·
@@ -994,12 +1038,7 @@ class StructureCommunityUi implements StructureCommonUi {
 	 * elle en réunit plusieurs** : fondre l'administrateur et le conseiller d'un réseau perdrait qui
 	 * fait quoi. Sous un seul rôle, comme les formateurs d'un organisme de formation, il se
 	 * répéterait sur chaque carte sans rien distinguer, ce qui est la raison pour laquelle il avait
-	 * quitté la carte. La place est libre parce qu'on n'attend aucune ferme de l'encadrement.
-	 *
-	 * ⚠️ Le drapeau de la ferme est exactement la condition de l'accueil : on n'attend une ferme
-	 * que de ceux à qui l'écran en propose une. Là où un rôle est borné, ce sont les bornés seuls.
-	 * Sous un rôle dont on n'attend rien, « aucune ferme partagée » annoncerait un manque qui n'en
-	 * est pas un.
+	 * quitté la carte.
 	 *
 	 * ⚠️ Une seule règle pour deux écrans : le rail du gabarit lit cette liste, au lieu de refaire
 	 * son propre nommage par rôle. Les deux se contredisaient dès qu'on touchait à l'un.
@@ -1035,23 +1074,12 @@ class StructureCommunityUi implements StructureCommonUi {
 				? encode($cRole[$role]['name'])
 				: RoleUi::getFqn($cRole[$role]['fqn'], $cMember->count());
 
-			// Un encadrant accompagne les fermes du réseau sans en apporter une (décidé le 2026-12-05) : sa carte
-			// nomme celles qu'il a rattachées et ne dit rien sinon.
-			$entry = [$label, $cMember, ($cRole[$role]['fqn'] !== 'supervisor'), FALSE];
+			$entry = [$label, $cMember, FALSE, FALSE];
 
 			if($cRole[$role]['sections'] === Role::ALL) {
 				$all[] = $entry;
 			} else {
 				$own[] = $entry;
-			}
-
-		}
-
-		// Un rôle borné existe : lui seul apporte une ferme, et les non bornés n'en apportent plus.
-		if($own !== []) {
-
-			foreach($all as $index => [$label, $cMember, $farmExpected, $roleExpected]) {
-				$all[$index] = [$label, $cMember, FALSE, $roleExpected];
 			}
 
 		}
@@ -1062,7 +1090,7 @@ class StructureCommunityUi implements StructureCommonUi {
 			$staff[] = [
 				static::getText($eStructure, 'staffTitle', $cMemberStaff->count()),
 				$cMemberStaff,
-				FALSE,
+				TRUE,
 				$staffRoles > 1
 			];
 		}
@@ -1071,7 +1099,7 @@ class StructureCommunityUi implements StructureCommonUi {
 
 	}
 
-	protected function getMemberCard(Member $eMember, bool $farmExpected, bool $roleExpected = FALSE): string {
+	protected function getMemberCard(Member $eMember, bool $roleExpected): string {
 
 		$eUser = $eMember['user'];
 
@@ -1091,18 +1119,12 @@ class StructureCommunityUi implements StructureCommonUi {
 				$name .= '<div class="community-member-role util-annotation">'.encode($eMember['role']['name']).'</div>';
 			}
 
-			if($eMember['cStructure']->notEmpty() or $farmExpected) {
+			if($eMember['cStructure']->notEmpty()) {
 
 				$name .= '<div class="community-member-structures util-annotation">';
 
-					if($eMember['cStructure']->empty()) {
-						$name .= '<div>'.s("Aucune ferme partagée").'</div>';
-					} else {
-
-						foreach($eMember['cStructure'] as $eStructureProducer) {
-							$name .= '<div>'.encode($eStructureProducer['name']).'</div>';
-						}
-
+					foreach($eMember['cStructure'] as $eStructureProducer) {
+						$name .= '<div>'.encode($eStructureProducer['name']).'</div>';
 					}
 
 				$name .= '</div>';
@@ -1117,7 +1139,7 @@ class StructureCommunityUi implements StructureCommonUi {
 
 	}
 
-	public function getStructures(Structure $eStructure, \structure\Community $eCommunity, \Collection $cStructureMine, \Collection $cStructureProject, \Collection $cStructureMember, bool $canManage, bool $hasShareable, bool $hasProducer, bool $hasDuplicate, Section $eSection = new Section(), bool $onboarding = FALSE, string $membersHead = ''): string {
+	public function getStructures(Structure $eStructure, \structure\Community $eCommunity, \Collection $cStructureMine, \Collection $cStructureProject, \Collection $cStructureMember, bool $canManage, bool $hasShareable, bool $hasProducer, Section $eSection = new Section(), bool $onboarding = FALSE, string $membersHead = ''): string {
 
 		// La grille des cartes vit dans la feuille du package, que seul le constructeur
 		// de StructureUi déclarait : sans elle, la carte perd sa mise en page.
@@ -1147,7 +1169,7 @@ class StructureCommunityUi implements StructureCommonUi {
 			if($eStructure->canParticipate() === FALSE) {
 
 				return $onboarding ? $h : $h.self::getEmpty(
-					s("Aucune ferme dans {this}", ['this' => static::getText($eStructure, 'this')]),
+					s("Aucune ferme"),
 					s("Invitez les membres qui partageront les leurs."),
 					$this->getEmptyActions($eStructure, $canManage, FALSE)
 				);
@@ -1167,7 +1189,7 @@ class StructureCommunityUi implements StructureCommonUi {
 					// Le geste d'abord, le texte qui l'explique ensuite : l'écran n'a rien d'autre à
 					// porter, et le partage a lieu d'être depuis que tous les types de groupes
 					// hébergent des fermes.
-					s("Aucune ferme dans ce groupe"),
+					s("Aucune ferme"),
 					s("Partagez la vôtre, ou invitez les personnes qui apporteront les leurs."),
 					$this->getEmptyActions($eStructure, $canManage, TRUE)
 				);
@@ -1176,8 +1198,8 @@ class StructureCommunityUi implements StructureCommonUi {
 
 			if($hasProducer) {
 				return $h.self::getEmpty(
-					s("Aucune ferme dans ce groupe"),
-					s("Seul un administrateur peut partager une ferme avec un groupe. Demandez à un administrateur de la vôtre de vous nommer administrateur, ou de la partager lui-même.")
+					s("Aucune ferme"),
+					s("Seul un administrateur peut partager une ferme avec {the}. Demandez à un administrateur de la vôtre de vous nommer administrateur, ou de la partager lui-même.", ['the' => static::getText($eStructure, 'the')])
 				);
 			}
 
@@ -1185,8 +1207,10 @@ class StructureCommunityUi implements StructureCommonUi {
 			// c'est donc que `StructureCommunityLib::getState()` ne lui demande pas de ferme, et le bloc
 			// ne la lui demande pas davantage. Créer sa ferme reste le geste de l'administrateur.
 			return $onboarding ? $h : $h.self::getEmpty(
-				s("Aucune ferme dans ce groupe"),
-				s("Les membres verront vos données de production le jour où vous aurez une ferme et où vous la partagerez."),
+				s("Aucune ferme"),
+				self::readsProductionStaffOnly($eStructure)
+					? s("Quand vous partagerez une ferme, l'équipe {of} ne verra son plan de culture que si vous lui en donnez l'accès.", ['of' => static::getText($eStructure, 'of')])
+					: s("Les membres verront vos données de production le jour où vous aurez une ferme et où vous la partagerez."),
 				$canManage ? '<div class="util-buttons"><a href="/demarrer/ferme" class="btn btn-primary">'.s("Créer une ferme").'</a></div>' : ''
 			);
 
@@ -1206,7 +1230,8 @@ class StructureCommunityUi implements StructureCommonUi {
 			self::getStructureMembers($eStructureAffiliated),
 			url: $eStructureAffiliated['url'],
 			badges: self::getShareBadges($eStructureAffiliated, $shares),
-			aside: self::getBatchCheckbox($eStructureAffiliated)
+			place: static::getPlace($eStructureAffiliated),
+			aside: $eStructure->canCompare() ? self::getBatchCheckbox($eStructureAffiliated) : ''
 		);
 
 		$members = '';
@@ -1262,7 +1287,7 @@ class StructureCommunityUi implements StructureCommonUi {
 			$name = array_key_first($panels);
 			$content = $panels[$name][1];
 
-			return $h.$getPanel($name, $content).($content === '' ? '' : self::getBatch($eStructure, $cStructureMine, $cStructureMember, $hasDuplicate, $eSection));
+			return $h.$getPanel($name, $content).($content === '' ? '' : self::getBatch($eStructure, $cStructureMine, $cStructureMember, $eSection));
 
 		}
 
@@ -1293,7 +1318,7 @@ class StructureCommunityUi implements StructureCommonUi {
 
 		$h .= '</div>';
 
-		$h .= self::getBatch($eStructure, $cStructureMine, $cStructureMember, $hasDuplicate, $eSection);
+		$h .= self::getBatch($eStructure, $cStructureMine, $cStructureMember, $eSection);
 
 		return $h;
 
@@ -1301,31 +1326,55 @@ class StructureCommunityUi implements StructureCommonUi {
 
 	protected static function getBatchCheckbox(Structure $eStructure): string {
 
-		$batch = ['accept-system'];
+		$batch = [];
 
 		if($eStructure['sharing']['shareProduction']) {
 			$batch[] = 'accept-cultures';
 		}
 
-		if($eStructure['duplicate']) {
-			$batch[] = 'accept-duplicate';
-		}
+		return self::getFarmCheckbox($eStructure, $batch);
+
+	}
+
+	/** La case d'une ferme à comparer, sur les cartes d'un groupe et dans la liste d'un réseau (`network\ProducerUi::getList()`). */
+	public static function getFarmCheckbox(Structure $eStructure, array $batch): string {
 
 		return \main\DesignUi::getCheckbox('label', new \util\FormUi()->inputCheckbox('batch[]', $eStructure, [
 			'oninput' => 'StructureCommunityFarms.changeSelection()',
-			'data-batch' => implode(' ', $batch),
+			'data-batch' => implode(' ', ['accept-system', ...$batch]),
 			'data-name' => $eStructure['name']
 		]));
 
 	}
 
-	protected static function getBatch(Structure $eStructure, \Collection $cStructureMine, \Collection $cStructureMember, bool $hasDuplicate, Section $eSection): string {
+	protected static function getBatch(Structure $eStructure, \Collection $cStructureMine, \Collection $cStructureMember, Section $eSection): string {
 
-		if($cStructureMine->empty() and $cStructureMember->empty()) {
+		if(
+			($cStructureMine->empty() and $cStructureMember->empty()) or
+			$eStructure->canCompare() === FALSE
+		) {
 			return '';
 		}
 
+		return self::getFarmsBatch($eStructure, $eSection);
+
+	}
+
+	public static function getFarmsBatch(Structure $eStructure, Section $eSection = new Section()): string {
+
 		\Asset::js('structure', 'communityFarms.js');
+
+		$menu = '';
+
+		if($eStructure->canCompare()) {
+			$menu .= self::getBatchCompare($eStructure, $eSection);
+		}
+
+		return \util\BatchUi::group('batch-farm', $menu, title: s("Pour les fermes sélectionnées"), hide: 'StructureCommunityFarms.hideSelection()');
+
+	}
+
+	protected static function getBatchCompare(Structure $eStructure, Section $eSection): string {
 
 		$url = StructureUi::urlCommunityCompare($eStructure, $eSection);
 
@@ -1335,8 +1384,8 @@ class StructureCommunityUi implements StructureCommonUi {
 			$menu .= '<div class="dropdown-title" data-compare-names data-and="'.s("et").'"></div>';
 
 			$targets = [
-				1 => [s("Face au réseau"), s("Cette ferme ne partage pas son plan de culture avec vous")],
-				2 => [s("Ferme à ferme"), s("Une des deux fermes ne partage pas son plan de culture avec vous")]
+				1 => [s("Face aux autres fermes"), s("Cette ferme ne partage pas ses données de production avec vous")],
+				2 => [s("Ferme à ferme"), s("Une des deux fermes ne partage pas ses données de production avec vous")]
 			];
 
 			foreach($targets as $count => [$label, $refused]) {
@@ -1352,11 +1401,7 @@ class StructureCommunityUi implements StructureCommonUi {
 
 		$menu .= '</div>';
 
-		if($hasDuplicate) {
-			$menu .= '<a data-url="'.StructureDuplicateUi::urlBase($eStructure).'" class="batch-item" data-batch-test="accept-duplicate" data-duplicate>'.\Asset::icon('copy').'<span>'.s("Dupliquer la ferme").'</span></a>';
-		}
-
-		return \util\BatchUi::group('batch-farm', $menu, title: s("Pour les fermes sélectionnées"), hide: 'StructureCommunityFarms.hideSelection()');
+		return $menu;
 
 	}
 
@@ -1369,7 +1414,7 @@ class StructureCommunityUi implements StructureCommonUi {
 	 */
 	protected function getSectionEmpty(Structure $eStructure, Section $eSection): string {
 
-		$text = s("Aucun membre de {value} n'a partagé de ferme avec ce groupe.", '<b>'.encode($eSection['name']).'</b>');
+		$text = s("Aucun membre {sectionOf} {value} n'a partagé de ferme avec {this}.", ['sectionOf' => StructureUi::getText($eStructure, 'sectionOf'), 'value' => '<b>'.encode($eSection['name']).'</b>', 'this' => StructureUi::getText($eStructure, 'this')]);
 
 		return self::getEmpty(
 			s("Aucune ferme"),
@@ -1377,6 +1422,11 @@ class StructureCommunityUi implements StructureCommonUi {
 			'<div class="util-buttons"><a href="'.StructureUi::urlCommunityFarms($eStructure).'" class="btn btn-primary">'.s("Voir toutes les fermes").'</a></div>'
 		);
 
+	}
+
+	/** Le lieu qu'une ferme rattachée montre sur sa carte. */
+	protected static function getPlace(Structure $eStructure): ?string {
+		return $eStructure['legalCity'];
 	}
 
 	/** Qui, dans ce groupe, répond de cette ferme. */
@@ -1401,7 +1451,7 @@ class StructureCommunityUi implements StructureCommonUi {
 	 * suivrait le lien du bloc. C'est donc le nom qui porte le lien, et le deck ne prend ni chevron
 	 * ni bloc cliquable, comme la liste des autorisations.
 	 */
-	protected static function getGroupPanel(Structure $eStructure, string $owner, string $url = '', string $badges = '', ?string $aside = NULL): string {
+	protected static function getGroupPanel(Structure $eStructure, string $owner, string $url = '', string $badges = '', ?string $aside = NULL, ?string $place = NULL): string {
 
 		$h = '<div class="util-deck">';
 
@@ -1411,8 +1461,10 @@ class StructureCommunityUi implements StructureCommonUi {
 
 			$infos = [];
 
-			if($eStructure['legalCity']) {
-				$infos[] = \Asset::icon('geo-fill').' '.encode($eStructure['legalCity']);
+			$place ??= $eStructure['legalCity'];
+
+			if($place) {
+				$infos[] = \Asset::icon('geo-fill').' '.encode($place);
 			}
 
 			if($owner !== '') {
@@ -1446,13 +1498,13 @@ class StructureCommunityUi implements StructureCommonUi {
 
 		if($cStructure->empty()) {
 			return self::getEmpty(
-				s("Aucune ferme dans ce groupe"),
-				s("Il n'y a rien à gérer tant qu'aucune ferme n'a rejoint le groupe.")
+				s("Aucune ferme"),
+				s("Invitez des membres, ils pourront partager leur ferme avec {the}.", ['the' => StructureUi::getText($eStructureCommunity, 'the')])
 			);
 		}
 
 		$broughtLabel = s("Apportée par");
-		$sharesLabel = s("Ce que le groupe lit");
+		$sharesLabel = s("Ce que {the} lit", ['the' => StructureUi::getText($eStructureCommunity, 'the')]);
 
 		// Sous 768 px, chaque ferme se lit en rang, sa roue au bout : une ferme n'a pas de fiche dans le groupe.
 		$h = '<table class="tr-bordered util-table-stack util-list-cards community-stack-table">';
@@ -1495,16 +1547,7 @@ class StructureCommunityUi implements StructureCommonUi {
 						$h .= '</td>';
 
 						$h .= '<td class="text-end util-table-stack-action">';
-							$items = '';
-
-							if($eStructure['duplicate'] !== NULL) {
-								$items .= StructureDuplicateUi::getItem($eStructureCommunity, $eStructure);
-								$items .= '<div class="dropdown-divider"></div>';
-							}
-
-							$items .= self::getExcludeStructureItem($eStructureCommunity, $eStructure, $shares);
-
-							$h .= \main\DesignUi::getGear($items, encode($eStructure['name']));
+							$h .= \main\DesignUi::getGear(self::getExcludeStructureItem($eStructureCommunity, $eStructure, $shares), encode($eStructure['name']));
 						$h .= '</td>';
 
 					$h .= '</tr>';
@@ -1524,7 +1567,7 @@ class StructureCommunityUi implements StructureCommonUi {
 
 		$confirm = self::getExcludeConfirm($eStructureCommunity, $eStructure, $shares);
 
-		return '<a data-ajax="/structure/community:doExcludeStructure" post-id="'.$eStructureCommunity['id'].'" post-structure-producer="'.$eStructure['id'].'" data-confirm="'.encode($confirm).'" class="dropdown-item">'.s("Retirer du groupe").'</a>';
+		return '<a data-ajax="/structure/community:doExcludeStructure" post-id="'.$eStructureCommunity['id'].'" post-structure-producer="'.$eStructure['id'].'" data-confirm="'.encode($confirm).'" class="dropdown-item">'.s("Retirer {of}", ['of' => StructureUi::getText($eStructureCommunity, 'of')]).'</a>';
 
 	}
 
@@ -1575,14 +1618,24 @@ class StructureCommunityUi implements StructureCommonUi {
 
 		}
 
-		$confirm = ($labels === [])
-			? s("{name} ne fera plus partie de ce groupe.", ['name' => $eStructure['name']])
-			: s("Ce groupe cessera de lire les données {modules} de {name}.", [
-				'modules' => implode(', ', $labels),
-				'name' => $eStructure['name']
+		$community = StructureUi::getText($eStructureCommunity, 'this');
+
+		if($labels === []) {
+			$confirm = s("{name} ne fera plus partie de {community}.", ['name' => $eStructure['name'], 'community' => $community]);
+		} else {
+
+			$count = count($labels);
+			$last = array_pop($labels);
+
+			$confirm = p("{Community} perdra cet accès à {name} : {modules}.", "{Community} perdra ces accès à {name} : {modules}.", $count, [
+				'Community' => mb_ucfirst($community),
+				'name' => $eStructure['name'],
+				'modules' => ($labels === []) ? $last : s("{list} et {last}", ['list' => implode(', ', $labels), 'last' => $last])
 			]);
 
-		return $confirm.' '.s("Ce qu'il en a déjà lu lui reste.");
+		}
+
+		return $confirm.' '.s("Ce retrait ne change rien pour les données déjà consultées.");
 
 	}
 
@@ -1591,7 +1644,7 @@ class StructureCommunityUi implements StructureCommonUi {
 	 */
 	public function breakMember(Structure $eStructure, \structure\Member $eMember, \Collection $cStructureShared, \Collection $cSection): \Panel {
 
-		$name = encode($eMember['user']->getName());
+		$name = $eMember['user']->getName();
 
 		// ⚠️ Une perte à zéro n'est pas une perte : une ligne rouge qui annonce « 0 structure » occupe
 		// la place d'un avertissement pour dire qu'il ne se passe rien. Chaque ligne se tait quand
@@ -1599,33 +1652,40 @@ class StructureCommunityUi implements StructureCommonUi {
 		$consequences = [];
 
 		if($cStructureShared->count() === 1) {
-			$consequences[] = ['icon' => 'house-dash', 'text' => s("<b>{structure}</b> quittera également le groupe.", ['structure' => encode($cStructureShared->first()['name'])])];
+			$consequences[] = ['icon' => 'house-dash', 'text' => s("<b>{structure}</b> quittera également {the}.", ['structure' => encode($cStructureShared->first()['name']), 'the' => static::getText($eStructure, 'the')])];
 		} else if($cStructureShared->count() > 1) {
-			$consequences[] = ['icon' => 'house-dash', 'text' => s("<b>Les {value} structures</b> apportées par {name} quitteront également le groupe.", ['value' => $cStructureShared->count(), 'name' => $name])];
+			$consequences[] = ['icon' => 'house-dash', 'text' => s("<b>Les {value} fermes</b> apportées par {name} quitteront également {the}.", ['value' => $cStructureShared->count(), 'name' => $name, 'the' => static::getText($eStructure, 'the')])];
 		}
 
-		$consequences[] = ['icon' => 'eye-slash', 'text' => s("<b>{name}</b> ne verra plus ce que le groupe partage.", ['name' => $name])];
+		$consequences[] = ['icon' => 'eye-slash', 'text' => s("<b>{name}</b> ne verra plus ce que {the} partage.", ['name' => $name, 'the' => static::getText($eStructure, 'the')])];
 
 		if($cSection->notEmpty()) {
-			$consequences[] = ['icon' => 'diagram-3', 'text' => p("<b>{name}</b> quittera le sous-groupe {sections}.", "<b>{name}</b> quittera les sous-groupes {sections}.", $cSection->count(), ['name' => $name, 'sections' => $this->getSectionNames($cSection)])];
+			$consequences[] = ['icon' => 'diagram-3', 'text' => p("<b>{name}</b> quittera {sectionThe} {names}.", "<b>{name}</b> quittera les {sections} {names}.", $cSection->count(), [
+				'name' => $name,
+				'sectionThe' => static::getText($eStructure, 'sectionThe'),
+				'sections' => mb_lcfirst(static::getText($eStructure, 'section', $cSection->count())),
+				'names' => $this->getSectionNames($cSection)
+			])];
 		}
+
+		$remove = s("Retirer {of}", ['of' => static::getText($eStructure, 'of')]);
 
 		return new \Panel(
 			id: 'panel-break-member',
-			title: s("Retirer du groupe"),
+			title: $remove,
 			subTitle: $name,
 			body: \main\DesignUi::getWeigh(
 				'danger',
 				'person-dash',
-				s("Retirer {name} du groupe", ['name' => $name]),
+				s("Retirer {name} {of}", ['name' => $name, 'of' => static::getText($eStructure, 'of')]),
 				s("Il faudra une nouvelle invitation pour que cette personne revienne."),
 				$consequences,
 				[
-					s("{name} garde ses structures et leurs données.", ['name' => $name]),
+					s("{name} garde ses fermes et leurs données.", ['name' => $name]),
 				],
 				FALSE
 			),
-			footer: '<a data-ajax="/structure/member:doDelete" post-id="'.$eMember['id'].'" class="btn btn-danger">'.s("Retirer du groupe").'</a>'
+			footer: '<a data-ajax="/structure/member:doDelete" post-id="'.$eMember['id'].'" class="btn btn-danger">'.$remove.'</a>'
 		);
 
 	}
@@ -1708,14 +1768,14 @@ class StructureCommunityUi implements StructureCommonUi {
 		$consequences = [];
 
 		if($farms > 0) {
-			$consequences[] = ['icon' => 'house-x', 'text' => p("<b>La structure</b> sera détachée du groupe.", "<b>Les {value} structures</b> seront détachées du groupe.", $farms)];
+			$consequences[] = ['icon' => 'house-x', 'text' => p("<b>La ferme</b> sera détachée {of}.", "<b>Les {value} fermes</b> seront détachées {of}.", $farms, ['of' => static::getText($eStructure, 'of')])];
 		}
 
 		if($members > 0) {
-			$consequences[] = ['icon' => 'person-x', 'text' => p("<b>Le membre</b> perdra l'accès à ce que le groupe partageait.", "<b>Les {value} membres</b> perdront l'accès à ce que le groupe partageait.", $members)];
+			$consequences[] = ['icon' => 'person-x', 'text' => p("<b>Le membre</b> perdra l'accès à ce que {the} partageait.", "<b>Les {value} membres</b> perdront l'accès à ce que {the} partageait.", $members, ['the' => static::getText($eStructure, 'the')])];
 		}
 
-		$consequences[] = ['icon' => 'graph-down', 'text' => s("<b>Les relevés de prix et les comparaisons</b> du groupe seront supprimés.")];
+		$consequences[] = ['icon' => 'graph-down', 'text' => s("<b>Les relevés de prix et les comparaisons</b> {of} seront supprimés.", ['of' => static::getText($eStructure, 'of')])];
 
 		return new \Panel(
 			id: 'panel-break-close',
@@ -1724,11 +1784,11 @@ class StructureCommunityUi implements StructureCommonUi {
 			body: implode('', StructureUi::getObserverEntries('getCloseWarningEntries', $eStructure)).\main\DesignUi::getWeigh(
 				'danger',
 				'trash',
-				s("Supprimer le groupe {name}", ['name' => encode($eStructure['name'])]),
-				s("Il n'y a pas de corbeille, et rien ne se restaure."),
+				s("{delete} {name}", ['delete' => static::getText($eStructure, 'delete'), 'name' => encode($eStructure['name'])]),
+				s("La suppression est définitive."),
 				$consequences,
 				[
-					s("Chaque structure garde ses données, qui n'ont jamais cessé d'être les siennes."),
+					s("Les données des fermes ne sont pas supprimées."),
 					s("Les plans de culture déjà copiés restent là où ils sont.")
 				],
 				FALSE
@@ -1787,7 +1847,7 @@ class StructureCommunityUi implements StructureCommonUi {
 						// ⚠️ Un seul geste, et c'est le retrait : le périmètre se règle droit par droit,
 						// et « Modifier » n'avait plus qu'à ouvrir une seconde liste disant la même chose.
 						$h .= '<div class="util-deck-band util-deck-band-doors">';
-							$h .= '<a data-ajax="/structure/community:doRemoveStructure" post-id="'.$eStructure['id'].'" post-structure-producer="'.$eStructureShared['id'].'" data-confirm="'.s("Les données de cette ferme ne seront plus lues par {the}. Ce qui en a déjà été lu ne disparaît pas.", ['the' => static::getText($eStructure, 'the')]).'" class="btn btn-sm btn-danger-light">'.s("Retirer la ferme {of}", ['of' => static::getText($eStructure, 'of')]).'</a>';
+							$h .= static::getShareRemove($eStructure, $eStructureShared);
 						$h .= '</div>';
 
 					$h .= '</div>';
@@ -1803,12 +1863,7 @@ class StructureCommunityUi implements StructureCommonUi {
 			// Le menu ouvre ce panneau à tout membre du groupe, y compris à qui n'a aucune ferme :
 			// l'ancien bouton, lui, était gardé par les partageables et ne pouvait pas rendre vide.
 			if($cStructureShared->empty()) {
-				$h .= self::getEmpty(
-					s("Aucune ferme à partager"),
-					$hasProducer
-						? s("Seul un administrateur peut partager une ferme avec {this}. Demandez à un administrateur de la vôtre de vous nommer administrateur, ou de la partager lui-même.", ['this' => static::getText($eStructure, 'this')])
-						: s("Vous partagerez vos données de production avec {this} le jour où vous aurez une ferme.", ['this' => static::getText($eStructure, 'this')]).' <a href="/demarrer/ferme">'.s("Créer une ferme").'</a>'
-				);
+				$h .= $this->getShareEmpty($eStructure, $hasProducer);
 			}
 
 			return $h;
@@ -1865,14 +1920,6 @@ class StructureCommunityUi implements StructureCommonUi {
 
 			$on = in_array($audience, self::getGrantedAudiences($eStructure, $eStructureShared, $right), TRUE);
 
-			$required = $eStructure->requiresCommunityRight($right);
-
-			$locked = (
-				$required !== NULL and
-				$on === FALSE and
-				in_array($audience, self::getGrantedAudiences($eStructure, $eStructureShared, $required), TRUE) === FALSE
-			);
-
 			// ⚠️ L'analyseur HTML abaisse les noms d'attributs : la route reçoit `right`, `audience`
 			// et `value`, jamais un nom de colonne en camel-case, qui ne serait pas posté du tout.
 			$switch = \util\TextUi::switch([
@@ -1882,7 +1929,6 @@ class StructureCommunityUi implements StructureCommonUi {
 				'post-right' => $right,
 				'post-audience' => $audience,
 				'post-value' => $on ? 0 : 1,
-				'disabled' => $locked,
 			], on: $on);
 
 			return '<div class="community-rights-choice">'.$switch.'<span>'.$label.'</span></div>';
@@ -1892,13 +1938,6 @@ class StructureCommunityUi implements StructureCommonUi {
 		return self::getRightsList($eStructure, $rights, CommunityUi::POINT_PRODUCER, $audiences, $control, $eStructureShared['audiencesBringing']);
 
 	}
-
-	/**
-	 * Le nombre de droits **au choix** à partir duquel la grille redevient plus lisible que la
-	 * liste : trois droits sur deux publics font six cases et six libellés répétés, et c'est là que
-	 * la matrice rend ce qu'elle coûte. Seul l'écran du groupe le lit.
-	 */
-	protected const RIGHTS_GRID = 3;
 
 	/**
 	 * Les droits que ce groupe demande vraiment, pour les écrans de la ferme.
@@ -1921,9 +1960,8 @@ class StructureCommunityUi implements StructureCommonUi {
 	 *
 	 * ⚠️ **Une grille ne vaut que pour une matrice, et il n'y en a pas.** Mesuré le 13/09/2026 sur
 	 * les 14 groupes du parc : 6 ne demandent rien, 4 imposent leur seul droit, 3 en laissent un au
-	 * choix, 1 en laisse deux, avant les droits de duplication. Ceux-là n'ont que l'équipe pour
-	 * public : ils ajoutent des lignes à une case, pas de colonne. Pour une ligne et deux colonnes,
-	 * l'en-tête coûtait deux phrases de quarante caractères sur trois rangs.
+	 * choix, 1 en laisse deux. Pour une ligne et deux colonnes, l'en-tête coûtait deux phrases de
+	 * quarante caractères sur trois rangs.
 	 *
 	 * ⚠️ **Un droit imposé n'est pas une case grisée.** Une case qui ne se coche pas demande une
 	 * décision qu'on refuse ensuite, ce qui est le pire des deux états ; la phrase dit la même chose
@@ -1932,12 +1970,18 @@ class StructureCommunityUi implements StructureCommonUi {
 	 * ⚠️ **Chaque case porte son libellé en entier**, et c'est ce qui retire l'en-tête de colonne :
 	 * plus de capitales, plus de rangs, plus de tableau. Ce que la liste perd est assumé — on ne lit
 	 * plus une colonne pour voir d'un coup tout ce qu'un public obtient ; à deux droits cette lecture
-	 * ne sert à personne, et au-delà du seuil c'est la grille qui revient.
+	 * ne sert à personne.
 	 *
 	 * `$audiences` dit les publics à proposer pour un droit : ceux que le groupe demande côté ferme,
 	 * tous ceux que le type permet côté paramétrage, où le groupe décide justement lesquels demander.
+	 *
+	 * `$aside`, quand l'appelant le donne, rend le geste d'un droit au choix à droite de sa tête, à
+	 * la place de la bande : la forme d'une ligne de réglage, celle des fonctionnalités.
+	 *
+	 * `$heads` remplace, pour un droit, le nom et la phrase de `CommunityUi::getRightLabels()` sur
+	 * cet écran seulement : le libellé commun nomme le droit partout ailleurs.
 	 */
-	protected static function getRightsList(Structure $eStructure, array $rights, string $point, \Closure $audiences, \Closure $control, array $audiencesBringing): string {
+	protected static function getRightsList(Structure $eStructure, array $rights, string $point, \Closure $audiences, \Closure $control, array $audiencesBringing, ?\Closure $aside = NULL, array $heads = []): string {
 
 		// ⚠️ La feuille se charge ici bien que cette méthode n'y pose plus aucune classe : les
 		// closures des appelants rendent `community-rights-choice`, et ni `getRightsTable()` ni la
@@ -1951,13 +1995,19 @@ class StructureCommunityUi implements StructureCommonUi {
 
 			foreach($rights as $right) {
 
-				[$name, $text] = $texts[$right];
+				[$name, $text, $contents] = $texts[$right];
+
+				if(isset($heads[$right])) {
+					[$name, $text] = $heads[$right];
+				}
 
 				$imposed = $eStructure->imposesCommunityRight($right);
 
-				$h .= '<div class="util-deck'.($imposed ? ' util-deck-accent-success' : '').'">';
+				$inAside = ($imposed === FALSE and $aside !== NULL);
 
-					$h .= \main\DesignUi::getDeckHeadVisual('', $name, $text);
+				$h .= '<div class="util-deck'.($imposed ? ' util-deck-accent-success' : '').($inAside ? ' util-deck-aside-top' : '').'">';
+
+					$h .= \main\DesignUi::getDeckHeadVisual('', $name, $text, aside: $inAside ? $aside($right) : NULL, more: \main\DesignUi::getCheckList($contents, class: 'util-check-list-text util-deck-more mb-0'));
 
 					if($imposed and $eStructure->restrictsCommunityReach($right)) {
 
@@ -1981,7 +2031,7 @@ class StructureCommunityUi implements StructureCommonUi {
 
 						$h .= '<div class="util-deck-band util-deck-band-state">'.StructureUi::getClass($eStructure)::getText($eStructure, $text).'</div>';
 
-					} else {
+					} else if($inAside === FALSE) {
 
 						$h .= '<div class="util-deck-band">';
 
@@ -2004,12 +2054,41 @@ class StructureCommunityUi implements StructureCommonUi {
 	}
 
 	/**
+	 * Seule l'équipe de ce groupe lit-elle la production de ses fermes ? Les phrases qui promettent
+	 * un lecteur le nomment alors, pour ne jamais promettre plus large que ce que le droit ouvre.
+	 *
+	 * ⚠️ Lu sur les publics du droit et non sur le type du groupe : la règle vit dans
+	 * `CommunityRightLib::RIGHTS`, et l'écran la suit sans la répéter.
+	 */
+	protected static function readsProductionStaffOnly(Structure $eStructure): bool {
+
+		return $eStructure->getCommunityRightAudiences('shareProduction') === [Community::STAFF];
+
+	}
+
+	/**
 	 * Les publics auxquels cette ferme a accordé ce droit dans ce groupe.
 	 */
 	protected static function getGrantedAudiences(Structure $eStructure, Structure $eStructureShared, string $right): array {
 
 		return $eStructure->getGrantedCommunityAudiences($right, $eStructureShared[$right]);
 
+	}
+
+	/** Aucune ferme partagée ni à partager : à qui la demander, ou comment en créer une. */
+	protected function getShareEmpty(Structure $eStructure, bool $hasProducer): string {
+
+		return self::getEmpty(
+			s("Aucune ferme à partager"),
+			$hasProducer
+				? s("Seul un administrateur peut partager une ferme avec {this}. Demandez à un administrateur de la vôtre de vous nommer administrateur, ou de la partager lui-même.", ['this' => static::getText($eStructure, 'this')])
+				: s("<link>Créez une ferme</link> pour pouvoir la partager avec {this}.", ['this' => static::getText($eStructure, 'this'), 'link' => '<a href="'.$this->getOnboardingFarmUrl($eStructure).'">'])
+		);
+
+	}
+
+	protected static function getShareRemove(Structure $eStructure, Structure $eStructureShared): string {
+		return '<a data-ajax="/structure/community:doRemoveStructure" post-id="'.$eStructure['id'].'" post-structure-producer="'.$eStructureShared['id'].'" data-confirm="'.s("Retirer la ferme {of} ? Ses données ne seront plus lues par {the}. Ce retrait ne change rien pour les données déjà consultées.", ['of' => static::getText($eStructure, 'of'), 'the' => static::getText($eStructure, 'the')]).'" class="btn btn-sm btn-danger-light">'.s("Retirer la ferme {of}", ['of' => static::getText($eStructure, 'of')]).'</a>';
 	}
 
 	/**
@@ -2020,6 +2099,24 @@ class StructureCommunityUi implements StructureCommonUi {
 	 */
 	protected static function getShareChoiceHead(Structure $eStructure, string $arrow = ''): string {
 		return \main\DesignUi::getDeckHeadVisual(StructureUi::getLogo($eStructure, '2.5rem', 'util-icon-round'), encode($eStructure['name']), $eStructure['legalCity'] ? encode($eStructure['legalCity']) : '', $arrow);
+	}
+
+	/**
+	 * Ce que le groupe lira de la ferme une fois partagée, selon le réglage de son profil.
+	 *
+	 * Le profil fermé ne retire pas la ferme de la carte. Un réseau et une formation disent en plus ce que leur équipe lit
+	 * (`StructureNetworkUi`, `StructureEducationUi`), une structure comptable ne lit aucune production.
+	 */
+	public static function getShareText(Structure $eStructure, Structure $eStructureProducer): string {
+
+		$of = static::getText($eStructure, 'of');
+
+		if($eStructureProducer['profileVisibility'] !== Structure::NONE) {
+			return s("Les membres {of} verront le lieu, les ateliers, les surfaces et le système de culture de votre ferme.", ['of' => $of]);
+		}
+
+		return s("Les membres {of} verront le nom et le lieu de votre ferme sur la carte.", ['of' => $of]);
+
 	}
 
 	protected static function getShareSteps(Structure $eStructure, \structure\Community $eCommunity, int $members, Structure $eStructureProducer, System $eSystem): string {
@@ -2039,7 +2136,7 @@ class StructureCommunityUi implements StructureCommonUi {
 				// de 1,25 rem, qui s'ajoutent : c'est la gouttière qui cède, dans `onboarding.css`.
 				$h .= \main\DesignUi::getWelcome(
 					s("{name} rejoint {the}", ['name' => encode($eStructureProducer['name']), 'the' => static::getText($eStructure, 'the')]),
-					'<p>'.s("Les autres membres verront vos ateliers, vos surfaces et votre système de culture. Relisez ce que vous avez déjà saisi et complétez ce qui manque.").'</p>',
+					'<p>'.static::getShareText($eStructure, $eStructureProducer).' '.s("Relisez ce que vous avez déjà saisi et complétez ce qui manque.").'</p>',
 					// L'abeille et non la poule : celle-ci accueille déjà les groupes de formation,
 					// et deux accueils du même produit ne partagent pas leur image. Ce sont les
 					// deux seules qui tiennent sur un fond coloré.
@@ -2103,12 +2200,10 @@ class StructureCommunityUi implements StructureCommonUi {
 
 			}
 
-			// Derrière la case des règles, un groupe, le formulaire écarte l'envoi ; derrière la liste des autorisations, qui
-			// n'en est pas un, rien ne l'écarte.
-			$h .= $form->group(
-				content: $form->submit(s("Partager cette ferme")),
-				attributes: ($rules === '') ? ['class' => 'mt-2'] : []
-			);
+			// Le pied de l'étape des ateliers, pour que le bouton principal reste à droite d'une étape à l'autre.
+			$h .= '<div class="onboarding-footer mt-2">';
+				$h .= '<div class="onboarding-footer-main">'.$form->submit(s("Partager cette ferme"), ['class' => 'btn btn-primary']).'</div>';
+			$h .= '</div>';
 
 		$h .= $form->close();
 
@@ -2117,7 +2212,7 @@ class StructureCommunityUi implements StructureCommonUi {
 	}
 
 	/**
-	 * Le tableau des autorisations dans un formulaire, cases comprises.
+	 * Le tableau des autorisations dans un formulaire, interrupteurs compris.
 	 *
 	 * ⚠️ Partagé par le panneau de la ferme et par l'écran d'entrée, et c'est le sujet : les deux
 	 * posent la même question au même objet, à deux moments. Deux rendus divergeraient au premier
@@ -2131,12 +2226,12 @@ class StructureCommunityUi implements StructureCommonUi {
 	 * ⚠️ Un mot et non une case verrouillée sur un droit imposé : une case cochée qu'on ne peut pas
 	 * décocher invite à cliquer, et le refus qui suit ne s'explique pas.
 	 *
-	 * ⚠️ Une valeur vide postée d'office, sinon on ne peut pas tout décocher : un groupe de cases
-	 * toutes décochées ne poste rien, et `build()` lit « champ non posté » là où la ferme a voulu
-	 * dire « plus rien ».
+	 * ⚠️ Une valeur vide postée d'office, sinon on ne peut pas tout refuser : un droit sans aucune
+	 * valeur ne poste rien, et `build()` lit « champ non posté » là où la ferme a voulu dire
+	 * « plus rien ».
 	 *
-	 * `$checked` est ce que l'écran propose : ce que la ferme a déjà accordé sur le panneau, ce que
-	 * le groupe demande à l'entrée.
+	 * `$checked` est ce que l'écran propose : ce que la ferme a déjà accordé sur le panneau, ce qui
+	 * est allumé d'avance à l'entrée.
 	 */
 	protected static function getRightsFields(\util\FormUi $form, Structure $eStructure, array $rights, \Closure $checked, array $audiencesBringing): string {
 
@@ -2148,10 +2243,12 @@ class StructureCommunityUi implements StructureCommonUi {
 
 		$audiences = fn(string $right) => $eStructure->askedCommunityAudiences($right);
 
-		$control = fn(string $right, int $audience, string $label) => '<div class="community-rights-choice">'.$form->checkbox($right.'[]', $audience, [
-			'checked' => in_array($audience, $checked($right), TRUE),
-			'callbackLabel' => fn(string $input) => $input.'<span>'.$label.'</span>'
-		]).'</div>';
+		// L'interrupteur de Mes fermes, posté avec le formulaire au lieu d'écrire à la bascule : la ferme
+		// n'appartient au groupe qu'une fois le formulaire envoyé.
+		$control = fn(string $right, int $audience, string $label) => '<div class="community-rights-choice">'.$form->switch($right.'[]', in_array($audience, $checked($right), TRUE) ? (string)$audience : '', [
+			'valueOn' => (string)$audience,
+			'valueOff' => ''
+		]).'<span>'.$label.'</span></div>';
 
 		return $h.self::getRightsList($eStructure, $rights, CommunityUi::POINT_PRODUCER, $audiences, $control, $audiencesBringing);
 
@@ -2162,9 +2259,9 @@ class StructureCommunityUi implements StructureCommonUi {
 	 *
 	 * ⚠️ **Le tableau remplace la prose.** `getCharter()` énumérait ce que le groupe lirait sans
 	 * qu'on puisse y toucher : la ferme lisait son propre consentement au lieu de le donner. Le
-	 * tableau dit la même chose et la rend décidable, avec les cases précochées sur ce que le
-	 * groupe demande — décocher est permis, et la ferme entre quand même. Refuser un accès n'est
-	 * pas refuser le groupe.
+	 * tableau dit la même chose et la rend décidable, avec ce que `CommunityRightLib::getPrechecked()`
+	 * allume d'avance. La ferme entre quel que soit son choix : refuser un accès n'est pas refuser le
+	 * groupe.
 	 *
 	 * ⚠️ Les relevés de prix n'y sont pas, et ce n'est pas un oubli : contribuer demande de saisir
 	 * ses prix, un geste qu'on fait ou qu'on ne fait pas. Une case cochée d'avance promettrait une
@@ -2179,11 +2276,10 @@ class StructureCommunityUi implements StructureCommonUi {
 		$rights = self::getAskedRights($eStructure);
 
 		if($rights === []) {
-			return '<div class="util-block-info"><p class="mb-0">'.s("Ce groupe ne demande accès à aucune donnée de production de votre ferme. Rien n'en sera visible tant que son administrateur n'aura pas choisi ce qu'il demande.").'</p></div>';
+			return '<div class="util-block-info"><p class="mb-0">'.s("{This} ne demande accès à aucune donnée de production de votre ferme. Rien n'en sera visible tant que son administrateur n'aura pas choisi ce qu'il demande.", ['This' => mb_ucfirst(StructureUi::getText($eStructure, 'this'))]).'</p></div>';
 		}
 
-		// Précoché sur ce que le groupe demande : c'est la proposition, pas la décision.
-		return self::getRightsFields($form, $eStructure, $rights, fn(string $right) => $eStructure->askedCommunityAudiences($right), [$audienceBringing]);
+		return self::getRightsFields($form, $eStructure, $rights, fn(string $right) => $eStructure->precheckedCommunityAudiences($right), [$audienceBringing]);
 
 	}
 
@@ -2236,50 +2332,66 @@ class StructureCommunityUi implements StructureCommonUi {
 	}
 
 	/**
-	 * Le courriel envoyé quand le groupe se met à demander un périmètre qu'il ne demandait pas.
+	 * L'e-mail envoyé quand un réseau se met à demander les données de production de ses fermes.
 	 *
-	 * ⚠️ C'est une **demande d'autoriser**, pas une notification de changement. Le gel fait qu'un
-	 * réglage du groupe ne change rien aux fermes déjà rattachées : leur annoncer que « le groupe
-	 * a modifié son périmètre » les informerait d'un fait sans conséquence pour elles, et le
-	 * message serait faux par omission. Ce qui les concerne, c'est qu'il y a désormais quelque
-	 * chose qu'elles peuvent donner, et qu'elles seules peuvent donner.
+	 * ⚠️ C'est une **demande d'autoriser**, pas une notification de changement : le réglage du réseau ne change rien aux
+	 * fermes déjà rattachées, et chacune garde sa réponse. Il ne part donc qu'à celles qui ne l'ont pas accordé, les
+	 * autres n'ayant rien à faire (`AffiliationLib::getStructuresToAsk()`).
 	 *
-	 * N'est envoyé qu'à celles qui ne l'ont pas déjà accordé : les autres n'ont rien à faire.
+	 * Sous `$invited`, l'équipe du réseau invite une seule ferme à accorder ce qu'il demande déjà
+	 * (`getProductionInvitedMail()`) : la demande n'est pas neuve, seule la première phrase change.
 	 */
-	public static function getShareAskedMail(Structure $eStructureCommunity, array $names, array $labels): array {
+	public static function getProductionAskedMail(Structure $eStructureCommunity, array $names, bool $invited = FALSE): array {
+
+		$arguments = [
+			'community' => encode($eStructureCommunity['name']),
+			'names' => encode(implode(', ', $names))
+		];
 
 		$content = '<p>'.s("Bonjour,").'</p>';
 
-		$content .= '<p>'.p(
-			"<b>{community}</b> demande désormais un accès supplémentaire aux fermes de ses membres :",
-			"<b>{community}</b> demande désormais des accès supplémentaires aux fermes de ses membres :",
-			count($labels),
-			['community' => encode($eStructureCommunity['name'])]
+		$content .= '<p>'.($invited ?
+			s("<b>{community}</b> vous invite à partager les données de production de votre ferme <b>{names}</b>.", $arguments) :
+			p(
+				"<b>{community}</b> demande maintenant l'accès aux données de production de votre ferme <b>{names}</b>.",
+				"<b>{community}</b> demande maintenant l'accès aux données de production de vos fermes <b>{names}</b>.",
+				count($names),
+				$arguments
+			)
 		).'</p>';
+
+		$content .= '<p>'.s("Avec cet accès, l'équipe {of} verra :", ['of' => StructureUi::getText($eStructureCommunity, 'of')]).'</p>';
 
 		$content .= '<ul>';
 
-			foreach($labels as $label) {
-				$content .= '<li>'.$label.'</li>';
+			foreach(CommunityUi::getRightLabels()['shareProduction'][2] as $shared) {
+				$content .= '<li>'.$shared.'</li>';
 			}
 
 		$content .= '</ul>';
 
 		$content .= '<p>'.p(
-			"<b>{names}</b> ne l'a pas accordé, et le groupe ne le lira pas tant que vous ne l'aurez pas fait. Vous seul pouvez le donner, depuis vos fermes dans ce groupe.",
-			"<b>{names}</b> ne l'ont pas accordé, et le groupe ne le lira pas tant que vous ne l'aurez pas fait. Vous seul pouvez le donner, depuis vos fermes dans ce groupe.",
-			count($names),
-			['names' => encode(implode(', ', $names))]
+			"Ces données ne sont partagées que si un administrateur de la ferme accepte.",
+			"Les données de production d'une ferme ne sont partagées que si un de ses administrateurs accepte.",
+			count($names)
 		).'</p>';
 
 		return \main\MailSoftwareUi::format(
-			s("{community} vous demande un accès", ['community' => $eStructureCommunity['name']]),
+			s("{community} vous demande l'accès à vos données de production", ['community' => $eStructureCommunity['name']]),
 			$content,
-			buttonLabel: s("Voir ce que le groupe demande"),
+			buttonLabel: s("Voir ce que {the} demande", ['the' => StructureUi::getText($eStructureCommunity, 'the')]),
 			buttonUrl: \Lime::getUrl().StructureUi::urlCommunityFarmsMine($eStructureCommunity),
 			footer: FALSE
 		);
 
+	}
+
+	/**
+	 * L'invitation d'un réseau à une ferme qui ne lui partage pas ses données de production : l'e-mail de la demande de
+	 * partage, pour cette ferme seule.
+	 */
+	public static function getProductionInvitedMail(Structure $eStructureCommunity, Structure $eStructureProducer): array {
+		return self::getProductionAskedMail($eStructureCommunity, [$eStructureProducer['name']], invited: TRUE);
 	}
 
 	/**
@@ -2302,8 +2414,6 @@ class StructureCommunityUi implements StructureCommonUi {
 		return [
 			'shareProduction' => ['color-production', $labels['shareProduction'][0]],
 			'shareProductionExport' => ['color-production', $labels['shareProductionExport'][0]],
-			'shareProductionDuplicate' => ['color-production', $labels['shareProductionDuplicate'][0]],
-			'shareSellingDuplicate' => ['color-commercialisation', $labels['shareSellingDuplicate'][0]],
 		];
 
 	}
@@ -2345,27 +2455,42 @@ class StructureCommunityUi implements StructureCommonUi {
 
 		$badges = [];
 
+		// ⚠️ « Données de production » nomme le droit, pas ce qu'il ouvre : le jeton mène au plan de
+		// culture, et un lien garde le nom de ce qu'il ouvre.
+		$names = [
+			'shareProduction' => s("Plan de culture"),
+		];
+
+		$namesRefused = [
+			'shareProduction' => s("Plan de culture non partagé"),
+		];
+
 		foreach(self::getShareLabels(CommunityUi::POINT_COMMUNITY) as $property => [$color, $label]) {
 
 			if(in_array($property, $shares) === FALSE) {
 				continue;
 			}
 
-			// ⚠️ Une copie ou une duplication ne se dit pas sur une carte : elle y annoncerait un
-			// geste à un endroit où l'on n'en fait aucun. Elle se dit au point du geste, dans le
-			// menu, où elle est actionnable ou porte la raison de ne pas l'être.
-			if(in_array($property, ['shareProductionExport', 'shareProductionDuplicate', 'shareSellingDuplicate'], TRUE)) {
+			$label = $names[$property] ?? $label;
+
+			// ⚠️ Une copie ne se dit pas sur une carte : elle y annoncerait un geste à un endroit où
+			// l'on n'en fait aucun.
+			if($property === 'shareProductionExport') {
 				continue;
 			}
 
-			// ⚠️ Demandé et non accordé : le jeton se rend quand même, atténué. Le sauter faisait
-			// disparaître de l'écran un droit que le groupe demande, et la ferme ne pouvait pas
-			// savoir qu'elle avait quelque chose à décider — c'est ce qui rendait
-			// `shareProductionExport` invisible partout depuis sa création.
+			// ⚠️ Demandé et non accordé : le partage se dit quand même. Le sauter faisait disparaître de
+			// l'écran un droit que le groupe demande, et la ferme ne pouvait pas savoir qu'elle avait
+			// quelque chose à décider. En texte et non en jeton : à côté du bouton d'une autre ferme, le
+			// même nom encadré se lisait comme un bouton éteint.
 			//
+			// Il ne parle qu'à la ferme qui décide. Sur la ferme d'un autre producteur, il ressemble à une
+			// porte fermée sans dire pourquoi.
 			if(self::isShared($eStructure, $property) === FALSE) {
 
-				$badges[] = '<span class="badge badge-outline color-muted">'.$label.'</span>';
+				if($eStructure['isMine']) {
+					$badges[] = '<span class="color-muted">'.$namesRefused[$property].'</span>';
+				}
 
 				continue;
 
@@ -2379,20 +2504,16 @@ class StructureCommunityUi implements StructureCommonUi {
 			// ⚠️ Les autres partages restent des jetons : la gestion n'a pas d'espace en lecture
 			// seule, et un bouton qui ne mène nulle part est le défaut qu'on corrige ici.
 			if($property === 'shareProduction') {
-				$badges[] = '<a href="'.$eStructure->getProductionUrl($eStructure['seasonSeries']).'" class="btn btn-production-light">'.\Asset::icon('leaf').' '.$label.'</a>';
+				$badges[] = '<a href="'.StructureUi::urlCultivationSeries($eStructure, season: $eStructure['seasonSeries']).'" class="btn btn-production-light">'.\Asset::icon('leaf').' '.$label.'</a>';
 			} else {
 				$badges[] = '<span class="badge badge-outline '.$color.'">'.$label.'</span>';
 			}
 
 		}
 
-		// Quand tous les partages du groupe sont sautés ci-dessus, la boucle rend une liste vide,
-		// et le conteneur se posait quand même sur chaque carte.
-		if($badges === []) {
-			return '';
-		}
-
-		return '<div class="util-chips">'.implode('', $badges).'</div>';
+		// Au plus un élément : getShareLabels() n'a que deux partages et la boucle saute shareProductionExport. Il se pose
+		// seul, sans conteneur, et un partage de plus en poserait deux côte à côte.
+		return implode('', $badges);
 
 	}
 
@@ -2479,7 +2600,7 @@ class StructureCommunityUi implements StructureCommonUi {
 							$h .= '</td>';
 
 							$h .= '<td class="util-list-subject">';
-								$h .= '<a href="/structure/member:show?id='.$eMember['id'].'" class="util-button">'.encode($eMember['user']->getName()).'</a>';
+								$h .= '<a href="/structure/member:show?id='.$eMember['id'].'" class="util-button">'.$eMember['user']->getName().'</a>';
 							$h .= '</td>';
 
 							// Au téléphone, une valeur absente ne prend pas de rangée dans la carte : le tiret
@@ -2645,7 +2766,7 @@ class StructureCommunityUi implements StructureCommonUi {
 		} else if($isSelf === FALSE) {
 			$items = $disabled($label, s("Ce rôle ne peut pas être changé ici"));
 		} else if($eStructure['admins'] <= 1) {
-			$items = $disabled($label, s("Vous êtes le seul administrateur : invitez-en un autre, lui pourra changer votre rôle"));
+			$items = $disabled($label, s("Vous êtes le seul administrateur, invitez-en un autre qui pourra changer votre rôle"));
 		} else {
 			$items = $disabled($label, s("Un autre administrateur peut le changer"));
 		}
@@ -2660,11 +2781,11 @@ class StructureCommunityUi implements StructureCommonUi {
 
 			// Sortir d'un groupe détache des fermes et vide des sous-groupes : le panneau les
 			// chiffre avant de faire le geste.
-			$items .= '<a href="/structure/community:breakMember?id='.$eStructure['id'].'&member='.$eMember['id'].'" class="dropdown-item">'.s("Retirer du groupe").'</a>';
+			$items .= '<a href="/structure/community:breakMember?id='.$eStructure['id'].'&member='.$eMember['id'].'" class="dropdown-item">'.s("Retirer {of}", ['of' => static::getText($eStructure, 'of')]).'</a>';
 
 		}
 
-		return \main\DesignUi::getGear($items, encode($eMember['user']->getName()));
+		return \main\DesignUi::getGear($items, $eMember['user']->getName());
 
 	}
 
@@ -2708,8 +2829,8 @@ class StructureCommunityUi implements StructureCommonUi {
 		// quelqu'un qui est arrivé et n'a qu'à dire où l'on est et ce qui manque, la suite
 		// étant sous ses yeux.
 		return \main\DesignUi::getWelcome(
-			s("Ce groupe n'a encore aucune fonctionnalité"),
-			'<p>'.s("Rattacher des fermes, comparer des cultures, tenir des relevés de prix, proposer des formations : chaque fonctionnalité s'allume quand vous en avez besoin, et se referme si elle ne sert pas.").'</p>',
+			s("{This} n'a encore aucune fonctionnalité", ['This' => mb_ucfirst(static::getText($eStructure, 'this'))]),
+			'<p>'.s("Activez les fonctionnalités dont {the} a besoin, et désactivez-les quand elles ne servent plus.", ['the' => static::getText($eStructure, 'the')]).'</p>',
 			// Pas l'abeille, qui accueille déjà l'entrée d'une ferme : deux accueils du même produit
 			// ne partagent pas leur image.
 			//
@@ -2768,7 +2889,7 @@ class StructureCommunityUi implements StructureCommonUi {
 
 				// L'outil des aides ne garde rien du groupe : l'éteindre ne perd aucune donnée.
 				if($active and $feature !== 'hasCommunityAid') {
-					$attributes['data-confirm'] = s("Les données déjà saisies sont conservées et reviendront si vous la rallumez. Continuer ?");
+					$attributes['data-confirm'] = s("Éteindre cette fonctionnalité ? Les données déjà saisies sont conservées et reviendront si vous la rallumez.");
 				}
 
 				$switch = \util\TextUi::switch($attributes, $active, textOn: s("Oui"), textOff: s("Non"));
@@ -2811,14 +2932,15 @@ class StructureCommunityUi implements StructureCommonUi {
 	public static function getFeatureLabels(Structure $eStructure): array {
 
 		return [
-			'hasCommunityVegetable' => ['flower3', s("Maraîchage"), s("Comparer les plans de culture des fermes {of}, accéder aux données régionalisées des itinéraires techniques et des variétés.", ['of' => StructureUi::getText($eStructure, 'of')])],
-			'hasQuotation' => ['tag', s("Relevés de prix"), s("Tenir des relevés de prix entre les fermes {of} et lire leurs médianes.", ['of' => StructureUi::getText($eStructure, 'of')])],
+			'hasCommunityVegetable' => ['flower3', s("Maraichage"), s("Comparer les plans de culture des fermes {of}, accéder aux données régionalisées des itinéraires techniques et des variétés.", ['of' => StructureUi::getText($eStructure, 'of')])],
+			'hasQuotation' => ['tag', s("Relevés de prix"), s("Tenir des relevés de prix entre les fermes {of} et lire leurs prix moyens.", ['of' => StructureUi::getText($eStructure, 'of')])],
 			'hasCommunitySections' => ['diagram-3', StructureUi::getText($eStructure, 'section', 2), StructureUi::getText($eStructure, 'sectionsFeature')],
 			'hasCommunitySchools' => ['mortarboard', s("Fermes école"), s("Donner accès aux copies anonymisées de fermes réelles, pour apprendre sur des données vraies.")],
 			'hasCommunityLearning' => ['book', s("Formations"), $eStructure->isNetwork() ?
 				s("Écrire des formations, programmer leurs dates et recevoir les inscriptions.") :
 				s("Écrire des formations et les ouvrir aux promotions du groupe.")],
 			'hasCommunityAid' => ['piggy-bank', s("Aides agricoles"), s("Trouver les subventions, prêts et exonérations des départements {of}.", ['of' => StructureUi::getText($eStructure, 'of')])],
+			'hasCommunityTrial' => ['ui-checks-grid', s("Essais variétaux"), s("Faire noter des variétés par les fermes {of} sur une saison et comparer leurs résultats.", ['of' => StructureUi::getText($eStructure, 'of')])],
 		];
 
 	}
@@ -2844,7 +2966,7 @@ class StructureCommunityUi implements StructureCommonUi {
 	 * question en `h2` et dit dans son aide que la ferme reste libre de refuser, et le titre d'ici
 	 * le redisait juste dessous. Le paramétrage n'a pas d'autre titre et garde celui-ci.
 	 */
-	public function getShareForm(Structure $eStructure, Community $eCommunity, array $counts = [], int $columns = 2, ?string $skip = NULL, ?string $origin = NULL, ?array $rights = NULL, bool $title = TRUE): string {
+	public function getShareForm(Structure $eStructure, Community $eCommunity, int $columns = 2, ?string $skip = NULL, ?array $rights = NULL, bool $title = TRUE): string {
 
 		$rights ??= $eStructure->getCommunityAudienceRights();
 
@@ -2864,105 +2986,35 @@ class StructureCommunityUi implements StructureCommonUi {
 		// ⚠️ **Plus de `<form>` ici.** Chaque interrupteur porte sa propre action et poste seul :
 		// une balise de formulaire sans champ ni bouton n'aurait plus rien à soumettre, et son
 		// `data-ajax-form` désignerait une route que plus personne n'appelle.
-		$h = '';
+		$intro = '';
 
-			// ⚠️ Le titre est le libellé du groupe de champs et non un `h3` au-dessus : ce tableau
-			// n'ayant pas de libellé à gauche, `form-columns` laisserait sa colonne vide et le
-			// titre s'alignerait seul à 320 px de ce qu'il nomme.
-			if($optional === []) {
+		// ⚠️ Le titre est le libellé du groupe de champs et non un `h3` au-dessus : ce tableau
+		// n'ayant pas de libellé à gauche, `form-columns` laisserait sa colonne vide et le
+		// titre s'alignerait seul à 320 px de ce qu'il nomme.
+		if(
+			$title and
+			$optional === []
+		) {
+			$intro .= '<h4>'.s("Les données partagées dans {the}", ['the' => StructureUi::getText($eStructure, 'the')]).'</h4>';
+		}
 
-				if($title) {
-					$h .= '<h4>'.s("Les données partagées dans le groupe").'</h4>';
-				}
+		$table = self::getShareTable($eStructure, $rights, $title);
 
-			} else {
+		// Les droits forment un seul bloc, comme les autres onglets du paramétrage, et chacun dit
+		// lui-même ce qui se règle : une présentation au-dessus répétait ses titres. `util-flat`
+		// retire leur cadre aux cartes des droits, qui feraient sinon une boîte dans la boîte. Le
+		// parcours titre l'étape lui-même et garde ses cartes sur le fond du panneau.
+		if($title) {
+			$h = '<div class="util-block">'.$intro.'<div class="util-flat'.($intro !== '' ? ' mt-1' : '').'">'.$table.'</div></div>';
+		} else {
+			$h = $table;
+		}
 
-				if($title) {
-					$h .= '<h4>'.s("Les données que vous demandez aux producteurs de partager (et qu'ils sont libres de refuser de vous partager)").'</h4>';
-				}
-
-				// Le rappel se lit **entre** le titre et le tableau : il dit ce que les interrupteurs
-				// ne peuvent pas dire — demander n'est pas obtenir — et il le dit avant qu'on bascule,
-				// pas après. Au-dessus du titre, il parlait avant qu'on sache de quoi ; sous le
-				// tableau, il se lisait comme le commentaire d'un bouton qui n'existe plus.
-				$h .= self::getShareCounts($eStructure, $counts);
-
-			}
-
-			$h .= self::getShareTable($eStructure, $rights, $origin);
-
-			// ⚠️ **Plus de bouton.** Chaque interrupteur écrit son réglage à l'instant où on le
-			// bascule : un « Enregistrer » n'aurait plus rien à enregistrer, et un bouton qui
-			// n'écrit rien ment sur ce qu'il fait. Le parcours pose alors son propre pied, dont le
-			// « Continuer » ne fait qu'avancer — la forme de l'étape des fonctionnalités.
-			$h .= $skip ?? '';
-
-		return $h;
-
-	}
-
-	/**
-	 * Le tableau droit × public, en `util-table`.
-	 *
-	 * ⚠️ **`util-table` et non un `<table>`.** Un tableau met ses cellules d'en-tête en petites
-	 * capitales — bloc `table th, .util-table-header, .util-table-head > *`, `reboot.css:1354` —,
-	 * ce qui est le dessin d'une étiquette de colonne et non celui
-	 * du sujet d'une ligne : le nom d'un droit en `<th>` obligeait à contre-braquer la casse, la
-	 * graisse, la couleur et les marges dans la feuille du package, c'est-à-dire à réécrire le
-	 * châssis d'un composant chez soi. La grille n'a pas de `<th>` dans son corps, donc plus rien
-	 * à défaire.
-	 *
-	 * ⚠️ **Un en-tête de colonne dit le geste et non le seul nom du public.** Au-dessus d'une case,
-	 * « l'équipe du réseau » ne dit pas ce que cocher fait ; c'est pourquoi les libellés se prennent
-	 * en `allow`, comme dans la liste.
-	 *
-	 * ⚠️ **La cellule est une closure parce que la grille et la liste doivent dire la même chose.**
-	 * Un même écran rend l'une ou l'autre selon `RIGHTS_GRID`, sur les mêmes droits et les mêmes
-	 * publics : deux rendus écrits séparément divergeraient au premier changement de colonne, ce
-	 * qui vient d'arriver aux deux phrases corrigées.
-	 */
-	protected static function getRightsGrid(Structure $eStructure, array $rights, string $point, \Closure $cell): string {
-
-		// Les colonnes du tableau vivent dans cette feuille : elle se déclare ici et non chez ses
-		// appelants, sinon celui qui l'oublie rend un tableau dont toutes les cellules s'empilent —
-		// vu sur le panneau de la ferme, atteint par une adresse directe.
-		\Asset::css('structure', 'share.css');
-
-		$labels = CommunityUi::getRightLabels($point);
-		$audiences = CommunityUi::getAudienceLabels($eStructure, allow: TRUE, point: $point);
-
-		// Les colonnes vivent dans `share.css`, où une media query peut les resserrer : c'est ce
-		// que `util-table` offre de plus qu'un `<table>`. Seul leur **nombre** vient d'ici, parce
-		// que la feuille ne connaît pas la liste des publics.
-		$h = '<div class="util-table community-rights" style="--community-rights-audiences: '.count($audiences).'">';
-
-			$h .= '<div class="util-table-head">';
-				$h .= '<div></div>';
-				foreach($audiences as $label) {
-					$h .= '<div>'.$label.'</div>';
-				}
-			$h .= '</div>';
-
-			foreach($rights as $right) {
-
-				[$name, $text] = $labels[$right];
-
-				$h .= '<div class="util-table-row">';
-
-					$h .= '<div>';
-						$h .= \main\DesignUi::getActionBar('<span>'.$name.'</span>');
-						$h .= '<div class="util-annotation">'.$text.'</div>';
-					$h .= '</div>';
-
-					foreach(array_keys($audiences) as $audience) {
-						$h .= '<div class="text-center">'.$cell($right, $audience).'</div>';
-					}
-
-				$h .= '</div>';
-
-			}
-
-		$h .= '</div>';
+		// ⚠️ **Plus de bouton.** Chaque interrupteur écrit son réglage à l'instant où on le
+		// bascule : un « Enregistrer » n'aurait plus rien à enregistrer, et un bouton qui
+		// n'écrit rien ment sur ce qu'il fait. Le parcours pose alors son propre pied, dont le
+		// « Continuer » ne fait qu'avancer — la forme de l'étape des fonctionnalités.
+		$h .= $skip ?? '';
 
 		return $h;
 
@@ -2977,13 +3029,16 @@ class StructureCommunityUi implements StructureCommonUi {
 	 * ⚠️ Une valeur vide postée d'office, sinon on ne peut pas tout décocher : un groupe de cases
 	 * toutes décochées ne poste rien, et `build()` lit « champ non posté » là où l'administrateur a
 	 * voulu dire « plus rien ».
+	 *
+	 * `$title` à FAUX quand l'appelant dit déjà que la ferme garde la décision (`getShareForm()`) : la carte ne le
+	 * redit pas.
 	 */
-	protected static function getShareTable(Structure $eStructure, array $rights, ?string $origin): string {
+	protected static function getShareTable(Structure $eStructure, array $rights, bool $title): string {
 
-		// ⚠️ **Tous les publics du droit, et non ceux que le groupe demande déjà** : c'est ici qu'il
+		// ⚠️ **Tous les publics que le type donne au droit, et non ceux que le groupe demande déjà** : c'est ici qu'il
 		// décide lesquels demander. Côté ferme, la liste s'arrête à ce qui est demandé — une ferme
 		// n'a rien à accorder à un public dont le groupe n'a pas voulu.
-		$audiences = fn(string $right) => \structure\CommunityRightLib::getAudiences($right);
+		$audiences = fn(string $right) => $eStructure->getCommunityRightAudiences($right);
 
 		// ⚠️ **Un interrupteur qui s'applique tout de suite, et non une case à enregistrer.** Chaque
 		// public est un réglage indépendant : demander l'accès au plan de culture n'a rien à voir
@@ -2993,47 +3048,70 @@ class StructureCommunityUi implements StructureCommonUi {
 		//
 		// ⚠️ L'analyseur HTML abaisse les noms d'attributs : la route reçoit `right`, `audience` et
 		// `value`, jamais un nom de colonne en camel-case, qui ne serait pas posté du tout.
-		$switch = function(string $right, int $audience) use ($eStructure, $origin) {
+		$switch = function(string $right, int $audience, ?string $textOn = NULL, ?string $textOff = NULL) use ($eStructure) {
 
 			$on = in_array($audience, $eStructure->askedCommunityAudiences($right), TRUE);
 
-			return \util\TextUi::switch([
+			$attributes = [
 				'data-ajax' => '/structure/community:doUpdateShare',
 				'post-id' => $eStructure['id'],
 				'post-right' => $right,
 				'post-audience' => $audience,
 				'post-value' => $on ? 0 : 1,
-				'post-origin' => $origin,
-			], on: $on);
+			];
+
+			// Allumer la demande prévient les fermes qui ne partagent pas encore : leur nombre se confirme, et part
+			// avec l'envoi, qui refuse d'en prévenir davantage (`AffiliationLib::askProduction()`).
+			if(
+				$right === 'shareProduction' and
+				$on === FALSE
+			) {
+
+				$attributes['post-structures'] = $eStructure['structuresToAsk'];
+
+				if($eStructure['structuresToAsk'] > 0) {
+					$attributes['data-confirm'] = p(
+						"Demander l'accès aux données de production ? {value} ferme sera prévenue par e-mail.",
+						"Demander l'accès aux données de production ? {value} fermes seront prévenues par e-mail.",
+						$eStructure['structuresToAsk']
+					);
+				}
+
+			}
+
+			return \util\TextUi::switch($attributes, on: $on, textOn: $textOn, textOff: $textOff);
 
 		};
 
 		$control = fn(string $right, int $audience, string $label) => '<div class="community-rights-choice">'.$switch($right, $audience).'<span>'.$label.'</span></div>';
 
-		$optional = array_filter($rights, fn(string $right) => $eStructure->imposesCommunityRight($right) === FALSE);
+		// ⚠️ **Un seul public pour chaque droit, et l'interrupteur passe à droite du titre**, comme
+		// une ligne de réglage des fonctionnalités (`FeatureUi::getDeck()`) : nommer le public sous
+		// chaque carte ne distinguerait rien, et la bande détachée se lisait comme une pièce
+		// rapportée. Un groupe qui offre deux publics sur un droit garde la bande partout, pour que
+		// les cartes d'un même écran restent de la même forme. Un droit imposé n'a pas de geste et
+		// n'entre pas dans le compte : les publics qu'il couvre ne se choisissent pas.
+		$single = array_all(
+			array_filter($rights, fn(string $right) => $eStructure->imposesCommunityRight($right) === FALSE),
+			fn(string $right) => count($audiences($right)) === 1
+		);
 
-		// ⚠️ **Le seuil se lit sur les droits au choix du groupe**, que la ferme ne voit pas en grille :
-		// un réseau en porte trois depuis la duplication et rend la grille ici seulement. Une case
-		// sans objet rend un tiret, jamais un interrupteur que l'action refuserait.
-		if(count($optional) >= self::RIGHTS_GRID) {
+		$aside = $single
+			? fn(string $right) => $switch($right, $audiences($right)[0], textOn: s("Oui"), textOff: s("Non"))
+			: NULL;
 
-			$cell = function(string $right, int $audience) use ($eStructure, $audiences, $switch) {
+		// Le partage de la production se règle par un interrupteur : son titre nomme le geste, et la
+		// phrase dessous dit que la ferme garde la décision. Un droit imposé n'a pas de geste à nommer.
+		$heads = [];
 
-				if($eStructure->imposesCommunityRight($right)) {
-					return '<span class="color-success">'.s("toujours").'</span>';
-				} else if(in_array($audience, $audiences($right), TRUE)) {
-					return $switch($right, $audience);
-				} else {
-					return '-';
-				}
-
-			};
-
-			return self::getRightsGrid($eStructure, $rights, CommunityUi::POINT_COMMUNITY, $cell);
-
+		if(
+			in_array('shareProduction', $rights, TRUE) and
+			$eStructure->imposesCommunityRight('shareProduction') === FALSE
+		) {
+			$heads['shareProduction'] = [s("Activer le partage de données de production"), $title ? s("Chaque ferme accepte ou refuse.") : ''];
 		}
 
-		return self::getRightsList($eStructure, $rights, CommunityUi::POINT_COMMUNITY, $audiences, $control, []);
+		return self::getRightsList($eStructure, $rights, CommunityUi::POINT_COMMUNITY, $audiences, $control, [], $aside, $heads);
 
 	}
 
@@ -3064,29 +3142,6 @@ class StructureCommunityUi implements StructureCommonUi {
 	}
 
 	/**
-	 * La règle que l'écran ne peut pas montrer, et rien d'autre.
-	 *
-	 * ⚠️ Les compteurs ont quitté ce bloc pour la ligne de chaque périmètre : ils y répétaient les
-	 * deux mêmes noms à trente pixels d'écart, et le lecteur devait apparier « Production » du haut
-	 * avec « Production » du bas. Ce qui reste est une règle métier — demander n'est pas obtenir —,
-	 * que le compte rend vérifiable mais n'énonce pas.
-	 *
-	 * ⚠️ Il disparaît avec eux quand le groupe n'a aucune ferme : sa phrase parle de fermes qui
-	 * n'existent pas encore, et elle dirait où agir sur un écran où il n'y a rien à faire.
-	 */
-	protected static function getShareCounts(Structure $eStructure, array $counts): string {
-
-		if(($counts['total'] ?? 0) === 0) {
-			return '';
-		}
-
-		return '<div class="util-block-info"><p class="mb-0">'
-			.s("Demander un accès ne l'accorde pas, les données des producteurs n'appartiennent qu'à eux. Chaque ferme accorde explicitement l'accès à ses données depuis {link}.", ['link' => '<a href="'.StructureUi::urlCommunityFarmsMine($eStructure).'">'.s("ses propres fermes").'</a>'])
-			.'</p></div>';
-
-	}
-
-	/**
 	 * Ce que porte l'accueil d'un groupe qui n'a rien à montrer.
 	 *
 	 * L'invitation vient en premier : c'est le seul geste qui fasse venir des fermes qu'on n'a
@@ -3113,46 +3168,55 @@ class StructureCommunityUi implements StructureCommonUi {
 	}
 
 	/**
-	 * Le rendu de l'accueil, un composant par état.
+	 * L'appel à l'action du groupe, un geste par état.
 	 *
 	 * ⚠️ Aucune condition de produit ici : l'état arrive calculé par `StructureCommunityLib` ou
 	 * par le Lib du type, et cette méthode ne fait que le traduire. C'est ce qui permet à un
 	 * groupe qui enchaîne autrement de ne rien réécrire de ce rendu.
+	 *
+	 * `$poster` rend l'affiche qui ouvre une page, l'accueil ou une page sans autre contenu ; sans elle, le bloc court
+	 * laisse en haut de l'écran la liste qu'il précède (décidé le 2026-12-27).
 	 */
-	public function getOnboarding(Structure $eStructure, array $onboarding): string {
-
-		$ui = new \main\DesignUi();
+	public function getOnboarding(Structure $eStructure, array $onboarding, bool $poster): string {
 
 		return match($onboarding['state']) {
 
-			StructureCommunityLib::SECTION => $ui->getStart(
-				\Asset::icon('diagram-3'),
+			StructureCommunityLib::SECTION => $this->getOnboardingAction(
+				$poster,
+				'tableau-formation',
+				'diagram-3',
 				static::getText($eStructure, 'sectionStartTitle'),
 				static::getText($eStructure, 'sectionStartText'),
-				buttons: '<a href="'.StructureUi::urlCommunitySections($eStructure).'" class="btn btn-primary">'.static::getText($eStructure, 'sectionStartButton').'</a>'
+				'<a href="'.StructureUi::urlCommunitySections($eStructure).'" class="btn btn-primary">'.static::getText($eStructure, 'sectionStartButton').'</a>'
 			),
 
-			StructureCommunityLib::INVITE => $ui->getStart(
-				\Asset::icon('person-plus'),
+			StructureCommunityLib::INVITE => $this->getOnboardingAction(
+				$poster,
+				'enveloppe',
+				'person-plus',
 				static::getText($eStructure, 'membersInvite'),
 				static::getText($eStructure, 'membersInviteText'),
-				buttons: $this->getOnboardingInvite($eStructure, $onboarding)
+				$this->getOnboardingInvite($eStructure, $onboarding)
 			),
 
 			StructureCommunityLib::SECTION_CREATED => $this->getOnboardingCreated($eStructure, $onboarding),
 
-			StructureCommunityLib::SHARE => $ui->getStart(
-				\Asset::icon('share'),
+			StructureCommunityLib::SHARE => $this->getOnboardingAction(
+				$poster,
+				'personnes',
+				'share',
 				s("Partagez votre ferme avec {value}", static::getText($eStructure, 'the')),
 				$this->getOnboardingShareText($eStructure),
-				buttons: '<a href="'.StructureUi::urlCommunityFarmsMine($eStructure).'" class="btn btn-primary">'.s("Partager ma ferme").'</a> <a href="'.$this->getOnboardingFarmUrl().'" class="btn btn-outline-primary">'.s("Créer une ferme").'</a>'
+				'<a href="'.StructureUi::urlCommunityFarmsMine($eStructure).'" class="btn btn-primary">'.s("Partager ma ferme").'</a> <a href="'.$this->getOnboardingFarmUrl($eStructure).'" class="btn btn-outline-primary">'.s("Créer une ferme").'</a>'
 			),
 
-			StructureCommunityLib::FARM => $ui->getStart(
-				\Asset::icon('house-add'),
+			StructureCommunityLib::FARM => $this->getOnboardingAction(
+				$poster,
+				'ferme-ateliers',
+				'house-add',
 				s("Créez votre ferme"),
 				$this->getOnboardingFarmText($eStructure),
-				buttons: '<a href="'.$this->getOnboardingFarmUrl().'" class="btn btn-primary">'.s("Créer ma ferme").'</a>'
+				'<a href="'.$this->getOnboardingFarmUrl($eStructure).'" class="btn btn-primary">'.s("Créer ma ferme").'</a>'
 			),
 
 			default => ''
@@ -3161,11 +3225,36 @@ class StructureCommunityUi implements StructureCommonUi {
 
 	}
 
+	private function getOnboardingAction(bool $poster, string $friend, string $icon, string $title, string $text, string $buttons): string {
+
+		if($poster) {
+			return \main\DesignUi::getStartPoster(
+				title: $title,
+				content: '<p>'.$text.'</p>',
+				buttons: $buttons,
+				friend: $friend
+			);
+		}
+
+		$h = '<div class="util-block-info">';
+			$h .= \Asset::icon($icon, ['class' => 'util-block-icon']);
+			$h .= '<div class="util-block-info-text">';
+				$h .= '<div class="util-block-info-title">'.$title.'</div>';
+				$h .= '<div class="util-block-info-help">'.$text.'</div>';
+			$h .= '</div>';
+			$h .= '<div class="util-block-info-actions">'.$buttons.'</div>';
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
 	/**
 	 * Le bandeau d'arrivée : ce qui vient d'être créé, la suite, une croix.
 	 *
 	 * Il ne revient pas — non parce qu'on le mémorise, mais parce que le premier membre invité
-	 * éteint l'état qui le fait paraître.
+	 * éteint l'état qui le fait paraître. Sa croix rend le raccourci qu'il cachait sur l'accueil d'un réseau
+	 * (`\learning\NetworkHomeUi::getShortcuts()`).
 	 */
 	protected function getOnboardingCreated(Structure $eStructure, array $onboarding): string {
 
@@ -3178,7 +3267,7 @@ class StructureCommunityUi implements StructureCommonUi {
 			$h .= '<div class="util-block-info-actions">';
 				$h .= $this->getOnboardingInvite($eStructure, $onboarding);
 				$h .= '<a href="'.StructureUi::urlCommunitySections($eStructure).'" class="btn btn-outline-primary">'.static::getText($eStructure, 'sectionOther').'</a>';
-				$h .= '<a onclick="this.closest(\'.util-block-info\').remove()" class="util-block-info-close">'.\Asset::icon('x-lg').'</a>';
+				$h .= '<a onclick="this.closest(\'.util-block-info\').remove(); document.ref(\'onboarding-invite\', node => node.removeHide())" class="util-block-info-close">'.\Asset::icon('x-lg').'</a>';
 			$h .= '</div>';
 		$h .= '</div>';
 
@@ -3194,15 +3283,15 @@ class StructureCommunityUi implements StructureCommonUi {
 
 		$role = $onboarding['eRole']->notEmpty() ? '&memberRole='.$onboarding['eRole']['id'] : '';
 
-		return '<a href="/structure/invite:createMember?structure='.$eStructure['id'].$role.$onboarding['eSection']->getInviteArgument().'" class="btn btn-secondary">'.static::getText($eStructure, 'membersInvite').'</a>';
+		return '<a href="/structure/invite:createMember?structure='.$eStructure['id'].$role.$onboarding['eSection']->getInviteArgument().'" class="btn btn-primary">'.static::getText($eStructure, 'membersInvite').'</a>';
 
 	}
 
 	protected function getOnboardingFarmText(Structure $eStructure): string {
-		return s("C'est elle qui portera vos cultures, vos ventes et vos observations. Vous la partagerez ensuite avec {value}, quand vous le voudrez.", static::getText($eStructure, 'the'));
+		return s("Vous y saisirez vos cultures, vos ventes et vos observations, et pourrez la partager avec {value} quand vous le voudrez.", static::getText($eStructure, 'the'));
 	}
 
-	protected function getOnboardingFarmUrl(): string {
+	protected function getOnboardingFarmUrl(Structure $eStructure): string {
 		return '/demarrer/ferme';
 	}
 
@@ -3214,7 +3303,11 @@ class StructureCommunityUi implements StructureCommonUi {
 	protected function getOnboardingShareText(Structure $eStructure): string {
 
 		if(self::getAskedRights($eStructure) === []) {
-			return s("Pour l'instant, {value} ne demande accès à aucune donnée de production de votre ferme.", static::getText($eStructure, 'the'));
+			return s("Pour l'instant, {value} ne demande pas l'accès à votre plan de culture.", static::getText($eStructure, 'the'));
+		}
+
+		if(self::readsProductionStaffOnly($eStructure)) {
+			return s("L'équipe {of} demande l'accès à vos données de production. Vous choisissez de l'accorder ou non, et vous pouvez changer d'avis à tout moment.", ['of' => static::getText($eStructure, 'of')]);
 		}
 
 		return (SectionLib::getScope($eStructure) === NULL)
@@ -3347,8 +3440,10 @@ class StructureCommunityUi implements StructureCommonUi {
 		// L'écran est celui des fermes, l'absence à nommer est celle des fermes. « Pas encore de
 		// membres » se lisait comme « personne » à trois centimètres d'un rail qui en affiche un.
 		return self::getEmpty(
-			s("Ce groupe n'a pas encore de fermes"),
-			s("Invitez les personnes qui le composeront, ce sont elles qui y apporteront leurs fermes."),
+			s("{This} n'a pas encore de fermes", ['This' => mb_ucfirst(static::getText($eStructure, 'this'))]),
+			$canManage ?
+				s("Invitez des membres, ils pourront partager leur ferme avec {the}.", ['the' => static::getText($eStructure, 'the')]) :
+				s("Aucun membre n'a encore partagé de ferme avec {this}.", ['this' => static::getText($eStructure, 'this')]),
 			$this->getEmptyActions($eStructure, $canManage, FALSE)
 		);
 
@@ -3411,7 +3506,6 @@ class StructureCommunityUi implements StructureCommonUi {
 			'the' => s("le groupe"),
 			'this' => s("ce groupe"),
 			'your' => s("votre groupe"),
-			'my' => p("Mon groupe", "Mes groupes", $value),
 			'propertyLogo' => s("Image du groupe"),
 			'propertyBanner' => s("Bandeau du groupe"),
 			'propertyName' => s("Nom du groupe"),
@@ -3422,7 +3516,7 @@ class StructureCommunityUi implements StructureCommonUi {
 			'farmsTitle' => s("Les fermes du groupe"),
 			'section' => p("Sous-groupe", "Sous-groupes", $value),
 			'sectionsTitle' => s("Les sous-groupes"),
-			'sectionsFeature' => s("Faire des sous-groupes de fermes dans votre groupe."),
+			'sectionsFeature' => s("Ranger les membres de votre groupe en sous-groupes."),
 			'sectionClosed' => p("{value} sous-groupe clos", "{value} sous-groupes clos", $value),
 			// Sans type, l'encadrement ne se nomme que par ce que tout groupe a : ses
 			// administrateurs.
@@ -3453,25 +3547,25 @@ class StructureCommunityUi implements StructureCommonUi {
 			'sectionCreate' => s("Nouveau sous-groupe"),
 			'sectionThe' => s("le sous-groupe"),
 			'sectionThis' => s("ce sous-groupe"),
-			'sectionInvite' => s("Sous-groupe dans lequel l'invitation fait entrer"),
-			'sectionStaff' => s("Ce rôle encadre tout le groupe et n'entre dans aucun sous-groupe."),
-			'inviteAdminEmail' => s("Lorsque vous créez un lien pour inviter un administrateur, vous devez obligatoirement indiquer une adresse e-mail pour des raisons de sécurité."),
-			'inviteAdminEmailRequired' => s("Veuillez réserver l'invitation d'un nouvel administrateur à une adresse e-mail"),
-			'inviteAdmin' => '<p>'.s("Un administrateur administre le groupe comme vous : il invite et retire des membres, change leur rôle, gère les sous-groupes, retire des fermes du groupe, modifie son profil et son paramétrage, et peut supprimer le groupe. Il peut aussi vous retirer l'administration ou vous retirer du groupe, et il faudra une nouvelle invitation pour y revenir.").'</p>'.'<p>'.s("Il ne prend en revanche aucune main sur les fermes : le groupe ne fait que lire ce que chaque ferme lui partage, et seul un administrateur d'une ferme décide de ce qu'elle partage.").'</p>'.'<p><b>'.s("N'invitez comme administrateurs que les personnes qui animent réellement le groupe.").'</b></p>',
+			'sectionOf' => s("du sous-groupe"),
+			'sectionInvite' => s("Sous-groupe de la personne invitée"),
+			'sectionStaff' => s("Les personnes de ce rôle encadrent tout le groupe. Ne choisissez pas de sous-groupe."),
+			'inviteAdminEmail' => s("Pour inviter un administrateur, indiquez son adresse e-mail, le lien ne vaudra que pour elle."),
+			'inviteAdminEmailRequired' => s("Indiquez l'adresse e-mail du nouvel administrateur."),
+			'inviteAdmin' => '<p>'.s("Un administrateur administre le groupe comme vous : il invite et retire des membres, change leur rôle, gère les sous-groupes, retire des fermes du groupe, modifie son profil et son paramétrage, et peut supprimer le groupe. Il peut aussi vous retirer l'administration ou vous retirer du groupe, et il faudra une nouvelle invitation pour y revenir.").'</p>'.'<p>'.s("Il n'a en revanche aucun droit sur les fermes. Il voit seulement ce que chaque ferme partage avec le groupe, et seul un administrateur de la ferme décide de ce qu'elle partage.").'</p>'.'<p><b>'.s("N'invitez comme administrateurs que les personnes qui animent réellement le groupe.").'</b></p>',
 			'sectionStartTitle' => s("Créez votre premier sous-groupe"),
 			'sectionEmpty' => s("Vous n'avez pas encore créé de sous-groupe."),
-			'sectionStartText' => s("Un sous-groupe range les membres du groupe. C'est lui qui décide de ce que chacun voit quand son rôle l'y borne."),
+			'sectionStartText' => s("Un sous-groupe rassemble des membres du groupe. Un membre dont le rôle est limité à son sous-groupe ne voit que son sous-groupe."),
 			'sectionStartButton' => s("Créer un sous-groupe"),
 			'sectionCreated' => s("{value} créé", $value),
 			'sectionOther' => s("Créer un autre sous-groupe"),
-			'sectionShareText' => s("Votre sous-groupe verra vos données de production. Vous choisissez ce que vous ouvrez, et vous pouvez le refermer à tout moment."),
 			'membersInvite' => s("Inviter des membres"),
 			'membersInviteAll' => s("Inviter des membres"),
 			'membersInviteText' => s("Invitez vos collègues à rejoindre votre groupe."),
 			'sectionDeleteWarning' => p("{value} personne ne sera plus rangée dans aucun sous-groupe.", "{value} personnes ne seront plus rangées dans aucun sous-groupe.", $value),
 			'create' => s("Créer un groupe"),
 			'createButton' => s("Créer le groupe"),
-			'created' => s("Votre groupe est créé !"),
+			'created' => s("Votre groupe est créé."),
 			'ready' => s("Votre groupe est prêt"),
 			'delete' => s("Supprimer le groupe"),
 			'leave' => s("Quitter le groupe"),

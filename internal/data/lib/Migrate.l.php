@@ -6,15 +6,1066 @@ namespace data;
  */
 Class MigrateLib {
 
-	const VERSION = 378;
+	const VERSION = 407;
 
+	/** La structure dont `do394()` reprend les fiches. */
+	#[\ClosedSource]
+	const ?int ASSET_VAT_STRUCTURE = NULL;
 
+	/** Les fiches que `do394()` reprend, avec leur valeur d'acquisition. */
+	const ASSET_VAT_VALUES = [11 => '184.04', 12 => '3767.79', 13 => '860.00', 14 => '1001.61', 15 => '13409.90', 16 => '2312.10'];
+
+	/** Le compte et le taux de TVA choisis pour une opération bancaire avant son import. */
+	public static function do407(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'bankCashflow') === FALSE
+			or (
+				SchemaLib::hasColumn($structureBase, 'bankCashflow', 'importAccountNumber') and
+				SchemaLib::hasColumn($structureBase, 'bankCashflow', 'importVatRate')
+			)
+		) {
+			return;
+		}
+
+		new \ModuleAdministration('bank\Cashflow')->rebuild();
+
+	}
+
+	/**
+	 * Les espèces saisies à la main sous un autre nom d'une espèce du référentiel y renvoient, comme par `do400`, avec les noms
+	 * que `PlantReferenceLib::NAMES` a reçus le 2026-12-29 (chantier varietes, lot L13-noms-relies). Celles qui y renvoyaient
+	 * déjà sans avoir de famille prennent la sienne.
+	 *
+	 * Les copies du référentiel reçoivent ensuite les autres noms que `migration/2026-12-29-especes-autres-noms.php` lui a donnés : jouée
+	 * avant ce script, elle n'en ajoute aucun et ne le dit pas.
+	 *
+	 * Puis les variétés sans mot ni avis reçoivent ceux de leur nom, celles des espèces rattachées à l'instant comprises.
+	 */
+	public static function do406(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'plant') === FALSE
+		) {
+			return;
+		}
+
+		\plant\PlantReferenceLib::spreadByStructure($eStructure, \plant\PlantReferenceLib::getSpecies(), TRUE, \plant\PlantReferenceLib::NAMES);
+		\plant\PlantReferenceLib::fillAliases($eStructure, array_values(array_unique(\plant\PlantReferenceLib::NAMES)));
+
+		if(SchemaLib::hasTable($structureBase, 'plantVariety')) {
+			\plant\VarietyTagLib::fillByStructure($eStructure);
+		}
+
+	}
+
+	/**
+	 * La durée fiscale d'avant un changement de durée (`asset\Revision.fiscalDurationOld`). Les révisions existantes gardent
+	 * NULL, faute de savoir laquelle a été remplacée, et leur plan ne change pas.
+	 */
+	public static function do405(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'assetRevision') === FALSE
+			or SchemaLib::hasColumn($structureBase, 'assetRevision', 'fiscalDurationOld')
+		) {
+			return;
+		}
+
+		new \ModuleAdministration('asset\Revision')->rebuild();
+
+	}
+
+	/**
+	 * Les 45 espèces que le référentiel a reçues le 2026-12-29 se copient chez la structure, et celles qu'elle avait saisies à
+	 * la main sous leur nom s'y rattachent, comme par `do400` (chantier varietes, lot L7-especes-suite).
+	 *
+	 * Elle se joue après `migration/2026-12-29-bibliotheque-especes-suite.php` : sans ces espèces au référentiel, elle ne fait rien
+	 * d'elles et ne le dit pas. `do400` lit la même liste : une base en retard qui le joue après ce script y reçoit déjà les
+	 * 45, et cette migration n'y trouve plus rien.
+	 *
+	 * Puis les variétés sans mot ni avis reçoivent ceux de leur nom, les mots acceptés depuis `do400` compris.
+	 */
+	public static function do404(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'plant') === FALSE
+		) {
+			return;
+		}
+
+		\plant\PlantReferenceLib::spreadByStructure($eStructure, \plant\PlantReferenceLib::getSpecies(), TRUE, \plant\PlantReferenceLib::NAMES);
+
+		if(SchemaLib::hasTable($structureBase, 'plantVariety')) {
+			\plant\VarietyTagLib::fillByStructure($eStructure);
+		}
+
+	}
+
+	/**
+	 * Des comptes livrés sans compte de TVA, ou reliés à l'envers, désignent le leur dans le plan des exercices ouverts
+	 * (`account\Account.vatClass`) : la saisie d'une redevance au 651 proposait « Avec TVA (déductible) » à 0 %. Le plan
+	 * générique les reçoit à part, en base commune (migration/2026-12-29-comptes-sans-tva.md).
+	 *
+	 * Seul un compte du plan livré qui porte encore exactement la valeur livrée est touché : celui que la structure a
+	 * créé ou rattaché ailleurs reste. Un exercice clos garde le plan avec lequel il a été clos et exporté, sauf le
+	 * dernier de la base, dont l'exercice suivant recopie le plan (`AccountLib::duplicateForFinancialYear()`). Aucune
+	 * écriture n'est modifiée. Les valeurs sont écrites en clair : une migration garde celles de son époque.
+	 */
+	public static function do403(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or $eStructure->conf(\structure\Feature::class)['hasAccounting'] === FALSE
+			or SchemaLib::hasTable($structureBase, 'account') === FALSE
+			or SchemaLib::hasTable($structureBase, 'financialYear') === FALSE
+		) {
+			return;
+		}
+
+		$sql = fn(?string $value) => ($value === NULL) ? 'NULL' : '\''.$value.'\'';
+
+		foreach([
+			['agricultural', ['619', '651'], NULL, '44566'],
+			['agricultural', ['751'], NULL, '44571'],
+			['general', ['4091', '6475', '651', '6511', '6516', '6518', '765'], NULL, '44566'],
+			['general', ['4191', '665', '751', '7511', '7516', '7518'], NULL, '44571'],
+			['general', ['21'], '', NULL],
+			['association', ['4091', '6475'], NULL, '44566'],
+			['association', ['4191'], NULL, '44571'],
+			['association', ['665'], '44566', '44571'],
+			['association', ['765'], '44571', '44566'],
+		] as [$plan, $classes, $from, $to]) {
+
+			SchemaLib::exec('
+				UPDATE `'.$structureBase.'`.`account` a
+				JOIN `'.$structureBase.'`.`financialYear` f ON f.id = a.financialYear
+				SET a.vatClass = '.$sql($to).'
+				WHERE
+					(
+						f.status = \'open\' OR
+						f.id = (SELECT last.id FROM (SELECT id FROM `'.$structureBase.'`.`financialYear` ORDER BY startDate DESC LIMIT 1) last)
+					) AND
+					f.plan = '.$sql($plan).' AND
+					a.custom = 0 AND
+					a.class IN ('.implode(', ', array_map($sql, $classes)).') AND
+					a.vatClass <=> '.$sql($from).'
+			');
+
+		}
+
+	}
+
+	/**
+	 * Le code écrit la liste des ateliers d'une espèce : `do399` se rejoue une fois, pour ce que le code d'avant a laissé
+	 * depuis son passage. Une base née entre les deux n'a pas la colonne, une espèce insérée n'a pas de liste, une espèce
+	 * dont les usages se sont remplis en garde une vide (chantier agriculture, lot R-productions-liens).
+	 */
+	public static function do402(\structure\Structure $eStructure, string $base, string $structureBase) {
+		self::do399($eStructure, $base, $structureBase);
+	}
+
+	/**
+	 * Une espèce porte la liste de ses ateliers, les ids de `referenceProduction` que ses usages désignent, dans l'ordre de
+	 * `plant\Plant::getProductions()` (chantier agriculture, lot R-productions-liens).
+	 *
+	 * NULL dit « pas traduite », une liste vide « aucun atelier désigné ». Un atelier absent du référentiel laisse NULL à
+	 * toute la liste. Une liste qui s'écarte des usages se réécrit : le code d'avant la colonne remplit les usages d'une
+	 * espèce qui n'en avait pas (`PlantReferenceLib::attachCarrier()`) sans toucher à sa liste.
+	 */
+	public static function do399(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		// Les sept usages partiront ensemble : le dernier répond pour tous.
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasColumn($structureBase, 'plant', 'usageField') === FALSE
+			or SchemaLib::hasTable($base, 'referenceProduction') === FALSE
+		) {
+			return;
+		}
+
+		if(SchemaLib::hasColumn($structureBase, 'plant', 'productions') === FALSE) {
+			SchemaLib::exec('ALTER TABLE `'.$structureBase.'`.`plant` ADD COLUMN productions JSON NULL DEFAULT NULL AFTER usageField, ALGORITHM=INSTANT');
+		}
+
+		$ids = \reference\Production::model()
+			->select(['id', 'fqn'])
+			->getCollection()
+			->getColumn('id', 'fqn');
+
+		$lists = [];
+
+		foreach([
+			'usageVegetable' => ['maraichage', 'legume'],
+			'usageFruit' => ['arboriculture', 'vigne'],
+			'usageSmallFruit' => ['petit-fruit'],
+			'usageFlower' => ['fleur', 'horticulture'],
+			'usageAromatic' => ['ppam'],
+			'usageMushroom' => ['champignon'],
+			'usageField' => ['grande-culture', 'semence'],
+		] as $usage => $fqns) {
+
+			$productions = array_map(fn(string $fqn): ?int => $ids[$fqn] ?? NULL, $fqns);
+
+			$lists[] = 'IF('.$usage.', '.(in_array(NULL, $productions, TRUE) ? 'NULL' : '\''.json_encode($productions).'\'').', \'[]\')';
+
+		}
+
+		// Les listes mises bout à bout, NULL dès que l'une d'elles est NULL.
+		$translation = 'JSON_MERGE_PRESERVE('.implode(', ', $lists).')';
+
+		SchemaLib::exec('UPDATE `'.$structureBase.'`.`plant` SET productions = '.$translation.' WHERE NOT (productions <=> '.$translation.')');
+
+	}
+
+	/**
+	 * Des lignes du cahier de caisse citent une opération bancaire supprimée avec son compte, et l'affichage du cahier levait
+	 * un avertissement pour chacune. Les brouillons s'en détachent. Une ligne validée ne se modifie pas ici, où personne ne
+	 * l'a demandé : la structure se signale au journal des erreurs (chantier caisse, lot operation-bancaire-absente).
+	 */
+	public static function do397(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'cash') === FALSE
+			or SchemaLib::hasTable($structureBase, 'bankCashflow') === FALSE
+		) {
+			return;
+		}
+
+		$nValid = \cash\CashLib::detachCashflowMissing();
+
+		if($nValid > 0) {
+			trigger_error('Structure #'.$eStructure['id'].' : la migration 397 laisse '.$nValid.' ligne(s) de caisse validée(s) dont l\'opération bancaire n\'existe plus', E_USER_WARNING);
+		}
+
+	}
+
+	/**
+	 * Les espèces que la structure a saisies à la main et que le référentiel a reçues le 2026-12-27 s'y rattachent, comme
+	 * huit autres noms, celles qui lui manquent se copient chez elle, et ses lignes de paniers suivent (chantier varietes,
+	 * lot L4b-structures). Tout est dans `plant\PlantReferenceLib::spreadByStructure()`, rejouable.
+	 *
+	 * Puis les variétés reçoivent les mots de leur nom que `do396` ne lisait pas encore, celles des espèces rattachées
+	 * à l'instant comprises (chantier varietes, lot L6-type-seul, décidé le 2026-12-27).
+	 *
+	 * Elle se joue après `migration/2026-12-27-bibliotheque-especes.php` : sans ces espèces au référentiel, elle ne
+	 * rattache que les huit autres noms et ne dit rien de plus.
+	 */
+	public static function do398(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'plant') === FALSE
+		) {
+			return;
+		}
+
+		\plant\PlantReferenceLib::spreadByStructure($eStructure, \plant\PlantReferenceLib::SPECIES, TRUE, \plant\PlantReferenceLib::NAMES);
+
+		if(SchemaLib::hasTable($structureBase, 'plantVariety')) {
+			\plant\VarietyTagLib::fillByStructure($eStructure);
+		}
+
+	}
+
+	/**
+	 * Le compte 6615 « Intérêts des comptes courants et des dépôts créditeurs » entre au plan de chaque exercice agricole :
+	 * le plan agricole était livré sans lui, et une société n'y trouvait pas le compte des intérêts qu'elle verse à un
+	 * associé. Le plan d'un exercice ne suit pas les ajouts du plan générique, qui le reçoit à part, en base commune
+	 * (migration/2026-12-28-compte-6615-plan-agricole.md). Un exercice clos le reçoit aussi : l'exercice suivant recopie son
+	 * plan (`AccountLib::duplicateForFinancialYear()`), et un compte ajouté ne change aucune écriture.
+	 *
+	 * Un exercice au plan vide est sauté : il recevra le plan générique entier, et l'auteur du compte, repris du premier
+	 * compte de l'exercice, lui manque. Un 6615 déjà au plan est laissé tel quel, par l'index unique (financialYear, class).
+	 */
+	public static function do401(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or $eStructure->conf(\structure\Feature::class)['hasAccounting'] === FALSE
+			or SchemaLib::hasTable($structureBase, 'account') === FALSE
+			or SchemaLib::hasTable($structureBase, 'financialYear') === FALSE
+		) {
+			return;
+		}
+
+		SchemaLib::exec('
+			INSERT IGNORE INTO `'.$structureBase.'`.`account` (class, description, visible, custom, status, financialYear, createdAt, createdBy)
+			SELECT
+				\'6615\',
+				\'Intérêts des comptes courants et des dépôts créditeurs\',
+				1,
+				0,
+				\'active\',
+				f.id,
+				NOW(),
+				(SELECT a.createdBy FROM `'.$structureBase.'`.`account` a WHERE a.financialYear = f.id ORDER BY a.id LIMIT 1)
+			FROM `'.$structureBase.'`.`financialYear` f
+			WHERE
+				f.plan = \'agricultural\' AND
+				EXISTS (SELECT 1 FROM `'.$structureBase.'`.`account` a WHERE a.financialYear = f.id)
+			ORDER BY f.id
+		');
+
+	}
+
+	/**
+	 * Les dix espèces que le référentiel a reçues le 2026-12-28 se copient chez la structure, et celles qu'elle avait saisies
+	 * à la main sous leur nom s'y rattachent, comme par `do398` (chantier varietes, lot L4d-especes-illustratrice).
+	 *
+	 * Les noms se comparent aux espèces de toutes les fournées : une rose saisie depuis `do398` s'y rattache aussi. Elle se joue
+	 * après `migration/2026-12-28-bibliotheque-especes-illustratrice.php` : sans ces espèces au référentiel, elle ne fait
+	 * rien d'elles et ne le dit pas.
+	 *
+	 * Puis les variétés sans mot ni avis reçoivent ceux de leur nom, celles des espèces rattachées à l'instant comprises.
+	 */
+	public static function do400(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'plant') === FALSE
+		) {
+			return;
+		}
+
+		\plant\PlantReferenceLib::spreadByStructure($eStructure, \plant\PlantReferenceLib::getSpecies(), TRUE, \plant\PlantReferenceLib::NAMES);
+
+		if(SchemaLib::hasTable($structureBase, 'plantVariety')) {
+			\plant\VarietyTagLib::fillByStructure($eStructure);
+		}
+
+	}
+
+	/**
+	 * Avance la récolte prévue des pérennes déjà continuées sans itinéraire, qui gardait l'année de la saison d'avant, écrit
+	 * les SIREN des tiers sur neuf chiffres, et ramène à 52 la semaine 53 d'un itinéraire, qui n'en connaît pas.
+	 *
+	 * Une récolte est restée en arrière quand elle est celle d'une saison précédente de la même plantation. Toute autre a été
+	 * saisie : elle ne bouge pas, et les saisons suivantes se comptent depuis elle.
+	 */
+	public static function do395(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(SchemaLib::hasDatabase($structureBase) === FALSE) {
+			return;
+		}
+
+		if(SchemaLib::hasTable($structureBase, 'thirdParty')) {
+
+			$siren = 'REGEXP_REPLACE(siren, \'[[:space:]]+\', \'\')';
+			$siret = 'REGEXP_REPLACE(siret, \'[[:space:]]+\', \'\')';
+
+			// Écrit avec des espaces, ou un SIRET à sa place
+			SchemaLib::exec('
+				UPDATE `'.$structureBase.'`.`thirdParty`
+				SET siren = LEFT('.$siren.', 9)
+				WHERE
+					siren NOT REGEXP \'^[0-9]{9}$\' AND
+					'.$siren.' REGEXP \'^[0-9]{9}([0-9]{5})?$\' AND
+					(country IS NULL OR country = '.\user\UserSetting::FR.')
+			');
+
+			// Coupé, à côté d'un SIRET qui commence par les mêmes chiffres
+			SchemaLib::exec('
+				UPDATE `'.$structureBase.'`.`thirdParty`
+				SET siren = LEFT('.$siret.', 9)
+				WHERE
+					'.$siren.' REGEXP \'^[0-9]{1,8}$\' AND
+					'.$siret.' REGEXP \'^[0-9]{14}$\' AND
+					'.$siret.' LIKE CONCAT('.$siren.', \'%\')
+			');
+
+		}
+
+		if(SchemaLib::hasTable($structureBase, 'sequenceFlow')) {
+
+			foreach(['weekOnly', 'weekStart', 'weekStop'] as $column) {
+				SchemaLib::exec('UPDATE `'.$structureBase.'`.`sequenceFlow` SET '.$column.' = 52 WHERE '.$column.' = 53');
+			}
+
+		}
+
+		if(
+			SchemaLib::hasTable($structureBase, 'series') === FALSE
+			or SchemaLib::hasTable($structureBase, 'seriesCultivation') === FALSE
+			or SchemaLib::hasTable($structureBase, 'seriesTask') === FALSE
+		) {
+			return;
+		}
+
+		$ccCultivation = \series\Cultivation::model()
+			->select([
+				'id', 'structure', 'plant', 'crop', 'harvestPeriodExpected', 'harvestMonthsExpected', 'harvestWeeksExpected',
+				'series' => ['id', 'season', 'cycle', 'perennialFirst', 'perennialSeason']
+			])
+			->join(\series\Series::model(), 'm1.series = m2.id')
+			->where('m2.perennialFirst IS NOT NULL')
+			->sort(new \Sql('m2.perennialFirst, m2.perennialSeason, m1.id'))
+			->getCollection(NULL, NULL, ['series', 'id']);
+
+		$eSeriesBefore = new \series\Series();
+		$past = [];
+
+		foreach($ccCultivation as $cCultivation) {
+
+			$eSeries = $cCultivation->first()['series'];
+
+			$isNext = (
+				$eSeriesBefore->notEmpty()
+				and $eSeriesBefore['perennialFirst']->is($eSeries['perennialFirst'])
+				and $eSeriesBefore['perennialSeason'] + 1 === $eSeries['perennialSeason']
+			);
+
+			// Par espèce de la série d'avant, ses récoltes de saison en saison, la dernière étant la sienne
+			$before = $isNext ? $past : [];
+			$past = [];
+
+			foreach($cCultivation as $eCultivation) {
+
+				$plant = $eCultivation['plant']['id'];
+
+				$harvest = $eCultivation->extracts(['harvestPeriodExpected', 'harvestMonthsExpected', 'harvestWeeksExpected']);
+				$harvests = $before[$plant] ?? [];
+
+				if($harvest['harvestMonthsExpected'] === NULL and $harvest['harvestWeeksExpected'] === NULL) {
+					continue;
+				}
+
+				if($harvests !== [] and $eCultivation['crop']->empty()) {
+
+					$eCultivationNext = new \series\Cultivation(end($harvests));
+					\series\SeriesLib::shiftHarvestExpected($eCultivationNext, $eSeries['season'] - $eSeriesBefore['season'], 0);
+
+					$next = $eCultivationNext->getArrayCopy();
+
+					if(in_array($harvest, $harvests, TRUE)) {
+
+						$eCultivation->merge($next);
+						\series\CultivationLib::update($eCultivation, ['harvestMonthsExpected', 'harvestWeeksExpected']);
+
+						$harvest = $next;
+
+					}
+
+					$past[$plant] = ($harvest === $next) ? array_merge($harvests, [$next]) : [$harvest];
+
+				} else {
+					$past[$plant] = [$harvest];
+				}
+
+			}
+
+			$eSeriesBefore = $eSeries;
+
+		}
+
+	}
+
+	/**
+	 * Les mots que dit le nom d'une variété, sur celles de la structure qui n'en portent aucun et sur lesquelles elle ne s'est
+	 * pas prononcée : « Butternut » prend « butternut » (chantier varietes, lot L5-mots-structures, décidé le 2026-12-26).
+	 * Rejouée aussitôt, elle n'écrit rien (`plant\VarietyTagLib::fillByStructure()` dit ce qu'un rejeu tardif change).
+	 */
+	public static function do396(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'plantVariety') === FALSE
+		) {
+			return;
+		}
+
+		\plant\VarietyTagLib::fillByStructure($eStructure);
+
+	}
+
+	/**
+	 * Des fiches créées depuis un virement entre deux comptes d'immobilisation ont enregistré « Non » à « TVA déduite lors
+	 * de l'acquisition ? », quoi que la structure ait répondu, alors que les écritures d'achat déduisent la TVA (chantier
+	 * reprise-fec, lot tva-fiche-nee-d-un-virement). Elles passent à « Oui ».
+	 *
+	 * L'achat n'est pas relié à la fiche : les fiches sont donc nommées, après lecture de leurs achats. Celle qui a changé
+	 * de valeur, qui est sortie ou dont la réponse n'est plus « Non » n'est pas reprise.
+	 */
+	public static function do394(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			$eStructure['id'] !== self::ASSET_VAT_STRUCTURE
+			or SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'asset') === FALSE
+		) {
+			return;
+		}
+
+		foreach(self::ASSET_VAT_VALUES as $id => $value) {
+			SchemaLib::exec('UPDATE `'.$structureBase.'`.`asset` SET acquisitionVat = 1 WHERE id = '.$id.' AND value = '.$value.' AND acquisitionVat = 0 AND status = \''.\asset\Asset::ONGOING.'\'');
+		}
+
+	}
+
+	/**
+	 * La quantité de base d'un prix (`invoicing\Line.packaging`, BT-149) passe de deux à six décimales, comme le prix
+	 * unitaire : une facture reçue qui donne un prix pour 0,125 unité perdait sa ligne, que le module refusait.
+	 */
+	public static function do393(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'invoicingLine') === FALSE
+			or SchemaLib::getColumnType($structureBase, 'invoicingLine', 'packaging') === 'decimal(14,6)'
+		) {
+			return;
+		}
+
+		new \ModuleAdministration('invoicing\Line')->rebuild();
+
+	}
+
+	/**
+	 * Donne sa propre répétition à chaque série dupliquée qui cite encore celle de sa série d'origine, remet les temps passés
+	 * dans la série de leur intervention, et retire les méthodes de travail dont l'action a été supprimée.
+	 *
+	 * Une série pose toutes ses interventions à la création de la répétition : celle d'une copie est donc terminée, et va de sa
+	 * première à sa dernière intervention. Ses semaines posées à part ne servent plus, elles ne se recopient pas.
+	 *
+	 * Chaque requête ne prend que les lignes encore dans l'ancien état. Arrêtée entre une répétition et ses interventions, elle
+	 * laisse une répétition terminée et vide, que rien ne lit, et le rejeu reprend le groupe.
+	 */
+	public static function do392(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(SchemaLib::hasDatabase($structureBase) === FALSE) {
+			return;
+		}
+
+		if(
+			SchemaLib::hasTable($structureBase, 'workMethod')
+			and SchemaLib::hasTable($structureBase, 'workAction')
+		) {
+			SchemaLib::exec('DELETE FROM `'.$structureBase.'`.`workMethod` WHERE action NOT IN (SELECT id FROM `'.$structureBase.'`.`workAction`)');
+		}
+
+		if(SchemaLib::hasTable($structureBase, 'seriesTask') === FALSE) {
+			return;
+		}
+
+		if(SchemaLib::hasTable($structureBase, 'seriesTimesheet')) {
+			SchemaLib::exec('UPDATE `'.$structureBase.'`.`seriesTimesheet` ts JOIN `'.$structureBase.'`.`seriesTask` t ON t.id = ts.task SET ts.series = t.series, ts.cultivation = t.cultivation WHERE NOT (ts.series <=> t.series) OR NOT (ts.cultivation <=> t.cultivation)');
+		}
+
+		if(SchemaLib::hasTable($structureBase, 'seriesRepeat') === FALSE) {
+			return;
+		}
+
+		// Le jour d'une intervention qui n'a que sa semaine est le troisième, comme dans `RepeatLib::createFromTask()`
+		$week = 'IF(m1.status = \'done\', m1.doneWeek, m1.plannedWeek)';
+		$day = 'COALESCE(IF(m1.status = \'done\', m1.doneDate, m1.plannedDate), STR_TO_DATE(CONCAT(LEFT('.$week.', 4), RIGHT('.$week.', 2), \' Wednesday\'), \'%x%v %W\'), m2.start)';
+
+		$cTask = \series\Task::model()
+			->select([
+				'repeat', 'series',
+				'copySeason' => new \Sql('MIN(m1.season)', 'int'),
+				'copyCultivation' => new \Sql('MIN(m1.cultivation)', 'int'),
+				'copyStart' => new \Sql('MIN('.$day.')', 'string'),
+				'copyCurrent' => new \Sql('MAX('.$day.')', 'string')
+			])
+			->join(\series\Repeat::model(), 'm1.`repeat` = m2.id')
+			->where('m1.series <> m2.series')
+			->group(['m1.repeat', 'm1.series'])
+			->getCollection();
+
+		foreach($cTask as $eTask) {
+
+			// Les colonnes se nomment ici : le modèle lirait aussi celles qu'une migration plus récente n'a pas encore ajoutées
+			SchemaLib::exec('
+				INSERT INTO `'.$structureBase.'`.`seriesRepeat`
+					(structure, season, cultivation, series, plant, variety, action, methods, tools, toolsQuantity, toolsRemoved, products, category, description, timeExpected, harvestSize, fertilizer, status, frequency, `precision`, start, current, discrete, stop, completed, createdBy, createdAt)
+				SELECT
+					structure, '.($eTask['copySeason'] ?? 'NULL').', '.($eTask['copyCultivation'] ?? 'NULL').', '.$eTask['series']['id'].', plant, variety, action, methods, tools, toolsQuantity, toolsRemoved, products, category, description, timeExpected, harvestSize, fertilizer, status, frequency, `precision`, \''.$eTask['copyStart'].'\', \''.$eTask['copyCurrent'].'\', JSON_ARRAY(), DATE_FORMAT(\''.$eTask['copyCurrent'].'\', \'%x-W%v\'), 1, createdBy, createdAt
+				FROM `'.$structureBase.'`.`seriesRepeat`
+				WHERE id = '.$eTask['repeat']['id'].'
+			');
+
+			SchemaLib::exec('UPDATE `'.$structureBase.'`.`seriesTask` SET `repeat` = LAST_INSERT_ID() WHERE `repeat` = '.$eTask['repeat']['id'].' AND series = '.$eTask['series']['id']);
+
+		}
+
+	}
+
+	/**
+	 * Le nombre de chaque matériel d'une intervention et le matériel qu'elle retire (chantier materiel, lots Q1 et Q5), sur
+	 * les interventions, leurs répétitions et celles des itinéraires. Rien à reprendre : l'existant n'a ni nombre ni retrait.
+	 *
+	 * Les deux colonnes sont facultatives pour que l'ajout ne recopie pas la table, écritures bloquées pendant ce temps : une
+	 * liste vide par défaut l'imposerait. Une base en création n'a pas encore ces tables, posées ensuite avec leurs colonnes.
+	 */
+	public static function do391(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(SchemaLib::hasDatabase($structureBase) === FALSE) {
+			return;
+		}
+
+		foreach(['sequenceFlow', 'seriesRepeat', 'seriesTask'] as $table) {
+
+			if(
+				SchemaLib::hasTable($structureBase, $table)
+				and SchemaLib::hasColumn($structureBase, $table, 'toolsQuantity') === FALSE
+			) {
+				SchemaLib::exec('ALTER TABLE `'.$structureBase.'`.`'.$table.'` ADD COLUMN toolsQuantity JSON NULL AFTER tools, ADD COLUMN toolsRemoved JSON NULL AFTER toolsQuantity, ALGORITHM=INSTANT');
+			}
+
+		}
+
+	}
+
+	/**
+	 * Le matériel d'une structure rangé dans ses catégories (chantier materiel, lot Q3) : elle reçoit les catégories de toute
+	 * structure, celles de ses ateliers et celles que son matériel appelle, puis tout matériel qui n'est ni supprimé ni un
+	 * produit prend la sienne (`work\ToolCategoryLib::guess()`). Un matériel suivi au carnet que rien d'autre ne range est un
+	 * engin à moteur.
+	 *
+	 * Une structure qui a déjà une catégorie n'est plus à ranger : elle a pu renommer, supprimer ou vider depuis. Tout s'écrit
+	 * donc dans une transaction, sans quoi un arrêt entre les catégories et le matériel laisserait celui-ci sans rangement.
+	 */
+	public static function do390(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'workToolCategory') === FALSE
+			or SchemaLib::hasTable($structureBase, 'workTool') === FALSE
+			or SchemaLib::hasColumn($structureBase, 'workTool', 'category') === FALSE
+			or \work\ToolCategory::model()->whereStructure($eStructure)->exists()
+		) {
+			return;
+		}
+
+		// Lues avant la transaction, dont la première lecture est celle qui verrouille la structure
+		$cAction = \work\Action::model()
+			->select('id', 'fqn', 'name')
+			->whereStructure($eStructure)
+			->getCollection(index: 'id');
+
+		$cTool = \work\Tool::model()
+			->select('id', 'name', 'action', 'routineName')
+			->whereStructure($eStructure)
+			->whereStatus('!=', \work\Tool::DELETED)
+			->getCollection();
+
+		$toolsFollowed = \toolbox\Equipment::model()
+			->whereStructure($eStructure)
+			->whereStatus(\toolbox\Equipment::ACTIVE)
+			->getColumn('tool')
+			->getIds();
+
+		$fqns = \work\ToolCategoryLib::COMMON;
+
+		$cProductionReference = \reference\Production::model()
+			->select(['id', 'fqn'])
+			->getCollection(index: 'id');
+
+		foreach(\structure\Production::model()
+			->whereStructure($eStructure)
+			->whereStatus(\structure\Production::ACTIVE)
+			->getColumn('production')
+			->getIds() as $production) {
+			$fqns = [...$fqns, ...\work\ToolCategoryLib::PRODUCTIONS[$cProductionReference[$production]['fqn']]];
+		}
+
+		$tools = [];
+
+		foreach($cTool as $eTool) {
+
+			if($eTool->isStandaloneRoutine()) {
+				continue;
+			}
+
+			// Une intervention supprimée depuis ne dit plus rien du matériel
+			$eTool['action'] = $cAction[$eTool['action']['id'] ?? 0] ?? new \work\Action();
+
+			$fqn = \work\ToolCategoryLib::guess($eTool) ?? (in_array($eTool['id'], $toolsFollowed, TRUE) ? 'engin' : NULL);
+
+			if($fqn !== NULL) {
+				$tools[$fqn][] = $eTool['id'];
+			}
+
+		}
+
+		\work\ToolCategory::model()->beginTransaction();
+
+		try {
+
+			\work\ToolCategoryLib::createMissing($eStructure, [...$fqns, ...array_keys($tools)]);
+
+			$cToolCategory = \work\ToolCategory::model()
+				->select('id', 'fqn')
+				->whereStructure($eStructure)
+				->getCollection(index: 'fqn');
+
+			foreach($tools as $fqn => $ids) {
+				SchemaLib::exec('UPDATE `'.$structureBase.'`.`workTool` SET category = '.$cToolCategory[$fqn]['id'].' WHERE id IN ('.implode(', ', $ids).')');
+			}
+
+		} catch(\Throwable $e) {
+
+			\work\ToolCategory::model()->rollBack();
+
+			throw $e;
+
+		}
+
+		\work\ToolCategory::model()->commit();
+
+	}
+
+	/**
+	 * Les catégories de matériel d'une structure (`work\ToolCategory`), créées vides, et celle d'un matériel
+	 * (`workTool.category`, chantier materiel, lot Q3) : `do390()` les remplit.
+	 *
+	 * La table et la colonne ont chacune leur garde : arrêtée entre les deux, elle reprend à la colonne.
+	 *
+	 * Une base en création n'a pas encore sa table du journal : `initializeStart()` y pose les tables du package juste après
+	 * (garde de `do326()`).
+	 */
+	public static function do389(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, \securing\Log::model()->getTable()) === FALSE
+		) {
+			return;
+		}
+
+		if(SchemaLib::hasTable($structureBase, 'workToolCategory') === FALSE) {
+			new \ModuleAdministration('work\ToolCategory')->init();
+		}
+
+		if(
+			SchemaLib::hasTable($structureBase, 'workTool')
+			and SchemaLib::hasColumn($structureBase, 'workTool', 'category') === FALSE
+		) {
+			SchemaLib::exec('ALTER TABLE `'.$structureBase.'`.`workTool` ADD COLUMN category INT UNSIGNED NULL AFTER vignette, ADD INDEX workTool_index_0 (category), ALGORITHM=INPLACE, LOCK=NONE');
+		}
+
+	}
+
+	/**
+	 * Les tuiles du paysage autour du plan 3D (`map\Landscape`, chantier 3d-hd, lot L4), créées vides : le cron de nuit les remplit
+	 * en production.
+	 *
+	 * Une base en création n'a pas encore sa table du journal : `initializeStart()` y pose les tables du package juste après
+	 * (garde de `do326()`).
+	 */
+	public static function do388(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, \securing\Log::model()->getTable()) === FALSE
+			or SchemaLib::hasTable($structureBase, 'mapLandscape')
+		) {
+			return;
+		}
+
+		new \ModuleAdministration('map\Landscape')->init();
+
+	}
+
+	/**
+	 * Les semaines et les mois de récolte prévus d'une culture (`series\Cultivation.harvestWeeksExpected` et
+	 * `harvestMonthsExpected`) enregistrés sous des clés sont rangés en listes triées (chantier api, lot semaines-cles).
+	 * `CropLib::getHarvestsFromFlow()` les rendait sous des clés pour un itinéraire dont deux récoltes se chevauchent ou se
+	 * saisissent dans le désordre. L'écran des récoltes de la semaine cherche une récolte prévue dans une liste
+	 * (`CultivationLib::applyExpectedInWeek()`) et ne la trouvait pas : une culture pas encore récoltée y manquait.
+	 *
+	 * Aucune semaine ni aucun mois ne change. Une culture rangée n'est plus lue : rejouée, elle ne trouve rien.
+	 */
+	public static function do387(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'seriesCultivation') === FALSE
+		) {
+			return;
+		}
+
+		$api = \structure\Structure::model()->pdo()->api;
+
+		$cCultivation = \series\Cultivation::model()
+			->select('id', 'harvestWeeksExpected', 'harvestMonthsExpected')
+			->where('\'OBJECT\' IN (JSON_TYPE(harvestWeeksExpected), JSON_TYPE(harvestMonthsExpected))')
+			->getCollection();
+
+		foreach($cCultivation as $eCultivation) {
+
+			foreach(['harvestWeeksExpected', 'harvestMonthsExpected'] as $property) {
+
+				$periods = $eCultivation[$property];
+
+				if($periods === NULL) {
+					continue;
+				}
+
+				// Relu en PHP, un objet aux clés 0, 1, 2 ne se distingue plus d'une liste : les deux valeurs se rangent
+				sort($periods);
+
+				SchemaLib::exec('UPDATE `'.$structureBase.'`.`seriesCultivation` SET '.$property.' = '.$api->quote(json_encode($periods)).' WHERE id = '.$eCultivation['id']);
+
+			}
+
+		}
+
+	}
+
+	/**
+	 * Les relevés bancaires d'un expéditeur et d'un IBAN que la structure a choisi d'ignorer
+	 * (`proof\StatementIgnored`). Seules les bases qui tiennent une comptabilité reçoivent la table.
+	 */
+	public static function do386(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or $eStructure->conf(\structure\Feature::class)['hasAccounting'] === FALSE
+			or SchemaLib::hasTable($structureBase, 'proofStatementIgnored')
+		) {
+			return;
+		}
+
+		new \ModuleAdministration('proof\StatementIgnored')->init();
+
+	}
+
+	/**
+	 * Le relevé bancaire qu'une personne a choisi d'ignorer (`proof\Proof.bankImportRefusal`, valeur `ignored` ajoutée en
+	 * fin de liste de l'enum). Aucun justificatif ne la porte avant elle.
+	 */
+	public static function do385(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'proof') === FALSE
+			or str_contains(SchemaLib::getColumnType($structureBase, 'proof', 'bankImportRefusal'), "'ignored'")
+		) {
+			return;
+		}
+
+		new \ModuleAdministration('proof\Proof')->rebuild();
+
+	}
+
+	/**
+	 * L'avoir remboursé que la plateforme annonçait trop réglé à tort (`invoicing\Invoicing.pdpPaymentStatus`, chantier
+	 * invoicing, lot avoir-rembourse-trop-percu) : un avoir émis se règle en négatif, et son règlement était comparé comme
+	 * celui d'une facture. Il est recalculé comme à la synchronisation, sur les événements enregistrés et sur ce que
+	 * l'avoir déclare déjà réglé : le montant posé ne suffit pas, le second de deux remboursements égaux n'y étant pas
+	 * compté. Un avoir trop remboursé le reste.
+	 *
+	 * Un émetteur type parfois en facture un avoir aux totaux négatifs, que leur signe désigne alors.
+	 *
+	 * Sans événement neuf, la synchronisation ne relit que les règlements absents ou annoncés en partie, qui lui sont
+	 * laissés. Rien n'est demandé à la plateforme et aucun règlement n'est créé. Rejouée, elle rend les mêmes valeurs.
+	 */
+	public static function do384(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'invoicing') === FALSE
+			or \invoicing\PlatformLib::exists() === FALSE
+		) {
+			return;
+		}
+
+		$cInvoicing = \invoicing\Invoicing::model()
+			->select([
+				'id', 'direction', 'type', 'date',
+				'priceIncludingVat', 'netPriceIncludingVat', 'amountDueForPayment', 'paymentDepositAmount',
+			])
+			->wherePdpPaymentStatus(\invoicing\Invoicing::OVERPAID)
+			->or(
+				fn() => $this->whereType('IN', \invoicing\InvoicingSetting::CREDIT_NOTE_TYPE_CODES),
+				fn() => $this->wherePriceIncludingVat('<', 0),
+			)
+			->getCollection();
+
+		foreach($cInvoicing as $eInvoicing) {
+			\invoicing\PlatformLib::updatePdpPaymentStatus($eInvoicing);
+		}
+
+	}
+
+	/**
+	 * Les notifications d'une ferme qui rejoint un groupe (`structure-producer-joined`, chantier agriculture, lot
+	 * R-productions-liens, L1 temps (a)) citent ses ateliers par leur id au référentiel, sous `productionIds`, à côté des
+	 * fqn de `productions` que l'écran lit encore. Les ids sont ceux que `migration/2026-12-19-productions-ids-production`
+	 * aligne sur la production. Rejouée, elle saute les notifications qui portent déjà la clé.
+	 */
+	public static function do383(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'notification') === FALSE
+		) {
+			return;
+		}
+
+		$api = \structure\Structure::model()->pdo()->api;
+
+		$cNotification = \notification\Notification::model()
+			->select('id', 'content')
+			->whereType(\structure\NotificationLib::PRODUCER_JOINED)
+			->getCollection();
+
+		foreach($cNotification as $eNotification) {
+
+			$content = $eNotification['content'];
+
+			if(array_key_exists('productionIds', $content)) {
+				continue;
+			}
+
+			$content['productionIds'] = [];
+
+			foreach($content['productions'] as $fqn) {
+
+				// Lu en base à chaque fqn, et non par `getAll()`, dont le cache survit à la base de travail d'une
+				// migration éprouvée (`redirectModules()`).
+				$eProduction = \reference\ProductionLib::getByFqn($fqn);
+
+				if($eProduction->notEmpty()) {
+					$content['productionIds'][] = $eProduction['id'];
+				}
+
+			}
+
+			SchemaLib::exec('UPDATE `'.$structureBase.'`.`notification` SET content = '.$api->quote(json_encode($content, JSON_UNESCAPED_UNICODE)).' WHERE id = '.$eNotification['id']);
+
+		}
+
+	}
+
+	/**
+	 * La culture au référentiel du ministère qu'une structure choisit pour une variété (`plant\Variety.oepp`, chantier prod,
+	 * lot phyto-oepp), que le registre phytosanitaire sort à la place de celle de l'espèce. Une variété rattachée au
+	 * référentiel suit la sienne (`migration/2026-12-18-phyto-oepp`) et ne reçoit rien ; une laitue ou une courge que la
+	 * structure a nommée elle-même reçoit le type que son nom désigne (`\reference\OeppLib::guessVariety()`), que la
+	 * structure peut changer sur la variété. Les deux lectures restent distinctes : une requête ne joint jamais la base
+	 * commune et celle de la structure.
+	 */
+	public static function do379(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'plantVariety') === FALSE
+			or SchemaLib::hasColumn($structureBase, 'plantVariety', 'oepp')
+		) {
+			return;
+		}
+
+		SchemaLib::exec('ALTER TABLE `'.$structureBase.'`.`plantVariety` ADD COLUMN oepp INT UNSIGNED NULL AFTER reference, ALGORITHM=INSTANT');
+
+		$cPlantReference = \reference\Plant::model()
+			->select('id', 'fqn')
+			->whereFqn('IN', array_keys(\reference\OeppLib::VARIETY_TYPES))
+			->getCollection(index: 'id');
+
+		if($cPlantReference->empty()) {
+			return;
+		}
+
+		$cPlant = \plant\Plant::model()
+			->select('id', 'reference')
+			->whereReference('IN', $cPlantReference->getIds())
+			->getCollection(index: 'id');
+
+		if($cPlant->empty()) {
+			return;
+		}
+
+		$cVariety = \plant\Variety::model()
+			->select('id', 'name', 'plant')
+			->wherePlant('IN', $cPlant->getIds())
+			->whereReference(NULL)
+			->getCollection();
+
+		foreach($cVariety as $eVariety) {
+
+			$plantFqn = $cPlantReference[$cPlant[$eVariety['plant']['id']]['reference']['id']]['fqn'];
+			$oepp = \reference\OeppLib::guessVariety($plantFqn, $eVariety['name']);
+
+			if($oepp !== NULL) {
+				SchemaLib::exec('UPDATE `'.$structureBase.'`.`plantVariety` SET oepp = '.$oepp.' WHERE id = '.$eVariety['id']);
+			}
+
+		}
+
+	}
+
+	/**
+	 * La recopie chez la structure des espèces élevées du référentiel qu'elle n'a pas (`animal\SpeciesLib::duplicateMissing()`,
+	 * chantier agriculture, lot E1-especes), une fois `animalSpecies` créée par `do380()`. Avant le script
+	 * `migration/2026-12-18-elevage-referentiel`, le référentiel manque et elle ne fait rien : le script reprend ensuite les
+	 * bases qui portent la table. Rejouée, elle saute ce que la structure porte déjà, par `fqn` et par nom.
+	 */
+	public static function do382(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, 'animalSpecies') === FALSE
+		) {
+			return;
+		}
+
+		\animal\SpeciesLib::duplicateMissing($eStructure);
+
+	}
+
+	/**
+	 * Les races élevées d'une structure (`animal\Breed`, chantier agriculture, lot E1-especes), créées vides.
+	 *
+	 * Une base en création n'a pas encore sa table du journal : `initializeStart()` y pose les tables du package juste
+	 * après (garde de `do326()`).
+	 */
+	public static function do381(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, \securing\Log::model()->getTable()) === FALSE
+			or SchemaLib::hasTable($structureBase, 'animalBreed')
+		) {
+			return;
+		}
+
+		new \ModuleAdministration('animal\Breed')->init();
+
+	}
+
+	/**
+	 * Les espèces élevées d'une structure (`animal\Species`, chantier agriculture, lot E1-especes), créées vides :
+	 * `do382()` y recopie le référentiel.
+	 *
+	 * Une base en création n'a pas encore sa table du journal : `initializeStart()` y pose les tables du package juste
+	 * après (garde de `do326()`).
+	 */
+	public static function do380(\structure\Structure $eStructure, string $base, string $structureBase) {
+
+		if(
+			SchemaLib::hasDatabase($structureBase) === FALSE
+			or SchemaLib::hasTable($structureBase, \securing\Log::model()->getTable()) === FALSE
+			or SchemaLib::hasTable($structureBase, 'animalSpecies')
+		) {
+			return;
+		}
+
+		new \ModuleAdministration('animal\Species')->init();
+
+	}
 
 	/**
 	 * Le relevé bancaire reçu en justificatif (`proof\Proof`, chantier pieces-justificatives, lot releve-par-email) :
 	 * la nature `bank-statement` s'ajoute en fin de liste de l'enum, avec `bankImport`, l'import qu'il fait naître dans
 	 * la banque, et `bankImportRefusal`, ce qui l'a retenu. Aucun justificatif ne les porte avant elle. Jouée, elle se
-	 * reconnaît à la dernière valeur de `bankImportRefusal`.
+	 * reconnaît à la valeur `imported` de `bankImportRefusal`.
 	 */
 	public static function do378(\structure\Structure $eStructure, string $base, string $structureBase) {
 
@@ -481,8 +1532,8 @@ Class MigrateLib {
 
 				$identifier = (string)($line['identifier'] ?? '');
 
-				// Un identifiant en double garde sa première ligne, comme la réception, qui ignore la suivante
-				// (`invoicing\LineLib::createIgnore()`)
+				// Un identifiant en double désigne sa première ligne : les suivantes n'étaient pas écrites, ou portent
+				// leur rang (`invoicing\Line::getIdentifierByRank()`) et leur période depuis la réception
 				if(array_key_exists($identifier, $periods)) {
 					continue;
 				}

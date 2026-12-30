@@ -13,29 +13,6 @@ div.analyze-plant-cycle-panel {
 	background-color: var(--background);
 }
 
-@media (max-width: 991px) {
-
-	table.analyze-plant-summary {
-		width: max-content;
-		min-width: 100%;
-	}
-
-}
-
-@media (max-width: 575px) {
-
-	table.analyze-plant-summary th:first-child,
-	table.analyze-plant-summary td:first-child {
-		max-width: 200px;
-		line-height: 1.2;
-	}
-
-}
-
-thead.analyze-plant-summary-developed th {
-	padding-top: 2rem;
-}
-
 th.analyze-plant-area-season {
 	text-align: right;
 	width: 6rem;

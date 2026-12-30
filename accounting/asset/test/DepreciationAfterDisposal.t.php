@@ -234,7 +234,7 @@ class DepreciationAfterDisposalTest extends SaleFixtureTest {
 
 		// Sans build() : le formulaire de dépréciation borne le montant par la valeur à la clôture, que le décor
 		// pose lui-même, et l'exercice clos qu'il vise n'accepte plus de saisie.
-		DepreciationLib::create(new Depreciation([
+		self::depreciateBeforeClosing(new Depreciation([
 			'asset' => AssetLib::getById($eAsset['id']),
 			'financialYear' => $eFinancialYear,
 			'amount' => $amount,

@@ -3,13 +3,36 @@ td.customer-item-year-before {
 	font-size: 0.8rem;
 }
 
-/* La liste des clients, sur le socle des listes de pièces (util-list-cards) : au bureau, le contact garde ses lignes
-   entières. */
+/* La liste des clients, sur le socle des listes de pièces (util-list-cards) : au bureau, le nom et le contact se partagent
+   la place que laissent les autres colonnes, en td-min-content. */
 @media (min-width: 768px) {
+
+	/* Le nom et l'adresse e-mail se partagent la place selon leur longueur. Un nom a des espaces où passer à la ligne, une
+	   adresse n'en a pas : au-delà de ce plafond, un nom plus long ne prend plus rien au contact. */
+	.customer-list-table .customer-list-name {
+		min-width: var(--cell-fill-min-width);
+		max-width: calc(2.5 * var(--cell-fill-min-width));
+		overflow-wrap: anywhere;
+	}
+
+	/* Les groupes se coupent à la largeur du nom, ils n'élargissent pas sa colonne. */
+	.customer-list-table .customer-list-marks {
+		contain: inline-size;
+	}
 
 	.customer-list-table .customer-list-contact {
 		min-width: 15rem;
-		white-space: nowrap;
+	}
+
+	/* Quand aucun client n'a de contact, la colonne vide garde ce plancher et le nom prend la place. */
+	.customer-list-table:not(:has(.customer-list-contact > *)) .customer-list-contact {
+		width: 1%;
+	}
+
+	/* anywhere et non break-word, que pose .util-with-icon : une adresse se coupe plutôt que de pousser la roue hors de la
+	   page, qui la rogne sans barre. */
+	.customer-list-table .customer-list-contact > .util-with-icon > .asset-icon + * {
+		overflow-wrap: anywhere;
 	}
 
 	/* Le numéro de la seconde ligne est celui du téléphone : seul, il ne justifie pas la ligne au bureau. */

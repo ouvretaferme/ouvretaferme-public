@@ -1,7 +1,7 @@
 <?php
 new AdaptativeView('manage', function($data, DynamicTemplate $t) {
 
-	$t->title = s("Les clés API de {value}", $data->eStructure['name']);
+	$t->title = s("Intégrations · {value}", $data->eStructure['name']);
 
 	if($t instanceof StructureTemplate) {
 		$t->nav = 'data';
@@ -10,7 +10,7 @@ new AdaptativeView('manage', function($data, DynamicTemplate $t) {
 
 	$title = s("Intégrations").'<span class="util-stamp ml-1">'.s("Bêta").'</span>';
 
-	// Un groupe atteint la page par la tête de son paramétrage, sous la rubrique « Paramétrage ».
+	// Un groupe atteint la page par l'onglet Intégrations de son paramétrage, sous la rubrique « Paramétrage ».
 	// Le titre reste celui de la ferme : c'est un écran à part, pas une section de ce paramétrage, et le
 	// retour y ramène. Une ferme y arrive par son menu de données, qui reste ouvert à côté.
 	if($t instanceof CommunityCommonTemplate) {

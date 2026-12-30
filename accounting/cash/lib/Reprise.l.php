@@ -529,10 +529,7 @@ class RepriseLib {
 		return [
 			'reconciled' => TransactionLib::reconciliateWaitingByPayment($eRegister) + TransactionLib::reconciliateWaitingBySameDay($eRegister) + TransactionLib::reconciliateWaitingBySum($eRegister),
 			'refunded' => TransactionLib::reconciliateWaitingRefunds($eRegister),
-			'payoutReconciled' => TransactionLib::reconciliateWaitingPayouts($eRegister) + TransactionLib::reconciliateManualPayouts($eRegister),
-			'attached' => TransactionLib::attachExistingCash($eRegister),
-			'cashed' => TransactionLib::importReconciledInCash($eRegister),
-		];
+		] + TransactionLib::reconciliatePayouts($eRegister);
 
 	}
 

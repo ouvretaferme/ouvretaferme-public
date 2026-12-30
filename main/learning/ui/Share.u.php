@@ -47,11 +47,14 @@ class ShareUi {
 
 	/**
 	 * L'avancement avec les mots de la bande de la carte (`ProgressUi::getBand()`), sans sa barre :
-	 * une ligne de tuile n'en a pas la place. Une formation sans leçon n'a rien à suivre.
+	 * une ligne de tuile n'en a pas la place. Une formation sans leçon n'a rien à suivre, et une
+	 * formation que le compte encadre sans y avoir de place le dit, comme sa carte.
 	 */
 	private function getDashboardProgress(Course $eCourse): string {
 
-		if($eCourse->isDone()) {
+		if($eCourse['supervised']) {
+			$progress = s("Vous encadrez");
+		} else if($eCourse->isDone()) {
 			$progress = s("Suivie en entier");
 		} else if($eCourse['lessons'] === 0) {
 			return '';
@@ -78,7 +81,7 @@ class ShareUi {
 
 		$form = new \util\FormUi();
 
-		$h = '<p>'.s("Les stagiaires des promotions cochées trouvent la formation dans « Mes formations ». Les membres de l'équipe la voient toujours.").'</p>';
+		$h = '<p>'.s("Les stagiaires des promotions cochées peuvent suivre la formation. Les membres de l'équipe la voient toujours.").'</p>';
 
 		$h .= $form->hidden('id', $eCourse);
 
@@ -99,7 +102,7 @@ class ShareUi {
 				$h .= $this->getSection($form, $eSection);
 			}
 
-			$h .= '<p class="util-annotation">'.s("Sans échéance, elle reste ouverte.").'</p>';
+			$h .= '<p class="util-annotation">'.s("Sans échéance, la formation reste ouverte.").'</p>';
 
 		}
 
@@ -365,7 +368,7 @@ class ShareUi {
 		$content = $form->checkbox('section[]', $id, [
 			'checked' => $checked,
 			'onclick' => 'LearningShare.toggle(this)',
-			'callbackLabel' => fn($input) => $input.' '.s("Ouvrir la formation à cette promotion")
+			'callbackLabel' => fn($input) => $input.' '.s("Formation ouverte à cette promotion")
 		]);
 
 		$content .= $form->inputGroup(

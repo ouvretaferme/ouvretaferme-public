@@ -51,8 +51,10 @@ $createElement = function() use($getKind): \learning\EnrollmentQuestion {
 			throw new NotExpectedAction('Replaces');
 		}
 
-		// La question remplacée se contrôle à la construction de `replaces` (`EnrollmentQuestion::properties()`).
-		$eEnrollmentQuestionReplaced = \learning\EnrollmentQuestionLib::getById($replaces)->validate();
+		// Le panneau montre la question remplacée avant toute construction : elle est du réseau de la
+		// formation dès la lecture. Le reste se contrôle à la construction de `replaces`
+		// (`EnrollmentQuestion::properties()`).
+		$eEnrollmentQuestionReplaced = \learning\EnrollmentQuestionLib::getById($replaces)->validateProperty('community', $eStructureCommunity);
 
 		return \learning\EnrollmentQuestionLib::getReplacementElement($eCourse, $eEnrollmentQuestionReplaced);
 
@@ -66,6 +68,7 @@ new Page()
 	->post('doCreate', function($data) use($createElement) {
 
 		$eEnrollmentQuestion = $createElement()->validate('canCreate', 'acceptCreate');
+		$eEnrollmentQuestionReplaced = $eEnrollmentQuestion['replaces'];
 
 		$fw = new FailWatch();
 
@@ -74,6 +77,14 @@ new Page()
 		$cEnrollmentChoice = \learning\EnrollmentChoiceLib::buildForQuestion($eEnrollmentQuestion, POST('choices', 'array', []));
 
 		$fw->validate();
+
+		// Le crayon ouvert puis enregistré tel quel ne modifie rien : la formation garde la question du réseau.
+		if(
+			$eEnrollmentQuestionReplaced->notEmpty() and
+			\learning\EnrollmentQuestionLib::isReplacementSame($eEnrollmentQuestion, $cEnrollmentChoice, $eEnrollmentQuestionReplaced)
+		) {
+			throw new ReloadAction('learning', 'EnrollmentQuestion::updated');
+		}
 
 		\learning\EnrollmentQuestionLib::create($eEnrollmentQuestion, $cEnrollmentChoice);
 
@@ -131,7 +142,7 @@ new Page()
 
 		$fw = new FailWatch();
 
-		\learning\EnrollmentQuestionLib::updatePositions($eStructureCommunity, $kind, array_map(intval(...), $positions));
+		\learning\EnrollmentQuestionLib::updatePositions($eStructureCommunity, $kind, $positions);
 
 		$fw->validate();
 

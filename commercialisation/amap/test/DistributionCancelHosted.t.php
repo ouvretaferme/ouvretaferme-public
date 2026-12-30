@@ -28,7 +28,15 @@ namespace amap;
  *    déductions, l'annulation ne lui retirant rien ;
  * 9. une sélection d'une seule date ouvre le panneau de la date ;
  * 10. un report encore posté, par un panneau ouvert avant le retrait, ne reporte rien : la date est
- *     annulée, son panier déduit, et aucune livraison n'est reportée.
+ *     annulée, son panier déduit, et aucune livraison n'est reportée ;
+ * 11. un panier que son adhérent a déplacé ne tient plus à la date qu'il a quittée : annulée par le bureau ou par
+ *     le producteur, elle ne le déduit pas, ne prévient pas l'adhérent, et le panier reste payé et servi à sa date
+ *     d'accueil, sur la fiche comme sur la feuille. Rétablie, elle ne change rien pour lui. Sortie de la période
+ *     du contrat, elle ne se compte plus, ni au montant ni dans la grille ;
+ * 12. la date d'accueil annulée à son tour, avant, après ou du même geste que la date quittée, retire ce panier une
+ *     seule fois ;
+ * 13. la date quittée annulée ferme le retour sur l'absence, et une absence ne se pose plus sur une date annulée
+ *     depuis la lecture de l'écran.
  *
  * `SendLib::send()` n'écrit aucune ligne pour une adresse hors de `MailSetting::$devSendOnly`, vidé
  * le temps de chaque méthode : ce qui s'observe est ce que l'annulation a remis, qu'elle laisse sur
@@ -140,6 +148,278 @@ class DistributionCancelHostedTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals([SubscriptionDistribution::ABSENT, $this->nth($cDistribution, 5)['id']], [$eSubscriptionDistribution['status'], $eSubscriptionDistribution['postponedTo']['id']], 'l\'absence reportée sur la date annulée ne part pas à la distribution suivante, ou n\'est plus une absence');
 		$this->assertEquals(round($due - 12.5, 2), $this->due($eSubscription), 'l\'annulation retire le panier de l\'absence reportée');
+
+	}
+
+	/** Point 11, par le bureau. La jumelle, présente partout, perd son panier du jour : c'est le témoin. */
+	public function testABasketMovedByItsMemberSurvivesTheDateItLeft(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->walletScene('Rita');
+
+		$eSubscriptionTwin = $this->engage($this->sceneAmap, $eContract, $this->customer($this->sceneAmap, 'Alma', email: 'zztest.alma@example.org'), $this->sceneProduct, $this->scenePoint, $cDistribution);
+
+		$eDistributionOrigin = $this->nth($cDistribution, 3);
+		$eDistributionHost = $this->nth($cDistribution, 4);
+
+		$this->host($eContract, [$eSubscription], $eDistributionOrigin, $eDistributionHost);
+
+		$due = $this->due($eSubscription);
+
+		$this->assertEquals($due, $this->due($eSubscriptionTwin), 'témoin : le report change le montant');
+
+		$data = $this->panelData($eDistributionOrigin);
+
+		$this->assertEquals([$this->lineOf($eSubscriptionTwin, $eDistributionOrigin)['id']], array_values($data->cSubscriptionDistributionDeducted->getIds()), 'le panneau de la date quittée déduit le panier déplacé, ou pas celui de la jumelle');
+		$this->assertEquals(1, $data->e['customers'], 'le panneau compte l\'adhérente qui a quitté la date');
+
+		$recipients = array_column($this->cancelNotified([$eDistributionOrigin])->first()['mailsNotified'], 0);
+
+		$this->assertFalse(in_array('zztest.rita@example.org', $recipients, TRUE), 'l\'annulation écrit à l\'adhérente qui avait déplacé son panier');
+		$this->assertTrue(in_array('zztest.alma@example.org', $recipients, TRUE), 'témoin : l\'annulation n\'écrit pas à l\'adhérente présente');
+
+		$this->assertMovedKept($eContract, $eSubscription, $eDistributionHost, $due, 'date quittée annulée par le bureau');
+		$this->assertEquals(round($due - 12.5, 2), $this->due($eSubscriptionTwin), 'témoin : l\'annulation ne déduit pas le panier de la jumelle');
+
+		$this->assertFalse($this->fullLineOf($eSubscription, $eDistributionOrigin)->acceptKeep(), 'le retour sur l\'absence s\'ouvre sur une date annulée');
+		$this->assertEquals([$this->lineOf($eSubscriptionTwin, $eDistributionOrigin)['id']], array_values(SubscriptionDistributionLib::getReturnedByDistribution($eDistributionOrigin)->getIds()), 'rétablir la date compte le panier qui n\'y revient pas');
+
+		$this->connect(self::USER);
+
+		DistributionLib::restoreCollection(DistributionLib::getByIds([$eDistributionOrigin['id']]));
+
+		$this->assertMovedKept($eContract, $eSubscription, $eDistributionHost, $due, 'date quittée rétablie');
+
+	}
+
+	/** Point 11, par le producteur, pour un panier avancé. */
+	public function testABasketAdvancedByItsMemberSurvivesTheDeliveryItLeft(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->walletScene('Rita');
+
+		$eDistributionOrigin = $this->nth($cDistribution, 4);
+		$eDistributionHost = $this->nth($cDistribution, 3);
+
+		$this->host($eContract, [$eSubscription], $eDistributionOrigin, $eDistributionHost);
+
+		$due = $this->due($eSubscription);
+
+		$this->connect($this->userProducer);
+
+		$eProducer = $this->producer($eContract);
+		$input = ['id' => $eProducer['producer']['id'], 'producer' => $eProducer['id'], 'distribution' => $eDistributionOrigin['id']];
+
+		$this->assertTrue($this->producerPanelData($eContract, $eDistributionOrigin)['cSubscriptionDistributionDeducted']->empty(), 'le panneau du producteur déduit le panier déplacé');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/index:doCancelDelivery', $input + ['message' => '']), 'l\'annulation de la livraison est refusée');
+
+		$this->assertMovedKept($eContract, $eSubscription, $eDistributionHost, $due, 'livraison quittée annulée par le producteur');
+
+	}
+
+	/** Point 12, la date d'accueil après la date quittée. La dernière date ne laisse aucune suite : le panier est déduit. */
+	public function testAMovedBasketIsDeductedOnceWhenItsHostFalls(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->walletScene('Rita');
+
+		$eDistributionOrigin = $this->nth($cDistribution, 3);
+		$eDistributionHost = $this->nth($cDistribution, 7);
+
+		$this->host($eContract, [$eSubscription], $eDistributionOrigin, $eDistributionHost);
+
+		$due = $this->due($eSubscription);
+
+		$this->cancelNotified([$eDistributionOrigin]);
+
+		$this->assertEquals($due, $this->due($eSubscription), 'l\'annulation de la date quittée déduit le panier déplacé');
+
+		$this->cancelNotified([$eDistributionHost]);
+
+		// Le panier de la date et celui qu'elle accueillait
+		$this->assertEquals(round($due - 25, 2), $this->due($eSubscription), 'le panier déplacé n\'est pas déduit une fois quand sa date d\'accueil est annulée après');
+
+	}
+
+	/** Point 12, la date d'accueil avant la date quittée. */
+	public function testAMovedBasketDeductedWithItsHostIsNotDeductedAgain(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->walletScene('Rita');
+
+		$eDistributionOrigin = $this->nth($cDistribution, 3);
+		$eDistributionHost = $this->nth($cDistribution, 7);
+
+		$this->host($eContract, [$eSubscription], $eDistributionOrigin, $eDistributionHost);
+
+		$due = $this->due($eSubscription);
+
+		$this->cancelNotified([$eDistributionHost]);
+		$this->assertEquals(round($due - 25, 2), $this->due($eSubscription), 'témoin : la date d\'accueil annulée ne déduit pas ses deux paniers');
+
+		$this->cancelNotified([$eDistributionOrigin]);
+		$this->assertEquals(round($due - 25, 2), $this->due($eSubscription), 'la date quittée, annulée ensuite, déduit le panier une seconde fois');
+
+	}
+
+	/** Point 12, les deux dates du même geste. */
+	public function testAMovedBasketLeavesOnceWithBothItsDates(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->walletScene('Rita');
+
+		$eDistributionOrigin = $this->nth($cDistribution, 6);
+		$eDistributionHost = $this->nth($cDistribution, 7);
+
+		$this->host($eContract, [$eSubscription], $eDistributionOrigin, $eDistributionHost);
+
+		$due = $this->due($eSubscription);
+
+		$this->cancelNotified([$eDistributionOrigin, $eDistributionHost]);
+
+		$this->assertEquals(round($due - 25, 2), $this->due($eSubscription), 'les deux dates annulées du même geste ne déduisent pas deux paniers');
+
+	}
+
+	/** Point 11, bornes de la période : un contrat raccourci après coup laisse dehors la date quittée, annulée ou non. */
+	public function testAMovedBasketLeftOutsideThePeriodIsNotCounted(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->walletScene('Rita');
+
+		$eDistributionFirst = $this->nth($cDistribution, 1);
+		$eDistributionLast = $this->nth($cDistribution, 6);
+
+		$this->host($eContract, [$eSubscription], $eDistributionFirst, $this->nth($cDistribution, 2));
+		$this->host($eContract, [$eSubscription], $eDistributionLast, $this->nth($cDistribution, 5));
+
+		$this->cancelNotified([$eDistributionFirst, $eDistributionLast]);
+
+		$period = ['startAt' => $eContract['startAt'], 'endAt' => $eContract['endAt']];
+
+		foreach([
+			'début repoussé après la première date quittée' => ['startAt' => $this->getDeliveryDate($this->nth($cDistribution, 2))],
+			'fin avancée avant la dernière date quittée' => ['endAt' => $this->getDeliveryDate($this->nth($cDistribution, 5))]
+		] as $case => $values) {
+
+			$this->tune($eContract, $values + $period);
+
+			$eContractRead = $this->readGrid($eContract);
+			$eSubscriptionRead = $eContractRead['cSubscription'][$eSubscription['id']];
+
+			// Deux dates sortent de la période de chaque côté : celle que Rita a quittée, et sa voisine.
+			$this->assertEquals(2, $eSubscriptionRead['distributionsOutside'], $case.' : la grille ne dit pas la date quittée hors de la période');
+			$this->assertEquals([75.0, 75.0], [$this->due($eSubscription), round($eSubscriptionRead['amount'], 2)], $case.' : le montant ou la grille compte la date quittée');
+			$this->assertEquals($eContractRead['cDistribution']->getIds(), array_keys($eContractRead['absents']), $case.' : la grille range une absence sous une date qui n\'y est pas');
+
+		}
+
+	}
+
+	/** Point 13. La ligne se lit avant l'annulation, comme par l'écran resté ouvert. */
+	public function testAnAbsenceIsJudgedOnTheDateAsItIsNow(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription, $cDistribution] = $this->walletScene('Rita');
+
+		$this->tune($eContract, ['absence' => Contract::POSTPONE]);
+
+		$eProducer = $this->producer($eContract);
+		$eDistributionHost = $this->nth($cDistribution, 6);
+
+		foreach([
+			'annulée par le bureau' => [$this->nth($cDistribution, 3), fn(Distribution $eDistribution) => $this->cancelNotified([$eDistribution])],
+			'annulée par le producteur' => [$this->nth($cDistribution, 4), function(Distribution $eDistribution) use($eProducer): void {
+				$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/index:doCancelDelivery', ['id' => $eProducer['producer']['id'], 'producer' => $eProducer['id'], 'distribution' => $eDistribution['id'], 'message' => '']), 'témoin : l\'annulation de la livraison est refusée');
+			}]
+		] as $case => [$eDistribution, $cancel]) {
+
+			$this->connect($this->userProducer);
+
+			$eSubscriptionDistribution = $this->fullLineOf($eSubscription, $eDistribution);
+
+			$cancel($eDistribution);
+
+			$this->connect($this->userProducer);
+
+			$fw = new \FailWatch();
+
+			try {
+				SubscriptionDistributionLib::absent($eSubscriptionDistribution, ['postponedTo' => (string)$eDistributionHost['id']]);
+			} catch(\FailAction) {
+			}
+
+			$this->assertTrue($fw->has('SubscriptionDistribution::absent.refused'), 'une absence se pose sur une date '.$case.' depuis la lecture');
+			$this->assertEquals(SubscriptionDistribution::KEPT, $this->lineOf($eSubscription, $eDistribution)['status'], 'le refus a écrit l\'absence sur une date '.$case);
+
+		}
+
+	}
+
+	/** Le panier déplacé reste payé, servi à sa date d'accueil avec celui du jour, et la fiche ne le dit ni annulé ni sorti du contrat. */
+	private function assertMovedKept(Contract $eContract, Subscription $eSubscription, Distribution $eDistributionHost, float $due, string $case): void {
+
+		$this->assertEquals($due, $this->due($eSubscription), $case.' : le panier déplacé est déduit du montant');
+		$this->assertEquals(2, $this->sheetRow($eContract, $eDistributionHost, $eSubscription)['cSubscriptionDistributionServed']->count(), $case.' : la feuille ne sert plus le panier déplacé');
+
+		$this->connect($this->userProducer);
+
+		$eSubscriptionRead = $this->viewData('ferme/'.$this->structureFirst.'/amap/'.$eContract['producer']['id'].'/souscriptions/'.$eSubscription['id'])->eSubscription;
+
+		$this->assertEquals($due, round($eSubscriptionRead['amount'], 2), $case.' : la fiche dit un autre montant');
+
+		$cSubscriptionDistributionMoved = SubscriptionDistributionLib::getBySubscription($eSubscriptionRead)->find(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution->isMoved());
+
+		$this->assertEquals([FALSE], array_values($cSubscriptionDistributionMoved->makeArray(fn(SubscriptionDistribution $eSubscriptionDistribution) => $eSubscriptionDistribution->isWithdrawn())), $case.' : la ligne du panier déplacé se dit sortie du contrat');
+
+		$cSubscriptionHome = SubscriptionLib::getByAmapAndCustomer($this->sceneAmap, $eSubscription['customer']);
+
+		SubscriptionDistributionLib::fillSubscriptions($cSubscriptionHome);
+
+		foreach([
+			'la grille du contrat' => $this->readGrid($eContract)['cSubscription'][$eSubscription['id']],
+			'la carte de l\'adhérente' => $cSubscriptionHome->first()
+		] as $place => $eSubscriptionShown) {
+			$this->assertEquals(
+				[$due, 0, 0],
+				[round($eSubscriptionShown['amount'], 2), $eSubscriptionShown['distributionsCanceled'], $eSubscriptionShown['distributionsOutside']],
+				$case.' : '.$place.' compte le panier déplacé parmi les dates annulées ou hors de la période'
+			);
+		}
+
+	}
+
+	/** Le contrat avec les comptes de sa grille. */
+	private function readGrid(Contract $eContract): Contract {
+
+		$eContractRead = ContractLib::getById($eContract['id'], Contract::getSelection());
+		$eContractRead['cDistribution'] = ContractLib::getDistributionsByContract($eContractRead);
+		$eContractRead['cSubscription'] = SubscriptionLib::getByContract($eContractRead);
+
+		SubscriptionDistributionLib::fillPeriod($eContractRead);
+
+		return $eContractRead;
 
 	}
 
@@ -288,7 +568,7 @@ class DistributionCancelHostedTest extends SubscriptionFixtureTest {
 		$this->assertTrue($data->cDistributionHeld->empty(), 'témoin : le producteur livre encore une date');
 		$this->assertEquals($cDistribution->count(), $data->cDistributionCanceled->count(), 'le producteur sans date ne reçoit pas ses dates annulées');
 
-		$held = new DistributionUi()->getHeld($data->eProducer, $data->eDistributionNext, $data->cDistributionCanceled, $data->months, $data->cDistributionDesignable, $data->cDistributionAdded);
+		$held = new DistributionUi()->getHeld($data->eProducer, $data->eDistributionNext, $data->cDistributionCanceled, $data->months, $data->cDistributionDesignable, $data->cDistributionAdded, $data->eDistributionLast, $data->past, $data->hasPast);
 
 		$this->assertTrue($held !== '', 'la liste du producteur sans date ne se rend pas');
 
@@ -319,6 +599,11 @@ class DistributionCancelHostedTest extends SubscriptionFixtureTest {
 		DistributionHolderLib::cancelDelivery($eDistributionHolder, ['message' => '']);
 
 		$this->assertEquals(['zztest.basile@example.org', $this->sceneAmap['legalEmail']], array_column($eDistributionHolder['mailsNotified'], 0), 'l\'annulation du producteur n\'écrit pas à l\'adhérent puis au bureau');
+		$this->assertEquals(
+			[$this->sceneAmap['legalEmail'], $this->getStructure($this->structureFirst)['legalEmail']],
+			array_column($eDistributionHolder['mailsNotified'], 2),
+			'l\'adhérent qui répond n\'écrit pas à l\'AMAP, ou le bureau au producteur'
+		);
 
 	}
 

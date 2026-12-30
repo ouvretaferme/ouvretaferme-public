@@ -293,35 +293,14 @@ class TaskSelectGroupTest extends \Test {
 			process.stdout.write(JSON.stringify(results));
 		';
 
-		[$results, $trace] = $this->runNode($script);
+		['output' => $output, 'errors' => $errors] = $this->runProgram(['node', '-'], ['PATH' => getenv('PATH')], $script);
+		$results = json_decode($output, TRUE);
 
-		if($this->assertTrue(is_array($results) and count($results) === count($cases), 'node rend son résultat : '.$trace) === FALSE) {
+		if($this->assertTrue(is_array($results) and count($results) === count($cases), 'node rend son résultat : '.$output.$errors) === FALSE) {
 			return NULL;
 		}
 
 		return $results;
-
-	}
-
-	/**
-	 * Le script part par l'entrée standard de node, la commande ne se compose que de littéraux
-	 * (`ShellCommandSentinel`), comme dans `TimeRule.t.php`.
-	 */
-	private function runNode(string $script): array {
-
-		$process = proc_open(['node', '-'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-
-		fwrite($pipes[0], $script);
-		fclose($pipes[0]);
-
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
-
-		return [json_decode($output, TRUE), $output.$errors];
 
 	}
 

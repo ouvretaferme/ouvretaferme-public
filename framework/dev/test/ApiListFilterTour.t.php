@@ -23,20 +23,25 @@ namespace dev;
  *   intégrateur le 05/12. Les semaines de la paire sont prises à cheval sur deux années (2026-W52 avant
  *   2027-W01). Étiquettes `inversée` et `égale`.
  *
+ * Un filtre booléen se joue aussi tel que la référence le publie : `true` rend ce que rend `1`, et `false` ce que
+ * rend `0`. Étiquettes `true` et `false`.
+ *
  * Une route sous un identifiant (`market/{id}/salesList`) se joue sur le premier élément que rend la
  * liste de sa ressource (`marketList`). Celle que le tour ne sait pas joindre est nommée dans UNREACHED
  * avec sa raison : le test est rouge sur une route ni jouée ni nommée, et sur une route nommée qu'il joue.
  *
- * Le tour se joue sur la structure de décor F1 (ApiTest::STRUCTURE), en lecture seule.
+ * Le tour se joue sur la structure de décor F1 (ApiTest::STRUCTURE). Il y crée, dans la transaction du test, la
+ * série, la vente et le marché que des routes demandent et que F1 ne porte pas (createDecor()).
  *
  * Lancement : dev/test package=dev file=ApiListFilterTour
  */
-class ApiListFilterTourTest extends ApiTest {
+class ApiListFilterTourTest extends \catalog\CatalogFixtureTest {
 
 	/**
 	 * Les routes que le tour ne joint pas, avec la cause qu'il en donne : le scope des formations fermé, le
-	 * jeton de dev refusé par les webhooks, une liste sans élément dans le décor F1. Une route sous un
-	 * identifiant passe par le même `Api::load()` que sa liste : le filtre vide y vaut absent par le même chemin.
+	 * jeton de dev refusé par les webhooks, la bibliothèque de cultures fermée à F1, qui ne déclare aucune
+	 * production de légumes, une liste sans élément dans le décor. Une route sous un identifiant passe par le
+	 * même `Api::load()` que sa liste : le filtre vide y vaut absent par le même chemin.
 	 */
 	const UNREACHED = [
 		'webhookList' => 'Répond 403 token_not_allowed sans filtre.',
@@ -53,6 +58,7 @@ class ApiListFilterTourTest extends ApiTest {
 		'chapter/{id}/lessonList' => 'ChapterList répond 404 sans élément.',
 		'lesson/{id}/questionsList' => 'LessonList répond 404 sans élément.',
 		'lesson/{id}/blocksList' => 'LessonList répond 404 sans élément.',
+		'plant/{id}/community' => 'Répond 400 Plant::communityClosed sans filtre.',
 		'marketSale/{id}/itemsList' => 'MarketSaleList répond 404 sans élément.',
 		'proof/{id}/download' => 'ProofList répond 200 sans élément.',
 		'composition/{id}/itemsList' => 'CompositionList répond 200 sans élément.',
@@ -110,6 +116,8 @@ class ApiListFilterTourTest extends ApiTest {
 		// Le décor n'a pas les RH, que les absences et les contrats demandent : la transaction du test
 		// les referme
 		\structure\FeatureLib::updateFeature($this->eStructure, 'hasHr', TRUE);
+
+		$this->createDecor();
 
 		$libModule = new \dev\ModuleLib();
 		$libModule->load();
@@ -179,6 +187,27 @@ class ApiListFilterTourTest extends ApiTest {
 
 	}
 
+	/** Une série de deux cultures, une vente et un marché : F1 n'en porte aucun, et la transaction du test les annule. */
+	private function createDecor(): void {
+
+		$plants = array_filter($this->callApi('GET', 'plantList')['body']['list'], fn(array $plant) => $plant['cycle'] === 'annual');
+
+		$series = $this->callApi('POST', 'series', body: [
+			'season' => $this->eStructure->conf(\map\Configuration::class)['seasonLast'],
+			'cycle' => 'annual',
+			'use' => 'block',
+			'mode' => 'open-field',
+			'areaTarget' => 100,
+			'plants' => array_slice(array_column($plants, 'id'), 0, 2)
+		]);
+
+		$this->assertEquals(201, $series['status'], 'la série du décor : '.json_encode($series['body']));
+
+		$this->createSale();
+		$this->createMarket();
+
+	}
+
 	private function tourParameter(string $route, array $get, array $parameter): void {
 
 		$name = $parameter['name'];
@@ -208,6 +237,23 @@ class ApiListFilterTourTest extends ApiTest {
 				array_filter($this->getCodes($responseMissing), fn(string $code) => $this->isNamed($code, $name)) === []
 			) {
 				$this->defects[$label.' inexistante'] = self::WEEK_MISSING.' rend '.$responseMissing['status'].' '.json_encode($this->getCodes($responseMissing));
+			}
+
+		}
+
+		if(($this->getSchema($parameter)['type'] ?? NULL) === 'boolean') {
+
+			foreach(['true' => '1', 'false' => '0'] as $word => $digit) {
+
+				$responseWord = $this->call($route, [$name => $word] + $get);
+
+				if(
+					$responseWord['status'] !== 200 or
+					$responseWord['body'] !== $this->call($route, [$name => $digit] + $get)['body']
+				) {
+					$this->defects[$label.' '.$word] = $word.' rend '.$responseWord['status'].' '.json_encode($this->getCodes($responseWord)).', et pas ce que rend '.$digit;
+				}
+
 			}
 
 		}

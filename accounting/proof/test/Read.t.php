@@ -50,14 +50,12 @@ class ReadTest extends ProofFixtureTest {
 	public function testRescue(): void {
 
 		$eProofDead = $this->depositOk();
-		$eProofFailed = $this->depositOk();
 		$eProofLost = $this->depositOk();
 		$eProofWaiting = $this->depositOk();
 		$eProofErased = $this->depositOk();
 
 		// L'état des tâches est posé à la main : il vient du lanceur de la file, qu'aucun test ne fait tourner
 		\queue\Task::model()->update($this->getTask($eProofDead), ['status' => \queue\Task::FAILED, 'tries' => \queue\QueueLib::TRIES]);
-		\queue\Task::model()->update($this->getTask($eProofFailed), ['status' => \queue\Task::FAILED, 'tries' => 1]);
 		\queue\Task::model()->delete($this->getTask($eProofLost));
 		\queue\Task::model()->delete($this->getTask($eProofErased));
 
@@ -69,14 +67,63 @@ class ReadTest extends ProofFixtureTest {
 		$this->assertEquals(Proof::UNREADABLE, $this->reload($eProofDead)['reading'], 'une tâche échouée au bout de ses essais rend le justificatif illisible');
 		$this->assertEquals(self::DATE, $this->reload($eProofDead)['readAt'], 'daté');
 
-		$this->assertEquals(Proof::UNREADABLE, $this->reload($eProofFailed)['reading'], 'une tâche échouée avant ses essais aussi');
-
 		$this->assertTrue($this->getTask($eProofLost)->notEmpty(), 'une tâche perdue est repoussée');
 
 		$this->assertEquals(Proof::READING, $this->reload($eProofWaiting)['reading'], 'une tâche en attente est laissée');
 		$this->assertEquals(\queue\Task::PENDING, $this->getTask($eProofWaiting)['status'], 'telle quelle');
 
 		$this->assertTrue($this->getTask($eProofErased)->empty(), 'un justificatif effacé n\'est jamais repoussé');
+
+	}
+
+	/**
+	 * Une lecture que la file abandonne après des jours de reports est repoussée, que `queue/cron/clean` ait déjà purgé
+	 * sa tâche, comme chaque nuit en production, ou qu'elle soit tombée après lui. Un justificatif jamais lu
+	 * repart en lecture ordinaire, même rapproché, et un justificatif déjà lu en relance.
+	 */
+	public function testAnAbandonedReadingIsPushedAgain(): void {
+
+		foreach([TRUE, FALSE] as $isPurged) {
+
+			$eProofNever = $this->depositOk();
+			$eProofRead = $this->depositOk();
+			$eProofUnreadable = $this->depositOk();
+			$eProofAttached = $this->depositOk();
+
+			Proof::model()->update($eProofRead, ['readAt' => self::DATE, 'readHash' => ReadLib::getHash(FileLib::getByProof($eProofRead)), 'nature' => Proof::RECEIPT]);
+			Proof::model()->update($eProofUnreadable, ['readAt' => self::DATE, 'readHash' => ReadLib::getHash(FileLib::getByProof($eProofUnreadable))]);
+
+			$fw = $this->attachCashflow($eProofAttached, $this->createBankCashflow(\bank\Cashflow::DEBIT, -16.88, 'LECTURE ABANDONNEE', '2026-10-10'));
+			$this->assertTrue($fw->ok(), 'contrôle du décor : le justificatif se rapproche avant sa lecture : '.$fw);
+
+			foreach([$eProofNever, $eProofRead, $eProofUnreadable, $eProofAttached] as $eProof) {
+				\queue\Task::model()->update($this->getTask($eProof), ['status' => \queue\Task::FAILED, 'tries' => \queue\QueueLib::TRIES - 1, 'createdAt' => '2026-01-01 00:00:00']);
+			}
+
+			if($isPurged) {
+				\queue\QueueLib::clean();
+				$this->assertTrue($this->getTask($eProofRead)->empty(), 'contrôle du décor : la purge a emporté la tâche');
+			}
+
+			ReadLib::rescue($this->eStructure);
+
+			$case = $isPurged ? 'tâche purgée' : 'tâche restée';
+
+			foreach([
+				[$eProofNever, [], 'jamais lu, en lecture ordinaire'],
+				[$eProofRead, ['again' => TRUE, 'deduced' => TRUE, 'reading' => Proof::READ], 'déjà lu, en relance'],
+				[$eProofUnreadable, ['again' => TRUE, 'deduced' => TRUE, 'reading' => Proof::UNREADABLE], 'déjà illisible, en relance'],
+				[$eProofAttached, [], 'rapproché sans avoir été lu, en lecture ordinaire'],
+			] as [$eProof, $payload, $label]) {
+
+				$eTask = $this->getTask($eProof);
+
+				$this->assertEquals(Proof::READING, $this->reload($eProof)['reading'], $case.', '.$label.' : toujours en lecture');
+				$this->assertEquals([\queue\Task::PENDING, 0, $payload], [$eTask['status'], $eTask['tries'], $eTask['payload']], $case.', '.$label.' : repoussé');
+
+			}
+
+		}
 
 	}
 

@@ -9,7 +9,7 @@ class CodeUi {
 
 	public function unlock(Request $eRequest, \user\MailCode $eMailCode, \user\User $eUser): \Panel {
 
-		$eRequest->expects(['id', 'size', 'expiresAt']);
+		$eRequest->expects(['id', 'size', 'lastDay']);
 		$eUser->expects(['email']);
 
 		$h = '<h4>'.s("Ce que contient l'archive").'</h4>';
@@ -39,7 +39,7 @@ class CodeUi {
 		return new \Panel(
 			id: 'panel-portability-unlock',
 			title: s("Télécharger l'archive"),
-			subTitle: s("{size}, jusqu'au {date}", ['size' => \util\TextUi::size($eRequest['size']), 'date' => \util\DateUi::numeric($eRequest['expiresAt'], \util\DateUi::DATE)]),
+			subTitle: s("{size}, jusqu'au {date}", ['size' => \util\TextUi::size($eRequest['size']), 'date' => \util\DateUi::numeric($eRequest['lastDay'], \util\DateUi::DATE)]),
 			body: $h,
 		);
 
@@ -47,7 +47,7 @@ class CodeUi {
 
 	private function getSend(Request $eRequest, \user\User $eUser): string {
 
-		$h = '<p>'.s("Pour vérifier que c'est bien vous, nous envoyons un code à six chiffres à <b>{email}</b>. Il est valable dix minutes et ne sert qu'une fois.", ['email' => encode($eUser['email'])]).'</p>';
+		$h = '<p>'.s("Pour vérifier que c'est bien vous, un code à six chiffres vous sera envoyé à <b>{email}</b>. Il est valable dix minutes et ne sert qu'une fois.", ['email' => encode($eUser['email'])]).'</p>';
 		$h .= '<a data-ajax="/portability/request:doSendCode" post-id="'.$eRequest['id'].'" class="btn btn-primary">'.s("Recevoir le code").'</a>';
 
 		return $h;
@@ -58,7 +58,7 @@ class CodeUi {
 
 		$form = new \util\FormUi();
 
-		$h = '<p>'.s("Nous venons d'envoyer un code à <b>{email}</b>. Il est valable dix minutes et ne sert qu'une fois.", ['email' => encode($eUser['email'])]).'</p>';
+		$h = '<p>'.s("Un code vient d'être envoyé à <b>{email}</b>. Il est valable dix minutes et ne sert qu'une fois.", ['email' => encode($eUser['email'])]).'</p>';
 
 		$h .= $form->openAjax('/portability/request:doDownload', [
 			'data-ajax-download' => ''

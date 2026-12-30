@@ -5,9 +5,11 @@ namespace structure;
  * La liste du sélecteur de structure, chargée à l'ouverture par `structure/selector`
  * (7A, décidé le 2026-10-03).
  *
- * Cinq promesses :
+ * Six promesses :
  * - la route ne rend que les structures du compte : une structure hors du compte et un univers hors de
  *   la liste fermée sont refusés ;
+ * - sur une structure lue sans en être membre, le nom ouvre la liste du compte, sans ligne choisie, même quand
+ *   cette liste n'a qu'une structure ;
  * - le lien vers l'accueil du compte ne s'offre qu'à partir de deux structures, celui de la communauté dès une,
  *   quand elle est ouverte au compte ;
  * - jusqu'à dix structures, pas de recherche ; au-delà, le champ que le script écoute, et la ligne qu'il
@@ -58,12 +60,120 @@ class SelectorTest extends \Test {
 		$data = $this->getData(self::FEW);
 		$outside = \structure\Structure::model()
 			->select('id')
+			->whereId('IN', StructureSetting::FIXTURE_STRUCTURES)
 			->whereId('NOT IN', $this->getIds($data->ccStructureUser))
 			->whereType(Structure::PRODUCER)
 			->get();
 
 		$this->assertTrue($outside->notEmpty(), 'le décor porte une structure hors du compte');
 		$this->assertTrue($this->run($data, ['structure' => $outside['id']]) instanceof \NotExpectedAction, 'une structure hors du compte est refusée');
+
+	}
+
+	/**
+	 * Une ferme se lit sans en être membre, par son partage à un réseau ou comme ferme école, et un groupe par le prêt
+	 * de `StructureSetting::$visitorUsers`. Le déclencheur du gabarit et la route se jouent ensemble : c'est l'adresse
+	 * rendue par le premier que la seconde reçoit.
+	 */
+	public function testAStructureReadWithoutMembershipOpensTheList(): void {
+
+		foreach([[self::FEW, FALSE], [self::MANY, TRUE]] as [$email, $search]) {
+
+			foreach([
+				[Structure::PRODUCER, new \StructureTemplate()],
+				[Structure::COMMUNITY, new \NetworkTemplate()]
+			] as [$type, $template]) {
+
+				$data = $this->getData($email);
+
+				if($search) {
+					$this->complete($data);
+				} else {
+					$this->limit($data, SelectorUi::SEARCH);
+				}
+
+				$eStructureOwn = $data->ccStructureUser[Structure::PRODUCER]->first();
+				$eStructureOutside = Structure::model()
+					->select(['id', 'type'])
+					->whereId('IN', StructureSetting::FIXTURE_STRUCTURES)
+					->whereId('NOT IN', $this->getIds($data->ccStructureUser))
+					->whereType($type)
+					->get();
+
+				if($this->assertDecorPresent($eStructureOutside->notEmpty(), 'une structure du décor hors du compte '.$email.' ('.$type.')') === FALSE) {
+					return;
+				}
+
+				// Le témoin : sur une structure du compte, la même lecture trouve sa ligne choisie.
+				foreach([[$eStructureOwn, 1], [$eStructureOutside, 0]] as [$eStructure, $selected]) {
+
+					$name = $email.', '.$type.' '.$eStructure['id'];
+
+					$data->eStructure = $eStructure;
+					$template->setData($data);
+
+					$this->assertEquals(1, preg_match('/data-structure-selector="([^"]+)"/', new \ReflectionMethod($template, 'getSelectorTrigger')->invoke($template), $matches), 'le nom ouvre une liste : '.$name);
+
+					parse_str(parse_url(html_entity_decode($matches[1]), PHP_URL_QUERY), $get);
+
+					// Une propriété lue sur la structure vide ne lèverait qu'un avertissement.
+					$warnings = [];
+					set_error_handler(function(int $code, string $message) use(&$warnings): bool {
+						$warnings[] = $message;
+						return TRUE;
+					});
+
+					try {
+						$action = $this->run($data, $get + ['section' => 'production']);
+					} finally {
+						restore_error_handler();
+					}
+
+					$this->assertTrue($action instanceof \ViewAction, 'la route rend la liste : '.$name);
+					$this->assertEquals([], $warnings, 'sans avertissement : '.$name);
+					$this->assertEquals($search, $data->search, 'avec ou sans recherche : '.$name);
+					$this->assertTrue($data->cStructureOwn->offsetExists($eStructureOwn['id']), 'les structures du compte y sont : '.$name);
+					$this->assertFalse($data->cStructureOwn->offsetExists($eStructureOutside['id']) or $data->cStructureCommunity->offsetExists($eStructureOutside['id']), 'celle qui n\'est pas au compte n\'y entre pas : '.$name);
+					$this->assertEquals($selected, min(1, preg_match_all('/class="[^"]*\bselected\b/', $this->render($data))), 'la ligne choisie : '.$name);
+
+				}
+
+			}
+
+		}
+
+	}
+
+	/** Un compte dont le réseau est la seule structure y revient depuis la ferme qu'il lit ; chez lui, rien ne s'ouvre. */
+	public function testASingleStructureOpensTheListFromElsewhereOnly(): void {
+
+		$openBefore = \main\MainSetting::$forumOpen;
+		\main\MainSetting::$forumOpen = fn(\user\User $eUser): bool => FALSE;
+
+		try {
+
+			$data = $this->getData(self::FEW);
+			$this->limit($data, 1);
+
+			$template = new \StructureTemplate();
+			$template->setData($data);
+
+			$hasSelector = new \ReflectionMethod($template, 'hasSelector');
+
+			$data->eStructure = $data->ccStructureUser->first()->first();
+			$this->assertFalse($hasSelector->invoke($template), 'sur sa seule structure');
+
+			$data->eStructure = Structure::model()
+				->select(['id', 'type'])
+				->whereId('IN', StructureSetting::FIXTURE_STRUCTURES)
+				->whereId('!=', $data->ccStructureUser->first()->first())
+				->whereType(Structure::PRODUCER)
+				->get();
+			$this->assertTrue($hasSelector->invoke($template), 'sur une ferme qui n\'est pas au compte');
+
+		} finally {
+			\main\MainSetting::$forumOpen = $openBefore;
+		}
 
 	}
 
@@ -181,6 +291,44 @@ class SelectorTest extends \Test {
 
 		$this->assertEquals(1, substr_count($html, 'class="structure-selector-search" data-dropdown-keep'), 'le champ est là, et un clic dedans ne referme pas la liste');
 		$this->assertEquals(1, substr_count($html, 'structure-selector-empty'), 'la ligne d\'une recherche vaine est là');
+
+	}
+
+	/**
+	 * L'intertitre des réseaux et des groupes ne nomme que ce que la liste contient.
+	 */
+	public function testTheCommunitiesAreNamedByWhatTheListContains(): void {
+
+		$data = $this->getData(self::MANY);
+		$cStructureNetwork = $data->ccStructureUser[Structure::COMMUNITY]->find(fn(Structure $eStructure) => $eStructure->isNetwork());
+
+		if($this->assertDecorPresent($cStructureNetwork->count() > 1, self::MANY.', membre de plusieurs réseaux') === FALSE) {
+			return;
+		}
+
+		$eStructureEducation = clone $cStructureNetwork->first();
+		$eStructureEducation['id'] = self::ADDED;
+		$eStructureEducation['communityType'] = Structure::EDUCATION;
+
+		$cStructureEducation = new \Collection([self::ADDED => $eStructureEducation]);
+
+		$data->ccStructureUser = $this->copy($data->ccStructureUser);
+
+		foreach([
+			['Mes réseaux', $cStructureNetwork],
+			['Mon groupe', $cStructureEducation],
+			['Mes réseaux et groupes', new \Collection([self::ADDED => $eStructureEducation, $cStructureNetwork->first()['id'] => $cStructureNetwork->first()])]
+		] as [$title, $cStructure]) {
+
+			$data->ccStructureUser[Structure::COMMUNITY] = $cStructure;
+			$this->run($data, ['structure' => $this->getOpen($data)]);
+
+			$titles = array_column(new \ReflectionMethod(SelectorUi::class, 'getGroups')->invoke(new SelectorUi(), $data->cStructureOwn, $data->cStructureCommunity), 0);
+
+			$this->assertEquals($title, array_last($titles), 'l\'intertitre');
+			$this->assertTrue(str_contains($this->render($data), $title.'<'), 'la liste rendue le porte');
+
+		}
 
 	}
 
@@ -351,6 +499,19 @@ class SelectorTest extends \Test {
 
 	}
 
+	/** La collection lue est celle que `StructureLib::getOnline()` garde pour tout le processus : un cas écrit dans une copie. */
+	private function copy(\Collection $ccStructureUser): \Collection {
+
+		$ccStructure = new \Collection()->setDepth(2);
+
+		foreach($ccStructureUser as $type => $cStructure) {
+			$ccStructure[$type] = $cStructure->find(fn() => TRUE);
+		}
+
+		return $ccStructure;
+
+	}
+
 	/**
 	 * Le compte porté à plus de dix fermes, en mémoire : chaque ferme ajoutée est la ferme ouverte et son adhésion sous
 	 * un identifiant que la base n'a pas. Le décor n'en promet pas autant, et celles qu'une recette ajoute au compte
@@ -363,12 +524,7 @@ class SelectorTest extends \Test {
 		$cMember = MemberLib::getActiveByUser($data->eUserOnline);
 		$eMember = $cMember[$eStructure['id']];
 
-		// Une copie : la collection lue est celle que `StructureLib::getOnline()` garde pour tout le processus.
-		$ccStructure = new \Collection()->setDepth(2);
-
-		foreach($data->ccStructureUser as $type => $cStructure) {
-			$ccStructure[$type] = $cStructure->find(fn() => TRUE);
-		}
+		$ccStructure = $this->copy($data->ccStructureUser);
 
 		for($id = self::ADDED; $ccStructure[Structure::PRODUCER]->count() <= SelectorUi::SEARCH; $id++) {
 

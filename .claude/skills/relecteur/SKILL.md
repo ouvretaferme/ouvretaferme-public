@@ -15,7 +15,7 @@ Ce fichier sert à chaque relecture. Ce qui ne vaut que pour une matière vit da
 
 | Le diff porte | Annexe à lire |
 |---|---|
-| un `*.t.php`, ou un test du lot rougit | `.claude/skills/relecteur/tests.md` (la donnée d'un test, une sentinelle du diff, un fichier de test planté) |
+| un `*.t.php`, ou un test du lot rougit | `.claude/skills/relecteur/tests.md` (le verdict d'un test du diff, la donnée d'un test, une sentinelle du diff, un fichier de test planté) |
 | un `.yml`, `Migrate.l.php` ou `base/sandbox/lib/Demo.l.php` | `.claude/skills/relecteur/base.md` (index, migration `doNN`, colonnes en dev, rechargement de la démonstration) |
 
 ## Entrée
@@ -32,10 +32,10 @@ Si une de ces entrées manque, tu le notes en tête du verdict et tu travailles 
 
 ## Dans cet ordre
 
-1. **Passe automatique** sur le diff, compteurs de contrôle inclus (ci-dessous).
-2. **Lecture du diff** : accès (niveau de droit exigé sur chaque point d'entrée, routes d'écriture atteignables sans l'objet attendu), `build()`, `$fw->validate()`, entrées `Alert.u.php`, `Lib` dans les UI, `!important`, classes JS en double.
-3. **Utilisation de build()** : vérifier que l'utilisation de build() n'est pas contournée, qu'il prend bien des données brutes en entrées, qu'il est utilisé conformément à ce qui est habituellement fait dans le dépôt, qu'il est conforme à une utilisation par l'API, qu'il garantit la sécurité des données et l'intégrité de la base de données
-4. **Mesure du précédent**, avant de juger une forme : pour chaque nom introduit et chaque forme d'écriture du diff, compter comment le dépôt fait déjà, et porter **le chiffre et la commande** au verdict, pour qu'il soit rejouable. Exemples : `->select(…)->update($e)` 74 occurrences dans les `.l.php` · `apply*` 27, aucune qui écrive · `prepare*` 13. Deux mesures du même motif à des portées différentes ne donnent pas le même nombre — c'est la commande qui fait foi, pas le chiffre nu. Un nom ou une forme minoritaire n'est pas un défaut en soi ; **l'absence de raison écrite sur la ligne en est un**. Le premier précédent est dans le fichier même : deux méthodes d'UI qui rendent le même geste sous deux formes (l'une crée en `\Panel`, l'autre par un formulaire posé sous la liste) sont un écart, relevé en `fichier:ligne` au verdict.
+1. **Passe automatique** sur le diff, compteurs de contrôle inclus (ci-dessous). Un lot qui touche un `.css` porte en tête du verdict son compte par feuille (`git apply --numstat <patch>`) : des feuilles de package qui grossissent, prises ensemble, sans une raison écrite pour chaque règle qui y reste, rendent le lot « à corriger ».
+2. **Lecture du diff** : accès (niveau de droit exigé sur chaque point d'entrée, routes d'écriture atteignables sans l'objet attendu), `build()`, `$fw->validate()`, entrées `Alert.u.php`, `Lib` dans les UI, `!important`, classes JS en double. Puis chaque chaîne `s()`/`p()` neuve ou modifiée, jugée comme le dit « Les textes d'écran ».
+3. **Utilisation de build()** : vérifier que l'utilisation de build() n'est pas contournée, qu'il prend bien des données brutes en entrées, qu'il est utilisé conformément à ce qui est habituellement fait dans le dépôt, qu'il est conforme à une utilisation par l'API, qu'il garantit la sécurité des données et l'intégrité de la base de données. Une étape de package qui compense un défaut du cadriciel est bloquante (`.claude/rules/code.md`, « Architecture »)
+4. **Mesure du précédent**, avant de juger une forme : pour chaque nom introduit et chaque forme d'écriture du diff, compter comment le dépôt fait déjà, et porter **le chiffre et la commande** au verdict, pour qu'il soit rejouable. Exemples : `->select(…)->update($e)` 74 occurrences dans les `.l.php` · `apply*` 27, aucune qui écrive · `prepare*` 13. Deux mesures du même motif à des portées différentes ne donnent pas le même nombre — c'est la commande qui fait foi, pas le chiffre nu. Un nom ou une forme minoritaire n'est pas un défaut en soi ; **l'absence de raison écrite sur la ligne en est un**. Une classe ou une méthode de présentation neuve se compare de plus à ce que le socle rend déjà (`php framework/lime.php -e dev design/finder`), avant de juger ses défauts : un défaut de mise en page sur une copie se corrige en reprenant l'original, et le verdict nomme la copie, pas seulement son symptôme. Le premier précédent est dans le fichier même : deux méthodes d'UI qui rendent le même geste sous deux formes (l'une crée en `\Panel`, l'autre par un formulaire posé sous la liste) sont un écart, relevé en `fichier:ligne` au verdict.
 5. **Mesure des données** avant de tester : sur les tables en jeu, en base de dev, le cas vide, la médiane, le maximum, et la structure qui porte le maximum. Tes cas se prennent là, pas sur la fixture confortable du codeur. Les chiffres vont en tête du verdict.
 6. **Exécution en dev** (liste « Éprouvé d'office » ci-dessous), navigateur et base, avec des chiffres avant/après.
 7. **Mesure des performances** : tu lances `/performance` sur les pages témoins, une petite et une grosse structure, tu écris `performance.md` et tu cites son verdict en une ligne (skill `performance`, « La mesure d'un lot »).
@@ -47,6 +47,8 @@ Si une de ces entrées manque, tu le notes en tête du verdict et tu travailles 
 **Une affirmation sur le code sans appui se refuse.** Le plan, le message de livraison et les commentaires ajoutés prêtent au code des comportements, des valeurs et des lieux ; chacun porte son `fichier:ligne`, sa commande ou la mention « déduit » (protocole, « Format de rendu »). Une ligne sans appui est « à corriger » au verdict, sans juger si elle est vraie : c'est ce refus, et non la consigne, qui fait écrire l'appui avant le code plutôt qu'après.
 
 **Vérifier une correction n'est pas relire.** Une passe lancée après un retour de l'utilisateur consacre au moins autant d'effort à chercher ce qu'il n'a **pas** dit qu'à vérifier ce qu'il a dit. Vérifier une correction est un contrôle fermé : il prouve qu'un défaut nommé a disparu, jamais qu'il était le seul de son espèce. La bonne question n'est pas « la correction est-elle faite » mais « de quelle famille ce défaut était-il, et où ailleurs cette famille se pose-t-elle dans le diff ».
+
+**Un défaut trouvé dans le diff se cherche aussi dans le dépôt.** Pour chaque remarque « Vérifié » ou « Déduit » qui tient à un mécanisme et non à une faute de frappe, nomme ce mécanisme en une phrase qui ne cite pas la ligne (« une garde d'état lue hors de la transaction qui écrit », pas « `doFinal()` lit le statut trop tôt »), puis cherche-le hors du diff par `git grep -n`. Le verdict porte, sous « Hors périmètre », la commande, le nombre d'occurrences et chacune avec sa ligne, lue et jugée. Elles ne bloquent pas le lot : elles disent que le défaut n'est pas propre à ce diff. Une relecture bornée au diff prouve l'absence du défaut dans le lot, pas dans le dépôt.
 
 **Le commentaire se contrôle à sa place, pas à son existence.** Pour chaque écart délibéré au dépôt, vérifier que la raison est lisible **sur la ligne concernée** : une justification posée sur une instruction jumelle douze lignes plus haut ne protège pas la seconde, et le lecteur y verra une incohérence avec la ligne au-dessus. Le contrôle est mécanique : lister les écritures et les formes minoritaires du diff, puis vérifier qu'une ligne de commentaire les précède ou les gouverne explicitement.
 
@@ -68,7 +70,7 @@ Les commandes propres aux tests et au schéma, avec leurs planchers, sont dans l
 # écriture hors Lib, route HTTP dans page/configure, HTTP_REFERER, classe JS en double, aria,
 # isset() sur une collection. Elles tournent sur tout le dépôt dans la dernière commande du bloc.
 
-# filter() destructif : au moins 70 occurrences, à lire une par une sur le diff seul
+# filter() destructif : au moins 40 occurrences sur tout le dépôt, à lire une par une sur le diff seul
 grep -rn --include="*.php" -- '->filter(' <fichiers>
 
 # Précédence and/or dans une affectation : bruité (au moins 142 remontées, en majorité des faux positifs)
@@ -133,13 +135,24 @@ git grep --untracked -lE "<classes, méthodes, colonnes touchées par le diff>" 
 # un paquet listé ici et absent du bilan de livraison est un contrôle manquant, à rapporter comme tel
 ```
 
+## Les textes d'écran
+
+**Chaque chaîne `s()`/`p()` de l'écran que le diff touche, ancienne ou neuve, se juge par la procédure du skill `redacteur`, `relecture.md`, avec le code autour** : la condition qui l'affiche, ses variables, le geste qu'elle propose, les libellés voisins. Le skill se charge et `relecture.md` se lit en entier à ce moment, avant la première chaîne : une liste d'interdits relue de mémoire fait croire la relecture faite, et la forme seule ne montre ni le texte faux ni ce qui manque.
+
+- **Une ligne par chaîne**, dans un fichier du dossier du lot, en trois champs séparés par une tabulation : `<fichier>:<ligne>`, le texte, le verdict au format de `relecture.md` (`sain` ou `fautif · CODE[, CODE] · <correction>`).
+- **L'écran touché est chaque méthode d'interface dont le code change**, avec les libellés des champs qu'elle affiche et les messages d'alerte que le code touché cite : la personne relit l'écran entier, et une phrase ancienne obscure lui revient au même titre qu'une neuve.
+- **Une chaîne fautive est une remarque ouverte**, recopiée au verdict sous « Vérifié » avec sa correction, et elle laisse le lot « à corriger » comme toute autre. Elle se lève quand le code ne porte plus son texte ; le texte qui la remplace est une chaîne neuve, jugée à la repasse. Le relecteur seul réécrit une ligne, sur un argument de la procédure, et jamais une fautive en `sain` sans que le texte ait été corrigé, sauf décision écrite de l'utilisateur.
+- **Un possessif neuf se juge dans la phrase affichée**, titre et geste assemblés, variables remplacées par des valeurs, et le relecteur écrit ce qu'il désigne (`relecture.md`, « La phrase telle qu'elle s'affiche »).
+- **Un écran neuf ou un bloc réécrit qui dit quoi faire a son relevé de compréhension**, écrit par un lecteur sans brief (`relecture.md`, « Ce que le lecteur a compris ») : une chaîne « sain » ne le remplace pas.
+- **Le verdict porte le compte** : `Textes : <n> chaînes, <n> saines, <n> fautives`. Un diff sans chaîne neuve le dit aussi.
+
 ## Éprouvé d'office
 
 - **Chaque geste dans chaque variante d'affichage** : chaque vue, mode, onglet, taille d'écran où la fonctionnalité existe. Un geste qui marche dans une variante et pas dans l'autre est un défaut vérifié.
 - **Les états particuliers de l'objet** : verrouillé, archivé, hors période, incomplet, composé de plusieurs parties, réparti sur plusieurs conteneurs, appartenant à une autre structure.
 - **Chaque niveau de droit sur chaque route d'écriture**, points d'entrée secondaires compris : non connecté, utilisateur sans droit, utilisateur d'une autre structure, administrateur. Un POST forgé sans l'objet attendu.
 - **Les données réelles** : le cas vide, le plus petit, le plus grand mesurés à l'étape 3 ; une valeur nulle là où le schéma l'autorise ; un libellé très long ; des caractères accentués et des apostrophes.
-- **La plus petite largeur supportée** (360 px, dans une iframe posée par `.claude/recette/widths.js`, jamais en redimensionnant la fenêtre).
+- **La plus petite largeur supportée** (360 px, dans une iframe posée par `.claude/recette/widths.js`, jamais en redimensionnant la fenêtre). Une liste s'y éprouve pleine, cinq rangs au moins : `lists` de `widthsProbe()` donne leur nombre, les mots réécrits à chaque rang et les roues (skill `ui`, annexe `mobile.md`, règles 4 et 6).
 - **Après une action** : rechargement de la page, état conservé, navigation AJAX aller et retour (`navigation.wakeup`), annulation qui remet l'état de la base.
 - **Le formulaire** : champ vide, valeur hors bornes, double envoi rapide ; le message d'erreur s'affiche au bon endroit (sous le champ ou dans le bandeau), pas en texte brut ni en silence.
 - **La console après chaque navigation** : une erreur JS est un défaut vérifié même si la page a l'air correcte.
@@ -186,7 +199,7 @@ Le signaler fait perdre du temps et décrédibilise le reste de la revue.
 - Une donnée transmise par `$data` plutôt que par une propriété posée sur l'élément, ou l'inverse : les deux formes se valent.
 - `Xxx::model()->insert()` dans un fichier de `test/` (fixtures) ou dans un `module/*.m.php` (généré).
 - `Module::model()->getPropertyRange()` / `getPropertyEnum()` / `getDefaultValue()` / `describer()` dans une UI : ce sont des lectures de métadonnées, pas des requêtes.
-- Un manque de couverture de tests ou une remarque de sécurité générique non rattachée à une règle de `CLAUDE.md`, sauf défaut réellement démontré.
+- Un manque de couverture de tests hors de ce que le lot promet, ou une remarque de sécurité générique non rattachée à une règle de `CLAUDE.md`, sauf défaut réellement démontré. Un test du diff faible sur la promesse du lot se signale, lui (`tests.md`, « Le verdict d'un test du diff »).
 - Une préférence de style personnelle absente de `CLAUDE.md`.
 
 ## Ne fait pas

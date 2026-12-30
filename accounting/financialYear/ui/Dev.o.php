@@ -37,7 +37,7 @@ class DevObserverUi {
 				'document' => ['type' => 'string', 'nullable' => TRUE, 'description' => s("Pièce comptable justifiant l'écriture")],
 				'description' => ['type' => 'string', 'nullable' => TRUE, 'description' => s("Libellé de l'écriture")],
 				'thirdParty' => ['type' => 'integer', 'format' => 'int64', 'nullable' => TRUE, 'description' => s("Référence du tiers")],
-				'thirdPartyName' => ['type' => 'string', 'nullable' => TRUE, 'description' => s("Nom du tiers, pour que le document se lise sans second appel")],
+				'thirdPartyName' => ['type' => 'string', 'nullable' => TRUE, 'description' => s("Nom du tiers, pour lire le document sans second appel")],
 				'debit' => ['type' => 'number', 'format' => 'double', 'nullable' => TRUE, 'description' => s("Montant au débit, nul si l'écriture est au crédit")],
 				'credit' => ['type' => 'number', 'format' => 'double', 'nullable' => TRUE, 'description' => s("Montant au crédit, nul si l'écriture est au débit")],
 				'balance' => $amount(s("Solde du compte après cette écriture")),
@@ -45,8 +45,16 @@ class DevObserverUi {
 		];
 
 		return [
+			'POST financialYear' => [
+				'precondition' => [
+					'max_financial_year_open' => s("Vous avez déjà {value} exercices ouverts. Clôturez le plus ancien pour pouvoir en créer un autre.", FinancialYearSetting::MAX_FINANCIAL_YEAR_OPEN),
+				],
+			],
 			'GET financialYear/{id}/fec' => [
 				'label' => s("Obtenir le fichier des écritures comptables"),
+				'precondition' => [
+					'no_fec' => s("Un exercice tenu au livre des recettes n'a pas de fichier des écritures comptables."),
+				],
 				'response' => [
 					'description' => s("Le fichier des écritures comptables de l'exercice."),
 					'schema' => [
@@ -61,6 +69,9 @@ class DevObserverUi {
 			],
 			'GET financialYear/{id}/book' => [
 				'label' => s("Obtenir le grand livre"),
+				'precondition' => [
+					'no_book' => s("Un exercice tenu au livre des recettes n'a pas de grand livre."),
+				],
 				'response' => [
 					'description' => s("Les écritures de l'exercice rangées sous leur compte."),
 					'schema' => [
@@ -91,6 +102,9 @@ class DevObserverUi {
 			],
 			'GET financialYear/{id}/balance' => [
 				'label' => s("Obtenir la balance"),
+				'precondition' => [
+					'no_balance' => s("Un exercice tenu au livre des recettes n'a pas de balance."),
+				],
 				'response' => [
 					'description' => s("Un compte par ligne, avec son débit, son crédit et son solde."),
 					'schema' => [
@@ -120,6 +134,9 @@ class DevObserverUi {
 			],
 			'GET financialYear/{id}/document' => [
 				'label' => s("Télécharger un état financier"),
+				'precondition' => [
+					'no_document' => s("Vous ne pouvez télécharger qu'un état financier généré à la clôture de l'exercice."),
+				],
 				'response' => [
 					'description' => s("Le PDF de l'état financier demandé par son type, tel qu'il a été généré."),
 					'contentType' => 'application/pdf',
@@ -130,14 +147,35 @@ class DevObserverUi {
 
 	}
 
-	/** Les états financiers déjà générés, indexés par type de document. */
+	/**
+	 * Les états financiers déjà générés, indexés par type de document, et les trois champs que le régime fiscal ou la
+	 * tenue peut imposer, avec la valeur à envoyer alors.
+	 */
 	public static function apiFields(): array {
 
 		return [
 			'financialYear\FinancialYear' => [
+				'plan' => [
+					'type' => 'string',
+					'enum' => [FinancialYear::AGRICULTURAL, FinancialYear::GENERAL, FinancialYear::ASSOCIATION],
+					'example' => FinancialYear::AGRICULTURAL,
+					'description' => s("Plan comptable, agricultural pour le plan agricole, general pour le plan général ou association pour le plan des associations. Avec taxSystem à micro-entreprise, envoyez general."),
+				],
+				'accountingMode' => [
+					'type' => 'string',
+					'enum' => [FinancialYear::ACCOUNTING, FinancialYear::CASH_RECEIPTS],
+					'example' => FinancialYear::ACCOUNTING,
+					'description' => s("Façon de tenir la comptabilité, accounting pour une comptabilité complète ou cash-receipts pour un livre des recettes et un registre des achats. Avec taxSystem au réel, simplifié ou normal, envoyez accounting."),
+				],
+				'accountingType' => [
+					'type' => 'string',
+					'enum' => [FinancialYear::CASH, FinancialYear::ACCRUAL],
+					'example' => FinancialYear::CASH,
+					'description' => s("Type de comptabilité, cash pour la trésorerie ou accrual pour l'engagement. Avec taxSystem au réel normal, envoyez accrual. Avec accountingMode à cash-receipts, envoyez cash."),
+				],
 				'documents' => [
 					'type' => 'object',
-					'description' => s("Adresses des états financiers générés, indexées par type de document. Chacune se lit avec la même clé que les autres appels. Au livre des recettes, ni balance, ni grand livre, ni SIG, ni compte de résultat, ni bilan n'y figurent."),
+					'description' => s("Adresses des états financiers générés, indexées par type de document. Appelez chacune avec la même clé que les autres routes. Au livre des recettes, la balance, le grand livre, les SIG, le compte de résultat et le bilan sont absents."),
 					'additionalProperties' => ['type' => 'string', 'format' => 'uri'],
 				],
 			],

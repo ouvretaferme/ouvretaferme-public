@@ -112,25 +112,27 @@ class HarvestPlantUi extends HarvestWeekUi {
 		$h = '<div class="util-table-row planning-harvest-plant" id="planning-harvest-plant-'.$ePlant['id'].'" data-plant="'.$ePlant['id'].'">';
 
 			// La cellule du nom entière déplie le détail, à toutes les largeurs (retour 84) : une tête de pli sans marge, dont
-			// le chevron suit le nom et tourne avec le rang (`PlanningHarvestPlant.setDetail()`)
+			// le chevron suit le nom et tourne avec le rang (`PlanningHarvestPlant.setDetail()`). Un button ne contient que du
+			// contenu phrasé : le corps de la cellule, ses lignes et la vignette de l'espèce (`PlantUi::getVignette()`) sont
+			// des span, dont les feuilles règlent l'affichage.
 			if($detail) {
-				$h .= '<a class="util-fold-head mb-0 planning-harvest-crop" data-planning-harvest-detail="'.$ePlant['id'].'">';
+				$h .= '<button type="button" class="util-fold-head mb-0 planning-harvest-crop" data-planning-harvest-detail="'.$ePlant['id'].'">';
 			} else {
 				$h .= '<div class="planning-harvest-crop">';
 			}
 				$h .= '<span data-keypad-vignette-source>'.\plant\PlantUi::getVignette($ePlant, '2rem').'</span>';
-				$h .= '<div>';
-					$h .= '<div class="planning-harvest-crop-line">';
+				$h .= '<span class="planning-harvest-crop-body">';
+					$h .= '<span class="planning-harvest-crop-line">';
 						$h .= '<b class="planning-harvest-section-name">'.encode($ePlant['name']).'</b>';
 						if($detail) {
 							$h .= \main\DesignUi::getFoldChevron('util-fold-chevron-deep');
 						}
-					$h .= '</div>';
+					$h .= '</span>';
 					if($sales) {
 						$h .= $this->getPlantSalesLine($sold, $stock);
 					}
-				$h .= '</div>';
-			$h .= $detail ? '</a>' : '</div>';
+				$h .= '</span>';
+			$h .= $detail ? '</button>' : '</div>';
 
 			if($sales) {
 				$h .= $this->getPlantSalesCells($sold, $stock);
@@ -364,17 +366,17 @@ class HarvestPlantUi extends HarvestWeekUi {
 
 		// Une ligne chacun, que la grille éteint comme sa colonne quand le membre ne l'allume pas (décidé le 2026-12-08)
 		if($sold !== []) {
-			$h .= '<div class="planning-harvest-line-sold">'.$this->getSalesLabel($sold).'<div class="planning-harvest-line-figures">'.implode('', array_map(fn($entry) => '<div>'.$this->getPlantSalesFigure($entry, TRUE).'</div>', $sold)).'</div></div>';
+			$h .= '<span class="planning-harvest-line-sold">'.$this->getSalesLabel($sold).'<span class="planning-harvest-line-figures">'.implode('', array_map(fn($entry) => '<span>'.$this->getPlantSalesFigure($entry, TRUE).'</span>', $sold)).'</span></span>';
 		}
 
 		if($stock !== []) {
-			$h .= '<div class="planning-harvest-line-stock">'.$this->getStockLabel($stock).'<div class="planning-harvest-line-figures">'.implode('', array_map(fn($entry) => '<div>'.$this->getPlantSalesFigure($entry).'</div>', $stock)).'</div></div>';
+			$h .= '<span class="planning-harvest-line-stock">'.$this->getStockLabel($stock).'<span class="planning-harvest-line-figures">'.implode('', array_map(fn($entry) => '<span>'.$this->getPlantSalesFigure($entry).'</span>', $stock)).'</span></span>';
 		}
 
 		// Second rendu des colonnes Ventes et Stock, sous le nom : une colonne de la grille ne passe pas sous une autre
 		// cellule du rang sans le décaler. La feuille le retire au-dessus de 768, sauf le stock dans un tableau trop étroit
 		// pour sa colonne
-		return ($h === '') ? '' : '<div class="planning-harvest-plant-lines">'.$h.'</div>';
+		return ($h === '') ? '' : '<span class="planning-harvest-plant-lines">'.$h.'</span>';
 
 	}
 

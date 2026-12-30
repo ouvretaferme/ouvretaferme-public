@@ -26,8 +26,8 @@ Les proportions tiennent ensemble : tronc de 1,1 m, charpentières de 1 m à 35�
 - **Mirabellier** : même genre, mais houppier plus rond et plus clair, petits fruits ronds jaune d'or piqués de rouge. Le prunier d'Ente ou la quetsche a le fruit ovale allongé et bleu violet, sur un feuillage plus sombre.
 
 ## Couleurs (quatre au plus)
-- Sombre : `#2b2422`, le tronc et les charpentières, brun noir.
-- Moyen sombre : `#2f5a2e`, le dessous et le pourtour bas du houppier.
+- Sombre : `#54453a`, le tronc et les charpentières, brun.
+- Moyen sombre : `#2a5530`, le dessous et le pourtour bas du houppier.
 - Moyen : `#487a38`, le haut du houppier, éclairé, mat.
 - Clair : `#6f9a48`, les pousses de l'année qui hérissent le contour.
 - Accent des fruits (socle) : `#5a5fae`, bleu violet éclairci par la pruine ; le violet nu `#3b2f66` se perdrait sur le feuillage sombre.
@@ -45,3 +45,10 @@ Les proportions tiennent ensemble : tronc de 1,1 m, charpentières de 1 m à 35�
 ## Jugement à l'aveugle (lot 53, t3 au banc, avec ses fruits)
 
 2/3. Prunier pour deux juges, myrtillier pour le troisième : houppier générique, seule la couleur des fruits le sépare du pommier.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : une boule de rochers et trois pointes, plus large que dressée.
+- Trait retenu : un ovale dressé, sombre et serré, hérissé de longues pousses droites, sur un tronc mince.
+- Couleurs : le sombre `#2f5a2e` devient `#2a5530` ; l'écorce est en `#54453a` (`#6b5646` dans le modèle précédent).
+- Triangles 299 avant, 270 après, maximum 448.
+- Source : cette fiche, aucune photo mesurée.

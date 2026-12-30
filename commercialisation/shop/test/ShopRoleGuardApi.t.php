@@ -128,7 +128,7 @@ class ShopRoleGuardApiTest extends \dev\ApiTest {
 
 		$data = $this->getData($routeInfo, $query, $body);
 
-		// `Api::load()` relit le corps d'une écriture sur l'entrée de la requête, comme sous `callApi()`
+		// `ApiInternalData::readBody()` lit le corps d'une écriture sur l'entrée de la requête, comme sous `callApi()`
 		\dev\ApiTestInput::set(json_encode($body));
 
 		try {

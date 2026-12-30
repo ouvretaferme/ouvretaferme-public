@@ -12,7 +12,8 @@ namespace amap;
  *    de la grille, qui est celle de l'adhérente, ne s'annonce plus à personne ;
  * 3. le délai passé, la cause est la clôture chez tous, dates à venir comprises, et le second
  *    adhérent ne se désigne plus, ni par la roue ni par sa route ; une souscription signée le garde ;
- * 4. le collectif fermé l'emporte sur la clôture, et la page de l'adhérente rend le refus.
+ * 4. le collectif fermé l'emporte sur la clôture, et la page de l'adhérente rend le refus ;
+ * 5. l'adresse gardée du formulaire annonce jusqu'à quand le producteur inscrit, et ne l'annonce plus une fois ce délai passé.
  *
  * Décor : `SubscriptionFixtureTest`, le contrat de la scène passé en commande par date, le
  * brouillon de Lison posé par le bureau sur la première date. `self::USER` tient le bureau,
@@ -77,6 +78,39 @@ class SubscriptionDraftClosedCauseTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** « Le producteur peut encore vous inscrire jusqu'au 22/12 », lu le 24. */
+	public function testAPastEnrollmentDeadlineIsNotOffered(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eSubscription] = $this->draftScene();
+
+		$this->tune($eContract, ['subscriptionEndAt' => $this->day(0), 'subscriptionDelay' => 2]);
+
+		SubscriptionLib::delete(SubscriptionLib::getById($eSubscription['id']));
+
+		$closedAt = \Clock::date();
+		$until = 'Le producteur peut encore vous inscrire jusqu\'au '.\util\DateUi::numeric(date('Y-m-d', strtotime($closedAt.' + 2 day')), \util\DateUi::DATE).'.';
+
+		$read = function(int $days) use ($eContract, $closedAt): string {
+
+			$this->setClock(date('Y-m-d', strtotime($closedAt.' + '.$days.' day')).' 10:00:00');
+			$this->connect($this->userEmployee);
+
+			return $this->flatten($this->renderRoute('amap/'.$this->producer($eContract)['amap']['id'].'/contrats/'.$eContract['id'].'/souscrire'));
+
+		};
+
+		$last = $read(2);
+		$after = $read(3);
+
+		$this->assertTrue(str_contains($last, $until), 'le dernier jour du délai, l\'adhérente ne lit pas jusqu\'à quand le producteur l\'inscrit : '.$last);
+		$this->assertEquals([TRUE, FALSE], [str_contains($after, 'Les souscriptions sont closes depuis le '), str_contains($after, 'peut encore vous inscrire')], 'le délai passé, la page annonce encore l\'inscription par le producteur');
+
+	}
+
 	public function testTheSecondMemberLeavesTheDraftThatNoOneSigns(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -94,9 +128,10 @@ class SubscriptionDraftClosedCauseTest extends SubscriptionFixtureTest {
 		$this->setClock($this->day(1).' 10:00:00');
 
 		$this->assertFalse(SubscriptionLib::getById($eSubscription['id'])->assertUpdateSecond(), 'le second adhérent se désigne sur le brouillon que plus personne ne signe');
-		// Le compte des livrées que `SubscriptionDistributionLib::fillPeriod()` pose sur la rangée : aucune sur un brouillon.
+		// Ce que `SubscriptionDistributionLib::fillPeriod()` pose sur la rangée : un brouillon n'a rien de livré, et ses dates ne changent pas le geste lu ici.
 		$eSubscriptionLine = SubscriptionLib::getById($eSubscription['id']);
 		$eSubscriptionLine['delivered'] = 0;
+		$eSubscriptionLine['cSubscriptionDistribution'] = new \Collection();
 
 		$this->assertFalse(array_key_exists('second', SubscriptionUi::getLineGestures($eSubscriptionLine, Subscription::PRODUCER)), 'la roue de la rangée offre le second adhérent sur le brouillon que plus personne ne signe');
 		$this->assertEquals([\NotExpectedAction::class, 'acceptUpdateSecond'], $this->executePage('amap/subscription:updateSecond', ['id' => $eSubscription['id']], 'GET'), 'le panneau du second adhérent s\'ouvre sur le brouillon que plus personne ne signe');

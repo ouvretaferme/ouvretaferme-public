@@ -7,6 +7,9 @@ Class FecSaleLib extends FecLib {
 	private array $paymentsRemaining;
 	private \journal\JournalCode $eJournalCode;
 
+	// Les règlements que le fichier n'a pas, chacun avec sa cause (`getExcludedByPayment()`)
+	private array $excludedByPayment = [];
+
 	public function __construct(
 		protected \Collection $cAccount,
 		protected \structure\Structure $eStructure = new \structure\Structure(),
@@ -79,14 +82,14 @@ Class FecSaleLib extends FecLib {
 
 			}
 
-			$eFinancialYearSale = \financialYear\FinancialYearLib::getFinancialYearForDate($eSale['deliveredAt'], $this->getFinancialYears());
+			$eFinancialYearSale = \financialYear\FinancialYearLib::getFinancialYearForDate(self::getDocumentDate($eSale), $this->getFinancialYears());
 			$isAccrual = (self::isAccrual($eFinancialYearSale) and self::acceptAccrualDocument($eSale));
 
 			if($paymentsOnly and $isAccrual === FALSE) {
 				continue;
 			}
 
-			$date = $isAccrual ? $eSale['deliveredAt'] : ($eSale['paidAt'] ?? $eSale['deliveredAt']);
+			$date = $isAccrual ? self::getDocumentDate($eSale) : ($eSale['paidAt'] ?? $eSale['deliveredAt']);
 			$document = $eSale['document'] ?? '';
 
 			// Tous les paiements associés à un cash sont captés par FecCash
@@ -95,6 +98,27 @@ Class FecSaleLib extends FecLib {
 
 			if($eSale->isMarketSale() and array_intersect($payments, $this->paymentsRemaining) !== []) {
 				$this->paymentsExcluded = array_merge($this->paymentsExcluded, array_diff($payments, $this->paymentsRemaining));
+			}
+
+			// Un règlement non nul sur une vente à 0 € n'a aucun total où se répartir (`RatioTransactionLib::getPayments()`) :
+			// la vente n'a rien à écrire, et l'écran de l'export nomme ses règlements comme celui de l'import
+			// (`FecPaymentLib::generate()`), avec le filtre par mode des autres ventes
+			if(RatioTransactionLib::isZeroDocumentPaid($eSale, $eSale['cPayment'])) {
+
+				foreach($eSale['cPayment'] as $ePayment) {
+
+					if(
+						$this->isCarriedElsewhere($ePayment) === FALSE and
+						($eMethod->empty() or $ePayment['method']->empty() or $ePayment['method']->is($eMethod)) and
+						RatioTransactionLib::isZeroDocumentPaid($eSale, new \Collection([$ePayment]))
+					) {
+						$this->excludedByPayment[$ePayment['id']] = ['ePayment' => $ePayment, 'eSale' => $eSale, 'missing' => FecLib::MISSING_ZERO_DOCUMENT];
+					}
+
+				}
+
+				continue;
+
 			}
 
 			$eFinancialYear = $isAccrual ? $eFinancialYearSale : \financialYear\FinancialYearLib::getFinancialYearForDate($date, $this->getFinancialYears());
@@ -240,7 +264,7 @@ Class FecSaleLib extends FecLib {
 				continue;
 			}
 
-			[$items, ] = $this->generateSelfConsumptionPaymentData(
+			[$items, $missing] = $this->generateSelfConsumptionPaymentData(
 				ePayment    : $ePayment,
 				eSale       : $eSale,
 				date        : $ePayment['paidAt'] ?? $eSale['deliveredAt'],
@@ -259,10 +283,24 @@ Class FecSaleLib extends FecLib {
 				$this->nextNumber++;
 			}
 
+			// Daté hors de tout exercice, le règlement n'appartient au fichier d'aucun : rien n'y manque
+			if($missing !== NULL and $missing !== \financialYear\SelfConsumptionLib::COUNTERPART_FINANCIAL_YEAR) {
+				$this->excludedByPayment[$ePayment['id']] = ['ePayment' => $ePayment, 'eSale' => $eSale, 'missing' => $missing];
+			}
+
 		}
 
 		return $fecData;
 
+	}
+
+	/**
+	 * Les règlements que le fichier n'a pas, chacun avec son règlement, sa vente et sa cause : ceux d'une vente en
+	 * autoconsommation, faute d'une contrepartie que le plan de l'exercice porte et garde ouverte
+	 * (`\financialYear\SelfConsumptionLib::getCounterpartMissing()`), et ceux d'une vente à 0 € (`FecLib::MISSING_ZERO_DOCUMENT`).
+	 */
+	public function getExcludedByPayment(): array {
+		return $this->excludedByPayment;
 	}
 
 }

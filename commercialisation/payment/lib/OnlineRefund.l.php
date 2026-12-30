@@ -12,7 +12,8 @@ namespace payment;
  * Sans déclaration, aucune vente ne se rembourse en ligne : les lectures rendent un règlement vide, 0.0, FALSE ou [].
  * Une écriture qui suppose une demande de remboursement lève PartnerException, sans rien écrire : une demande partie
  * chez le prestataire reste en attente, jamais close ni annulée. Ce qui ne lit que les demandes posées dans la colonne
- * ouverte `onlineCheckoutId` reste ici, entier, sans prestataire (`excludeRequested()`).
+ * ouverte `onlineCheckoutId` reste ici, entier, sans prestataire (`excludeRequested()`), comme le tri des documents
+ * proposés à un remboursement déjà parti (`excludeDeducted()`).
  *
  * Le registre ne dépend d'aucune structure : ce sont des déclarations de code, identiques pour tous les tenants,
  * d'où la mémoïsation statique sans index.
@@ -30,35 +31,7 @@ class OnlineRefundLib {
 	 */
 	public static function getProvider(): ?string {
 
-		self::$onlineRefund ??= self::check(self::notify('getOnlineRefund'));
-
-		return (self::$onlineRefund === []) ? NULL : self::$onlineRefund[0];
-
-	}
-
-	/**
-	 * Refuse deux déclarations et une classe qui n'étend pas le contrat. Pure, pour être éprouvée sur des déclarations
-	 * construites par un test sans toucher au registre chargé.
-	 *
-	 * @return array<class-string<OnlineRefundProviderLib>> vide ou d'une seule classe
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one online refund provider can be declared, '.count($declarations).' are');
-		}
-
-		$class = first($declarations);
-
-		if(is_subclass_of($class, OnlineRefundProviderLib::class) === FALSE) {
-			throw new \Exception('Online refund provider \''.$class.'\' does not extend OnlineRefundProviderLib');
-		}
-
-		return [$class];
+		return array_first(self::$onlineRefund ??= self::notifyProvider('getOnlineRefund', OnlineRefundProviderLib::class));
 
 	}
 
@@ -263,12 +236,18 @@ class OnlineRefundLib {
 
 		if($lock) {
 
-			\selling\Sale::model()
-				->select('id')
+			$cSaleLocked = \selling\Sale::model()
+				->select(['id', 'paymentStatus'])
 				->whereId('IN', $sales)
 				->sort(['id' => SORT_ASC])
 				->option('for-update')
 				->getCollection();
+
+			$sales = PaymentTransactionLib::filterWithPayment($cSaleLocked)->getIds();
+
+			if($sales === []) {
+				return $cElement;
+			}
 
 		}
 
@@ -288,6 +267,36 @@ class OnlineRefundLib {
 			->getIds();
 
 		return $cElement->find(fn(\Element $eElement) => array_intersect(self::getSaleIds($eElement), $salesRequested) === []);
+
+	}
+
+	/**
+	 * Les documents proposés pour un remboursement, sans l'avoir déduit de ce que doit l'abonnement
+	 * (`\pass\PaymentLib::getCreditNotesDeducted()`), qui ne rend pas d'argent au client. Un avoir déduit que la structure a
+	 * quand même remboursé porte ce règlement, et c'est lui que la transaction rapproche.
+	 */
+	public static function excludeDeducted(\Collection $cElement): \Collection {
+
+		$sales = array_merge(...$cElement->makeArray(fn(\Element $eElement) => self::getSaleIds($eElement)));
+
+		if($sales === []) {
+			return $cElement;
+		}
+
+		$cSaleCredit = \selling\Sale::model()
+			->select(['id', 'duplicateOf'])
+			->whereId('IN', $sales)
+			->wherePass('!=', NULL)
+			->whereDuplicateOf('!=', NULL)
+			->getCollection();
+
+		if($cSaleCredit->empty()) {
+			return $cElement;
+		}
+
+		$salesDeducted = \pass\PaymentLib::getCreditNotesDeducted($cSaleCredit)->getIds();
+
+		return $cElement->find(fn(\Element $eElement) => array_intersect(self::getSaleIds($eElement), $salesDeducted) === []);
 
 	}
 

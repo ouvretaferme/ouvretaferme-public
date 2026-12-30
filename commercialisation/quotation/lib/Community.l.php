@@ -54,7 +54,7 @@ class CommunityLib {
 	/**
 	 * Active ou coupe les relevés de prix du groupe, et son seuil.
 	 */
-	public static function updateSettings(\structure\Structure $eStructureCommunity, array $input): void {
+	public static function updateSettings(\structure\Structure $eStructureCommunity, array $input, bool $regions = FALSE): void {
 
 		$eCommunity = \structure\CommunityLib::getByStructure($eStructureCommunity);
 
@@ -66,7 +66,13 @@ class CommunityLib {
 		// ⚠️ La liste est explicite : une colonne absente d'ici n'est **jamais** construite,
 		// donc jamais enregistrée, et une règle posée sur elle dans `properties()` ne
 		// s'exécuterait pas non plus.
-		$properties = array_merge(['quotationMinimum', 'quotationRegion', 'quotationHelp', 'quotationResponseMinimum', 'quotationOutside'], self::PROPERTIES_TRIMMING);
+		$properties = array_merge(['quotationMinimum', 'quotationHelp', 'quotationResponseMinimum', 'quotationOutside'], self::PROPERTIES_TRIMMING);
+
+		// Le formulaire ne montre la région qu'au lecteur qui a l'onglet Régions : construite sans avoir
+		// été postée, elle effacerait celle que le réseau a déjà.
+		if($regions) {
+			$properties[] = 'quotationRegion';
+		}
 
 		$eCommunity->build($properties, $input);
 
@@ -124,6 +130,11 @@ class CommunityLib {
 				// en échec bloquerait l'envoi jusqu'à l'expiration du verrou.
 				try {
 
+					// La page a lu la collecte avant le verrou : un mot enregistré depuis (`CollectLib::
+					// updateWord()`, qui prend cette clé) partirait sous sa version précédente. L'e-mail
+					// lit le mot, le nom et la date de la collecte.
+					self::reread($eCollect, ['word', 'name', 'endsAt', 'closedAt', 'reportedAt']);
+
 					$reported = CommunityMailLib::getReported($eStructureCommunity, $eCollect);
 					$recipients = self::getPendingReportRecipients($eStructureCommunity, $reported);
 
@@ -142,7 +153,7 @@ class CommunityLib {
 						return;
 					}
 
-					$pdf = PdfLib::buildCommunity($eStructureCommunity, $eCollect->getValuationDate(), PdfLib::COMMUNITY, NULL, $eCollect);
+					$pdf = PdfLib::buildCommunity($eStructureCommunity, $eCollect->getValuationDate(), NULL, $eCollect);
 
 					if($pdf === NULL) {
 						CommunityMail::fail('reportEmpty');
@@ -307,7 +318,7 @@ class CommunityLib {
 	 * prix (`Structure::acceptQuotation()`, la règle qui lui ouvre sa page de saisie,
 	 * `MenuLib`) : celle qui ne le peut pas n'aurait nulle part où répondre, il n'y a rien à
 	 * lui réclamer. `quotable` porte la seconde condition, que le tableau du gestionnaire dit
-	 * sur son nom.
+	 * sur son nom. `contributesQuotation` garde le réglage de la ferme seul, que lit `isCounted()`.
 	 *
 	 * Les productions se lisent ici pour tout le lot, une requête, et se posent sur chaque ferme
 	 * avant `acceptQuotation()`, qui irait sinon les chercher ferme par ferme
@@ -322,9 +333,28 @@ class CommunityLib {
 
 			$eStructureProducer['cProduction'] = $ccProduction->offsetExists($eStructureProducer['id']) ? $ccProduction[$eStructureProducer['id']] : new \Collection();
 			$eStructureProducer['quotable'] = $eStructureProducer->acceptQuotation();
-			$eStructureProducer['contributes'] = ($eStructureProducer['contributes'] and $eStructureProducer['quotable']);
+			$eStructureProducer['contributesQuotation'] = $eStructureProducer['contributes'];
+			$eStructureProducer['contributes'] = ($eStructureProducer['contributesQuotation'] and $eStructureProducer['quotable']);
 
 		}
+
+	}
+
+	/**
+	 * Une ferme compte dans une collecte quand elle contribue (`fillContributes()`), ou, sans atelier coté, dès qu'elle
+	 * y a donné des prix : rien ne les lui réclamait, elle entre donc au total en même temps qu'aux réponses. Elle sort
+	 * des deux quand elle les retire ou qu'ils périment, sans jamais compter parmi les fermes à relancer (décidé le
+	 * 2026-12-24).
+	 */
+	public static function isCounted(\structure\Structure $eStructureProducer): bool {
+
+		return (
+			$eStructureProducer['contributes'] or (
+				$eStructureProducer['contributesQuotation'] and
+				$eStructureProducer['answered'] and
+				$eStructureProducer['pricesCollect'] > 0
+			)
+		);
 
 	}
 
@@ -335,8 +365,10 @@ class CommunityLib {
 	 * celles que ses relevés lisent. Une cotation qu'une ferme a mise en pause sort de l'arrêté
 	 * de la date (`PauseLib::getPairs()`) : son prix ne compte pas, comme dans le décompte que la
 	 * ferme lit sur sa page (`SuggestionLib::getStatus()`). Une réponse sans compte n'a pas de pause.
+	 *
+	 * `$since` écarte les prix que personne n'a donnés ni confirmés depuis ce jour.
 	 */
-	public static function countPrices(string $property, \Collection $c, string $date, \structure\Structure $eStructureCommunity = new \structure\Structure(), Collect $eCollect = new Collect()): array {
+	public static function countPrices(string $property, \Collection $c, string $date, \structure\Structure $eStructureCommunity = new \structure\Structure(), Collect $eCollect = new Collect(), ?string $since = NULL): array {
 
 		$prices = array_fill_keys($c->getIds(), 0);
 
@@ -354,6 +386,7 @@ class CommunityLib {
 			->where($property, 'IN', $c->getIds())
 			->whereStartsAt('<=', $date)
 			->whereEndsAt('>=', $date)
+			->whereUpdatedAt('>=', $since, if: $since !== NULL)
 			->group([$property]);
 
 		if($eStructureCommunity->notEmpty()) {
@@ -454,7 +487,7 @@ class CommunityLib {
 	 * L'espèce est facultative — un panier ou un mélange n'en a pas. La saison se
 	 * choisit à l'ajout, et couvre l'année entière quand rien n'est posté.
 	 */
-	public static function createQuotation(\structure\Structure $eStructureCommunity, array $input): void {
+	public static function createQuotation(\structure\Structure $eStructureCommunity, array $input): Quotation {
 
 		$fw = new \FailWatch();
 
@@ -475,6 +508,8 @@ class CommunityLib {
 		$fw->validate();
 
 		QuotationLib::create($eQuotation);
+
+		return $eQuotation;
 
 	}
 
@@ -737,8 +772,9 @@ class CommunityLib {
 		foreach($cStructure as $eStructureProducer) {
 
 			$eStructureProducer['sameEmailAs'] = NULL;
+			$eStructureProducer['counted'] = self::isCounted($eStructureProducer);
 
-			if($eStructureProducer['contributes'] === FALSE) {
+			if($eStructureProducer['counted'] === FALSE) {
 				$eStructureProducer['unanswered'] = FALSE;
 				continue;
 			}
@@ -779,7 +815,19 @@ class CommunityLib {
 	}
 
 	/**
-	 * Les adresses qui ont répondu, par une réponse ou par une ferme rattachée qui contribue,
+	 * Les fermes attendues qui comptent quand même dans le relevé, par des prix donnés avant la collecte. Se lit après
+	 * `getRespondentCounts()`, qui pose `unanswered`.
+	 */
+	public static function countReused(\Collection $cStructure, \Collection $cResponse): int {
+
+		$isReused = fn(\structure\Structure|Response $e) => ($e['unanswered'] and $e['pricesCollect'] > 0);
+
+		return $cStructure->find($isReused)->count() + $cResponse->find($isReused)->count();
+
+	}
+
+	/**
+	 * Les adresses qui ont répondu, par une réponse ou par une ferme rattachée qui compte (`isCounted()`),
 	 * avec le nom de la première rangée qui l'a fait.
 	 */
 	private static function getAnsweredEmails(\Collection $cStructure, \Collection $cResponse): array {
@@ -797,8 +845,8 @@ class CommunityLib {
 		foreach($cStructure as $eStructureProducer) {
 
 			if(
-				$eStructureProducer['contributes'] === TRUE and
 				$eStructureProducer['answered'] and
+				self::isCounted($eStructureProducer) and
 				$eStructureProducer['legalEmail'] !== NULL
 			) {
 				$answered[CommunityMailLib::getEmailKey($eStructureProducer['legalEmail'])] ??= $eStructureProducer['name'];
@@ -876,56 +924,57 @@ class CommunityLib {
 
 	}
 
-	/**
-	 * Les deux raccourcis de cochage de la section Fermes : `selectAnswer` range sous l'un d'eux chaque
-	 * rangée qui a une case, pour un message (`fillMessageTargets()`) ou pour une exclusion
-	 * (`fillExcludeTargets()`), posés avant. Rend le nombre de rangées de chaque raccourci.
-	 *
-	 * Les raccourcis suivent la colonne Réponse (`CommunityUi::getRespondentAnswer()`), sur ses
-	 * branches et dans leur ordre : une rangée « même adresse que » et une ferme qui ne contribue pas
-	 * n'y ont pas d'état, et n'entrent dans aucun des deux. La première partage la boite d'une autre
-	 * rangée, qui reçoit l'e-mail pour elle.
-	 */
-	public static function fillSelectAnswers(\Collection $cStructure, \Collection $cResponse, \Collection $cInvitationPending): array {
+	const RESPONDENTS_UNANSWERED = 'unanswered';
+	const RESPONDENTS_INVITED = 'invited';
+	const RESPONDENTS_ANSWERED = 'answered';
+	const RESPONDENTS_OUT = 'out';
 
-		$counts = [
-			CommunityMail::MESSAGE_UNANSWERED => 0,
-			CommunityMail::MESSAGE_ANSWERED => 0,
+	/**
+	 * Les fermes d'une collecte, rangées par ce que le réseau attend d'elles, chaque rangée dans un groupe et un seul :
+	 * - `RESPONDENTS_UNANSWERED`, celles qui n'ont pas répondu, par nom ;
+	 * - `RESPONDENTS_INVITED`, les adresses invitées qui n'ont pas répondu, qui n'ont pas de nom, par adresse ;
+	 * - `RESPONDENTS_ANSWERED`, les réponses, la dernière d'abord. Une rangée « même adresse que » y est : sa boite est celle
+	 *   d'une rangée qui a répondu ;
+	 * - `RESPONDENTS_OUT`, celles que la collecte ne compte pas (`isCounted()`), par nom.
+	 *
+	 * Se lit après `getRespondentCounts()`, qui pose `unanswered`, `sameEmailAs` et `counted`. L'écran et le tableur lisent
+	 * ces groupes, dans cet ordre.
+	 */
+	public static function getRespondentGroups(\Collection $cStructure, \Collection $cResponse, \Collection $cInvitationPending): array {
+
+		$groups = [
+			self::RESPONDENTS_UNANSWERED => [],
+			self::RESPONDENTS_INVITED => [],
+			self::RESPONDENTS_ANSWERED => [],
+			self::RESPONDENTS_OUT => [],
 		];
 
-		$fill = function(\Element $e) use(&$counts): void {
-
-			if($e['messageKey'] === NULL and $e['excludeKey'] === NULL) {
-				$e['selectAnswer'] = NULL;
-			} else if($e['sameEmailAs'] !== NULL) {
-				$e['selectAnswer'] = NULL;
-			} else if($e['unanswered']) {
-				$e['selectAnswer'] = CommunityMail::MESSAGE_UNANSWERED;
-			} else if($e['answeredAt'] !== NULL) {
-				$e['selectAnswer'] = CommunityMail::MESSAGE_ANSWERED;
-			} else {
-				$e['selectAnswer'] = NULL;
-			}
-
-			if($e['selectAnswer'] !== NULL) {
-				$counts[$e['selectAnswer']]++;
-			}
-
-		};
-
-		foreach($cInvitationPending as $eInvitation) {
-			$eInvitation['selectAnswer'] = NULL;
-		}
-
 		foreach($cStructure as $eStructureProducer) {
-			$fill($eStructureProducer);
+
+			if($eStructureProducer['counted'] === FALSE) {
+				$groups[self::RESPONDENTS_OUT][] = $eStructureProducer;
+			} else {
+				$groups[$eStructureProducer['unanswered'] ? self::RESPONDENTS_UNANSWERED : self::RESPONDENTS_ANSWERED][] = $eStructureProducer;
+			}
+
 		}
 
 		foreach($cResponse as $eResponse) {
-			$fill($eResponse);
+			$groups[$eResponse['unanswered'] ? self::RESPONDENTS_UNANSWERED : self::RESPONDENTS_ANSWERED][] = $eResponse;
 		}
 
-		return $counts;
+		foreach($cInvitationPending as $eInvitation) {
+			$groups[self::RESPONDENTS_INVITED][] = $eInvitation;
+		}
+
+		$sortByName = fn(\Element $e1, \Element $e2) => strcmp(toFqn($e1['name']), toFqn($e2['name']));
+
+		usort($groups[self::RESPONDENTS_UNANSWERED], $sortByName);
+		usort($groups[self::RESPONDENTS_INVITED], fn(Invitation $e1, Invitation $e2) => strcmp($e1['email'], $e2['email']));
+		usort($groups[self::RESPONDENTS_ANSWERED], fn(\Element $e1, \Element $e2) => strcmp(substr((string)$e2['answeredAt'], 0, 10), substr((string)$e1['answeredAt'], 0, 10)) ?: $sortByName($e1, $e2));
+		usort($groups[self::RESPONDENTS_OUT], $sortByName);
+
+		return $groups;
 
 	}
 
@@ -1056,7 +1105,7 @@ class CommunityLib {
 	/**
 	 * Trois populations, trois liens. Une réponse reçoit son lien de retour, qui la ramène sur
 	 * sa propre saisie, à l'adresse qu'elle a donnée en répondant. Une ferme rattachée reçoit
-	 * son propre écran de saisie. Une invitation reçoit son lien personnel.
+	 * la page de la collecte, où elle répond. Une invitation reçoit son lien personnel.
 	 *
 	 * Un lien personnel porte la collecte qui l'envoie : c'est d'elle que le formulaire public prend
 	 * son nom et son mot d'accueil, et deux collectes ouvertes n'ont ni l'un ni l'autre en commun.
@@ -1117,7 +1166,8 @@ class CommunityLib {
 
 			$messages[CommunityMailLib::getEmailKey($eStructureProducer['legalEmail'])] = [
 				'email' => $eStructureProducer['legalEmail'],
-				'url' => \Lime::getUrl().QuotationUi::url($eStructureProducer),
+				// Le relevé part sans collecte, et son message sans lien (`MailUi::getCommunityReportMail()`)
+				'url' => \Lime::getUrl().($eCollect->empty() ? QuotationUi::url($eStructureProducer) : AnswerUi::urlMember($eStructureCommunity, $eCollect, $eStructureProducer)),
 				'personal' => FALSE,
 			];
 
@@ -1161,6 +1211,11 @@ class CommunityLib {
 	 * pas les mêmes fermes, et le délai qui espace deux messages se compte dans chacune.
 	 *
 	 * Rend le nombre d'envois, qui est par construction celui que le bouton annonce.
+	 *
+	 * Un verrou par collecte, partagé avec la demande (`CollectLib::request()`) : l'état de la
+	 * collecte et les adresses déjà écrites se relisent sous le verrou, et une relance qui part au
+	 * même moment qu'une autre, ou qu'une demande, ne réécrit pas aux fermes que l'autre envoi
+	 * vient de servir.
 	 */
 	public static function remindQuotation(\structure\Structure $eStructureCommunity, Collect $eCollect): int {
 
@@ -1168,11 +1223,71 @@ class CommunityLib {
 			throw new \NotExpectedAction('Collect is not remindable');
 		}
 
-		$reminders = self::getRemindable($eStructureCommunity, $eCollect);
+		$fw = new \FailWatch();
 
-		CommunityMailLib::send($eStructureCommunity, $eCollect, CommunityMail::REMINDER, $reminders);
+		$lock = 'quotation-request-'.$eCollect['id'];
+		$sent = 0;
 
-		return count($reminders);
+		\Cache::redis()->lock(
+			$lock,
+			function() use($eStructureCommunity, $eCollect, $lock, &$sent) {
+
+				// Cache::lock() ne rend pas la clé quand onSuccess lève : sans ce finally, un envoi
+				// en échec bloquerait la relance jusqu'à l'expiration du verrou.
+				try {
+
+					// La page a lu la collecte avant le verrou : elle a pu être terminée depuis.
+					self::reread($eCollect, ['endsAt', 'closedAt', 'requestedAt']);
+
+					if($eCollect->acceptRemind() === FALSE) {
+						Collect::fail('remindClosed');
+						return;
+					}
+
+					if(ResponseLib::checkAsk($eStructureCommunity, $eCollect) === FALSE) {
+						return;
+					}
+
+					$reminders = self::getRemindable($eStructureCommunity, $eCollect);
+
+					CommunityMailLib::send($eStructureCommunity, $eCollect, CommunityMail::REMINDER, $reminders);
+
+					$sent = count($reminders);
+
+				} finally {
+					\Cache::redis()->delete($lock);
+				}
+
+			},
+			fn() => CommunityMail::fail('sendLocked'),
+			60
+		);
+
+		$fw->validate();
+
+		return $sent;
+
+	}
+
+	/**
+	 * Reporte sur la collecte la dernière version validée des propriétés nommées, sous un verrou Redis
+	 * que prend tout ce qui les écrit. Pas de verrou de ligne : les messages partent hors transaction,
+	 * un envoi ne s'annulant pas, et une transaction se fermerait avant eux.
+	 */
+	private static function reread(Collect $eCollect, array $properties): void {
+
+		$eCollectLast = Collect::model()
+			->select($properties)
+			->whereId($eCollect)
+			->get();
+
+		if($eCollectLast->empty()) {
+			throw new \NotExistsAction('Collect');
+		}
+
+		foreach($properties as $property) {
+			$eCollect[$property] = $eCollectLast[$property];
+		}
 
 	}
 
@@ -1286,6 +1401,24 @@ class CommunityLib {
 		CommunityQuotationLib::activate($eCommunityQuotation);
 
 		return $eQuotation;
+
+	}
+
+	/**
+	 * Donne le même état aux cotations cochées, ligne à ligne et hors d'une transaction englobante, pour la
+	 * raison que donne `updateSeasonCollection()`. `getCatalogSelection()` a déjà refusé la sélection dont une
+	 * cotation ne peut pas changer d'état : aucune ne s'arrête après une première écriture.
+	 */
+	public static function updateExclusionCollection(\structure\Structure $eStructureCommunity, \Collection $cQuotation, bool $active): void {
+
+		foreach($cQuotation as $eQuotation) {
+
+			// Une cotation déjà dans l'état demandé ne s'écrit pas
+			if($eQuotation['excluded'] === $active) {
+				self::updateExclusion($eStructureCommunity, ['quotation' => $eQuotation['id']], $active);
+			}
+
+		}
 
 	}
 

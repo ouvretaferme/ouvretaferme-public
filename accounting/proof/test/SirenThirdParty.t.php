@@ -9,6 +9,9 @@ namespace proof;
  * tiers porte un autre SIREN, que l'écran reçoit pour dire l'écart. Depuis la fiche, où le SIREN se saisit sans champ Tiers à côté, le seul tiers
  * du SIREN est proposé par « Retenir » (`ProofLib::getThirdPartyRetained()`).
  *
+ * Le SIREN de la structure, celui de son SIRET ou de son numéro de TVA, ne désigne ni le tiers d'une pièce ni le
+ * vendeur d'une facture reçue, même porté par un tiers.
+ *
  * Lancement : dev/test package=proof file=SirenThirdParty
  */
 class SirenThirdPartyTest extends ProofFixtureTest {
@@ -101,18 +104,125 @@ class SirenThirdPartyTest extends ProofFixtureTest {
 	public function testTheSirenOfTheStructureProposesNoThirdParty(): void {
 
 		$sirenStructure = $this->getSiren();
+		$eThirdParty = $this->createThirdPartyByName('Structure elle-même '.uniqid(), $sirenStructure);
+		$eProof = $this->depositEmpty();
 
-		// Sans build(), comme `ThirdPartyCashflow.t.php` : le numéro de la structure se saisit dans sa
-		// configuration, dont le formulaire n'est pas l'objet de ce cas
-		\structure\Configuration::model()->whereStructure($this->eStructure)->update(['vatNumber' => ReadLib::getVatNumberBySiren($sirenStructure)]);
-		\structure\ConfigurationLib::forget($this->eStructure);
+		foreach(self::getStructureNumbers($sirenStructure) as $case => [$siret, $vatNumber]) {
 
-		$this->createThirdPartyByName('Structure elle-même '.uniqid(), $sirenStructure);
+			$this->setStructureNumbers($siret, $vatNumber);
 
-		$results = $this->query($this->depositEmpty(), $sirenStructure);
+			$results = $this->query($eProof, $sirenStructure);
 
-		$this->assertEquals(1, count($results), 'le SIREN de la structure ne propose qu\'une ligne, même porté par un tiers');
-		$this->assertEquals('disabled', $results[0]['type'], 'qui ne se choisit pas');
+			$this->assertEquals(1, count($results), $case.' : le SIREN de la structure ne propose qu\'une ligne, même porté par un tiers');
+			$this->assertEquals('disabled', $results[0]['type'] ?? NULL, $case.' : qui ne se choisit pas');
+
+		}
+
+		$this->setStructureNumbers(NULL, NULL);
+
+		$this->assertEquals([$eThirdParty['id']], array_column($this->query($eProof, $sirenStructure), 'value'), 'ni SIRET ni numéro de TVA enregistré : le tiers du SIREN est proposé');
+
+	}
+
+	/** Une structure qui a changé de société garde parfois l'ancien numéro de TVA : les deux SIREN sont les siens. */
+	public function testASiretAndAVatNumberThatDifferBothDesignateTheStructure(): void {
+
+		$sirenSiret = $this->getSiren();
+		$sirenVatNumber = $this->getSiren();
+		$sirenOther = $this->getSiren();
+
+		$this->createThirdPartyByName('Structure au SIRET '.uniqid(), $sirenSiret);
+		$this->createThirdPartyByName('Structure au numéro de TVA '.uniqid(), $sirenVatNumber);
+		$eThirdPartyOther = $this->createThirdPartyByName('Fournil des Sirènes '.uniqid(), $sirenOther);
+
+		$this->setStructureNumbers($sirenSiret.'00017', ReadLib::getVatNumberBySiren($sirenVatNumber));
+
+		$eProof = $this->depositEmpty();
+
+		$this->assertEquals(['disabled'], array_column($this->query($eProof, $sirenSiret), 'type'), 'le SIREN du SIRET ne propose aucun tiers');
+		$this->assertEquals(['disabled'], array_column($this->query($eProof, $sirenVatNumber), 'type'), 'celui du numéro de TVA non plus');
+		$this->assertEquals([$eThirdPartyOther['id']], array_column($this->query($eProof, $sirenOther), 'value'), 'une autre entreprise est proposée');
+
+	}
+
+	public function testTheSirenOfTheStructureNeitherRecognizesNorContradictsAThirdParty(): void {
+
+		$sirenStructure = $this->getSiren();
+		$name = 'Fournil des Sirènes '.uniqid();
+
+		$eThirdPartyStructure = $this->createThirdPartyByName('Structure elle-même '.uniqid(), $sirenStructure);
+		$eThirdParty = \thirdParty\ThirdPartyLib::getById($this->createThirdPartyByName($name, $this->getSiren())['id']);
+
+		$eProof = $this->setRead($this->depositEmpty(), $sirenStructure);
+		$eProof['thirdPartyName'] = $name;
+		$eProof['vatNumber'] = ReadLib::getVatNumberBySiren($sirenStructure);
+
+		foreach(self::getStructureNumbers($sirenStructure) as $case => [$siret, $vatNumber]) {
+
+			$this->setStructureNumbers($siret, $vatNumber);
+
+			$eStructure = \structure\Structure::getConnected();
+
+			$this->assertEquals($eThirdParty['id'], MatchLib::getThirdParty($eProof, $eStructure)['id'] ?? NULL, $case.' : le nom lu reconnaît le tiers, le SIREN de la structure non');
+			$this->assertFalse(MatchLib::isThirdPartyContradicted($eProof, $eThirdParty, $eStructure), $case.' : ni ne contredit le tiers des écritures');
+
+		}
+
+		$this->setStructureNumbers(NULL, NULL);
+
+		$eStructure = \structure\Structure::getConnected();
+
+		$this->assertEquals($eThirdPartyStructure['id'], MatchLib::getThirdParty($eProof, $eStructure)['id'] ?? NULL, 'ni SIRET ni numéro de TVA enregistré : le SIREN lu reconnaît le tiers qui le porte');
+		$this->assertTrue(MatchLib::isThirdPartyContradicted($eProof, $eThirdParty, $eStructure), 'et contredit l\'autre');
+
+	}
+
+	public function testTheSirenOfTheStructureIsNotTheSeller(): void {
+
+		$sirenStructure = $this->getSiren();
+		$sirenSeller = $this->getSiren();
+
+		$eThirdPartyStructure = $this->createThirdPartyByName('Structure elle-même '.uniqid(), $sirenStructure);
+		$eThirdPartyOther = $this->createThirdPartyByName('Moulin sans facture '.uniqid());
+
+		// Le vendeur des factures reçues du décor
+		$eThirdPartySeller = \thirdParty\ThirdPartyLib::getById($this->getThirdParty()['id'], ['id', 'siren', 'siret']);
+		$eThirdPartySeller['siren'] = $sirenSeller;
+		\thirdParty\ThirdPartyLib::update($eThirdPartySeller, ['siren']); // Sans build() : il vérifierait la forme du SIREN, que `getSiren()` donne juste.
+
+		foreach(self::getStructureNumbers($sirenStructure) as $case => [$siret, $vatNumber]) {
+
+			$this->setStructureNumbers($siret, $vatNumber);
+
+			$eInvoicing = $this->receiveInvoicing();
+			$eProof = $this->readNumber($eInvoicing['number'], $sirenStructure, $eThirdPartySeller);
+
+			$this->assertTrue($eProof['invoicing']->is($eInvoicing), $case.' : la facture du tiers de la pièce est trouvée, malgré le tiers au SIREN de la structure');
+
+			// La pièce telle qu'elle est avant l'arrivée de sa facture, que la tâche compare ensuite
+			Proof::model()->update($eProof, ['invoicing' => new \invoicing\Invoicing()]);
+			$this->assertTrue($this->reload($eProof)['invoicing']->empty(), $case.' : contrôle du décor, la pièce n\'a plus de facture');
+
+			MatchLib::treatByTask(new \queue\Task([
+				'reference' => $this->eStructure['id'],
+				'element' => $this->eStructure['id'],
+				'tries' => 0,
+			]));
+
+			$this->assertTrue($this->reload($eProof)['invoicing']->is($eInvoicing), $case.' : par la tâche aussi');
+
+			$eInvoicing = $this->receiveInvoicing();
+
+			$this->assertTrue($this->readNumber($eInvoicing['number'], $sirenSeller, $eThirdPartyOther)['invoicing']->is($eInvoicing), $case.' : le SIREN d\'une autre entreprise désigne le vendeur avant le tiers de la pièce');
+
+		}
+
+		$this->setStructureNumbers(NULL, NULL);
+
+		$eInvoicing = $this->receiveInvoicing();
+		\invoicing\Invoicing::model()->update($eInvoicing, ['seller' => $eThirdPartyStructure]); // Sans build() : une facture reçue vient de la plateforme, pas d'un formulaire.
+
+		$this->assertTrue($this->readNumber($eInvoicing['number'], $sirenStructure, $eThirdPartySeller)['invoicing']->is($eInvoicing), 'ni SIRET ni numéro de TVA enregistré : le tiers du SIREN lu est le vendeur, avant le tiers de la pièce');
 
 	}
 
@@ -200,6 +310,29 @@ class SirenThirdPartyTest extends ProofFixtureTest {
 		$this->assertTrue($eProof->acceptCorrectProperty('siren') and $eProof->acceptCorrectProperty('thirdParty'), 'contrôle du décor : le SIREN et le tiers se saisissent');
 
 		return $eProof;
+
+	}
+
+	/** Une facture reçue du tiers du décor, sous le hash que son versement en comptabilité lui donnerait : deux factures n'ont jamais le même. */
+	private function receiveInvoicing(): \invoicing\Invoicing {
+
+		return $this->createInvoicingReceived(\journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE), 42.0);
+
+	}
+
+	/** Un justificatif lu à ce numéro et à ce SIREN, du tiers donné, tel que l'écriture l'a rapproché. */
+	private function readNumber(string $number, string $siren, \thirdParty\ThirdParty $eThirdParty): Proof {
+
+		$eProof = $this->depositEmpty();
+
+		$eProof['number'] = $number;
+		$eProof['siren'] = $siren;
+		$eProof['thirdParty'] = $eThirdParty;
+
+		// Posé sans `build()`, comme `ReadLib::write()` qui écrit ce que la lecture a relevé
+		ProofLib::update($eProof, ['number', 'siren', 'thirdParty']);
+
+		return $this->reload($eProof);
 
 	}
 

@@ -23,14 +23,27 @@
 	display: none;
 }
 
-#invite-create .invite-email-label-admin {
+/* Le panneau qui invite dans un réseau montre le lien ou les adresses, selon le choix coché, et les adresses seules pour un rôle de l'équipe. */
+#invite-network:has(input[name="memberRole"]:checked[data-email="1"]) .invite-network-channel,
+#invite-network:has(input[name="memberRole"]:checked[data-email="1"]) .invite-network-link,
+#invite-network:has(input[name="channel"]:checked[value="email"]) .invite-network-link,
+#invite-network:has(input[name="memberRole"]:checked[data-email="0"]):has(input[name="channel"]:checked[value="link"]) .invite-network-email,
+#invite-network:has(input[name="memberRole"]:checked[data-admin="0"]) .invite-network-admin {
 	display: none;
 }
 
-#invite-create:has(input[name="memberRole"]:checked[data-admin="1"]) .invite-email-label-admin {
-	display: inline;
+/* L'invitation d'un réseau, sur l'accueil du compte : au téléphone, son bouton passe sous le réseau et prend la largeur. */
+.invite-network-pending {
+	gap: var(--space-md);
+}
+@media not all and (min-width: 768px) {
+	.invite-network-open {
+		flex: 1 1 100%;
+	}
 }
 
-#invite-create:has(input[name="memberRole"]:checked[data-admin="1"]) .invite-email-label {
-	display: none;
+/* Le réseau qui invite, au-dessus du formulaire d'inscription et à sa largeur, celle d'un formulaire de quelques champs. */
+.invite-network-signup {
+	max-width: var(--panel-short-width);
+	margin: var(--space-md) auto 0;
 }

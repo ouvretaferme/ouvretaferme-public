@@ -28,7 +28,7 @@ class PaymentHistoryUi {
 
 	}
 
-	/** Ce qui est à demander et le solde de la cagnotte, ceux de la ligne de l'adhérent dans le tableau. */
+	/** Ce qui est à demander, à rendre, et le solde de la cagnotte, ceux de la ligne de l'adhérent dans le tableau. */
 	protected function getFigures(array $history): string {
 
 		$figures = [];
@@ -37,8 +37,16 @@ class PaymentHistoryUi {
 			$figures[] = \main\DesignUi::getFigure(\util\TextUi::money($history['ask']), s("à demander"));
 		}
 
+		if($history['toReturn'] > 0.0) {
+			$figures[] = \main\DesignUi::getFigure(\util\TextUi::money($history['toReturn']), s("à rendre"));
+		}
+
 		if($history['balance'] !== NULL) {
-			$figures[] = \main\DesignUi::getFigure(\util\TextUi::money($history['balance']), s("dans la cagnotte"));
+			$figures[] = \main\DesignUi::getFigure(\util\TextUi::money($history['balance']), ($history['balanceReserved'] > 0.0) ? s("libres dans la cagnotte") : s("dans la cagnotte"));
+		}
+
+		if($history['balanceReserved'] > 0.0) {
+			$figures[] = \main\DesignUi::getFigure(\util\TextUi::money($history['balanceReserved']), s("réservés aux échéances"));
 		}
 
 		if($figures === []) {
@@ -52,7 +60,7 @@ class PaymentHistoryUi {
 	protected function getTable(array $history): string {
 
 		if($history['upcoming'] === [] and $history['lines'] === []) {
-			return '<div class="util-empty">'.s("Il n'y a encore aucun règlement à montrer pour cet adhérent.").'</div>';
+			return '<div class="util-empty">'.s("Aucun règlement pour cet adhérent.").'</div>';
 		}
 
 		$uiWallet = new \payment\WalletUi();

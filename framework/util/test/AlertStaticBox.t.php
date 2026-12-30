@@ -88,6 +88,9 @@ class AlertStaticBoxTest extends \Test {
 					classes: new Set(className.split(" ")),
 					innerHTML: "",
 					style: {},
+					get textContent() {
+						return this.innerHTML.replace(/<[^>]*>/g, "");
+					},
 					removeAttribute(name) {
 						if(name === "id") {
 							this.id = "";
@@ -131,6 +134,8 @@ class AlertStaticBoxTest extends \Test {
 					}
 					return node;
 				},
+				// Aucun bandeau rendu : placeStaticBoxes(), qui les place au-dessus du pied d\'un panneau, ne fait rien
+				qsa: () => [],
 				setTimeout: (callback, delay) => {
 					timers.push({callback: callback, delay: delay});
 					return timers.length;

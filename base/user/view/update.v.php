@@ -19,7 +19,7 @@ new AdaptativeView('emailVerified', function($data, BaseTemplate $t) {
 	\Asset::css('user', 'user.css');
 
 	echo '<div class="user-light">';
-		echo '<h1>'.s("Votre adresse e-mail est validée !").'</h1>';
+		echo '<h1>'.s("Votre adresse e-mail est validée.").'</h1>';
 		echo '<h4>'.encode($data->eUserOnline['email']).'</h4>';
 	echo '</div>';
 

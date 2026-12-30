@@ -514,46 +514,36 @@ class MarketCloseTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	/** Le panneau de création, préparé comme `selling/page/sale.p.php` le prépare. */
-	private function renderCreate(string $profile, Customer $eCustomer, bool $withProducts): string {
+	/** Le panneau que la page de création rend, ouverte par l'adresse `$get` complétée de la structure du décor. */
+	private function runCreate(array $get): string {
 
-		$eSale = new Sale([
-			'structure' => $this->eStructure,
-			'profile' => $profile,
-			'shop' => new \shop\Shop(),
-			'shopDate' => new \shop\Date(),
-			'customer' => $eCustomer
-		]);
+		$data = $this->runPage('selling/sale:create', $get + ['structure' => $this->eStructure['id']]);
 
-		SaleLib::fillForCreate($eSale);
-
-		if($withProducts === FALSE) {
-			$eSale['cProduct'] = new \Collection();
-		}
-
-		ItemLib::fillSold($eSale);
-
-		if($eCustomer->notEmpty()) {
-
-			SaleLib::fillVat($eSale);
-
-			$eSale['taxes'] = $eSale->getTaxesFromType();
-			$eSale['cCategory'] = \product\CategoryLib::getByStructure($eSale['structure'], index: 'id');
-			$eSale['nGrid'] = ItemLib::generateItemsByCustomer($eSale['cProduct'], $eSale['customer'], $eSale);
-
-		} else {
-			$eSale['nGrid'] = 0;
-		}
-
-		return new SaleUi()->create($eSale)->body;
+		return new SaleUi()->create($data->e)->body;
 
 	}
 
+	/** Une base qui poserait à F1 un produit à vendre ôterait leur sens aux deux cas « sans produit ». */
+	private function assertNoProductToSell(): void {
+
+		$products = \product\Product::model()
+			->whereStructure($this->eStructure)
+			->wherePrivate(TRUE)
+			->whereStatus(\product\Product::ACTIVE)
+			->count();
+
+		$this->assertDecorPresent($products === 0, 'aucun produit actif à vendre aux particuliers');
+
+	}
+
+	/** Un produit réservé aux professionnels ne se propose pas sur un marché : il ne tient pas lieu de premier produit. */
 	public function testMarketWithoutProductShowsTheMissingStep(): void {
 
-		$this->getProduct();
+		$this->createProduct('Navet du décor', ['private' => FALSE]);
 
-		$body = $this->renderCreate(Sale::MARKET, $this->getCustomer(), FALSE);
+		$this->assertNoProductToSell();
+
+		$body = $this->runCreate(['market' => 1, 'customer' => $this->getCustomerOther()['id']]);
 
 		$this->assertTrue(str_contains($body, \structure\StructureUi::urlSellingProducts($this->eStructure)));
 		$this->assertFalse(str_contains($body, '<form'));
@@ -566,7 +556,7 @@ class MarketCloseTest extends \catalog\CatalogFixtureTest {
 
 		$this->getProduct();
 
-		$body = $this->renderCreate(Sale::MARKET, new Customer(), TRUE);
+		$body = $this->runCreate(['market' => 1]);
 
 		$this->assertFalse(str_contains($body, \structure\StructureUi::urlSellingProducts($this->eStructure)));
 		$this->assertTrue(str_contains($body, 'data-wrapper'));
@@ -577,7 +567,7 @@ class MarketCloseTest extends \catalog\CatalogFixtureTest {
 
 		$this->getProduct();
 
-		$body = $this->renderCreate(Sale::MARKET, $this->getCustomer(), TRUE);
+		$body = $this->runCreate(['market' => 1, 'customer' => $this->getCustomerOther()['id']]);
 
 		$this->assertFalse(str_contains($body, \structure\StructureUi::urlSellingProducts($this->eStructure)));
 		$this->assertTrue(str_contains($body, 'data-wrapper'));
@@ -587,28 +577,12 @@ class MarketCloseTest extends \catalog\CatalogFixtureTest {
 	/** La sortie ne vaut que pour un marché : une vente ordinaire sans produit garde son formulaire. */
 	public function testSaleWithoutProductKeepsTheForm(): void {
 
-		$body = $this->renderCreate(Sale::SALE, $this->getCustomer(), FALSE);
+		$this->assertNoProductToSell();
+
+		$body = $this->runCreate(['customer' => $this->getCustomerOther()['id']]);
 
 		$this->assertFalse(str_contains($body, \structure\StructureUi::urlSellingProducts($this->eStructure)));
 		$this->assertTrue(str_contains($body, 'data-wrapper'));
-
-	}
-
-	/** Le panneau de clôture, préparé comme `selling/page/market.p.php` le prépare. */
-	private function renderClose(Sale $eSaleMarket): \Panel {
-
-		$eSaleMarket = SaleLib::getById($eSaleMarket['id']);
-		MarketLib::applyDeviceChoice(new \Collection([$eSaleMarket]));
-
-		$ccSaleMarket = SaleLib::getByParent($eSaleMarket);
-		$eSaleMarket['cPayment'] = \payment\PaymentMarketLib::calculateAggregation($eSaleMarket, $ccSaleMarket);
-		\payment\PaymentMarketLib::applySales($eSaleMarket['cPayment'], $ccSaleMarket);
-
-		$cSaleUnfinished = $ccSaleMarket->offsetExists(Sale::DRAFT)
-			? $ccSaleMarket[Sale::DRAFT]->find(fn(Sale $eSale) => $eSale->isMarketSaleUnfinished())
-			: new \Collection();
-
-		return new MarketUi()->close($eSaleMarket, $cSaleUnfinished, 0.0, 0, NULL, '', \payment\TerminalLib::getClosingIntegration($eSaleMarket['structure']), new \Collection(), new \Collection(), \selling\MarketDeviceLib::getCardsNone(), FALSE, 0, new \Collection(), new \Collection());
 
 	}
 
@@ -619,7 +593,7 @@ class MarketCloseTest extends \catalog\CatalogFixtureTest {
 		$eSaleDraft = $this->createSaleDraft($eSaleMarket, 3.0);
 		$eSaleZero = $this->createSaleDraft($eSaleMarket, 0.0);
 
-		$panel = $this->renderClose($eSaleMarket);
+		[, $panel] = $this->runClose($eSaleMarket);
 
 		$this->assertTrue(str_contains($panel->body, '/vente/'.$eSaleDraft['id'].'?menu'));
 		$this->assertFalse(str_contains($panel->body, '/vente/'.$eSaleZero['id'].'?menu'));
@@ -634,7 +608,7 @@ class MarketCloseTest extends \catalog\CatalogFixtureTest {
 
 		$this->createSaleDraft($eSaleMarket, 0.0);
 
-		$panel = $this->renderClose($eSaleMarket);
+		[, $panel] = $this->runClose($eSaleMarket);
 
 		$this->assertTrue(str_contains($panel->dialogOpen, 'data-ajax-form="/selling/market:doClose"'), 'le panneau est le formulaire de la clôture');
 		$this->assertTrue(str_contains($panel->footer, 'Lime.Panel.closeLast()'));
@@ -706,12 +680,10 @@ class MarketCloseTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
-	 * La vraie page `->read('close')` en GET sous l'administrateur du décor, et le panneau que sa vue rend de ses
-	 * données. Forme reprise de `MarketDeviceScreenTest::runSales()`.
-	 *
-	 * @return array{\stdClass, \Panel}
+	 * La vraie page `$name` en GET sous l'administrateur du décor, et les données qu'elle donne à sa vue. Forme reprise
+	 * de `MarketDeviceScreenTest::runSales()`.
 	 */
-	private function runClose(Sale $eSaleMarket): array {
+	private function runPage(string $name, array $get): \stdClass {
 
 		$this->setAdminOnline();
 
@@ -721,13 +693,13 @@ class MarketCloseTest extends \catalog\CatalogFixtureTest {
 
 		$getPages = new \ReflectionMethod(\Page::class, 'getPages');
 
-		$_GET = ['id' => $eSaleMarket['id']];
+		$_GET = $get;
 		$_REQUEST = $_GET;
 
 		$action = NULL;
 
 		try {
-			\Page::execute($getPages->invoke(NULL, 'selling/market:close'), new \stdClass());
+			\Page::execute($getPages->invoke(NULL, $name), new \stdClass());
 		} catch(\ViewAction $e) {
 			$action = $e;
 		} finally {
@@ -736,9 +708,20 @@ class MarketCloseTest extends \catalog\CatalogFixtureTest {
 			$method->setValue(NULL, $methodBefore);
 		}
 
-		$this->assertTrue($action !== NULL, 'la page de la clôture rend sa vue');
+		$this->assertTrue($action !== NULL, 'la page '.$name.' rend sa vue');
 
-		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+		return new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+	}
+
+	/**
+	 * La page de la clôture, et le panneau que sa vue rend de ses données.
+	 *
+	 * @return array{\stdClass, \Panel}
+	 */
+	private function runClose(Sale $eSaleMarket): array {
+
+		$data = $this->runPage('selling/market:close', ['id' => $eSaleMarket['id']]);
 
 		return [$data, new MarketUi()->close($data->e, $data->cSaleUnfinished, $data->priceIncludingVat, $data->marketSales, $data->averageBasket, '', $data->integration, $data->cMarketDevice, $data->cUserMarketDevice, $data->cardsToVerify, $data->hasCorrectionRefused, $data->setAsideUnreadable, $data->cMarketDeviceDraftSilent, $data->cMarketDeviceDraftHeld)];
 

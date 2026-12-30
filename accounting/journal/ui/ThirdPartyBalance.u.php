@@ -323,7 +323,7 @@ class ThirdPartyBalanceUi {
 
 		$fields[] = [
 			'name' => 'date',
-			'group' => s("Situation au"),
+			'group' => s("Arrêté au"),
 			'values' => $dates,
 			'tokens' => array_map(fn(string $date) => s("Au {value}", $date), $dates),
 		];
@@ -395,26 +395,29 @@ class ThirdPartyBalanceUi {
 
 	/**
 	 * Les mouvements et le solde de chaque tiers, colonne pour colonne comme la balance générale. Le
-	 * sens du solde se lit à sa colonne, il ne se marque donc pas.
+	 * sens du solde se lit à sa colonne au bureau, et devant le montant au téléphone, qui n'a plus de colonnes.
 	 */
 	protected function getBalance(\structure\Structure $eStructure, string $side, string $situationDate, array $rows, array $totals, array $filters): string {
 
 		$h = '<div class="stick-sm">';
 
-			$h .= '<table class="tr-even tr-hover">';
+			$h .= '<table class="tr-hover util-table-stack util-table-stack-bands util-table-stack-headed util-list-cards util-list-cards-surface">';
 
 				$h .= '<thead class="thead-sticky">';
-					$h .= '<tr>';
+					$h .= '<tr class="util-table-stack-table-only">';
 						$h .= '<th rowspan="2" class="td-vertical-align-middle">'.s("Tiers").'</th>';
-						$h .= '<th rowspan="2" class="td-vertical-align-middle hide-sm-down">'.s("Compte").'</th>';
-						$h .= '<th colspan="2" class="text-center hide-xs-down">'.s("Totaux").'</th>';
+						$h .= '<th rowspan="2" class="td-vertical-align-middle">'.s("Compte").'</th>';
+						$h .= '<th colspan="2" class="text-center">'.s("Totaux").'</th>';
 						$h .= '<th colspan="2" class="text-center">'.s("Soldes au {value}", \util\DateUi::numeric($situationDate)).'</th>';
 					$h .= '</tr>';
+					// La carte ne garde que le dernier rang de la tête : les deux noms qu'elle montre s'y lisent, le bureau les tient au-dessus.
 					$h .= '<tr>';
-						$h .= '<th class="text-end hide-xs-down">'.s("Débit").'</th>';
-						$h .= '<th class="text-end hide-xs-down">'.s("Crédit").'</th>';
-						$h .= '<th class="text-end">'.s("Débit").'</th>';
-						$h .= '<th class="text-end">'.s("Crédit").'</th>';
+						$h .= '<th class="util-table-stack-headed-subject util-table-stack-card-only">'.s("Tiers").'</th>';
+						$h .= '<th class="util-table-stack-card-only">'.s("Soldes au {value}", \util\DateUi::numeric($situationDate)).'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Débit").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Crédit").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Débit").'</th>';
+						$h .= '<th class="text-end util-table-stack-table-only">'.s("Crédit").'</th>';
 					$h .= '</tr>';
 				$h .= '</thead>';
 
@@ -422,25 +425,32 @@ class ThirdPartyBalanceUi {
 
 					foreach($rows as $row) {
 
+						[$balanceDebit, $balanceCredit] = self::getBalanceAmounts($row);
+
 						$h .= '<tr>';
-							$h .= '<td>'.$this->getName($eStructure, $side, ThirdPartyBalanceLib::VIEW_BALANCE, $filters, $row).'</td>';
-							$h .= '<td class="hide-sm-down">'.$this->getAccounts($eStructure, $row).'</td>';
-							$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($row['debit']).'</td>';
-							$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($row['credit']).'</td>';
-							[$balanceDebit, $balanceCredit] = self::getBalanceAmounts($row);
-							$h .= '<td class="text-end t-highlight">'.$balanceDebit.'</td>';
-							$h .= '<td class="text-end t-highlight">'.$balanceCredit.'</td>';
+							$h .= '<td class="util-list-subject">'.$this->getName($eStructure, $side, ThirdPartyBalanceLib::VIEW_BALANCE, $filters, $row).'</td>';
+							$h .= '<td>'.$this->getAccounts($eStructure, $row).'</td>';
+							// De 576 à 767 px, la seconde rangée de la carte a la place des mouvements ; plus étroite, elle ne garde que le compte.
+							$h .= '<td class="text-end t-highlight hide-xs-down util-table-stack-muted util-table-stack-dot" data-label="'.s("débit").'">'.\util\TextUi::money($row['debit']).'</td>';
+							$h .= '<td class="text-end t-highlight hide-xs-down util-table-stack-muted" data-label="'.s("crédit").'">'.\util\TextUi::money($row['credit']).'</td>';
+							// Un tiers soldé écrit son zéro au débit, sans être débiteur.
+							$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text"'.($row['balance'] === 0.0 ? '' : ' data-label="'.s("débiteur").'"').'>'.$balanceDebit.'</td>';
+							$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" data-label="'.s("créditeur").'">'.$balanceCredit.'</td>';
 						$h .= '</tr>';
 
 					}
 
-					$h .= '<tr class="tr-bold">';
-						$h .= '<td>'.s("Total").'</td>';
-						$h .= '<td class="hide-sm-down"></td>';
-						$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($totals['debit']).'</td>';
-						$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($totals['credit']).'</td>';
-						$h .= '<td class="text-end t-highlight">'.\util\TextUi::money($totals['balanceDebit']).'</td>';
-						$h .= '<td class="text-end t-highlight">'.\util\TextUi::money($totals['balanceCredit']).'</td>';
+					// La carte ne montre que les soldes qui ont un montant, le créditeur sous le débiteur quand il y a les deux, puis les mouvements.
+					$hasDebit = ($totals['balanceDebit'] !== 0.0);
+					$hasCredit = ($totals['balanceCredit'] !== 0.0);
+
+					$h .= '<tr class="tr-bold util-table-stack-total">';
+						$h .= '<td class="util-list-subject">'.s("Total").'</td>';
+						$h .= '<td></td>';
+						$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text util-table-stack-below" data-label="'.s("débit").'">'.\util\TextUi::money($totals['debit']).'</td>';
+						$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text util-table-stack-below" data-label="'.s("crédit").'">'.\util\TextUi::money($totals['credit']).'</td>';
+						$h .= '<td class="text-end t-highlight '.(($hasDebit or $hasCredit === FALSE) ? 'util-table-stack-action util-table-stack-action-text' : 'util-table-stack-table-only').'"'.($hasDebit ? ' data-label="'.s("débiteur").'"' : '').'>'.\util\TextUi::money($totals['balanceDebit']).'</td>';
+						$h .= '<td class="text-end t-highlight '.($hasCredit ? 'util-table-stack-action util-table-stack-action-text'.($hasDebit ? ' util-table-stack-block' : '') : 'util-table-stack-table-only').'" data-label="'.s("créditeur").'">'.\util\TextUi::money($totals['balanceCredit']).'</td>';
 					$h .= '</tr>';
 
 				$h .= '</tbody>';
@@ -454,8 +464,8 @@ class ThirdPartyBalanceUi {
 	}
 
 	/**
-	 * Ce qui reste dû par tranche de retard. Sous 767 px il ne reste que le tiers et son solde : les
-	 * tranches sont le détail d'un montant, et cinq colonnes de montants ne tiennent pas à 360 px.
+	 * Ce qui reste dû par tranche de retard. Au téléphone, chaque tranche se nomme devant son montant sous le nom du
+	 * tiers, et une tranche vide ne se lit pas.
 	 */
 	protected function getAged(\structure\Structure $eStructure, string $side, string $situationDate, array $rows, array $totals, array $filters): string {
 
@@ -474,14 +484,14 @@ class ThirdPartyBalanceUi {
 
 		$h = '<div class="stick-sm">';
 
-			$h .= '<table class="tr-even tr-hover">';
+			$h .= '<table class="tr-hover util-table-stack util-table-stack-bands util-table-stack-headed util-list-cards util-list-cards-surface util-list-cards-value-regular">';
 
 				$h .= '<thead class="thead-sticky">';
 					$h .= '<tr>';
-						$h .= '<th>'.s("Tiers").'</th>';
-						$h .= '<th class="hide-sm-down">'.s("Compte").'</th>';
+						$h .= '<th class="util-table-stack-headed-subject">'.s("Tiers").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Compte").'</th>';
 						foreach($ages as $age) {
-							$h .= '<th class="text-end hide-sm-down">'.$age.'</th>';
+							$h .= '<th class="text-end util-table-stack-table-only">'.$age.'</th>';
 						}
 						$h .= '<th class="text-end">'.s("Solde au {value}", \util\DateUi::numeric($situationDate)).'</th>';
 					$h .= '</tr>';
@@ -492,28 +502,24 @@ class ThirdPartyBalanceUi {
 					foreach($rows as $row) {
 
 						$h .= '<tr>';
-							$h .= '<td>';
+							$h .= '<td class="util-list-subject">';
 								$h .= $this->getName($eStructure, $side, ThirdPartyBalanceLib::VIEW_AGED, $filters, $row);
 								if($row['balance'] < 0) {
-									$h .= ' <span class="badge badge-neutral">'.$reverse.'</span>';
+									$h .= ' <span class="badge badge-neutral util-table-stack-table-only">'.$reverse.'</span>';
 								}
 							$h .= '</td>';
-							$h .= '<td class="hide-sm-down">'.$this->getAccounts($eStructure, $row).'</td>';
-							foreach($row['ages'] as $value) {
-								$h .= '<td class="text-end hide-sm-down">'.\util\TextUi::money($value).'</td>';
-							}
-							$h .= '<td class="text-end t-highlight"><b>'.\util\TextUi::money($row['balance']).'</b></td>';
+							$h .= '<td'.(array_any($row['ages'], fn(float $value) => $value !== 0.0) ? ' class="util-table-stack-dot"' : '').'>'.$this->getAccounts($eStructure, $row).'</td>';
+							$h .= $this->getAges($side, $row['ages'], $row['balance']);
+							$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" data-label="'.self::getSense($side, $row['balance']).'"><b>'.self::getSensedAmount($row['balance']).'</b></td>';
 						$h .= '</tr>';
 
 					}
 
-					$h .= '<tr class="tr-bold">';
-						$h .= '<td>'.s("Total").'</td>';
-						$h .= '<td class="hide-sm-down"></td>';
-						foreach($totals['ages'] as $value) {
-							$h .= '<td class="text-end hide-sm-down">'.\util\TextUi::money($value).'</td>';
-						}
-						$h .= '<td class="text-end t-highlight">'.\util\TextUi::money($totals['balance']).'</td>';
+					$h .= '<tr class="tr-bold util-table-stack-total">';
+						$h .= '<td class="util-list-subject">'.s("Total").'</td>';
+						$h .= '<td></td>';
+						$h .= $this->getAges($side, $totals['ages'], $totals['balance']);
+						$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" data-label="'.self::getSense($side, $totals['balance']).'">'.self::getSensedAmount($totals['balance']).'</td>';
 					$h .= '</tr>';
 
 				$h .= '</tbody>';
@@ -523,6 +529,68 @@ class ThirdPartyBalanceUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/** Les tranches de retard d'un rang : la carte écarte celles qui sont vides et sépare les autres par un point. */
+	protected function getAges(string $side, array $values, float $balance): string {
+
+		$labels = [
+			s("non échu"),
+			s("1 à 30 j"),
+			s("31 à 60 j"),
+			s("61 à 90 j"),
+			s("plus de 90 j"),
+		];
+
+		$positionLast = array_key_last(array_filter($values, fn(float $value) => $value !== 0.0));
+
+		$h = '';
+
+		foreach($values as $position => $value) {
+
+			if($value === 0.0) {
+				$class = ' util-table-stack-table-only';
+			} else {
+				$class = ($position === $positionLast) ? '' : ' util-table-stack-dot';
+			}
+
+			// Sans signe au téléphone, une tranche du sens contraire à celui du solde doit dire le sien, comme chaque tranche d'un solde nul.
+			$sense = self::getSense($side, $value);
+			$label = ($sense === '' or $sense === self::getSense($side, $balance)) ? $labels[$position] : s("{age}, {sense}", ['age' => $labels[$position], 'sense' => $sense]);
+
+			$h .= '<td class="text-end'.$class.'" data-label="'.$label.'">'.self::getSensedAmount($value).'</td>';
+
+		}
+
+		return $h;
+
+	}
+
+	/** Le mot qui dit au téléphone le sens d'un solde, positif quand il va dans le sens normal de son côté. */
+	protected static function getSense(string $side, float $balance): string {
+
+		if($balance === 0.0) {
+			return '';
+		}
+
+		$isNormal = ($balance > 0);
+
+		return match($side) {
+			ThirdPartyBalanceLib::CUSTOMER => $isNormal ? s("débiteur") : s("créditeur"),
+			ThirdPartyBalanceLib::SUPPLIER => $isNormal ? s("créditeur") : s("débiteur"),
+		};
+
+	}
+
+	/** Un solde, signé au bureau. Au téléphone, `getSense()` dit son sens devant lui : le signe moins y dirait le contraire. */
+	protected static function getSensedAmount(float $balance): string {
+
+		if($balance >= 0) {
+			return \util\TextUi::money($balance);
+		}
+
+		return '<span class="util-table-stack-table-only">'.\util\TextUi::money($balance).'</span><span class="util-table-stack-card-only">'.\util\TextUi::money(-1 * $balance).'</span>';
 
 	}
 
@@ -548,11 +616,6 @@ class ThirdPartyBalanceUi {
 	 */
 	public function listOverdueForClosing(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, array $check): string {
 
-		$sides = [
-			ThirdPartyBalanceLib::CUSTOMER => s("Client"),
-			ThirdPartyBalanceLib::SUPPLIER => s("Fournisseur"),
-		];
-
 		$h = '<div class="mt-1">';
 
 			$h .= '<table class="tr-even tr-hover">';
@@ -576,7 +639,7 @@ class ThirdPartyBalanceUi {
 
 					$h .= '<tr>';
 						$h .= '<td>'.self::getRowName($row).'</td>';
-						$h .= '<td>'.$sides[$row['side']].'</td>';
+						$h .= '<td>'.self::getSideName($row['side']).'</td>';
 						$h .= '<td>'.encode(implode(', ', $row['accounts'])).'</td>';
 						$h .= '<td class="text-end">'.\util\TextUi::money($row['balance']).'</td>';
 						$h .= '<td class="text-end t-highlight">'.\util\TextUi::money($row['overdue']).'</td>';
@@ -592,6 +655,78 @@ class ThirdPartyBalanceUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * Le point de clôture des sommes d'un exercice précédent encore dues, tel que ClosingLib::getChecks() le pose. Une
+	 * ligne par somme et non par tiers : chacune a son écriture, donc sa date et sa pièce à rapprocher d'un paiement.
+	 */
+	public function listPreviousForClosing(array $check): string {
+
+		$h = '<table class="tr-hover util-table-stack">';
+
+			$h .= '<thead>';
+				$h .= '<tr>';
+					$h .= '<th>'.s("Tiers").'</th>';
+					$h .= '<th></th>';
+					$h .= '<th>'.s("Numéro de compte").'</th>';
+					$h .= '<th class="text-end">'.s("Reste dû").'</th>';
+					$h .= '<th></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+
+			$h .= '<tbody>';
+
+				foreach($check['previousThirdParties'] as $row) {
+
+					$details = array_filter([
+						\util\DateUi::numeric($row['eOperation']['date']),
+						self::getDocumentUnsaid($row['eOperation']),
+						$row['eOperation']['description'],
+					], fn(?string $detail) => ($detail ?? '') !== '');
+
+					$h .= '<tr>';
+						$h .= '<td class="util-list-subject">';
+							$h .= self::getRowName($row);
+							$h .= '<div class="util-annotation">'.encode(implode(' · ', $details)).'</div>';
+						$h .= '</td>';
+						$h .= '<td class="util-table-stack-muted">'.self::getSideName($row['side']).'</td>';
+						$h .= '<td class="util-table-stack-muted" data-label="'.s("Numéro de compte").'">'.encode(implode(', ', $row['accounts'])).'</td>';
+						$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" data-label="'.s("Reste dû").'">'.\util\TextUi::money($row['total']).'</td>';
+						$h .= '<td class="text-center td-min-content util-table-stack-block"><a class="btn btn-xs btn-outline-primary" href="'.OperationUi::url($row['eOperation']).'">'.s("Voir").'</a></td>';
+					$h .= '</tr>';
+
+				}
+
+			$h .= '</tbody>';
+
+		$h .= '</table>';
+
+		return $h;
+
+	}
+
+	/** La pièce d'une écriture, NULL quand son libellé la cite déjà en entier : « Facture 2012 » ne cite pas la pièce « 12 ». */
+	protected static function getDocumentUnsaid(Operation $eOperation): ?string {
+
+		if(
+			$eOperation['document'] !== NULL and
+			preg_match('/(?<![\p{L}\d])'.preg_quote($eOperation['document'], '/').'(?![\p{L}\d])/iu', $eOperation['description']) === 1
+		) {
+			return NULL;
+		}
+
+		return $eOperation['document'];
+
+	}
+
+	protected static function getSideName(string $side): string {
+
+		return match($side) {
+			ThirdPartyBalanceLib::CUSTOMER => s("Client"),
+			ThirdPartyBalanceLib::SUPPLIER => s("Fournisseur"),
+		};
 
 	}
 
@@ -648,13 +783,13 @@ class ThirdPartyBalanceUi {
 
 		$h = '<div class="stick-sm">';
 
-			$h .= '<table class="tr-hover"'.($withBoxes ? ' id="journal-third-party-lettering" data-batch="#batch-lettering" onrender="JournalThirdPartyLettering.update()"' : '').'>';
+			$h .= '<table class="tr-hover util-table-stack util-table-stack-bands util-list-cards util-list-cards-surface"'.($withBoxes ? ' id="journal-third-party-lettering" data-batch="#batch-lettering" onrender="JournalThirdPartyLettering.update()"' : '').'>';
 
 				$h .= '<thead class="thead-sticky">';
 					$h .= $this->getHeadLine($withLettering, $withBoxes);
 				$h .= '</thead>';
 
-				$h .= '<tbody>';
+				$h .= '<tbody'.($withBoxes ? ' '.\main\DesignUi::getListPress() : '').'>';
 
 					foreach($book['accounts'] as $account) {
 
@@ -663,7 +798,7 @@ class ThirdPartyBalanceUi {
 							$box = '';
 
 							if($account['hasOpen']) {
-								$box .= '<label>';
+								$box .= '<label class="util-list-press-all">';
 									$box .= $form->inputCheckbox(NULL, '1', [
 										'class' => 'batch-all',
 										'data-account' => $account['accountLabel'],
@@ -701,13 +836,13 @@ class ThirdPartyBalanceUi {
 								$box = NULL;
 							}
 
-							$h .= $this->getLine($eStructure, $line, $book, $withLettering, $posts, $canLetter, $box);
+							$h .= $this->getLine($eStructure, $side, $line, $book, $withLettering, $posts, $canLetter, $box);
 
 						}
 
 					}
 
-					$h .= $this->getTotalLine($this->getBalanceLabel($book), $book, $columnsLettering, $withBoxes, 'tr-bold');
+					$h .= $this->getTotalLine($this->getBalanceLabel($book), '', $book, $columnsLettering, $withBoxes, 'tr-bold');
 
 				$h .= '</tbody>';
 
@@ -752,7 +887,7 @@ class ThirdPartyBalanceUi {
 
 		$h = '<div class="stick-sm">';
 
-			$h .= '<table class="tr-hover">';
+			$h .= '<table class="tr-hover util-table-stack util-table-stack-bands util-list-cards util-list-cards-surface">';
 
 				$h .= '<thead class="thead-sticky">';
 					$h .= $this->getHeadLine($withLettering, FALSE);
@@ -767,8 +902,7 @@ class ThirdPartyBalanceUi {
 						$title = $this->getName($eStructure, $side, ThirdPartyBalanceLib::VIEW_BOOK, $filters, $row);
 
 						if($row['name'] !== NULL) {
-							// Le compte part à la ligne avec le point qui le sépare du nom, jamais seul.
-							$title .= '&nbsp;<span class="color-muted">·&nbsp;'.encode(implode(', ', $row['accounts'])).'</span>';
+							$title .= ' '.implode(' ', array_map($this->getAccountBadge(...), $row['accounts']));
 						}
 
 						$h .= $this->getTitleLine($title, $columnsLettering, NULL);
@@ -780,12 +914,12 @@ class ThirdPartyBalanceUi {
 							}
 
 							foreach($account['lines'] as $line) {
-								$h .= $this->getLine($eStructure, $line, $book, $withLettering, '', FALSE, NULL);
+								$h .= $this->getLine($eStructure, $side, $line, $book, $withLettering, '', FALSE, NULL);
 							}
 
 						}
 
-						$h .= $this->getTotalLine($this->getBalanceLabel($book), $book, $columnsLettering, FALSE, 'tr-bold');
+						$h .= $this->getTotalLine($this->getBalanceLabel($book), '', $book, $columnsLettering, FALSE, 'tr-bold');
 
 					}
 
@@ -794,8 +928,11 @@ class ThirdPartyBalanceUi {
 						ThirdPartyBalanceLib::SUPPLIER => s("Total des fournisseurs"),
 					};
 
-					// En capitales, comme le total général du bilan : il se distingue des soldes de chaque tiers, en gras eux aussi.
-					$h .= $this->getTotalLine($label, $totals, $columnsLettering, FALSE, 'tr-bold tr-upper');
+					// En capitales dans le tableau, comme le total général du bilan : il se distingue des soldes de chaque tiers, en gras eux
+					// aussi. Au téléphone, il s'écrit comme le total des soldes.
+					$label = '<span class="util-table-stack-table-only text-upper">'.$label.'</span><span class="util-table-stack-card-only">'.$label.'</span>';
+
+					$h .= $this->getTotalLine($label, self::getSense($side, $totals['balance']), $totals, $columnsLettering, FALSE, 'tr-bold');
 
 				$h .= '</tbody>';
 
@@ -815,16 +952,15 @@ class ThirdPartyBalanceUi {
 				$h .= '<th class="td-min-content"></th>';
 			}
 			$h .= '<th>'.s("Date").'</th>';
-			$h .= '<th class="hide-sm-down">'.s("Pièce").'</th>';
+			$h .= '<th>'.s("Pièce").'</th>';
 			$h .= '<th>'.s("Description").'</th>';
-			$h .= '<th class="hide-sm-down">'.s("Échéance").'</th>';
+			$h .= '<th>'.s("Échéance").'</th>';
 			if($withLettering) {
 				$h .= '<th>'.s("Lettre").'</th>';
 			}
-			$h .= '<th class="text-end hide-md-up">'.s("Montant").'</th>';
-			$h .= '<th class="text-end hide-sm-down">'.s("Débit (D)").'</th>';
-			$h .= '<th class="text-end hide-sm-down">'.s("Crédit (C)").'</th>';
-			$h .= '<th class="text-end hide-xs-down">'.s("Solde progressif").'</th>';
+			$h .= '<th class="text-end">'.s("Débit (D)").'</th>';
+			$h .= '<th class="text-end">'.s("Crédit (C)").'</th>';
+			$h .= '<th class="text-end">'.s("Solde progressif").'</th>';
 			$h .= '<th class="td-min-content"></th>';
 		$h .= '</tr>';
 
@@ -832,99 +968,128 @@ class ThirdPartyBalanceUi {
 
 	}
 
+	protected function getAccountBadge(string $accountLabel): string {
+		return '<span class="badge badge-reference">'.encode($accountLabel).'</span>';
+	}
+
 	protected function getAccountTitle(array $account): string {
 
-		if($account['name'] === NULL) {
-			return encode($account['accountLabel']);
-		}
+		$badge = $this->getAccountBadge($account['accountLabel']);
 
-		return s("{class} - {description}", [
-			'class' => encode($account['accountLabel']),
-			'description' => encode($account['name']),
-		]);
+		return ($account['name'] === NULL) ? $badge : $badge.' '.encode($account['name']);
 
 	}
 
 	/** Un intertitre. `$box` est le contenu de la cellule des cases, NULL quand la table n'en a pas. */
 	protected function getTitleLine(string $title, int $columnsLettering, ?string $box): string {
 
+		// La case qui coche le compte a besoin, au téléphone, que les autres cellules de son rang se disent.
+		$class = (($box ?? '') === '') ? '' : ' util-list-press-title';
+
 		$h = '<tr class="tr-title">';
 			if($box !== NULL) {
-				$h .= '<td class="td-min-content batch-checkbox">'.$box.'</td>';
+				$h .= '<td class="td-min-content td-checkbox batch-checkbox'.($box === '' ? ' util-table-stack-table-only' : '').'">'.$box.'</td>';
 			}
-			// La cellule des écrans étroits passe devant : le retrait de gauche d'une table
-			// est celui de sa première cellule, masquée ou non.
-			$h .= '<td colspan="'.(2 + $columnsLettering).'" class="hide-md-up">'.$title.'</td>';
-			$h .= '<td class="hide-sm-down"></td>';
-			$h .= '<td colspan="'.(3 + $columnsLettering).'" class="hide-sm-down">'.$title.'</td>';
-			$h .= '<td class="t-highlight hide-md-up"></td>';
-			$h .= '<td class="t-highlight hide-sm-down"></td>';
-			$h .= '<td class="t-highlight hide-sm-down"></td>';
-			$h .= '<td class="t-highlight hide-xs-down"></td>';
-			$h .= '<td></td>';
+			$h .= '<td class="util-table-stack-table-only'.$class.'"></td>';
+			$h .= '<td colspan="'.(3 + $columnsLettering).'" class="'.trim($class).'">'.$title.'</td>';
+			$h .= '<td class="t-highlight util-table-stack-table-only'.$class.'"></td>';
+			$h .= '<td class="t-highlight util-table-stack-table-only'.$class.'"></td>';
+			$h .= '<td class="t-highlight util-table-stack-table-only'.$class.'"></td>';
+			$h .= '<td class="util-table-stack-table-only'.$class.'"></td>';
 		$h .= '</tr>';
 
 		return $h;
 
 	}
 
-	/** Une écriture. `$box` est le contenu de la cellule des cases, NULL quand la table n'en a pas. */
-	protected function getLine(\structure\Structure $eStructure, array $line, array $book, bool $withLettering, string $posts, bool $canLetter, ?string $box): string {
+	/**
+	 * Une écriture. `$box` est le contenu de la cellule des cases, NULL quand la table n'en a pas. Au téléphone, la date,
+	 * la pièce, l'échéance et la lettre se suivent sous le libellé, séparées par un point, puis le solde progressif.
+	 */
+	protected function getLine(\structure\Structure $eStructure, string $side, array $line, array $book, bool $withLettering, string $posts, bool $canLetter, ?string $box): string {
 
-		$h = '<tr class="tr-border-bottom">';
+		$eOperation = $line['eOperation'];
+
+		$hasDocument = ($eOperation['document'] !== NULL);
+		// Une écriture peut reprendre le numéro de sa pièce pour libellé : le téléphone, qui les range l'un sous l'autre, ne l'écrit qu'une fois.
+		$isSameDocument = ($hasDocument and $eOperation['document'] === $eOperation['description']);
+		$hasDueDate = ($line['dueDate'] !== NULL);
+		$hasLettering = ($line['lettering'] !== NULL);
+
+		$dot = fn(bool $isFollowed) => $isFollowed ? ' util-table-stack-dot' : '';
+
+		$actions = $this->getActions($eStructure, $line);
+		$sense = self::getSense($side, $line['balance']);
+
+		$classes = ['tr-border-bottom'];
+
+		if($actions !== '') {
+			$classes[] = 'util-table-row-open';
+		}
+
+		if($box === '') {
+			$classes[] = \main\DesignUi::getListPressIdle($box);
+		}
+
+		$h = '<tr class="'.implode(' ', $classes).'">';
 			if($box !== NULL) {
-				$h .= '<td class="td-min-content batch-checkbox">'.$box.'</td>';
+				$h .= '<td class="td-min-content td-checkbox batch-checkbox">'.$box.'</td>';
 			}
-			$h .= '<td class="td-vertical-align-top">'.\util\DateUi::numeric($line['eOperation']['date']).'</td>';
+			$h .= '<td class="td-vertical-align-top util-table-stack-muted'.$dot(($hasDocument and $isSameDocument === FALSE) or $hasDueDate or $hasLettering).'">'.\util\DateUi::numeric($eOperation['date']).'</td>';
 			// La pièce mène au groupe d'écritures de la ligne au livre journal, là où menait le rouage
 			// (retour du 21/09/2026, qui revient sur la retouche du 20/09 où la pièce était du texte).
-			$document = $line['eOperation']['document'] === NULL ? IncomeBookUi::getDocument($line['eOperation']) : '<a href="'.\structure\StructureUi::urlJournal($eStructure).'/livre-journal?hash='.$line['eOperation']['hash'].'">'.encode($line['eOperation']['document']).'</a>';
-			$h .= '<td class="td-vertical-align-top hide-sm-down">'.$document.'</td>';
-			$h .= '<td>';
-				$h .= encode($line['eOperation']['description']);
-				// La colonne « Pièce » s'efface sous 768 px : la pièce passe sous la description.
-				if($line['eOperation']['document'] !== NULL) {
-					$h .= '<div class="hide-md-up font-sm color-muted">'.$document.'</div>';
-				}
-			$h .= '</td>';
-			$h .= '<td class="hide-sm-down">'.($line['dueDate'] === NULL ? '' : \util\DateUi::numeric($line['dueDate'])).'</td>';
+			if($hasDocument) {
+				$document = '<a href="'.\structure\StructureUi::urlJournal($eStructure).'/livre-journal?hash='.$eOperation['hash'].'">'.encode($eOperation['document']).'</a>';
+				$h .= '<td class="td-vertical-align-top'.($isSameDocument ? ' util-table-stack-table-only' : $dot($hasDueDate or $hasLettering)).'">'.$document.'</td>';
+			} else {
+				$h .= '<td class="td-vertical-align-top util-table-stack-table-only">'.IncomeBookUi::getDocument($eOperation).'</td>';
+			}
+			if($isSameDocument and $actions === '') {
+				// Sans menu, le libellé garde au téléphone le lien de la pièce. Avec un menu, son premier geste mène au même endroit.
+				$h .= '<td class="util-list-subject"><span class="util-table-stack-table-only">'.encode($eOperation['description']).'</span><span class="util-table-stack-card-only">'.$document.'</span></td>';
+			} else {
+				$h .= '<td class="util-list-subject">'.encode($eOperation['description']).'</td>';
+			}
+			$h .= '<td class="util-table-stack-muted'.$dot($hasDueDate and $hasLettering).'" data-label="'.s("échéance").'">'.($hasDueDate ? \util\DateUi::numeric($line['dueDate']) : '').'</td>';
 			if($withLettering) {
 				$h .= '<td>';
-					if($line['lettering'] !== NULL) {
+					if($hasLettering) {
 						$h .= $this->getLettering($eStructure, $line['lettering'], $book['letterings'][$line['lettering']], $posts, $canLetter);
 					}
 				$h .= '</td>';
 			}
-			$h .= '<td class="text-end t-highlight hide-md-up">'.\util\TextUi::money($line['amount']).'</td>';
-			$h .= '<td class="text-end t-highlight hide-sm-down">'.($line['debit'] === NULL ? '' : \util\TextUi::money($line['debit'])).'</td>';
-			$h .= '<td class="text-end t-highlight hide-sm-down">'.($line['credit'] === NULL ? '' : \util\TextUi::money($line['credit'])).'</td>';
-			$h .= '<td class="text-end t-highlight util-annotation hide-xs-down"><i>'.\util\TextUi::money($line['balance']).'</i></td>';
-			$h .= '<td class="td-vertical-align-top td-min-content">'.$this->getActions($eStructure, $line).'</td>';
+			$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" data-label="'.s("débit").'">'.($line['debit'] === NULL ? '' : \util\TextUi::money($line['debit'])).'</td>';
+			$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text" data-label="'.s("crédit").'">'.($line['credit'] === NULL ? '' : \util\TextUi::money($line['credit'])).'</td>';
+			$h .= '<td class="text-end t-highlight util-annotation util-table-stack-below-end" data-label="'.($sense === '' ? s("solde") : s("solde {value}", $sense)).'"><i>'.self::getSensedAmount($line['balance']).'</i></td>';
+			$h .= '<td class="td-vertical-align-top td-min-content util-table-stack-action">'.($actions === '' ? $this->getChevronPlaceholder() : $actions).'</td>';
 		$h .= '</tr>';
 
 		return $h;
 
 	}
 
-	/** Un pied : les mouvements et le solde d'un tiers, ou du côté entier. */
-	protected function getTotalLine(string $label, array $totals, int $columnsLettering, bool $withBoxes, string $class): string {
+	/** Un pied : les mouvements et le solde d'un tiers, ou du côté entier. `$sense` nomme le sens que `$label` ne dit pas. */
+	protected function getTotalLine(string $label, string $sense, array $totals, int $columnsLettering, bool $withBoxes, string $class): string {
 
-		$h = '<tr class="'.$class.'">';
+		$h = '<tr class="util-table-stack-total '.$class.($withBoxes ? ' '.\main\DesignUi::getListPressIdle('') : '').'">';
 			if($withBoxes) {
 				$h .= '<td></td>';
 			}
-			$h .= '<td colspan="'.(2 + $columnsLettering).'" class="hide-md-up">'.$label.'</td>';
-			$h .= '<td class="hide-sm-down"></td>';
-			$h .= '<td colspan="'.(3 + $columnsLettering).'" class="text-end hide-sm-down">'.$label.'</td>';
-			$h .= '<td class="text-end t-highlight hide-md-up">'.\util\TextUi::money($totals['balance']).'</td>';
-			$h .= '<td class="text-end t-highlight hide-sm-down">'.\util\TextUi::money($totals['debit']).'</td>';
-			$h .= '<td class="text-end t-highlight hide-sm-down">'.\util\TextUi::money($totals['credit']).'</td>';
-			$h .= '<td class="text-end t-highlight hide-xs-down">'.\util\TextUi::money($totals['balance']).'</td>';
 			$h .= '<td></td>';
+			$h .= '<td colspan="'.(3 + $columnsLettering).'" class="text-end util-list-subject">'.$label.'</td>';
+			$h .= '<td class="text-end t-highlight util-table-stack-table-only">'.\util\TextUi::money($totals['debit']).'</td>';
+			$h .= '<td class="text-end t-highlight util-table-stack-table-only">'.\util\TextUi::money($totals['credit']).'</td>';
+			$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text"'.($sense === '' ? '' : ' data-label="'.$sense.'"').'>'.self::getSensedAmount($totals['balance']).'</td>';
+			$h .= '<td class="util-table-stack-action">'.$this->getChevronPlaceholder().'</td>';
 		$h .= '</tr>';
 
 		return $h;
 
+	}
+
+	/** La place du chevron sur un rang qui n'a pas de menu : au téléphone, les montants tombent sous ceux des autres rangs. */
+	protected function getChevronPlaceholder(): string {
+		return '<span class="util-table-stack-card-only not-visible">'.\Asset::icon('chevron-right').'</span>';
 	}
 
 	protected function getBalanceLabel(array $book): string {
@@ -1041,7 +1206,7 @@ class ThirdPartyBalanceUi {
 			$items .= '<a href="'.\invoicing\InvoicingUi::url($line['eInvoicing']).'" class="dropdown-item">'.s("Voir la facture électronique").'</a>';
 		}
 
-		return \main\DesignUi::getGear($items, encode($line['eOperation']['document'] ?? $line['eOperation']['description']), 'btn-xs');
+		return \main\DesignUi::getGear($items, encode($line['eOperation']['document'] ?? $line['eOperation']['description']), 'btn-xs', rowMenu: TRUE);
 
 	}
 
@@ -1057,11 +1222,11 @@ class ThirdPartyBalanceUi {
 				$arguments['thirdParty'] = $row['eThirdParty']['id'];
 			}
 
-			$links[] = '<a href="'.\structure\StructureUi::urlJournal($eStructure).'/grand-livre?'.http_build_query($arguments).'" class="color-muted font-sm">'.encode($accountLabel).'</a>';
+			$links[] = '<a href="'.\structure\StructureUi::urlJournal($eStructure).'/grand-livre?'.http_build_query($arguments).'" class="btn btn-badge btn-xs badge badge-reference">'.encode($accountLabel).'</a>';
 
 		}
 
-		return implode(', ', $links);
+		return implode(' ', $links);
 
 	}
 

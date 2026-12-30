@@ -2,7 +2,9 @@
  * La recherche et le filtre de la FAQ publiée, par l'omnibox en mode local, sur les deux pages qui
  * la rendent (`FaqUi`) : `/faq`, où le rail filtre par écran, et `/reseau/{fqn}/faq`, où il filtre
  * par module. Un seul chemin pour les deux : la racine de la liste nomme la dimension du rail
- * (`data-filter`), que portent chaque question et chaque option du rail, « Tous » excepté.
+ * (`data-filter`), que portent chaque question et chaque option du rail, « Tous » excepté. Sans rail,
+ * quand un réseau range toutes ses questions au même endroit, elle n'en nomme aucune : rien ne se
+ * filtre, et une question proposée ne dit pas son module.
  *
  * Les suggestions se relèvent sur la page, qui porte déjà toutes les questions et leurs réponses :
  * une question se trouve par son texte, et aussi par sa réponse courte, ses symptômes et ses
@@ -15,8 +17,14 @@
  * le module se pose en jeton et masque les autres questions ; sur un réseau, où le rail est celui
  * des modules, l'ancre y choisit le sien. L'ancre ne donne que l'identifiant, le nom du jeton se lit
  * sur une question du module : une adresse forgée ne fait rien écrire.
+ *
+ * « Chercher une page » mène à une question par l'ancre `#faq-{id}`, qu'elle porte déjà : la question
+ * arrive ouverte. Une ancre qui ne désigne aucune question de la liste ne fait rien.
  */
-document.addEventListener('navigation.wakeup', () => LearningFaq.restoreChapter());
+document.addEventListener('navigation.wakeup', () => {
+	LearningFaq.restoreChapter();
+	LearningFaq.restoreQuestion();
+});
 
 document.delegateEventListener('omniboxsuggest', '#learning-faq-search', function() {
 	UtilOmnibox.setSuggestions(this, LearningFaq.suggest());
@@ -67,7 +75,7 @@ class LearningFaq {
 		const list = LearningFaq.getList();
 		const match = location.hash.match(/^#module-(\d+)$/);
 
-		if(list === null || match === null) {
+		if(list === null || list.dataset.filter === undefined || match === null) {
 			return;
 		}
 
@@ -92,6 +100,26 @@ class LearningFaq {
 
 		UtilOmnibox.addToken(box, LearningFaq.getGroupChapters(), item.dataset.chapter, item.dataset.chapterName);
 		UtilOmnibox.change(box);
+
+	}
+
+	static restoreQuestion() {
+
+		const list = LearningFaq.getList();
+		const match = location.hash.match(/^#faq-(\d+)$/);
+
+		if(list === null || match === null) {
+			return;
+		}
+
+		const item = list.qs('.presentation-faq-item[id="faq-'+ match[1] +'"]');
+
+		if(item === null) {
+			return;
+		}
+
+		// L'ancre a déjà fait défiler la page jusqu'à la question, qui s'ouvre vers le bas sans en bouger
+		item.classList.add('util-deck-open');
 
 	}
 
@@ -120,7 +148,7 @@ class LearningFaq {
 				group: LearningFaq.getGroupQuestions(),
 				value: item.id,
 				label: item.qs('.presentation-faq-question').textContent,
-				detail: list.qs('.util-filter-option[data-'+ filter +'="'+ item.dataset[filter] +'"] [data-faq-label]').textContent,
+				detail: (filter === undefined) ? undefined : list.qs('.util-filter-option[data-'+ filter +'="'+ item.dataset[filter] +'"] [data-faq-label]').textContent,
 				terms: terms.join(' ')
 			});
 
@@ -165,7 +193,7 @@ class LearningFaq {
 
 		const list = LearningFaq.getList();
 
-		if(list === null) {
+		if(list === null || list.dataset.filter === undefined) {
 			return;
 		}
 

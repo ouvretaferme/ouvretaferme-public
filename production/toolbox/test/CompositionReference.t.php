@@ -1012,7 +1012,7 @@ class CompositionReferenceTest extends \Test {
 	 * L'aperçu du choix « Selon la saison » (lot r23b2) dit ce qu'on retrouverait en y revenant, et sur
 	 * un plan synchronisé, ce qu'on retrouverait est plafonné par le stock : une espèce du
 	 * plan de culture réglée sur « 1 semaine sur 5 » annonce ce que la grille servait d'elle avant,
-	 * comme sous la communauté (`CompositionFrequencyTest::testQuickForm()`). L'espèce retenue est
+	 * comme sous la communauté (`CompositionFrequencyTest::testPanelField()`). L'espèce retenue est
 	 * la première que le stock borne, celle où un aperçu sans stock se tromperait.
 	 */
 	public function testFrequencyPreviewStock(): void {

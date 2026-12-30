@@ -68,6 +68,7 @@ class DevUi {
 			['/architecte', s("Avant le code, puis sur le diff"), s("Le cadriciel et le logiciel : les couches, l'ORM, le multi-tenant.")],
 			['/codeur', s("Après une maquette validée"), s("Le code, les tests des paquets touchés, et ce qu'il a vérifié ou n'a pas pu vérifier.")],
 			['/relecteur', s("Sur le diff"), s("La relecture et l'épreuve en dev sur les cas limites, rendues en un verdict écrit.")],
+			['/test', s("Avant d'écrire un test, puis sur le diff"), s("Les cas qu'un test de fonctionnalité ou de correctif doit éprouver, la preuve qu'il rougit quand le code casse, et le verdict sur un test existant.")],
 			['/performance', s("Sur le diff"), s("Les requêtes, les doubles et le poids des pages témoins, sur une petite et une grosse structure, à la fin du lot, et chaque lundi un relevé des pages lourdes.")],
 			['/releve-performance', s("De temps en temps"), s("Le relevé de la semaine, du journal des réponses aux pistes rattachées à leur appel, sans rien corriger.")],
 			['/lime', s("Avant qu'une ligne du cadriciel parte"), s("Tient le cadriciel et relit chaque ligne que les autres sessions y écrivent. Dit aussi ce qu'une session envoie pour demander cette relecture.")],
@@ -131,18 +132,20 @@ class DevUi {
 			['/emergency-push', s("Pousse tout de suite le correctif d'un défaut de production. Les contrôles rapides du push restent, la relecture et la passe complète des sentinelles se jouent juste après, sur le commit poussé.")],
 			['/enprod', s("Consigne qu'un lot est parti et prévient toutes les fenêtres.")],
 			['/export-public', s("Publie une révision dans le dépôt public, de la démonstration régénérée en production jusqu'au push. Chaque étape nomme sa commande, la personne qui la joue et le contrôle qui la clôt.")],
+			['/changelog', s("Écrit le journal des versions de la copie publique, en tranchant chaque commit : ce qui part, sous quelle rubrique, et la ligne qui le décrit.")],
 			['/nettoyage', s("Relève les fermes, groupes et AMAP de test qu'une recette a créés dans la base de développement, avec leurs données dans toutes les tables qui s'y rattachent et leur base de structure. Le produit ne sait pas supprimer une structure, donc elles s'accumulent : il y en avait 78 le 26 septembre, pour 314 782 lignes. Il écarte tout seul celles qu'un chantier ou le dépôt cite encore, il demande le reste aux fenêtres concernées, et la suppression part de votre mot, jamais de la sienne.")],
 			['/hierarchise', s("Sur une capture où tout pèse pareil, classe chaque élément du plus au moins visible, puis retouche les poids ou refait le bloc entier quand la structure est en cause, avec les composants du design system.")],
 			['/migrer-mobile', s("Migre une page du produit au téléphone, de son inscription parmi les pages à migrer jusqu'à son passage « migrée ». Chaque étape, de l'inventaire à la contre-recette, se clôt par le contrôle qu'elle nomme, et la planche rejoue les retours déjà faits sur les pages migrées avant de partir.")],
 			['/news', s("Rédige une news du blog qui présente une fonctionnalité, avec ses captures prises dans Chrome sur un décor, et la dépose en brouillon sur le blog de dev pour relecture. La publication reste à faire à la main.")],
 			['/redacteur', s("Porte les règles communes aux textes que lit l'utilisateur, news, articles, aide et textes longs d'un écran : le ton, la forme des phrases, ce qu'un texte peut affirmer et la relecture par un regard neuf avant de les livrer.")],
+			['/documenter', s("Écrit, raccourcit ou met à jour une page d'aide en partant des questions de son lecteur, et non des règles du code. Un second agent la vérifie dans le code avant sa livraison, et une mise à jour remplace la phrase fausse au lieu d'en ajouter une.")],
 			['/plaquette', s("Écrit un document imprimable destiné à l'extérieur, plaquette, dossier ou fiche d'offre ou de formation, depuis un gabarit commun qui donne à tous les mêmes couleurs, polices et composants, puis l'exporte en PDF avec et sans filigrane.")],
 			['/batisseurs', s("Une fenêtre, qui tient le salon Discord où un réseau partenaire dit ce qu'il attend des fonctionnalités de groupe. Elle lui pose les questions qui cadrent son besoin, lit ses messages et ses pièces jointes, tient une fiche par sujet, et propose d'ouvrir un lot quand le besoin est compris.")],
 			['/production', s("Lit une donnée de la production par la porte signée des agents, sans ssh et sans rien y écrire, et dit comment ajouter une lecture quand il en manque une.")],
 			['/stats', s("Rend, semaine par semaine sur les trois derniers mois, le nombre de commits poussés et les lignes ajoutées et supprimées.")],
 			['/anonymize-nginx', s("Fait, depuis les journaux d'accès de la production, un journal qu'on peut lire ou partager pour suivre des parcours et des pages vues, sans IP, identifiant, jeton ni navigateur en clair. Les fichiers statiques, les appels des prestataires et les robots en sont retirés.")],
 			['/demarrage', s("Pose sur le poste ce qui tourne sans fenêtre ouverte, la veille du poste et la lecture du commit en production, et dit ce qui manque. Se rejoue à tout moment sans rien doubler.")],
-			['/super-reviewer', s("Audite tout le répertoire de travail non commité, et rend un rapport classé par gravité.")],
+			['/audit', s("Audite le répertoire de travail non commité, un dossier ou tout le dépôt, et rend un rapport classé par gravité.")],
 			['/reprends', s("Relance d'un geste toutes les fenêtres coupées par une panne de quota ou de modèle.")],
 			['/restart', s("Après un changement de compte Claude, ferme toutes les fenêtres du poste, la sienne en dernier, et les fait repartir sur leur conversation sous le nouveau compte. Un onglet lancé par .claude/wakeup la reprend seul.")],
 			['/reconnexion', s("Dit, fenêtre par fenêtre, si la conversation est enregistrée, et relance sans perte celles qui ne l'enregistrent plus.")],
@@ -178,13 +181,12 @@ class DevUi {
 	 * Les en-têtes et les cellules arrivent en HTML, sans `encode()` : une valeur venue de la base ou d'une
 	 * requête s'encode chez l'appelant.
 	 *
-	 * Les pistes vivent dans `design.css`, sous `.design-dev-2` et `.design-dev-3`, parce que
-	 * `util-table` déclare ses colonnes en CSS et que c'est la seule façon de les redistribuer sous
-	 * une media query.
+	 * Les pistes du bureau vivent dans `design.css`, sous `.design-dev-2` et `.design-dev-3`. Au téléphone,
+	 * `util-table-stack` empile les cellules de chaque rang.
 	 */
 	public function getTable(array $headers, array $rows): string {
 
-		$h = '<div class="util-table util-table-even design-dev-'.count($headers).'">';
+		$h = '<div class="util-table util-table-stack util-list-cards design-dev-'.count($headers).'">';
 
 			$h .= '<div class="util-table-head">';
 

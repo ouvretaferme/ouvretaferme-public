@@ -270,7 +270,7 @@ class MerchantUi {
 								// La ligne de l'appareil porte l'id de l'article du marché : son retrait, rendu caché, n'en
 								// poste aucun, et sa caisse le montre quand la vente en cours a la ligne
 								if($template) {
-									$h .= '<a class="btn btn-outline-primary hide" data-market-device-tile-show="sold" data-market-device-action="remove" '.attr('data-market-device-confirm', s("L'article sera retiré de cette vente. Continuer ?")).'>';
+									$h .= '<a class="btn btn-outline-primary hide" data-market-device-tile-show="sold" data-market-device-action="remove" '.attr('data-market-device-confirm', s("Supprimer cet article de la vente ?")).'>';
 										$h .= '<span class="hide-xxs-down">'.s("Supprimer").'</span>';
 										$h .= '<span class="hide-xs-up">'.\Asset::icon('trash').'</span>';
 									$h .= '</a>';
@@ -278,7 +278,7 @@ class MerchantUi {
 									$showDelete and
 									$eItem['number'] !== NULL
 								) {
-									$h .= '<a data-ajax="/selling/item:doDelete" post-id="'.$eItem['id'].'" class="btn btn-outline-primary" data-confirm="'.s("L'article sera retiré de cette vente. Continuer ?").'">';
+									$h .= '<a data-ajax="/selling/item:doDelete" post-id="'.$eItem['id'].'" class="btn btn-outline-primary" data-confirm="'.s("Supprimer cet article de la vente ?").'">';
 										$h .= '<span class="hide-xxs-down">'.s("Supprimer").'</span>';
 										$h .= '<span class="hide-xs-up">'.\Asset::icon('trash').'</span>';
 									$h .= '</a>';

@@ -428,14 +428,14 @@ class HarvestIntentionUi extends IntentionUi {
 			'past' => self::getPastRefusal($refusal['days']),
 			'dated' => self::getDatedRefusal($refusal['object']),
 			'season', 'noSeries' => self::getSeasonRefusal($refusal['object'], $refusal['value']),
-			'notYet' => s("La série {value} ne se récolte pas encore.", self::getSeriesName($refusal['cultivation'])),
-			'seriesNamed' => s("La phrase nomme une autre série que {value}, la série choisie.", self::getSeriesName($refusal['cultivation'])),
+			'notYet' => s("La série {value} n'est pas encore en récolte.", self::getSeriesName($refusal['cultivation'])),
+			'seriesNamed' => s("Vous avez choisi la série {value}, mais tapé le nom d'une autre. Gardez-en une seule.", self::getSeriesName($refusal['cultivation'])),
 			'seasonDate' => self::getSeasonDateRefusal($refusal['value']),
-			'variety' => s("La série {series} ne cultive pas la variété {variety}.", ['series' => $refusal['cultivation']['series']['name'], 'variety' => $refusal['variety']['name']]),
-			'varietyStart' => s("La série {series} ne cultive aucune variété qui commence par {words}.", ['series' => $refusal['cultivation']['series']['name'], 'words' => $refusal['words']]),
+			'variety' => s("Vous ne cultivez pas la variété {variety} dans la série {series}.", ['series' => $refusal['cultivation']['series']['name'], 'variety' => $refusal['variety']['name']]),
+			'varietyStart' => s("Aucune variété de la série {series} ne commence par {words}.", ['series' => $refusal['cultivation']['series']['name'], 'words' => $refusal['words']]),
 			'cellCouple' => s("Pour une autre variété ou un autre calibre, saisissez dans sa ligne."),
-			'crateRemove' => s("Une récolte se retire en kilos, pas en caisses."),
-			'removeTime' => s("Un retrait ne porte pas de temps de travail, saisissez le temps à part."),
+			'crateRemove' => s("Retirez une récolte en kilos, pas en caisses."),
+			'removeTime' => s("Saisissez le temps de travail séparément du retrait."),
 			'removeMore' => self::getRemoveMoreRefusal($refusal['today'], $refusal['unit']),
 			'removeVentilated' => s("La récolte de ce jour est en partie répartie par variété ou par calibre, précisez la variété ou le calibre à retirer."),
 			default => NULL,
@@ -721,7 +721,7 @@ class HarvestIntentionUi extends IntentionUi {
 	}
 
 	public static function getUnitQuantityRefusal(): string {
-		return s("Une autre unité se dit avec une quantité.");
+		return s("Indiquez une quantité avec cette unité.");
 	}
 
 	/**
@@ -729,7 +729,7 @@ class HarvestIntentionUi extends IntentionUi {
 	 * (`Task::harvestUnit.crate`).
 	 */
 	public static function getCrateUnitRefusal(string $unit): string {
-		return s("Les caisses se convertissent en kilos, mais cette récolte se compte {value}.", UnitComplementUi::getCountedIn($unit));
+		return s("Comptez cette récolte {value}, pas en caisses.", UnitComplementUi::getCountedIn($unit));
 	}
 
 	public static function getQuantityRefusal(): string {
@@ -748,11 +748,11 @@ class HarvestIntentionUi extends IntentionUi {
 	}
 
 	public static function getFutureRefusal(): string {
-		return s("Une récolte ne se saisit pas à l'avance.");
+		return s("Vous ne pouvez pas saisir une récolte à l'avance.");
 	}
 
 	public static function getPastRefusal(int $days): string {
-		return s("Au-delà de {value} jours, la récolte se saisit depuis l'écran de récolte de son intervention.", $days);
+		return s("Cette récolte date de plus de {value} jours. Saisissez-la depuis le planning, sur l'intervention de récolte.", $days);
 	}
 
 	/**
@@ -782,7 +782,7 @@ class HarvestIntentionUi extends IntentionUi {
 	 * Une saison dite à plus d'une saison de celle du jour dit, où aucune récolte ne s'écrit.
 	 */
 	public static function getSeasonDateRefusal(int $season): string {
-		return s("Une série de la saison {value} ne se récolte pas à cette date.", $season);
+		return s("Aucune série de la saison {value} n'est en récolte à cette date.", $season);
 	}
 
 	/**

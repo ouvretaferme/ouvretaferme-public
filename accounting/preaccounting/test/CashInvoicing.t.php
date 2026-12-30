@@ -19,6 +19,10 @@ namespace preaccounting;
  * porte l'avance au 4191 ou au 409 et sa TVA à régulariser au 44587, la finale reprend ses acomptes,
  * par quelque chemin qu'ils aient été réglés. Aucune dans le parc au 05/10/2026.
  *
+ * Une facture entrée à l'engagement est datée du premier jour de l'exercice et réglée au cahier le jour
+ * même. Le jour est posé par `FecFixtureTest`, le 20/12/2026 : en janvier les deux mois se confondraient, et ces cas
+ * n'auraient plus de facture entrée avant son règlement.
+ *
  * Lancement : dev/test package=preaccounting file=CashInvoicing
  */
 class CashInvoicingTest extends FecFixtureTest {
@@ -550,7 +554,7 @@ class CashInvoicingTest extends FecFixtureTest {
 		$this->assertEquals(\cash\Cash::CREDIT, $eCashNegative['type'], 'avoir en montants négatifs : une entrée du cahier aussi');
 		$this->assertEquals($all, $this->aggregateFec($this->generateCash($eCashNegative)), 'avoir en montants négatifs : la même pièce');
 
-		if(substr($this->getFinancialYear()['startDate'], 0, 7) === substr(\Clock::date(), 0, 7)) {
+		if($this->assertDecorPresent(substr($this->getFinancialYear()['startDate'], 0, 7) < substr(\Clock::date(), 0, 7), 'un exercice commencé avant le mois du jour, où l\'avoir entre avant son remboursement') === FALSE) {
 			return;
 		}
 
@@ -1144,7 +1148,7 @@ class CashInvoicingTest extends FecFixtureTest {
 		if(
 			$this->requireFinancialYear() === FALSE
 			or $this->requirePartner() === FALSE
-			or substr($this->getFinancialYear()['startDate'], 0, 7) === substr(\Clock::date(), 0, 7)
+			or $this->assertDecorPresent(substr($this->getFinancialYear()['startDate'], 0, 7) < substr(\Clock::date(), 0, 7), 'un exercice commencé avant le mois du jour, où la facture entre avant son règlement') === FALSE
 		) {
 			return FALSE;
 		}
@@ -1178,7 +1182,8 @@ class CashInvoicingTest extends FecFixtureTest {
 			->whereAccountLabel('LIKE', $class.'%')
 			->getCollection();
 
-		$letterings = array_values(array_unique($cOperation->getColumn('lettering')));
+		// Ligne à ligne : getColumn() écarte les NULL, et une ligne de tiers sans lettre ne s'y lirait pas
+		$letterings = array_values(array_unique($cOperation->makeArray(fn(\journal\Operation $eOperation) => $eOperation['lettering'])));
 
 		$this->assertEquals(2, $cOperation->count(), $label.' : deux lignes de tiers, celle de la facture et celle de la caisse');
 		$this->assertTrue(count($letterings) === 1 and $letterings[0] !== NULL, $label.' : lettrées ensemble');
@@ -1304,7 +1309,7 @@ class CashInvoicingTest extends FecFixtureTest {
 
 		$cCash = new \Collection();
 
-		foreach(\cash\Cash::model()->wherePayment($ePayment)->getColumn('id') as $id) {
+		foreach(\cash\Cash::model()->wherePayment($ePayment)->sort(['id' => SORT_ASC])->getColumn('id') as $id) {
 			$cCash[] = $this->getCashForFec($id);
 		}
 

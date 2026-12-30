@@ -137,9 +137,9 @@ class LessonEditionTabsTest extends \Test {
 
 		$this->assertTrue(str_contains(new LessonUi()->getEditionTab($eLesson, 'attachments'), '2'), 'le nombre des fichiers');
 		$this->assertTrue(str_contains(new LessonUi()->getEditionTab($eLesson, 'quiz'), '3'), 'le nombre des questions');
-		$this->assertEquals(s("Contenu de la leçon"), new LessonUi()->getEditionTab($eLesson, 'content'), 'le contenu ne compte pas ses blocs, que le plan compte');
+		$this->assertEquals(s("Contenu"), new LessonUi()->getEditionTab($eLesson, 'content'), 'le contenu ne compte pas ses blocs, que le plan compte');
 		$this->assertEquals(s("Quiz de fin"), LessonUi::getEditionPanelTitle('quiz'), 'un titre de panneau retombe sur le nom de l\'onglet');
-		$this->assertEquals(s("Contenu de la leçon"), LessonUi::getEditionPanelTitle('content'));
+		$this->assertEquals(s("Contenu"), LessonUi::getEditionPanelTitle('content'));
 
 	}
 

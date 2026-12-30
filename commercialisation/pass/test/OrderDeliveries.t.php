@@ -11,9 +11,9 @@ namespace pass;
  * le motif d'une résiliation reste au producteur.
  *
  * Le test juge ce que la page prépare. La vraie vue (`selling/view/order.v.php`) se rend pour ce qu'elle doit écrire
- * ou taire et que l'œil ne voit pas : l'adresse de chaque commande liée, une seule fois, et l'absence du motif. Ce
- * qu'elle écrit d'autre, l'état de l'abonnement à la place de celui de la vente, les rangées et leur teinte, le
- * calendrier sans retard, se juge dans Chrome.
+ * ou taire et que l'œil ne voit pas : l'adresse de chaque commande liée, une seule fois, l'absence du motif, et l'année
+ * dans la période des livraisons faites et dans celle des annulées. Ce qu'elle écrit d'autre, l'état de l'abonnement à la
+ * place de celui de la vente, les rangées et leur teinte, le calendrier sans retard, se juge dans Chrome.
  *
  * Lancement : dev/test package=pass file=OrderDeliveries
  */
@@ -244,6 +244,47 @@ class OrderDeliveriesTest extends WalletFixtureTest {
 
 	}
 
+	// La période des livraisons faites et celle des annulées de la résiliation, lues le 8 janvier 2027
+	public function testPeriods(): void {
+
+		foreach([
+			'à cheval sur deux années' => [
+				['2026-12-17', '2027-01-07', '2027-12-30', '2028-01-06'],
+				['du 17 décembre 2026 au 7 janvier', 'du 30 décembre au 6 janvier 2028'],
+			],
+			'dans une seule année' => [
+				['2026-12-10', '2026-12-17', '2028-01-06', '2028-01-20'],
+				['du 10 décembre au 17 décembre 2026', 'du 6 janvier au 20 janvier 2028'],
+			],
+		] as $case => [$dates, $periods]) {
+
+			$this->setClock(self::TODAY);
+
+			$ePass = $this->runOpen(fn() => $this->subscribe($this->createOffer([
+				'name' => 'Liste '.$case,
+				'deliveries' => 4,
+				'frequency' => NULL,
+				'weekday' => NULL,
+				'dates' => $dates,
+				'paymentMode' => Offer::WALLET,
+			])));
+			$this->credit(30.0);
+
+			$this->assertTrue($this->done($ePass, 1), 'décor : la 1re faite');
+			$this->assertTrue($this->done($ePass, 2), 'décor : la 2e faite');
+
+			$this->runOpen(fn() => $this->cancelPass($ePass, 'Motif du producteur'));
+
+			$this->setClock('2027-01-08');
+
+			$html = $this->getOrder($ePass['sale'])[1];
+
+			$this->assertEquals($periods, [$this->readPeriod($html, 'Faites'), $this->readPeriod($html, 'Annulées')], $case.' : les faites, puis les annulées');
+
+		}
+
+	}
+
 	// Deux abonnements du même client : chaque commande lit le sien
 	public function testTwoPasses(): void {
 
@@ -397,6 +438,90 @@ class OrderDeliveriesTest extends WalletFixtureTest {
 
 	}
 
+	// Le reste lu après le rang compte les autres livraisons à faire de l'abonnement, comme la carte de l'espace client, et
+	// non celles qui suivent dans l'ordre des dates : la 1re, reportée après la dernière avec sa vente, devient la 6e sur 6
+	// et les cinq autres restent à faire
+	public function testPostponedDeliverySale(): void {
+
+		$ePass = $this->subscribe($this->createOffer(), $this->getPaid(\Clock::date()));
+
+		$eDeliveryFirst = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 1)->first();
+		$dateLast = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 6)->first()['date'];
+
+		DeliveryLib::createSales($this->eStructure, $eDeliveryFirst['date']);
+
+		$eDeliveryFirst = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 1)->first();
+
+		if($this->assertDecorPresent($eDeliveryFirst['sale']->notEmpty(), 'la 1re livraison porte sa vente avant d\'être faite') === FALSE) {
+			return;
+		}
+
+		$presentation = strip_tags(DeliveryUi::getCustomerPresentation($this->getOrderData($eDeliveryFirst['sale'])->ePassDelivery));
+		$this->assertTrue(str_contains($presentation, '1re livraison sur 6 · il vous en reste 5'), 'à sa date, les cinq suivantes : '.$presentation);
+
+		$eDeliveryFirst['date'] = date('Y-m-d', strtotime($dateLast.' + 7 days'));
+		$this->assertTrue(DeliveryLib::move($eDeliveryFirst), 'décor : la 1re reportée après la 6e');
+
+		$data = $this->getOrderData(\selling\SaleLib::getById($eDeliveryFirst['sale']['id']));
+		$presentation = strip_tags(DeliveryUi::getCustomerPresentation($data->ePassDelivery));
+
+		$this->assertEquals([6, 6], [$data->ePassDelivery['rank'], $data->ePassDelivery['ranksTotal']], 'reportée, elle devient la dernière');
+		$this->assertEquals(6, $data->ePassDelivery['pass']['left'], 'témoin : l\'abonnement a encore ses six livraisons à faire');
+		$this->assertTrue(str_contains($presentation, '6e livraison sur 6'), 'son rang : '.$presentation);
+		$this->assertTrue(str_contains($presentation, '6e livraison sur 6 · il vous en reste 5'), 'aucune ne la suit, les cinq d\'avant restent à faire : '.$presentation);
+
+		// La 3e, faite avant la 2e, ne reste pas à faire : la 2e, devenue la 1re, a encore la 4e, la 5e, la 6e et la reportée
+		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 3)->first()), 'décor : la 3e faite avant la 2e');
+
+		$eDeliverySecond = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 2)->first();
+		DeliveryLib::createSales($this->eStructure, $eDeliverySecond['date']);
+		$eDeliverySecond = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 2)->first();
+
+		if($this->assertDecorPresent($eDeliverySecond['sale']->notEmpty(), 'la 2e livraison porte sa vente avant d\'être faite') === FALSE) {
+			return;
+		}
+
+		$data = $this->getOrderData($eDeliverySecond['sale']);
+		$presentation = strip_tags(DeliveryUi::getCustomerPresentation($data->ePassDelivery));
+
+		$this->assertEquals(5, $data->ePassDelivery['pass']['left'], 'témoin : l\'abonnement a encore cinq livraisons à faire, dont la 2e');
+		$this->assertTrue(str_contains($presentation, '1re livraison sur 6 · il vous en reste 4'), 'la 3e, faite, ne compte pas : '.$presentation);
+
+	}
+
+	// Le reste compte toutes les livraisons à faire hors celle de la commande, celles d'une date passée comprises, comme
+	// la carte de l'espace client : la 2e laissée à faire et la 3e livrée, la commande de la 3e en a encore quatre
+	public function testLateDeliveryBeforeDoneDeliverySale(): void {
+
+		$this->setClock(self::TODAY);
+
+		$ePass = $this->subscribe($this->createOffer(), $this->getPaid(\Clock::date()));
+
+		$this->assertTrue(DeliveryLib::done($this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 1)->first()), 'décor : la 1re livrée');
+
+		$eDeliveryThird = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 3)->first();
+		$this->setClock($eDeliveryThird['date']);
+
+		$this->assertTrue(DeliveryLib::done($eDeliveryThird), 'décor : la 3e livrée à sa date');
+
+		$eDeliverySecond = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 2)->first();
+		$eDeliveryThird = $this->getDeliveries($ePass)->find(fn(Delivery $e) => $e['position'] === 3)->first();
+
+		if($this->assertDecorPresent($eDeliveryThird['sale']->notEmpty(), 'la 3e livraison faite porte sa vente') === FALSE) {
+			return;
+		}
+
+		$this->assertTrue($eDeliverySecond->isLate(), 'témoin : la 2e, restée à faire, est en retard');
+
+		$data = $this->getOrderData($eDeliveryThird['sale']);
+		$presentation = strip_tags(DeliveryUi::getCustomerPresentation($data->ePassDelivery));
+
+		$this->assertEquals([3, 6], [$data->ePassDelivery['rank'], $data->ePassDelivery['ranksTotal']], 'la 3e sur 6');
+		$this->assertEquals(4, $data->ePassDelivery['pass']['left'], 'témoin : l\'espace client compte quatre livraisons à faire, la 2e comprise');
+		$this->assertTrue(str_contains($presentation, '3e livraison sur 6 · il vous en reste 4'), 'la 2e en retard compte : '.$presentation);
+
+	}
+
 	// L'avoir d'une résiliation mène à la souscription, sans rang : il couvre plusieurs livraisons
 	public function testCreditNote(): void {
 
@@ -522,6 +647,21 @@ class OrderDeliveriesTest extends WalletFixtureTest {
 		$callback->call($view, $data, new \BaseTemplate());
 
 		return [$data, ob_get_clean()];
+
+	}
+
+	// La période que dit la rangée `$label` des livraisons, NULL quand la commande n'a pas cette rangée
+	private function readPeriod(string $html, string $label): ?string {
+
+		foreach(self::parseRendered($html)->querySelectorAll('.util-record-item') as $item) {
+
+			if(self::readRendered($item->querySelector('.util-record-label')->innerHTML) === $label) {
+				return self::readRendered($item->querySelector('.util-record-value > .util-annotation')->innerHTML);
+			}
+
+		}
+
+		return NULL;
 
 	}
 

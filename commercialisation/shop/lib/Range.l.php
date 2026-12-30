@@ -122,8 +122,10 @@ class RangeLib extends RangeCrud {
 
 			if($removeFromDate) {
 
+				// Une livraison passée garde les catalogues qu'elle a servis
 				Date::model()
 					->whereShop($eRange['shop'])
+					->where('deliveryDate IS NULL OR deliveryDate >= CURRENT_DATE')
 					->where('JSON_CONTAINS(catalogs, \''.$eRange['catalog']['id'].'\')')
 					->update([
 						'catalogs' => new \Sql(Date::model()->pdo()->api->jsonRemove('catalogs', $eRange['catalog']['id']))

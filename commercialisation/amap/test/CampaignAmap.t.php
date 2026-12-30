@@ -30,7 +30,10 @@ namespace amap;
  *    ligne rendue après l'adresse écrite, le refusent à l'adhésion expirée, qu'il retrouve sans la
  *    fonctionnalité d'adhésion ;
  * 11. le panneau d'une AMAP propose d'écrire à tous les contacts et aux inscrits à la newsletter, et ces
- *    campagnes s'enregistrent, comptent dans la limite de la semaine, figurent dans la liste et partent.
+ *    campagnes s'enregistrent, comptent dans la limite de la semaine, figurent dans la liste et partent ;
+ * 12. une souscription résiliée encore servie garde ses adresses au contrat et au point, jusqu'à sa
+ *    dernière distribution ; résiliée avant sa première distribution, elle n'en donne pas, ni un
+ *    brouillon.
  *
  * Décor : `SubscriptionFixtureTest` pour sa saison, son contrat et ses adhérents. Aucun e-mail ne part :
  * `MailSetting::$devSendOnly` est vidé le temps de chaque méthode.
@@ -135,6 +138,88 @@ class CampaignAmapTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(['zzg941-anatole@example.org'], $this->emails($eStructureAmap, \selling\Campaign::AMAP_DISTRIBUTION, sourceDistribution: $eDistribution['id']), 'la famille de la distribution n\'est pas celle de ses inscrits avec une adresse');
 		$this->assertEquals([], $this->emails($eStructureAmap, \selling\Campaign::AMAP_DISTRIBUTION, sourceDistribution: $this->nth($cDistribution, 1)['id']), 'une distribution sans inscrit a une famille');
+
+	}
+
+	public function testACanceledSubscriptionStillServedIsWrittenTo(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eCustomerJeanne = $this->customer($eStructureAmap, 'Jeanne', email: 'zzg941-jeanne@example.org');
+		$eCustomerAnatole = $this->customer($eStructureAmap, 'Anatole', email: 'zzg941-anatole@example.org');
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $eCustomerJeanne, $eProduct, $ePoint, $cDistribution);
+		$eSubscriptionDraft = $this->engage($eStructureAmap, $eContract, $eCustomerAnatole, $eProduct, $ePoint, $cDistribution);
+
+		// Sans `build()` : seul l'état compte ici, et le produit ne ramène aucune souscription signée au brouillon.
+		Subscription::model()->update($eSubscriptionDraft, ['status' => Subscription::DRAFT]);
+
+		$families = fn(): array => [
+			$this->emails($eStructureAmap, \selling\Campaign::AMAP_CONTRACT, sourceContract: $eContract['id']),
+			$this->emails($eStructureAmap, \selling\Campaign::AMAP_POINT, sourcePoint: $ePoint['id'])
+		];
+
+		$this->assertEquals([['zzg941-jeanne@example.org'], ['zzg941-jeanne@example.org']], $families(), 'témoin : la souscription signée donne une adresse, le brouillon aucune');
+
+		$endAt = $this->getDeliveryDate($this->nth($cDistribution, 2));
+
+		$this->connect($this->userProducer);
+
+		SubscriptionLib::cancel(SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection()), [
+			'endAt' => $endAt,
+			'canceledReason' => 'zzTest campagne',
+			'canceledBy' => Subscription::PRODUCER,
+			'notify' => '0'
+		]);
+
+		$this->connect(self::USER);
+
+		$this->assertEquals(Subscription::CANCELED, Subscription::model()->select('status')->whereId($eSubscription['id'])->get()['status'], 'témoin : la souscription est résiliée');
+		$this->assertEquals([['zzg941-jeanne@example.org'], ['zzg941-jeanne@example.org']], $families(), 'une souscription résiliée encore servie sort de la campagne de son contrat ou de son point');
+
+		$this->setClock(new \DateTimeImmutable($endAt)->modify('+1 day')->format('Y-m-d').' 08:00:00');
+
+		$this->assertEquals([[], []], $families(), 'une souscription résiliée reçoit encore les campagnes après sa dernière distribution');
+
+	}
+
+	public function testACanceledSubscriptionNeverServedIsNotWrittenTo(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Jeanne', email: 'zzg941-jeanne@example.org'), $eProduct, $ePoint, $cDistribution);
+		$this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Anatole', email: 'zzg941-anatole@example.org'), $eProduct, $ePoint, $cDistribution);
+
+		$this->connect($this->userProducer);
+
+		$eSubscriptionRead = SubscriptionLib::getById($eSubscription['id'], Subscription::getSelection());
+
+		SubscriptionLib::cancel($eSubscriptionRead, [
+			'endAt' => $eSubscriptionRead->getEndAtEmpty(),
+			'canceledReason' => 'zzTest campagne',
+			'canceledBy' => Subscription::PRODUCER,
+			'notify' => '0'
+		]);
+
+		$this->connect(self::USER);
+
+		$this->assertTrue(SubscriptionLib::getById($eSubscription['id'])->isCanceledBeforeStart(), 'témoin : la souscription n\'est pas résiliée avant sa première distribution');
+		$this->assertTrue(SubscriptionLib::getById($eSubscription['id'])['endAt'] >= \Clock::date(), 'témoin : la fin de la souscription est déjà passée');
+
+		$this->assertEquals(['zzg941-anatole@example.org'], $this->emails($eStructureAmap, \selling\Campaign::AMAP_CONTRACT, sourceContract: $eContract['id']), 'la campagne du contrat atteint une adhérente qui n\'aura aucun panier');
+		$this->assertEquals(['zzg941-anatole@example.org'], $this->emails($eStructureAmap, \selling\Campaign::AMAP_POINT, sourcePoint: $ePoint['id']), 'la campagne du point atteint une adhérente qui n\'aura aucun panier');
 
 	}
 

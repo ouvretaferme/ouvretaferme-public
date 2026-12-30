@@ -270,8 +270,13 @@ class MaintenanceDoneApiTest extends \dev\ApiTest {
 
 		$maintenance = $this->plan($equipment, ['everyValue' => 250, 'everyMonths' => 6, 'plannedValue' => 1250, 'plannedDate' => '2026-07-01']);
 
-		// Le libellé est celui de l'entretien : ce que le corps porte dans `name` est oublié.
+		// Le libellé est celui de l'entretien : un corps qui en porte un est refusé.
 		$response = $this->done($equipment, ['maintenance' => $maintenance, 'name' => 'Autre chose']);
+
+		$this->assertEquals(400, $response['status']);
+		$this->assertEquals('MaintenanceDone::name.unavailable', $response['body'][0]['code'] ?? NULL);
+
+		$response = $this->done($equipment, ['maintenance' => $maintenance]);
 
 		$this->assertEquals(201, $response['status']);
 		$this->assertEquals($maintenance, $response['body']['maintenance']);
@@ -304,6 +309,13 @@ class MaintenanceDoneApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(201, $response['status']);
 		$this->assertEquals(Maintenance::DONE, $this->getMaintenance($maintenance)['status'], 'un entretien « Une seule fois » est clos par la ligne qui le nomme');
+
+		// Clos, il n'est plus à faire et ne se modifie plus (`Maintenance::acceptUpdate()`)
+		$update = $this->callApi('PUT', 'maintenance/{id}', body: ['properties' => ['name'], 'name' => 'Contrôle technique avancé'], get: ['id' => $maintenance]);
+
+		$this->assertEquals(412, $update['status']);
+		$this->assertEquals('accept_update', $update['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT maintenance/{id}']['precondition']['accept_update'], $update['body'][0]['message'] ?? NULL);
 
 		// Clos, il ne se note plus : l'écran ne montre plus « Fait ».
 		$again = $this->done($equipment, ['maintenance' => $maintenance, 'date' => '2026-06-12']);
@@ -461,6 +473,46 @@ class MaintenanceDoneApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('MaintenanceDone::value.meter', $response['body'][0]['code'] ?? NULL);
+
+	}
+
+	/** Une confirmation qui n'est ni true ni false passait sans rien confirmer, derrière un 201. */
+	public function testConfirmedNotABoolean(): void {
+
+		$this->setClock(self::CLOCK);
+
+		$equipment = $this->follow();
+
+		if($equipment === NULL) {
+			return;
+		}
+
+		// Le compteur est dans l'ordre des relevés : seule la confirmation peut être refusée.
+		foreach(['oui', ['oui'], 'true', '1', 1, 0, ''] as $confirmed) {
+
+			$response = $this->done($equipment, ['name' => 'Courroie', 'value' => 1230, 'confirmed' => $confirmed]);
+
+			$this->assertEquals(400, $response['status'], json_encode($confirmed));
+			$this->assertEquals(['MaintenanceDone::confirmed.check'], array_column($response['body'], 'code'), json_encode($confirmed));
+			$this->assertEquals('Envoyez confirmed à true ou à false.', $response['body'][0]['message'] ?? NULL, json_encode($confirmed));
+
+		}
+
+		$this->assertEquals(0, MaintenanceDone::model()->whereEquipment($equipment)->count(), 'aucune ligne refusée n\'est écrite');
+		$this->assertEquals(0, EquipmentReading::model()->whereEquipment($equipment)->count(), 'ni aucun relevé');
+
+		foreach([[], ['confirmed' => NULL], ['confirmed' => FALSE], ['confirmed' => TRUE]] as $more) {
+			$this->assertEquals(201, $this->done($equipment, ['name' => 'Courroie', 'value' => 1230] + $more)['status'], json_encode($more).' passe');
+		}
+
+		foreach([NULL, FALSE] as $confirmed) {
+
+			$response = $this->done($equipment, ['name' => 'Pneu', 'date' => '2026-06-12', 'value' => 1000, 'confirmed' => $confirmed]);
+
+			$this->assertEquals(400, $response['status'], json_encode($confirmed).' ne confirme pas');
+			$this->assertEquals(['MaintenanceDone::value.backwards'], array_column($response['body'], 'code'), json_encode($confirmed));
+
+		}
 
 	}
 
@@ -940,11 +992,13 @@ class MaintenanceDoneApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_update', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT maintenanceDone/{id}']['precondition']['accept_update'], $response['body'][0]['message'] ?? NULL);
 
 		$response = $this->callApi('DELETE', 'maintenanceDone/{id}', get: $get);
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_delete', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE maintenanceDone/{id}']['precondition']['accept_delete'], $response['body'][0]['message'] ?? NULL);
 
 		$this->assertEquals(1, MaintenanceDone::model()->whereId($created['body']['id'])->count(), 'la ligne est restée');
 

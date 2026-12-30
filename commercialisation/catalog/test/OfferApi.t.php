@@ -8,7 +8,7 @@ require_once __DIR__.'/../../../base/structure/test/StructureConnectionFixture.p
  * (commercialisation/catalog/api/Offer_0_1beta.a.php), via \ApiRoute::run()
  * (cf \dev\ApiTest pour le principe : bypass OAuth + mock php://input).
  *
- * Lancement : dev/test package=product file=OfferApi
+ * Lancement : dev/test package=catalog file=OfferApi
  */
 class OfferApiTest extends \dev\ApiTest {
 
@@ -259,10 +259,7 @@ class OfferApiTest extends \dev\ApiTest {
 
 	}
 
-	/**
-	 * Un catalogue/produit d'une autre structure ne doit pas pouvoir être rattaché à une offre créée
-	 * via l'API (cf setCallback('catalog.check'/'product.check') ajoutés dans catalog\Offer::build()).
-	 */
+	/** Le catalogue d'une autre structure ne reçoit pas d'offre par l'API (`catalog.check`, `catalog\Offer::properties()`). */
 	public function testCrossStructureCatalogIsRejected(): void {
 
 		$eOtherStructure = \structure\StructureLib::getById(\structure\FixtureLib::F2);
@@ -278,15 +275,50 @@ class OfferApiTest extends \dev\ApiTest {
 		$this->inStructure($eOtherStructure, fn() => CatalogLib::create($eOtherCatalog));
 
 		$product = $this->createProduct();
-
-		$response = $this->callApi('POST', 'catalogOffer', body: [
-			'catalog' => $eOtherCatalog['id'], 'product' => $product['id'], 'price' => 5.0, 'priceInitial' => NULL,
+		$body = [
+			'product' => $product['id'], 'price' => 5.0, 'priceInitial' => NULL,
 			'packaging' => NULL, 'promotion' => 'none', 'promotionCustom' => NULL,
 			'limitMin' => NULL, 'limitMax' => NULL, 'limitStartAt' => NULL, 'limitEndAt' => NULL
-		]);
+		];
+
+		$response = $this->callApi('POST', 'catalogOffer', body: ['catalog' => $eOtherCatalog['id']] + $body);
 
 		$this->assertEquals(400, $response['status']);
 		$this->assertEquals('resource_error', $response['body'][0]['type'] ?? NULL);
+		$this->assertEquals('Offer::catalog.check', $response['body'][0]['code'] ?? NULL, json_encode($response['body']));
+		$this->assertEquals(0, Offer::model()->whereProduct($product['id'])->count(), 'aucune offre n\'est écrite');
+
+		$this->assertEquals(201, $this->callApi('POST', 'catalogOffer', body: ['catalog' => $this->createCatalog()] + $body)['status'], 'témoin : le même envoi passe dans un catalogue de la structure');
+
+	}
+
+	/** Le produit d'une autre structure n'entre pas dans un catalogue de celle du jeton (`product.check`). */
+	public function testCrossStructureProductIsRejected(): void {
+
+		$product = $this->createProduct();
+		$body = [
+			'catalog' => $this->createCatalog(), 'product' => $product['id'], 'price' => $product['proPrice'], 'priceInitial' => NULL,
+			'packaging' => NULL, 'promotion' => 'none', 'promotionCustom' => NULL,
+			'limitMin' => NULL, 'limitMax' => NULL, 'limitStartAt' => NULL, 'limitEndAt' => NULL
+		];
+
+		// Sans Lib ni `build()` : aucun ne change la structure d'un produit. Le produit passe à l'autre structure
+		// pour le temps du refus, puis revient à la sienne pour le témoin.
+		\product\Product::model()
+			->whereId($product['id'])
+			->update(['structure' => \structure\StructureLib::getById(\structure\FixtureLib::F2)]);
+
+		$response = $this->callApi('POST', 'catalogOffer', body: $body);
+
+		$this->assertEquals(400, $response['status']);
+		$this->assertEquals('Offer::product.check', $response['body'][0]['code'] ?? NULL, json_encode($response['body']));
+		$this->assertEquals(0, Offer::model()->whereProduct($product['id'])->count(), 'aucune offre n\'est écrite');
+
+		\product\Product::model()
+			->whereId($product['id'])
+			->update(['structure' => $this->eStructure]);
+
+		$this->assertEquals(201, $this->callApi('POST', 'catalogOffer', body: $body)['status'], 'témoin : le même envoi passe quand le produit est à la structure');
 
 	}
 
@@ -362,6 +394,45 @@ class OfferApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(404, $response['status']);
 		$this->assertEquals('not_found', $response['body'][0]['code'] ?? NULL);
+
+	}
+
+	/**
+	 * L'offre active d'un catalogue fermé se renvoie telle quelle. Une offre hors catalogue n'a pas de statut à elle : son
+	 * refus est celui d'une autre étape, qui juge encore la valeur enregistrée.
+	 */
+	public function testTheReadStatusOfAClosedCatalog(): void {
+
+		$catalog = $this->createCatalog();
+		$product = $this->createProduct();
+
+		$create = $this->callApi('POST', 'catalogOffer', body: [
+			'catalog' => $catalog, 'product' => $product['id'], 'price' => $product['proPrice'], 'priceInitial' => NULL, 'packaging' => NULL,
+			'promotion' => 'none', 'promotionCustom' => NULL, 'limitMin' => NULL, 'limitMax' => NULL, 'limitStartAt' => NULL, 'limitEndAt' => NULL
+		]);
+
+		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+
+		$get = ['id' => $create['body']['id']];
+		$put = fn(array $changes): array => $this->callApi('PUT', 'catalogOffer/{id}', body: $changes + $this->callApi('GET', 'catalogOffer/{id}', get: $get)['body'], get: $get);
+
+		Catalog::model()->update(new Catalog(['id' => $catalog]), ['status' => Catalog::DELETED]);
+
+		$response = $put(['limitMax' => 50.0]);
+
+		$this->assertEquals([200, 50.0, Offer::ACTIVE], [$response['status'], $response['body']['limitMax'] ?? NULL, $response['body']['status'] ?? NULL], json_encode($response['body']));
+
+		$this->assertEquals(200, $put(['status' => Offer::INACTIVE])['status'], 'l\'offre se ferme');
+
+		$response = $put(['status' => Offer::ACTIVE]);
+
+		$this->assertEquals([400, ['Offer::status.deleted']], [$response['status'], array_column($response['body'], 'code')], 'et ne se rouvre pas dans un catalogue fermé');
+
+		Offer::model()->update(new Offer($get), ['catalog' => new Catalog()]);
+
+		$response = $put(['limitMax' => 60.0]);
+
+		$this->assertEquals([400, ['Offer::status.catalog']], [$response['status'], array_column($response['body'], 'code')], 'hors catalogue : '.json_encode($response['body']));
 
 	}
 

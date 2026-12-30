@@ -265,7 +265,7 @@ class NotificationLib extends NotificationCrud {
 	 * son `commit()`) et `Package::notify()` n'attrape que `ObserverOutput`.
 	 * Une notification perdue ne vaut pas une commande refusée. Il est étroit : il ne couvre que la
 	 * lecture du drapeau et la mise en file, tout le reste se passe sous le cron, où un échec est un
-	 * essai de plus.
+	 * essai de plus. Il laisse passer ce qui a défait la transaction du geste, que rien ne sauve ici.
 	 *
 	 * La tâche étant insérée dans la transaction du geste, une vente annulée emporte sa tâche, et le
 	 * cron ne peut pas lire une ligne non validée.
@@ -304,6 +304,19 @@ class NotificationLib extends NotificationCrud {
 			]);
 
 		} catch(\Throwable $e) {
+
+			// Un interblocage ou une connexion perdue défont côté MySQL toute la transaction du geste,
+			// pas seulement la mise en file : le geste est déjà perdu, et l'avaler ferait buter
+			// l'appelant sur sa requête suivante, sans la cause que ses reprises savent lire.
+			if(
+				$e instanceof \TransactionAbortedException or
+				(
+					($e instanceof \DeadLockException or $e instanceof \LostServerException) and
+					\queue\Task::model()->inTransaction()
+				)
+			) {
+				throw $e;
+			}
 
 			trigger_error('Notification '.$type.' non mise en file pour la structure #'.$eStructure['id'].' : '.$e->getMessage(), E_USER_WARNING);
 
@@ -398,14 +411,11 @@ class NotificationLib extends NotificationCrud {
 
 			if($userIdsNotified !== []) {
 
-				// Le compteur de ceux qui ont déjà leur ligne est recalé avant de les écarter. La
-				// notification s'écrit dans la base de la structure et le compteur dans la base
-				// commune : deux bases, qu'aucune transaction ne couvre. Un runner qui meurt entre les
-				// deux laisse une notification visible au centre et une cloche éteinte, et plus rien
-				// ne la rattrape — la reprise les retranche justement parce qu'ils sont servis. Le
-				// recalage ne coûte qu'à eux, c'est-à-dire au chemin rare : le cas courant garde son
-				// écriture de masse, qui ne lit rien.
-				\structure\MemberLib::synchronizeNotificationsUnseen($eStructure, self::countUnseen($eStructure, $userIdsNotified));
+				// Le compteur de ceux qui ont déjà leur ligne est recalé avant de les écarter : la reprise
+				// les retranche parce qu'ils sont servis, donc un compteur resté faux ne se rattraperait
+				// plus. Le recalage ne coûte qu'à eux, c'est-à-dire au chemin rare : le cas courant garde
+				// son écriture de masse, qui ne lit rien.
+				\structure\MemberLib::synchronizeNotificationsUnseen($eStructure, $userIdsNotified, fn() => self::countUnseen($eStructure, $userIdsNotified));
 
 				$cMember = $cMember->find(fn(\structure\Member $eMember) => in_array($eMember['user']['id'], $userIdsNotified, TRUE) === FALSE);
 
@@ -437,23 +447,30 @@ class NotificationLib extends NotificationCrud {
 			return;
 		}
 
-		self::on($eStructure, function() use($cMember, $type, $reference, $eNotification) {
+		// Les lignes et le cran du compteur dans la même transaction : un recalage qui compte pendant ce
+		// temps ne voit pas encore ces lignes, puis le cran, qui attend son verrou, les ajoute
+		// (`MemberLib::synchronizeNotificationsUnseen()`). Les deux bases partagent une connexion.
+		\structure\Member::model()->beginTransaction();
 
-			foreach($cMember as $eMember) {
+			self::on($eStructure, function() use($cMember, $type, $reference, $eNotification) {
 
-				self::create(new Notification([
-					'user' => $eMember['user'],
-					'type' => $type,
-					'reference' => $reference,
-					'group' => $eNotification['group'],
-					'content' => $eNotification['content']
-				]));
+				foreach($cMember as $eMember) {
 
-			}
+					self::create(new Notification([
+						'user' => $eMember['user'],
+						'type' => $type,
+						'reference' => $reference,
+						'group' => $eNotification['group'],
+						'content' => $eNotification['content']
+					]));
 
-		});
+				}
 
-		\structure\MemberLib::addNotificationsUnseen($cMember);
+			});
+
+			\structure\MemberLib::addNotificationsUnseen($cMember);
+
+		\structure\Member::model()->commit();
 
 	}
 
@@ -605,7 +622,9 @@ class NotificationLib extends NotificationCrud {
 	 * Un type dont la structure n'a pas la fonctionnalité est absent : il n'a rien à régler ici. Un
 	 * type hors du droit du membre est verrouillé (`locked`) et vaut OFF, puisqu'il ne le reçoit pas :
 	 * il reste visible pour que le membre sache ce que le produit notifie. Le masquage passe avant le
-	 * verrou, un type sans objet pour la structure n'ayant rien à réserver à personne.
+	 * verrou, un type sans objet pour la structure n'ayant rien à réserver à personne. Dans un groupe, où
+	 * un producteur ou un étudiant n'en reçoit aucun, un type hors du droit est absent lui aussi (décidé
+	 * le 2026-12-27).
 	 *
 	 * L'entrée porte la valeur, les valeurs possibles, la famille et le droit : l'écran range par la
 	 * famille, dit le verrou par le droit, et la présentation ne va pas chercher sa donnée.
@@ -622,7 +641,7 @@ class NotificationLib extends NotificationCrud {
 	 * package décide donc entre ses propres types.
 	 *
 	 * Un type obligatoire (`mandatory`) porte sa valeur, ON, et l'écran la dit en toutes lettres à la
-	 * place de l'interrupteur. Verrouillé, il reste « Réservé » comme les autres.
+	 * place de l'interrupteur. Verrouillé, il garde l'interrupteur grisé des autres.
 	 *
 	 * @return array [type => ['value' => …, 'values' => […], 'scopes' => […], 'scope' => …, 'locked' => bool, 'mandatory' => bool, 'family' => …, 'right' => …]]
 	 */
@@ -641,6 +660,11 @@ class NotificationLib extends NotificationCrud {
 			}
 
 			$locked = (self::hasRight($eMember, $declaration) === FALSE);
+
+			if($locked and $eStructure->isCommunity()) {
+				continue;
+			}
+
 			$value = $locked ? NotificationSetting::OFF : self::getValue($eMember, $type);
 
 			$settings[$type] = [
@@ -1056,7 +1080,7 @@ class NotificationLib extends NotificationCrud {
 			->getCollection();
 
 		foreach($cStructure as $eStructure) {
-			\structure\MemberLib::synchronizeNotificationsUnseen($eStructure, self::countUnseen($eStructure, [$eUser['id']]));
+			\structure\MemberLib::synchronizeNotificationsUnseen($eStructure, [$eUser['id']], fn() => self::countUnseen($eStructure, [$eUser['id']]));
 		}
 
 	}
@@ -1103,7 +1127,7 @@ class NotificationLib extends NotificationCrud {
 			->whereReadAt(NULL)
 			->update($e));
 
-		\structure\MemberLib::synchronizeNotificationsUnseen($eStructure, self::countUnseen($eStructure, [$e['user']['id']]));
+		\structure\MemberLib::synchronizeNotificationsUnseen($eStructure, [$e['user']['id']], fn() => self::countUnseen($eStructure, [$e['user']['id']]));
 
 	}
 
@@ -1287,31 +1311,7 @@ class NotificationLib extends NotificationCrud {
 			// noyait le signal sous des milliers de lignes, ce qui revient à ne plus en avoir.
 			try {
 
-				// Sur `readAt` et non sur `seenAt`, bien que le compteur compte les non vues : toute non vue
-				// est non lue (invariant posé en tête de ce Lib), donc ce filtre retient déjà tous les
-				// utilisateurs dont le compteur peut bouger, et quelques-uns pour rien.
-				$cNotificationLost = self::on($eStructure, fn() => Notification::model()
-					->select(['user'])
-					->whereCreatedAt('<', self::getSince())
-					->whereReadAt(NULL)
-					->group('user')
-					->getCollection());
-
-				// Suppression de masse, et non une lecture suivie d'une boucle sur chaque élément comme le
-				// dépôt le fait d'ordinaire : une purge par date n'a aucune règle par élément à rejouer, et
-				// seul le compteur des adhésions, recalé juste après, dépend de ce qui est parti. Le parc
-				// entier passe chaque nuit. Forme retenue le 2026-09-19.
-				self::on($eStructure, fn() => Notification::model()
-					->whereCreatedAt('<', self::getSince())
-					->delete());
-
-				if($cNotificationLost->notEmpty()) {
-
-					$users = $cNotificationLost->getColumnCollection('user')->getIds();
-
-					\structure\MemberLib::synchronizeNotificationsUnseen($eStructure, self::countUnseen($eStructure, $users));
-
-				}
+				self::cleanStructure($eStructure);
 
 			} catch(\Throwable $e) {
 
@@ -1330,7 +1330,7 @@ class NotificationLib extends NotificationCrud {
 
 				// Une structure supprimée depuis l'envoi n'a plus d'adhésion à recaler.
 				if($cStructure->offsetExists($structure)) {
-					\structure\MemberLib::synchronizeNotificationsUnseen($cStructure[$structure], self::countUnseen($cStructure[$structure], $users));
+					\structure\MemberLib::synchronizeNotificationsUnseen($cStructure[$structure], $users, fn() => self::countUnseen($cStructure[$structure], $users));
 				}
 
 			}
@@ -1342,6 +1342,39 @@ class NotificationLib extends NotificationCrud {
 			// Les identifiants tiennent dans la ligne, les causes non : elles se répètent presque
 			// toujours, et c'est la première qui dit de quoi il s'agit.
 			trigger_error('Nettoyage des notifications en échec pour '.count($failureByStructure).' structure(s) sur '.$cStructure->count().', dont #'.implode(', #', array_slice(array_keys($failureByStructure), 0, 10)).'. Première cause : '.reset($failureByStructure), E_USER_WARNING);
+
+		}
+
+	}
+
+	/**
+	 * Le nettoyage d'une seule structure, dans sa base.
+	 */
+	public static function cleanStructure(\structure\Structure $eStructure): void {
+
+		// Sur `readAt` et non sur `seenAt`, bien que le compteur compte les non vues : toute non vue
+		// est non lue (invariant posé en tête de ce Lib), donc ce filtre retient déjà tous les
+		// utilisateurs dont le compteur peut bouger, et quelques-uns pour rien.
+		$cNotificationLost = self::on($eStructure, fn() => Notification::model()
+			->select(['user'])
+			->whereCreatedAt('<', self::getSince())
+			->whereReadAt(NULL)
+			->group('user')
+			->getCollection());
+
+		// Suppression de masse, et non une lecture suivie d'une boucle sur chaque élément comme le
+		// dépôt le fait d'ordinaire : une purge par date n'a aucune règle par élément à rejouer, et
+		// seul le compteur des adhésions, recalé juste après, dépend de ce qui est parti. Le parc
+		// entier passe chaque nuit. Forme retenue le 2026-09-19.
+		self::on($eStructure, fn() => Notification::model()
+			->whereCreatedAt('<', self::getSince())
+			->delete());
+
+		if($cNotificationLost->notEmpty()) {
+
+			$users = $cNotificationLost->getColumnCollection('user')->getIds();
+
+			\structure\MemberLib::synchronizeNotificationsUnseen($eStructure, $users, fn() => self::countUnseen($eStructure, $users));
 
 		}
 

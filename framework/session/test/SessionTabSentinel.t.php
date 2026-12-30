@@ -82,8 +82,8 @@ class SessionTabSentinelTest extends \dev\SentinelTest {
 	/**
 	 * Les lectures en bloc des en-têtes.
 	 *
-	 * - `framework/api/lib/Log.l.php` : le journal d'un appel d'API, qui retire `Authorization` et
-	 *   `Cookie` et ne tire aucune identité de ce qu'il garde.
+	 * - `framework/api/lib/Log.l.php` : le journal d'un appel d'API, qui ne garde que les en-têtes de
+	 *   `LogLib::HEADERS` et n'en tire aucune identité.
 	 *
 	 * @var array<string, int>
 	 */

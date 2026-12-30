@@ -92,7 +92,7 @@ class RefundUi {
 		} else {
 
 			$title = s("Demande de remboursement à compléter");
-			$h .= '<p>'.s("Le remboursement se demande sur le formulaire {form}, à joindre à la télédéclaration.", ['form' => $this->getFormName($eDeclaration)]).'</p>';
+			$h .= '<p>'.s("Demandez le remboursement sur le formulaire {form}, à joindre à la télédéclaration.", ['form' => $this->getFormName($eDeclaration)]).'</p>';
 
 		}
 
@@ -133,7 +133,7 @@ class RefundUi {
 		$value = '<b>'.s("{amount} demandés", ['amount' => $amount]).'</b>';
 
 		if($eDeclaration['refundReceived'] === TRUE) {
-			$value .= '<div class="util-annotation">'.s("Le remboursement de {amount} est arrivé.", ['amount' => $amount]).'</div>';
+			$value .= '<div class="util-annotation">'.s("Le remboursement est arrivé.").'</div>';
 		}
 
 		if($eDeclaration->acceptDownloadRefund()) {
@@ -174,7 +174,7 @@ class RefundUi {
 		$h = $form->group(
 			s("Remboursement demandé"),
 			$form->inputGroup($form->number('refundAmount', $eDeclaration['refundAmount'], ['min' => 0, 'step' => 1]).$form->unit('€'))
-				.\util\FormUi::info(s("Crédit remboursable : {value}", \util\TextUi::money($eDeclaration->getRefundMaximum(), precision: 0))),
+				.\util\FormUi::info(s("{value} de crédit remboursable", \util\TextUi::money($eDeclaration->getRefundMaximum(), precision: 0))),
 			// Le cadre du panneau n'est pas rendu par Lime.Panel : un onrender n'y serait jamais lu
 			['data-wrapper' => 'refundAmount', 'onrender' => 'VatRefund.init(this.closest("form"))']
 		);

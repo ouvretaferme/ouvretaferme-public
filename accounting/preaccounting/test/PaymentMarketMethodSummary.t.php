@@ -308,6 +308,7 @@ class PaymentMarketMethodSummaryTest extends FecFixtureTest {
 			->select(['payment'])
 			->wherePayment('IN', $payments)
 			->whereStatus('!=', \cash\Cash::DELETED)
+			->sort(['id' => SORT_ASC])
 			->getCollection();
 
 		$this->assertEquals([$payments[1], $payments[2]], $cCash->getColumnCollection('payment')->getIds(), 'importer le groupé a écrit la vente qui restait, sans réécrire celle qui y était ni toucher celle de la banque');

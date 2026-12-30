@@ -132,8 +132,10 @@ class ForecastMonthLib {
 	}
 
 	/**
-	 * La durée de conservation de chaque espèce, en semaines, `[id d'espèce => int]`, telle que l'outil de paniers la
-	 * lit (`toolbox\CompositionLib::getStorage()`), qui la connaît par l'espèce du référentiel que la structure recopie.
+	 * La durée de conservation de chaque espèce, en semaines, `[id d'espèce => int]` : celle que la structure a posée sur
+	 * l'espèce elle-même, 0 compris, sinon celle que l'outil de paniers lit pour l'espèce du référentiel qu'elle recopie
+	 * (`toolbox\CompositionLib::getStorage()`). Deux espèces de la structure qui renvoient à la même espèce du
+	 * référentiel gardent ainsi chacune la leur, là où une variante des paniers suit toujours l'espèce qu'elle décline.
 	 */
 	public static function getStorage(\structure\Structure $eStructure, \Collection $cPlant): array {
 
@@ -147,8 +149,12 @@ class ForecastMonthLib {
 
 		$storage = [];
 
-		foreach($plantsPlan as $plantId => $plantPlan) {
-			$storage[$plantId] = $storagePlan[$plantPlan]['weeks'] ?? 0;
+		foreach($cPlant as $ePlant) {
+
+			$ePlant->expects(['storage']);
+
+			$storage[$ePlant['id']] = $ePlant['storage'] ?? $storagePlan[$plantsPlan[$ePlant['id']]]['weeks'] ?? 0;
+
 		}
 
 		return $storage;

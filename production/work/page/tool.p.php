@@ -101,6 +101,54 @@ new \work\ToolPage(fn($data) => \structure\StructureLib::load($data))
 	->doUpdateProperties('doRefusePhyto', ['phytoRefused'], fn($data) => throw new ViewAction($data))
 	->doDelete(fn($data) => throw new ViewAction($data));
 
+// La liste du matériel, ou celle d'un type de matériel qui a la sienne (`routineName`), sous la garde de la page.
+$getManage = function(\stdClass $data, ?string $routineName): never {
+
+	$data->search = new Search([
+		'name' => GET('name'),
+		'action' => GET('action', 'work\Action'),
+		'status' => GET('status', [\work\Tool::ACTIVE, \work\Tool::INACTIVE], default: \work\Tool::ACTIVE),
+	]);
+
+	$data->routineName = $routineName;
+
+	if(
+		$data->routineName === NULL or
+		\work\RoutineLib::exists($data->routineName) === FALSE or
+		\work\RoutineLib::get($data->routineName)['standalone'] === FALSE
+	) {
+		$data->routineName = NULL;
+	}
+
+	$data->tools = \work\ToolLib::countByStructure($data->eStructure, $data->routineName);
+
+	if(
+		get_exists('status') and
+		$data->tools[\plant\Plant::INACTIVE] === 0
+	) {
+		throw new RedirectAction(\work\ToolUi::urlManage($data->eStructure, $data->routineName));
+	}
+
+	$data->eToolNew = \work\ToolLib::getNewTool($data->eStructure, $data->routineName);
+	$data->eToolNew['cAction'] = \work\ActionLib::getByStructure($data->eStructure);
+
+	$data->cTool = \work\ToolLib::getByStructure($data->eStructure, routineName: $data->routineName, search: $data->search);
+	\work\ToolLib::fillPhytoProduct($data->cTool);
+	\toolbox\EquipmentLib::fillFollowed($data->eStructure, $data->cTool);
+
+	$data->cActionUsed = \work\ToolLib::getActionsByStructure($data->eStructure);
+
+	// Le catalogue E-Phy suit les produits de traitement de la structure (demande du 19/12/2026).
+	if($data->routineName === 'phyto') {
+		$data->filters = \toolbox\CatalogLib::getFilters($data->eStructure, $_GET);
+		$data->page = GET('page', 'int');
+		$data->products = \toolbox\CatalogLib::getProducts($data->eStructure, $data->filters, $data->page);
+	}
+
+	throw new \ViewAction($data);
+
+};
+
 new Page(fn($data) => \structure\StructureLib::load($data))
 	->get('/ferme/{structure}/outil/{id@int}', function($data) {
 
@@ -120,6 +168,7 @@ new Page(fn($data) => \structure\StructureLib::load($data))
 		$eAction = \work\ActionLib::getById(POST('action'));
 
 		$data->cTool = \work\ToolLib::getFromQuery(POST('query'), $eStructure, $eAction);
+		$data->uses = POST('uses', 'bool');
 
 		$data->query = trim(POST('query'));
 
@@ -225,6 +274,13 @@ new Page(fn($data) => \structure\StructureLib::load($data))
 	->post('getRoutinesField', function($data) {
 
 		$eStructure = $data->eStructure->validate('canWrite');
+
+		// Un matériel polyvalent n'a pas d'intervention, donc pas de types
+		if(POST('action') === '') {
+			$data->routines = [];
+			throw new \ViewAction($data);
+		}
+
 		$eAction = \work\ActionLib::getById(POST('action'))
 			->validate('canRead')
 			->validateProperty('structure', $eStructure);
@@ -241,46 +297,25 @@ new Page(fn($data) => \structure\StructureLib::load($data))
 		throw new \ViewAction($data);
 
 	})
-	->get('manage', function($data) {
+	->get('manage', function($data) use($getManage) {
 
 		$data->eStructure->validate('canManage');
 
-		$data->search = new Search([
-			'name' => GET('name'),
-			'action' => GET('action', 'work\Action'),
-			'status' => GET('status', [\work\Tool::ACTIVE, \work\Tool::INACTIVE], default: \work\Tool::ACTIVE),
-		]);
-
-		$data->routineName = GET('routineName');
-
-		if(
-			$data->routineName === NULL or
-			\work\RoutineLib::exists($data->routineName) === FALSE or
-			\work\RoutineLib::get($data->routineName)['standalone'] === FALSE
-		) {
-			$data->routineName = NULL;
+		// La liste des produits phytosanitaires a son adresse sous le registre (demande du 20/12/2026) : l'ancienne y mène,
+		// avec son onglet et les critères du catalogue.
+		if(GET('routineName') === 'phyto') {
+			$query = array_intersect_key($_GET, array_flip(['name', 'action', 'status', 'plant', 'target', 'function', 'product', 'organic', 'page']));
+			throw new RedirectAction(\work\ToolUi::urlManage($data->eStructure, 'phyto').($query === [] ? '' : '?'.http_build_query($query)));
 		}
 
-		$data->tools = \work\ToolLib::countByStructure($data->eStructure, $data->routineName);
+		$getManage($data, GET('routineName'));
 
-		if(
-			get_exists('status') and
-			$data->tools[\plant\Plant::INACTIVE] === 0
-		) {
-			throw new RedirectAction(\work\ToolUi::urlManage($data->eStructure, $data->routineName));
-		}
+	})
+	->get('/ferme/{structure}/outils/traitement/produits', function($data) use($getManage) {
 
-		$data->eToolNew = \work\ToolLib::getNewTool($data->eStructure, $data->routineName);
-		$data->eToolNew['cAction'] = \work\ActionLib::getByStructure($data->eStructure);
+		$data->eStructure->validate('canManage');
 
-		$data->cTool = \work\ToolLib::getByStructure($data->eStructure, routineName: $data->routineName, search: $data->search);
-		\work\ToolLib::fillPhytoProduct($data->cTool);
-		\toolbox\EquipmentLib::fillFollowed($data->eStructure, $data->cTool);
-
-		$data->cActionUsed = \work\ToolLib::getActionsByStructure($data->eStructure);
-
-
-		throw new \ViewAction($data);
+		$getManage($data, 'phyto');
 
 	});
 ?>

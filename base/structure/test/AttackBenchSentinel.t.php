@@ -90,9 +90,12 @@ class AttackBenchSentinelTest extends \dev\SentinelTest {
 		// update, le panneau d'un projet de saisie de la communauté, commun à toutes les structures (lot L-projets-categorie) : administration réservée à canModerate(), sans témoin modérateur dans le banc du forum ; la page l'ouvre aux seuls administrateurs de la communauté (Project::canWrite()), un projet CODE répondant comme un id inconnu, et community/project/test/Project.t.php éprouve l'équipe, un membre et un projet CODE, admis le 2026-12-12 avec l'accord du chantier open source jusqu'au témoin modérateur du banc
 		'community/forum/page/project/project.p.php' => 1,
 		'community/forum/page/profile.p.php' => 1,
+		// update, le panneau d'une réponse type de la communauté, qui n'appartient à aucune structure et que les seuls administrateurs de la communauté ouvrent : ReplyTemplate hors du banc du forum jusqu'au chantier 15b, community/forum/test/ReplyTemplate.t.php éprouvant chaque rôle et un visiteur
+		'community/forum/page/replyTemplate.p.php' => 1,
 		'community/forum/page/space.p.php' => 2,
 		'community/forum/page/tag.p.php' => 1,
-		'crop/plant/page/community.p.php' => 4,
+		// read, les quatre écrans de la bibliothèque d'une ferme et les trois d'un réseau (décidé le 2026-12-16) : ils lisent la structure de l'adresse, hors du banc de plant jusqu'à l'entrée des paquets de production/ (L6 du chantier 15b) ; crop/plant/test/CommunityNetwork.t.php éprouve sur ceux d'un réseau l'équipe, le producteur membre, un autre réseau et un groupe de formation
+		'crop/plant/page/community.p.php' => 7,
 		'crop/plant/page/criterion.p.php' => 1,
 		'crop/plant/page/plant.p.php' => 5,
 		'crop/plant/page/size.p.php' => 2,
@@ -130,6 +133,8 @@ class AttackBenchSentinelTest extends \dev\SentinelTest {
 		'accounting/preaccounting/page/sale.p.php' => 2,
 		'accounting/proof/page/index.p.php' => 1,
 		'accounting/taxReturn/page/index.p.php' => 12,
+		// index et create, l'adresse de l'ancienne candidature à l'essai de l'AMAP : une redirection vers la création, sans lecture ni paramètre
+		'base/structure/page/betaAmap.p.php' => 2,
 		'commercialisation/local/page/space.p.php' => 1,
 		'commercialisation/selling/page/admin/external.p.php' => 2,
 		'commercialisation/selling/page/compositionSale.p.php' => 1,
@@ -147,6 +152,8 @@ class AttackBenchSentinelTest extends \dev\SentinelTest {
 		'community/forum/page/notice.p.php' => 2,
 		'community/forum/page/photo.p.php' => 1,
 		'community/forum/page/profile.p.php' => 1,
+		// create, le panneau du partage d'une semaine du Récit dans le salon du projet (lot L-idee-instantane-projet) : la semaine est commune au projet, sans élément de structure ; la garde canPublishSnapshot() répond comme une page inconnue à un compte sans ferme participante, à une ferme qui ne participe pas et à un projet inconnu, et community/project/test/Snapshot.t.php (testRefused, testSpaceSteps) l'éprouve, admis le 2026-12-17 avec l'accord du chantier open source
+		'community/forum/page/project/snapshot.p.php' => 1,
 		'connector/ediRegister/page/admin/transmission.p.php' => 1,
 		'main/learning/page/account.p.php' => 2,
 		'main/learning/page/catalog.p.php' => 2,
@@ -233,9 +240,6 @@ class AttackBenchSentinelTest extends \dev\SentinelTest {
 		'base/mail/page/contact.p.php' => 8,
 		'base/mail/page/customize.p.php' => 3,
 		'base/media/page/index.p.php' => 6,
-		'base/network/page/person.p.php' => 3,
-		'base/network/page/producer.p.php' => 5,
-		'base/network/page/producerPerson.p.php' => 1,
 		'base/note/page/note.p.php' => 8,
 		'base/note/page/notebook.p.php' => 4,
 		'base/notification/page/notification.p.php' => 2,
@@ -246,7 +250,6 @@ class AttackBenchSentinelTest extends \dev\SentinelTest {
 		'base/sandbox/page/remote/origin.p.php' => 6,
 		'base/sandbox/page/request.p.php' => 2,
 		'base/structure/page/admin/index.p.php' => 2,
-		'base/structure/page/betaAmap.p.php' => 1,
 		'base/structure/page/invite.p.php' => 1,
 		'base/structure/page/structure.p.php' => 1,
 		'base/user/page/admin/agent.p.php' => 1,
@@ -274,8 +277,6 @@ class AttackBenchSentinelTest extends \dev\SentinelTest {
 		'commercialisation/local/page/admin/index.p.php' => 3,
 		'commercialisation/local/page/connection.p.php' => 1,
 		'commercialisation/local/page/public.p.php' => 1,
-		'commercialisation/pass/page/delivery.p.php' => 1,
-		'commercialisation/pass/page/pass.p.php' => 1,
 		'commercialisation/payment/page/payment.p.php' => 2,
 		'commercialisation/payment/page/wallet.p.php' => 2,
 		'commercialisation/quotation/page/community.p.php' => 27,
@@ -303,6 +304,11 @@ class AttackBenchSentinelTest extends \dev\SentinelTest {
 		'community/forum/page/memberFollow.p.php' => 2,
 		// doCreate, doUpdate et doDelete d'un groupe de membres de la communauté, hors de toute structure, aux seuls administrateurs de la communauté : MemberGroup hors du banc du forum jusqu'au chantier 15b, community/forum/test/MemberGroup.t.php éprouvant chaque rôle et un visiteur
 		'community/forum/page/memberGroup.p.php' => 3,
+		// doCreate, écrire un message privé : le membre visé n'est d'aucune structure, et \message\EntryLib::send() juge chaque envoi (community/message/test/MessagePost.t.php), déclaré dans OUTSIDE du banc du forum
+		// doBlock, doUnblock et doUpdatePreference n'écrivent que les blocages et le réglage du compte connecté (community/message/test/MessageBlock.t.php, MessagePreference.t.php)
+		// doReport, signaler un message privé reçu : d'aucune structure, et \message\ReportLib::getReceived() ferme tout autre message comme un id inconnu (community/message/test/MessageReport.t.php), déclaré dans OUTSIDE du banc du forum
+		// doRemove, doKeep et doRelease, les décisions d'un administrateur sur un message privé signalé ou un envoi arrêté : d'aucune structure, et ce qu'il ne juge pas répond comme un id inconnu (community/message/test/MessageConsole.t.php), déclarés dans OUTSIDE du banc du forum
+		'community/forum/page/message.p.php' => 8,
 		'community/forum/page/moderator.p.php' => 2,
 		'community/forum/page/notice.p.php' => 3,
 		'community/forum/page/poll.p.php' => 3,
@@ -326,10 +332,15 @@ class AttackBenchSentinelTest extends \dev\SentinelTest {
 		'community/forum/page/project/contribution.p.php' => 3,
 		// doCreate, doUpdate et doDelete d'un projet de saisie de la communauté, commun à toutes les structures (lot L-projets-categorie) : administration réservée à canModerate(), sans témoin modérateur dans le banc du forum ; type posé à ENTRY par le serveur, projet CODE refusé comme un id inconnu, et community/project/test/Project.t.php (testManage) refuse un membre, un projet CODE, une catégorie à nature, des dates figées et la suppression d'un projet rejoint, sans ligne écrite, admis le 2026-12-12 avec l'accord du chantier open source jusqu'au témoin modérateur du banc
 		'community/forum/page/project/project.p.php' => 3,
+		// doCreate, le partage d'une semaine du Récit dans le salon du projet (lot L-idee-instantane-projet) : la semaine est commune au projet, sans élément de structure ; le salon, le titre et la pièce jointe viennent du projet, jamais de l'envoi, la garde canPublishSnapshot() répond comme une page inconnue, et community/project/test/Snapshot.t.php (testRefused, testSpaceSteps) refuse un compte sans ferme, une ferme qui ne participe pas, un projet inconnu, la suspension et chaque étape du salon, sans ligne écrite, admis le 2026-12-17 avec l'accord du chantier open source
+		'community/forum/page/project/snapshot.p.php' => 1,
+		// doCreate, doUpdate et doDelete d'une réponse type de la communauté, hors de toute structure, aux seuls administrateurs de la communauté : ReplyTemplate hors du banc du forum jusqu'au chantier 15b, community/forum/test/ReplyTemplate.t.php éprouvant chaque rôle et un visiteur
+		'community/forum/page/replyTemplate.p.php' => 3,
 		'community/forum/page/report.p.php' => 3,
 		// doCreate et doLift, suspendre la participation d'un membre et lever la suspension (L2c-sanctions) : couverts aujourd'hui par community/moderation/test/Sanction.t.php (testAnAdminSuspendsThenLifts, testEachRefusalIsNamed), admis le 2026-12-07 avec l'accord du chantier open source jusqu'au banc du forum, avant l'ouverture de la communauté
 		'community/forum/page/sanction.p.php' => 2,
-		'community/forum/page/showcase.p.php' => 2,
+		// doCreate, publier l'instantané du jour : une création, sans élément désigné, qui exige une photo déposée ; doUpdate et doDelete se jugent au banc du forum depuis L-instantane-modifier
+		'community/forum/page/showcase.p.php' => 1,
 		'community/forum/page/space.p.php' => 4,
 		'community/forum/page/tag.p.php' => 4,
 		// query, les suggestions de la loupe en POST, qui n'écrivent que le débit forum-member-search, admise le 2026-12-06 avec l'accord du chantier open source jusqu'au banc du forum (plan de 15b)
@@ -371,16 +382,16 @@ class AttackBenchSentinelTest extends \dev\SentinelTest {
 		'main/analyze/page/report.p.php' => 5,
 		// doStep et doCall du diagnostic de positionnement (2026-12-13) : le réseau vient du fqn de l'adresse, où le banc ne pose rien, et la route n'écrit que le diagnostic du compte connecté, sans id ni structure dans la requête ; déclarées dans OUTSIDE du banc de main/learning : B y écrit le sien à bon droit, rien de A n'est à refuser
 		'main/learning/page/diagnostic.p.php' => 2,
-		'main/main/page/error.p.php' => 2,
+		// Les pages 403, 404 et de refus (`refused`) se rendent quelle que soit la méthode de la requête qu'elles
+		// remplacent. Aucune ne lit d'id ni n'écrit, et celle du refus est introuvable quand on la demande elle-même.
+		'main/main/page/error.p.php' => 3,
 		'main/main/page/index.p.php' => 1,
 		'main/main/page/maintenance.p.php' => 1,
 		'main/main/page/place.p.php' => 4,
-		'main/main/page/yesterday.p.php' => 1,
 		'internal/yesterday/page/admin.p.php' => 1,
 		'internal/yesterday/page/login.p.php' => 1,
 		'internal/yesterday/page/open.p.php' => 1,
 		'main/subscription/page/admin/history.p.php' => 3,
-		'main/subscription/page/discord.p.php' => 1,
 		'main/subscription/page/index.p.php' => 3,
 		'main/website/page/manage.p.php' => 5,
 		'main/website/page/menu.p.php' => 5,
@@ -434,7 +445,8 @@ class AttackBenchSentinelTest extends \dev\SentinelTest {
 		'crop/sequence/page/sequence.p.php' => 10,
 		'crop/series/page/comment.p.php' => 3,
 		'crop/series/page/copy.p.php' => 2,
-		'crop/series/page/csv.p.php' => 2,
+		// doResetCultivations, « Téléverser un autre fichier » de l'import des cultures, qui efface le fichier en attente en POST pour qu'une adresse ouverte ne le vide pas (lot csv-reset-cultures), réservé à qui gère la structure (canManage()) : crop/series/test/CsvReset.t.php joue le refus de l'administrateur d'une autre structure du décor sans rien effacer dans F1 (testResetRefusedToStranger), admis le 2026-12-18, jusqu'au banc de crop/series
+		'crop/series/page/csv.p.php' => 3,
 		'crop/series/page/cultivation.p.php' => 3,
 		'crop/series/page/dashboard.p.php' => 3,
 		'crop/series/page/gardenChairs.p.php' => 1,

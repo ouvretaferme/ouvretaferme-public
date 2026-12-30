@@ -30,7 +30,8 @@ class PlotApiTest extends \dev\ApiTest {
 		if($seasonLast !== NULL) {
 
 			$this->callApi('PUT', 'zone/{id}', body: [
-				'properties' => ['seasonLast'],
+				'properties' => ['seasonFirst', 'seasonLast'],
+				'seasonFirst' => $seasonFirst,
 				'seasonLast' => $seasonLast
 			], get: ['id' => $create['body']['id']]);
 
@@ -147,7 +148,7 @@ class PlotApiTest extends \dev\ApiTest {
 
 	/**
 	 * En plein champ les dimensions n'ont pas de sens : postées par l'API, elles sont refusées plutôt qu'écartées en silence
-	 * (Plot::properties(), étapes `openField`), et un jardin relu, dont les dimensions sont nulles, se réécrit tel quel.
+	 * (Property::refuseReplaced()), et un jardin relu, dont les dimensions sont nulles, se réécrit tel quel.
 	 */
 	public function testOpenFieldRefusesDimensions(): void {
 
@@ -165,7 +166,8 @@ class PlotApiTest extends \dev\ApiTest {
 		$refused = $this->callApi('POST', 'plot', body: $body);
 
 		$this->assertEquals(400, $refused['status']);
-		$this->assertEquals(['Plot::length.openField', 'Plot::width.openField'], array_column($refused['body'], 'code'));
+		$this->assertEquals(['Plot::length.unavailable', 'Plot::width.unavailable'], array_column($refused['body'], 'code'));
+		$this->assertTrue(str_contains($refused['body'][0]['message'], 'en plein champ'), 'le message d\'un jardin en plein champ');
 
 		$create = $this->callApi('POST', 'plot', body: ['length' => NULL, 'width' => NULL] + $body);
 
@@ -336,7 +338,7 @@ class PlotApiTest extends \dev\ApiTest {
 
 	}
 
-	/** La corrélation coordinates vaut aussi pour le jardin : un tableau de points fait l'aller-retour. */
+	/** Comme celui d'une parcelle, le contour d'un jardin est un tableau de points, qui fait l'aller-retour tel quel. */
 	public function testCoordinatesRoundTrip(): void {
 
 		$coordinates = [
@@ -363,6 +365,82 @@ class PlotApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(200, $read['status']);
 		$this->assertEquals(count($coordinates), count($read['body']['coordinates'] ?? []));
+
+	}
+
+	/** Un contour illisible est refusé et laisse celui du jardin, qu'il effaçait derrière un 200. */
+	public function testUnreadableContourKeepsTheSavedOne(): void {
+
+		$read = $this->createPlotDrawn();
+		$get = ['id' => $read['id']];
+
+		foreach(['Jardin', '[[3.128768,45.664010]', 12, TRUE, FALSE] as $unreadable) {
+
+			$response = $this->callApi('PUT', 'plot/{id}', body: [
+				'properties' => ['area', 'coordinates'],
+				'area' => $read['area'],
+				'coordinates' => $unreadable
+			], get: $get);
+
+			$this->assertEquals(400, $response['status'], var_export($unreadable, TRUE));
+			$this->assertEquals(['Plot::coordinates.check'], array_column($response['body'], 'code'), var_export($unreadable, TRUE));
+
+		}
+
+		$this->assertEquals($read, $this->callApi('GET', 'plot/{id}', get: $get)['body'], 'le contour et sa surface restent');
+
+	}
+
+	/** Le contour lu vaut condition : `expected` laisse écrire tant qu'il n'a pas changé, et rend l'actuel sinon. */
+	public function testExpectedReadsTheContour(): void {
+
+		$read = $this->createPlotDrawn();
+		$get = ['id' => $read['id']];
+
+		$rename = fn(string $name, ?array $expected): array => $this->callApi('PUT', 'plot/{id}', body: [
+			'properties' => ['name'],
+			'name' => $name,
+			'expected' => ['coordinates' => $expected]
+		], get: $get);
+
+		$same = $rename('Jardin renommé', $read['coordinates']);
+
+		$this->assertEquals(200, $same['status'], json_encode($same['body']));
+
+		foreach(['un contour réduit' => array_slice($read['coordinates'], 1), 'aucun contour' => NULL] as $case => $expected) {
+
+			$changed = $rename('Pas écrit', $expected);
+
+			$this->assertEquals([409, 'expected_mismatch'], [$changed['status'], $changed['body'][0]['code'] ?? NULL], $case);
+			$this->assertEquals(['current' => ['coordinates' => $read['coordinates']]], $changed['body'][0]['data'] ?? NULL, $case);
+
+		}
+
+		$this->assertEquals('Jardin renommé', $this->callApi('GET', 'plot/{id}', get: $get)['body']['name'], 'rien d\'écrit par le refus');
+
+	}
+
+	/** Un jardin de plein champ tracé, tel que la lecture le rend. */
+	private function createPlotDrawn(): array {
+
+		$create = $this->callApi('POST', 'plot', body: [
+			'zone' => $this->createZone(),
+			'name' => 'Jardin tracé',
+			'mode' => Plot::OPEN_FIELD,
+			'length' => NULL,
+			'width' => NULL,
+			'area' => NULL,
+			'coordinates' => [[3.128768, 45.664010], [3.128903, 45.663964], [3.129082, 45.663926]],
+			'seasonFirst' => NULL
+		]);
+
+		$this->assertEquals(201, $create['status']);
+
+		$read = $this->callApi('GET', 'plot/{id}', get: ['id' => $create['body']['id']])['body'];
+
+		$this->assertEquals(4, count($read['coordinates'] ?? []), 'le jardin est tracé');
+
+		return $read;
 
 	}
 
@@ -435,7 +513,7 @@ class PlotApiTest extends \dev\ApiTest {
 	/**
 	 * En plein champ, un contour posté donne sa surface, quel que soit l'ordre dans lequel une mise à jour partielle les liste
 	 * (Plot::properties(), étape `drawn`). Le client envoie null, la surface du contour ou celle qui est enregistrée : une autre
-	 * surface est refusée (étape `contour`), au lieu d'être remplacée derrière un 200.
+	 * surface est refusée (étape `unavailable`), au lieu d'être remplacée derrière un 200.
 	 */
 	public function testDrawnAreaComesFromTheContour(): void {
 
@@ -463,7 +541,8 @@ class PlotApiTest extends \dev\ApiTest {
 		], get: ['id' => $create['body']['id']]);
 
 		$this->assertEquals(400, $refused['status'], 'une surface qui n\'est ni celle du contour ni celle qui est enregistrée');
-		$this->assertEquals(['Plot::area.contour'], array_column($refused['body'], 'code'));
+		$this->assertEquals(['Plot::area.unavailable'], array_column($refused['body'], 'code'));
+		$this->assertTrue(str_contains($refused['body'][0]['message'], 'son contour'), 'le message d\'un jardin en plein champ');
 		$this->assertEquals(MapLib::getArea($triangle), $this->callApi('GET', 'plot/{id}', get: ['id' => $create['body']['id']])['body']['area'] ?? NULL, 'le refus n\'a rien écrit');
 
 		$update = $this->callApi('PUT', 'plot/{id}', body: [
@@ -569,7 +648,8 @@ class PlotApiTest extends \dev\ApiTest {
 		], get: ['id' => $create['body']['id']]);
 
 		$this->assertEquals(400, $french['status'], 'des dimensions écrites à la française, que build() lit en nombres');
-		$this->assertEquals('Plot::length.contour', $dimensionsAlone['body'][0]['code'] ?? NULL);
+		$this->assertEquals('Plot::length.unavailable', $dimensionsAlone['body'][0]['code'] ?? NULL);
+		$this->assertTrue(str_contains($dimensionsAlone['body'][0]['message'], 'Cet abri'), 'le message d\'un abri');
 		$this->assertEquals(MapLib::getDimensions($triangle), [$this->callApi('GET', 'plot/{id}', get: ['id' => $create['body']['id']])['body']['length'] ?? NULL, $this->callApi('GET', 'plot/{id}', get: ['id' => $create['body']['id']])['body']['width'] ?? NULL], 'le refus n\'a rien écrit');
 
 		// 30 m sur 30 cm
@@ -624,6 +704,51 @@ class PlotApiTest extends \dev\ApiTest {
 		$this->assertEquals(200, $update['status'], json_encode($update['body']));
 		$this->assertEquals([12.0, 5.0], [$update['body']['length'] ?? NULL, $update['body']['width'] ?? NULL], 'à la modification');
 
+		$area = $this->callApi('PUT', 'plot/{id}', body: [
+			'properties' => ['length', 'width', 'area'],
+			'length' => 12,
+			'width' => 5,
+			'area' => 7000
+		], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals(['Plot::area.unavailable'], array_column($area['body'], 'code'), 'une surface qui n\'est pas celle des dimensions');
+		$this->assertTrue(str_contains($area['body'][0]['message'], 'd\'un abri'), 'le message d\'un abri');
+
+	}
+
+	/** Avec un contour qui change les dimensions, celles qui sont enregistrées passent telles qu'elles ont été lues, et leur arrondi est refusé. */
+	public function testRoundedDimensionIsRefusedWithAContour(): void {
+
+		$rectangle = [[3.1000, 45.6000], [3.1003, 45.6000], [3.1003, 45.6001], [3.1000, 45.6001]];
+
+		$create = $this->callApi('POST', 'plot', body: [
+			'zone' => $this->createZone(coordinates: self::ZONE_DRAWN),
+			'name' => 'Abri au millimètre',
+			'mode' => Plot::GREENHOUSE,
+			'length' => 23.404,
+			'width' => 11.1,
+			'area' => NULL,
+			'coordinates' => NULL,
+			'seasonFirst' => NULL
+		]);
+
+		$this->assertEquals(23.404, $create['body']['length'] ?? NULL, json_encode($create['body']));
+
+		$draw = fn(float $length) => $this->callApi('PUT', 'plot/{id}', body: [
+			'properties' => ['coordinates', 'length', 'width', 'area'],
+			'coordinates' => $rectangle,
+			'length' => $length,
+			'width' => 11.1,
+			'area' => NULL
+		], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals(['Plot::length.unavailable'], array_column($draw(23.4)['body'], 'code'), 'ni la longueur lue, ni celle du contour');
+
+		$read = $draw($create['body']['length']);
+
+		$this->assertEquals(200, $read['status'], json_encode($read['body']));
+		$this->assertEquals(MapLib::getDimensions($rectangle)[0], $read['body']['length'] ?? NULL, 'la longueur lue passe, celle du contour s\'écrit');
+
 	}
 
 	/** Un abri déjà enregistré sur un contour trop étroit se renomme sans être redessiné : son contour n'a pas bougé. */
@@ -665,7 +790,7 @@ class PlotApiTest extends \dev\ApiTest {
 		], get: ['id' => $create['body']['id']]);
 
 		$this->assertEquals(400, $dimensions['status'], 'sans contour posté, les dimensions enregistrées restent celles de l\'abri');
-		$this->assertEquals('Plot::length.contour', $dimensions['body'][0]['code'] ?? NULL);
+		$this->assertEquals('Plot::length.unavailable', $dimensions['body'][0]['code'] ?? NULL);
 
 		$moved = $this->callApi('PUT', 'plot/{id}', body: [
 			'properties' => ['coordinates'],
@@ -706,6 +831,7 @@ class PlotApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $partial['status']);
 		$this->assertEquals('accept_update', $partial['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT plot/{id}']['precondition']['accept_update'], $partial['body'][0]['message'] ?? NULL);
 
 		$complete = $this->callApi('PUT', 'plot/{id}', body: [
 			'name' => 'Jardin renommé',
@@ -719,11 +845,13 @@ class PlotApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $complete['status']);
 		$this->assertEquals('accept_update', $complete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PUT plot/{id}']['precondition']['accept_update'], $complete['body'][0]['message'] ?? NULL);
 
 		$delete = $this->callApi('DELETE', 'plot/{id}', get: ['id' => $ePlotFill['id']]);
 
 		$this->assertEquals(412, $delete['status']);
 		$this->assertEquals('accept_delete', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE plot/{id}']['precondition']['accept_delete'], $delete['body'][0]['message'] ?? NULL);
 
 		$ePlotAfter = Plot::model()
 			->select(['name', 'area', 'updatedAt'])
@@ -935,6 +1063,141 @@ class PlotApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(404, $response['status']);
 		$this->assertEquals('not_found', $response['body'][0]['code'] ?? NULL);
+
+	}
+
+	/** Un abri enregistré sans ses dimensions se renomme et garde sa surface, et se juge dès qu'une dimension change. */
+	public function testTheReadGreenhouseWithoutDimensions(): void {
+
+		$create = $this->callApi('POST', 'plot', body: [
+			'zone' => $this->createZone(), 'name' => 'Abri relu', 'mode' => Plot::GREENHOUSE, 'length' => 30, 'width' => 8, 'area' => NULL, 'coordinates' => NULL, 'seasonFirst' => NULL
+		]);
+
+		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+
+		$get = ['id' => $create['body']['id']];
+
+		// Par le modèle : un abri sans dimensions ne se saisit plus
+		Plot::model()->update(new Plot($get), ['length' => NULL, 'width' => NULL, 'area' => 500]);
+
+		$read = $this->callApi('GET', 'plot/{id}', get: $get)['body'];
+		$response = $this->callApi('PUT', 'plot/{id}', body: ['name' => 'Abri renommé'] + $read, get: $get);
+
+		$this->assertEquals([200, 'Abri renommé', 500], [$response['status'], $response['body']['name'] ?? NULL, $response['body']['area'] ?? NULL], json_encode($response['body']));
+
+		foreach([['length' => 30, 'width.required'], ['width' => 8, 'length.required']] as $case) {
+
+			$code = array_pop($case);
+			$response = $this->callApi('PUT', 'plot/{id}', body: $case + $read, get: $get);
+
+			$this->assertEquals(400, $response['status'], json_encode($response['body']));
+			$this->assertTrue(in_array('Plot::'.$code, array_column($response['body'], 'code')), $code.' : '.json_encode($response['body']));
+
+		}
+
+	}
+
+	/** La surface d'un jardin mesurée autrement qu'aujourd'hui reste la sienne tant que son contour ne change pas. */
+	public function testTheReadPlotKeepsItsArea(): void {
+
+		$triangle = [[3.128768, 45.664010], [3.128903, 45.663964], [3.129082, 45.663926]];
+		$rectangle = [[3.1000, 45.6000], [3.1003, 45.6000], [3.1003, 45.6001], [3.1000, 45.6001]];
+
+		$get = ['id' => $this->createPlotDrawn()['id']];
+		$area = MapLib::getArea($triangle) + 13;
+
+		// Par le modèle : aucune route n'écrit une autre surface que celle du contour
+		Plot::model()->update(new Plot($get), ['area' => $area]);
+
+		$read = $this->callApi('GET', 'plot/{id}', get: $get)['body'];
+		$put = fn(array $changes): array => $this->callApi('PUT', 'plot/{id}', body: $changes + $read, get: $get);
+
+		$response = $put([]);
+		$this->assertEquals([200, $area], [$response['status'], $response['body']['area'] ?? NULL], 'le jardin tel quel : '.json_encode($response['body']));
+
+		$response = $put(['name' => 'Jardin renommé']);
+		$this->assertEquals([200, 'Jardin renommé', $area], [$response['status'], $response['body']['name'] ?? NULL, $response['body']['area'] ?? NULL]);
+
+		$response = $put(['area' => $area + 1]);
+		$this->assertEquals([400, ['Plot::area.unavailable']], [$response['status'], array_column($response['body'], 'code')], 'une autre surface se refuse encore');
+
+		$response = $put(['coordinates' => $rectangle]);
+		$this->assertEquals([200, MapLib::getArea($rectangle)], [$response['status'], $response['body']['area'] ?? NULL], 'un autre contour donne sa surface');
+
+	}
+
+	/** Le contour d'un abri se poste seul, et ses dimensions se construisent sans être envoyées. */
+	public function testTheReadGreenhouseKeepsItsDimensions(): void {
+
+		$rectangle = [[3.1000, 45.6000], [3.1003, 45.6000], [3.1003, 45.6001], [3.1000, 45.6001]];
+		$other = [[3.1000, 45.6000], [3.1004, 45.6000], [3.1004, 45.6001], [3.1000, 45.6001]];
+
+		$create = $this->callApi('POST', 'plot', body: [
+			'zone' => $this->createZone(coordinates: self::ZONE_DRAWN), 'name' => 'Abri relu', 'mode' => Plot::GREENHOUSE, 'length' => NULL, 'width' => NULL, 'area' => NULL, 'coordinates' => $rectangle, 'seasonFirst' => NULL
+		]);
+
+		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+
+		$get = ['id' => $create['body']['id']];
+		$stored = [20.0, 9.0, 185];
+		$getValues = fn(array $response): array => [(float)($response['body']['length'] ?? 0), (float)($response['body']['width'] ?? 0), $response['body']['area'] ?? NULL];
+
+		// Par le modèle : des dimensions et une surface qui ne sont ni celles du contour, ni leur produit
+		Plot::model()->update(new Plot($get), ['length' => $stored[0], 'width' => $stored[1], 'area' => $stored[2]]);
+
+		$read = $this->callApi('GET', 'plot/{id}', get: $get)['body'];
+
+		$response = $this->callApi('PUT', 'plot/{id}', body: ['name' => 'Abri renommé'] + $read, get: $get);
+		$this->assertEquals([200, $stored], [$response['status'], $getValues($response)], 'l\'abri renommé : '.json_encode($response['body']));
+
+		$response = $this->callApi('PUT', 'plot/{id}', body: ['properties' => ['coordinates'], 'coordinates' => $read['coordinates']], get: $get);
+		$this->assertEquals([200, $stored], [$response['status'], $getValues($response)], 'le même contour, seul : '.json_encode($response['body']));
+
+		$dimensions = MapLib::getDimensions($other);
+
+		$response = $this->callApi('PUT', 'plot/{id}', body: ['properties' => ['coordinates'], 'coordinates' => $other], get: $get);
+		$this->assertEquals([200, [$dimensions[0], $dimensions[1], (int)round($dimensions[0] * $dimensions[1])]], [$response['status'], $getValues($response)], 'un autre contour, seul : '.json_encode($response['body']));
+
+	}
+
+	/** Sans contour, la surface d'un abri suit celle de ses dimensions qui change. */
+	public function testAreaFollowsAChangedDimension(): void {
+
+		$create = $this->callApi('POST', 'plot', body: [
+			'zone' => $this->createZone(), 'name' => 'Abri saisi', 'mode' => Plot::GREENHOUSE, 'length' => 30, 'width' => 8, 'area' => NULL, 'coordinates' => NULL, 'seasonFirst' => NULL
+		]);
+
+		$get = ['id' => $create['body']['id']];
+
+		foreach([['length' => 40, 320], ['width' => 10, 400]] as $case) {
+
+			$area = array_pop($case);
+			$response = $this->callApi('PUT', 'plot/{id}', body: $case + $this->callApi('GET', 'plot/{id}', get: $get)['body'], get: $get);
+
+			$this->assertEquals([200, $area], [$response['status'], $response['body']['area'] ?? NULL], json_encode($response['body']));
+
+		}
+
+	}
+
+	/** Le panneau d'un jardin renvoie son contour, et recalcule la surface comme avant. */
+	public function testThePanelStillMeasuresTheArea(): void {
+
+		$plot = $this->createPlotDrawn();
+
+		Plot::model()->update(new Plot(['id' => $plot['id']]), ['area' => $plot['area'] + 13]);
+
+		foreach([NULL, 'page'] as $origin) {
+
+			$ePlot = PlotLib::getById($plot['id']);
+			$ePlot['zone'] = ZoneLib::getById($ePlot['zone']['id']);
+
+			$fw = new \FailWatch();
+			$ePlot->build(['coordinates', 'area'], ['coordinates' => json_encode($plot['coordinates']), 'area' => $plot['area'] + 13], new \PropertyList('update', $origin));
+
+			$this->assertEquals([TRUE, $plot['area']], [$fw->ok(), $ePlot['area']], json_encode($fw->get()));
+
+		}
 
 	}
 

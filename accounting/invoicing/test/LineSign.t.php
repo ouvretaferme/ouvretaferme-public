@@ -63,6 +63,23 @@ class LineSignTest extends \Test {
 
 	}
 
+	/** Un zéro n'a pas de signe : PHP écrit « -0 » celui que donne une inversion ou un arrondi. */
+	public function testAZeroHasNoSign(): void {
+
+		$this->assertEquals('-0', (string)-0.0, 'témoin : PHP écrit le signe d\'un zéro');
+
+		[$unitPrice, $quantity] = UblBuilderLib::normalizeLineSign(-2.50, 0.0);
+		$this->assertEquals(['2.5', '0'], [(string)$unitPrice, (string)$quantity], 'une remise à quantité nulle');
+
+		foreach(['facture' => FALSE, 'avoir' => TRUE] as $label => $isCreditNote) {
+			$this->assertEquals('0', (string)UblBuilderLib::getSigned($isCreditNote, 0.0), $label.' : un montant nul');
+			$this->assertEquals('0', (string)UblBuilderLib::getSigned($isCreditNote, round(-0.004, 2)), $label.' : un montant arrondi à zéro');
+		}
+
+		$this->assertEquals([-1.5, 1.5], [UblBuilderLib::getSigned(FALSE, -1.5), UblBuilderLib::getSigned(TRUE, -1.5)], 'un montant non nul garde le sien, que l\'avoir inverse');
+
+	}
+
 	/** Prix et quantité négatifs : la ligne vaut un montant positif, elle le reste. */
 	public function testBothNegativeBecomeBothPositive(): void {
 

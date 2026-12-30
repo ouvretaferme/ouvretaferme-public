@@ -67,16 +67,23 @@ div.sequence-item-crop > *:not(:nth-child(1)) {
 
 /* Séries dans un itinéraires technique */
 div.sequence-series-wrapper {
-	overflow: auto;
 	margin-bottom: 1.5rem;
 }
 
-div.sequence-series-wrapper.sequence-series-wrapper-1 {
-	max-width: 600px;
-}
+@media (min-width: 768px) {
 
-div.sequence-series-wrapper.sequence-series-wrapper-2 {
-	max-width: 800px;
+	div.sequence-series-wrapper {
+		overflow: auto;
+	}
+
+	div.sequence-series-wrapper.sequence-series-wrapper-1 {
+		max-width: 600px;
+	}
+
+	div.sequence-series-wrapper.sequence-series-wrapper-2 {
+		max-width: 800px;
+	}
+
 }
 
 div.sequence-series-body {
@@ -96,14 +103,66 @@ div.sequence-series-item {
 	padding: 0.33rem 1rem;
 }
 
-div.sequence-series-item-season {
-	font-weight: bold;
-	font-size: 0.9rem;
+/* Une grille serrée au bureau et des rangs au téléphone (util-table-stack-compact et util-list-cards, component.css) : la
+   marge de cellule et les bandes d'un util-table-row élargiraient la grille. Le nom vient en premier dans le balisage, où
+   la liste du téléphone prend son sujet. */
+@media (min-width: 768px) {
+
+	.sequence-series-body {
+		--background-odd: transparent;
+		--background-even: transparent;
+	}
+
+	.sequence-series-body > .sequence-series-item > * {
+		padding: 0;
+	}
+
+	div.sequence-series-item-season {
+		order: -1;
+		font-weight: bold;
+		font-size: 0.9rem;
+	}
+
+	div.sequence-series-item-crop:not(:last-child) {
+		border-right: 1px solid var(--border);
+		padding-right: 0.5rem;
+	}
+
 }
 
-div.sequence-series-item-crop:not(:last-child) {
-	border-right: 1px solid var(--border);
-	padding-right: 0.5rem;
+@media not all and (min-width: 768px) {
+
+	/* Le rang n'a qu'un premier plan, le nom de la série : la récolte garde son lien au ton des repères, par la variable
+	   qui colore les liens du socle. */
+	.sequence-series-item > .sequence-series-item-value {
+		--secondary-on-light: var(--muted);
+		display: flex;
+		align-items: center;
+		gap: var(--space-xxs);
+		white-space: nowrap;
+	}
+
+	/* Les repères se lisent en une phrase : la marge ramène l'écart des cellules du rang à celui du point médian. */
+	.sequence-series-item > .sequence-series-item-value:not(:empty, .util-table-stack-table-only) ~ .sequence-series-item-value {
+		margin-left: calc(var(--space-xxs) - var(--space-sm));
+	}
+
+	.sequence-series-item > .sequence-series-item-value:not(:empty, .util-table-stack-table-only) ~ .sequence-series-item-value::before {
+		content: "·";
+	}
+
+	/* Sans récolte, le rang n'a qu'une rangée : la coupure que le socle place avant les repères décentrerait le nom. */
+	.sequence-series-item:not(:has(> .sequence-series-item-value:not(:empty, .util-table-stack-table-only)))::before {
+		content: none;
+	}
+
+	/* Une annotation au bureau : sur le rang, le rendement se lit comme la récolte qu'il suit. */
+	.sequence-series-item-yield {
+		font-size: inherit;
+		font-weight: inherit;
+		border-bottom: 0;
+	}
+
 }
 
 /* La colonne des actions tient le bouton « Créer une série » à sa largeur naturelle, marge du

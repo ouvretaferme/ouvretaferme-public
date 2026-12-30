@@ -28,6 +28,18 @@
 .preaccounting-import-list > * > .preaccounting-import-list-direction { grid-column: direction; white-space: nowrap; }
 .preaccounting-import-list > * > .preaccounting-import-list-payment { grid-column: payment; white-space: nowrap; }
 
+/* Le champ passe au-dessus des écritures voisines : ouvert, il ne déplace aucune ligne */
+.preaccounting-import-account { position: relative; }
+.preaccounting-import-account-link { text-decoration: underline dotted; text-underline-offset: 0.2em; }
+.preaccounting-import-list .preaccounting-import-account-field { position: absolute; z-index: var(--preaccounting-import-account-layer); top: -0.5rem; right: 0; width: 28rem; text-align: left; white-space: normal; background-color: var(--background-surface); }
+.preaccounting-import-account-field > * { width: 100%; }
+
+/* Une opération bancaire dont le compte est vidé ne montre plus ses écritures */
+.preaccounting-import-list.util-table-even > .preaccounting-import-declined { color: var(--muted); }
+.preaccounting-import-list > .preaccounting-import-declined > .preaccounting-import-list-account { grid-column: account / -1; white-space: normal; text-align: left; }
+.preaccounting-import-list > .preaccounting-import-declined > .preaccounting-import-list-account > :not(.preaccounting-import-account),
+.preaccounting-import-list > .preaccounting-import-declined > :is(.preaccounting-import-list-entry, .preaccounting-import-list-direction) { display: none; }
+
 /* L'interrupteur d'une opération bancaire, ou sa place vide, a la largeur d'un field-switch-sm pour que les dates restent alignées.
    La rangée aligne ses cellules sur leur ligne de base : la date porte celle de la cellule, une place vide n'en ayant pas,
    et l'interrupteur se centre sur sa ligne */

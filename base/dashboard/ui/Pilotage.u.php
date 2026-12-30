@@ -55,43 +55,41 @@ class PilotageUi {
 	 */
 	public function get(\structure\Structure $eStructure, ?bool $news, ?array $home, ?string $homeNav = NULL): string {
 
+		$entries = $this->getOpenEntries($eStructure);
+
 		$h = '<div id="structure-pilotage">';
 
 			// Les entrées font un bloc, dont la météo se range à côté à la tablette (`pilotage.css`).
 			$h .= '<div id="structure-pilotage-entries">';
 
 				$h .= '<div class="structure-tab-wrapper">';
-					$h .= '<a href="'.DashboardUi::url($eStructure).'" class="structure-tab '.($homeNav === 'dashboard' ? 'selected' : '').'" data-home-nav="dashboard">';
-						$h .= '<span class="structure-tab-icon">'.\Asset::icon('grid-1x2').'</span>';
-						$h .= '<span class="structure-tab-label">'.s("Tableau de bord").\structure\FeatureUi::getBetaStamp().'</span>';
+					$h .= '<a href="'.$entries['dashboard']['url'].'" class="structure-tab '.($homeNav === 'dashboard' ? 'selected' : '').'" data-home-nav="dashboard">';
+						$h .= '<span class="structure-tab-icon">'.\Asset::icon($entries['dashboard']['icon']).'</span>';
+						$h .= '<span class="structure-tab-label">'.$entries['dashboard']['label'].\structure\FeatureUi::getBetaStamp().'</span>';
 					$h .= '</a>';
 				$h .= '</div>';
 
-				// L'école et les groupes qui observent la production voient l'accueil, mais les notes ne se
-				// lisent que par les membres qui en ont le droit.
-				if($eStructure->canNote()) {
+				if(isset($entries['note'])) {
 
 					$h .= '<div class="structure-tab-wrapper" id="structure-pilotage-notes">';
-						$h .= '<a href="'.\note\NoteUi::urlStructure($eStructure).'" class="structure-tab '.($homeNav === 'note' ? 'selected' : '').'" data-home-nav="note">';
-							$h .= '<span class="structure-tab-icon">'.\Asset::icon('journal-text').'</span>';
-							$h .= '<span class="structure-tab-label">'.s("Notes").'</span>';
+						$h .= '<a href="'.$entries['note']['url'].'" class="structure-tab '.($homeNav === 'note' ? 'selected' : '').'" data-home-nav="note">';
+							$h .= '<span class="structure-tab-icon">'.\Asset::icon($entries['note']['icon']).'</span>';
+							$h .= '<span class="structure-tab-label">'.$entries['note']['label'].'</span>';
 						$h .= '</a>';
 					$h .= '</div>';
 
 				}
 
-				if(\structure\StructureSetting::hasAccountingApp()) {
+				if(isset($entries['proof'])) {
 					$h .= \proof\ProofUi::getPilotageEntry($eStructure, $homeNav);
 				}
 
-				// L'équipe est une page du Bureau (décidé le 2026-11-15), au droit des pages qu'elle ouvre,
-				// `/equipe` et `/roles`.
-				if($eStructure->canManage()) {
+				if(isset($entries['team'])) {
 
 					$h .= '<div class="structure-tab-wrapper" id="structure-pilotage-team">';
-						$h .= '<a href="'.\structure\StructureUi::urlStructureTeam($eStructure).'" class="structure-tab '.($homeNav === 'team' ? 'selected' : '').'" data-home-nav="team">';
-							$h .= '<span class="structure-tab-icon">'.\Asset::icon('people-fill').'</span>';
-							$h .= '<span class="structure-tab-label">'.\structure\HeaderUi::getTeamCategories($eStructure)[\structure\Member::TEAM].'</span>';
+						$h .= '<a href="'.$entries['team']['url'].'" class="structure-tab '.($homeNav === 'team' ? 'selected' : '').'" data-home-nav="team">';
+							$h .= '<span class="structure-tab-icon">'.\Asset::icon($entries['team']['icon']).'</span>';
+							$h .= '<span class="structure-tab-label">'.$entries['team']['label'].'</span>';
 						$h .= '</a>';
 					$h .= '</div>';
 
@@ -101,11 +99,11 @@ class PilotageUi {
 				// trait qui l'ouvre ne paraît qu'avec elles.
 				if(\structure\StructureSetting::hasAccountingApp()) {
 
-					$entries = \structure\StructureUi::getObserverEntries('getPilotageSectionEntries', $eStructure, $homeNav);
+					$sectionEntries = \structure\StructureUi::getObserverEntries('getPilotageSectionEntries', $eStructure, $homeNav);
 
-					if($entries !== []) {
+					if($sectionEntries !== []) {
 						$h .= '<div class="structure-nav-separator"></div>';
-						$h .= implode('', $entries);
+						$h .= implode('', $sectionEntries);
 					}
 
 				}
@@ -131,6 +129,53 @@ class PilotageUi {
 
 		return $h;
 
+	}
+
+	/**
+	 * Les entrées du groupe Bureau que la structure ouvre au membre, dans l'ordre du groupe : `get()` les rend, la
+	 * recherche en fait des résultats. Celles qu'un observateur range sous un trait n'y sont pas, chacune vient de
+	 * son package. « Les nouveautés » y est toujours : le blog garde ses dernières nouvelles quel que soit leur
+	 * âge, et sa page s'ouvre sous la même garde que le groupe.
+	 *
+	 * L'école et les groupes qui observent la production voient l'accueil, mais les notes ne se lisent que par
+	 * les membres qui en ont le droit. L'équipe est une page du Bureau (décidé le 2026-11-15), au droit des pages
+	 * qu'elle ouvre, `/equipe` et `/roles`.
+	 *
+	 * Les mots de chaque entrée la font trouver dans « Chercher une page », comme ceux d'un écran du menu
+	 * (`structure\MenuSearchUi`) : des mots qu'une personne a tapés pour la chercher, ou qu'elle lit sur la page. Une
+	 * entrée sans mot est celle que son nom suffit à trouver.
+	 *
+	 * @return array [entrée => ['url' => …, 'icon' => …, 'label' => …, 'terms' => [mot, …]]]
+	 */
+	public function getOpenEntries(\structure\Structure $eStructure): array {
+
+		$entries = [
+			'dashboard' => ['url' => DashboardUi::url($eStructure), 'icon' => 'grid-1x2', 'label' => s("Tableau de bord"), 'terms' => []],
+		];
+
+		if($eStructure->canNote()) {
+			$entries['note'] = ['url' => \note\NoteUi::urlStructure($eStructure), 'icon' => 'journal-text', 'label' => s("Notes"), 'terms' => []];
+		}
+
+		if(
+			\structure\StructureSetting::hasAccountingApp() and
+			\proof\ProofUi::hasPilotageEntry($eStructure)
+		) {
+			$entries['proof'] = ['url' => \proof\ProofUi::urlMine($eStructure), 'icon' => 'paperclip', 'label' => \proof\ProofUi::getPilotageLabel(), 'terms' => []];
+		}
+
+		if($eStructure->canManage()) {
+			$entries['team'] = ['url' => \structure\StructureUi::urlStructureTeam($eStructure), 'icon' => 'people-fill', 'label' => \structure\HeaderUi::getTeamCategories($eStructure)[\structure\Member::TEAM], 'terms' => [s("inviter"), s("rôle"), s("droit"), s("accès"), s("utilisateur"), s("salarié"), s("saisonnier"), s("stagiaire"), s("comptable")]];
+		}
+
+		$entries['news'] = $this->getNewsEntry($eStructure);
+
+		return $entries;
+
+	}
+
+	private function getNewsEntry(\structure\Structure $eStructure): array {
+		return ['url' => DashboardUi::urlNews($eStructure), 'icon' => 'newspaper', 'label' => s("Les nouveautés"), 'terms' => []];
 	}
 
 	/**
@@ -170,15 +215,17 @@ class PilotageUi {
 
 		$attributes = ($url === NULL) ? '' : ' data-url="'.$url.'" onrender="DashboardPilotage.watch()"';
 
+		$entry = $this->getNewsEntry($eStructure);
+
 		$h = '<div class="structure-tab-wrapper structure-tab-subnav structure-nav-ouvretaferme" id="'.self::getNewsId().'"'.$attributes.'>';
 			$h .= '<div class="structure-tab structure-tab-subnav">';
 				$h .= '<span class="structure-tab-icon"><span class="asset-icon">'.\Asset::svg('main', 'svg/logo-otf.svg').'</span></span>';
 				$h .= '<span class="structure-tab-label">'.s("Ouvretaferme").'</span>';
 			$h .= '</div>';
 			$h .= '<div class="structure-subnav-wrapper">';
-				$h .= '<a href="'.DashboardUi::urlNews($eStructure).'" class="structure-subnav-item '.($homeNav === 'news' ? 'selected' : '').'" data-home-nav="news">';
+				$h .= '<a href="'.$entry['url'].'" class="structure-subnav-item '.($homeNav === 'news' ? 'selected' : '').'" data-home-nav="news">';
 					$h .= '<span class="structure-subnav-prefix"></span> ';
-					$h .= '<span>'.s("Les nouveautés").'</span>';
+					$h .= '<span>'.$entry['label'].'</span>';
 				$h .= '</a>';
 			$h .= '</div>';
 		$h .= '</div>';

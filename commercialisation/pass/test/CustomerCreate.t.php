@@ -29,21 +29,64 @@ class CustomerCreateTest extends PassFixtureTest {
 
 	}
 
-	// Sur une offre réglée par la cagnotte, les deux recherches écartent les points de vente (`PassUi::getCustomerQuery()`)
-	public function testWalletOfferQueriesIndividuals(): void {
+	// Les deux recherches écartent les points de vente (`PassUi::getCustomerQuery()`), quel que soit le règlement de l'offre
+	public function testFieldsQueryIndividuals(): void {
 
 		$fields = [
 			'customer*' => fn(Offer $eOffer) => new Pass(['structure' => $this->eStructure, 'offer' => $eOffer]),
 			'customers' => fn(Offer $eOffer) => new Pass(['structure' => $this->eStructure, 'offer' => $eOffer, 'cCustomer' => new \Collection()]),
 		];
 
-		$eOfferWallet = $this->createOffer(['type' => Offer::COUNT, 'deliveries' => 6, 'paymentMode' => Offer::WALLET]);
-		$eOfferSubscription = $this->createOffer();
+		$offers = [
+			'réglée par la cagnotte' => $this->createOffer(['type' => Offer::COUNT, 'deliveries' => 6, 'paymentMode' => Offer::WALLET]),
+			'réglée à la souscription' => $this->createOffer(),
+		];
 
 		foreach($fields as $field => $build) {
+			foreach($offers as $name => $eOffer) {
+				$this->assertEquals(\selling\Customer::INDIVIDUAL, $this->getBody(new \util\FormUi()->dynamicGroup($build($eOffer), $field))['destination'] ?? NULL, $field.' : une offre '.$name.' ne cherche que les clients individuels');
+			}
+		}
 
-			$this->assertEquals(\selling\Customer::INDIVIDUAL, $this->getBody(new \util\FormUi()->dynamicGroup($build($eOfferWallet), $field))['destination'] ?? NULL, $field.' : une offre réglée par la cagnotte ne cherche que les clients individuels');
-			$this->assertFalse(array_key_exists('destination', $this->getBody(new \util\FormUi()->dynamicGroup($build($eOfferSubscription), $field))), $field.' : témoin, une offre réglée à la souscription cherche aussi les points de vente');
+	}
+
+	/**
+	 * « Ajouter les clients d'un groupe » tel que sa page et sa vue le construisent : les cas ci-dessus posent eux-mêmes
+	 * l'abonnement du champ, et ne disent rien de celui que le panneau lui donne.
+	 */
+	public function testGroupPanelQueriesForItsOffer(): void {
+
+		$this->setAdminOnline();
+
+		$eCustomerGroup = $this->getCustomerGroup();
+
+		$eCustomer = $this->getCustomer();
+		$eCustomer['groups'] = [$eCustomerGroup['id']];
+		\selling\CustomerLib::update($eCustomer, ['groups']);
+
+		$this->setContracts();
+
+		$body = [
+			'structure' => $this->eStructure['id'],
+			'type' => \selling\Customer::PRIVATE,
+			'destination' => \selling\Customer::INDIVIDUAL,
+			'new' => 1,
+			'origin' => 'field',
+		];
+
+		$offers = [
+			'réglée à la souscription' => $this->createOffer(),
+			'réglée par la cagnotte' => $this->createOffer(['type' => Offer::COUNT, 'deliveries' => 6, 'paymentMode' => Offer::WALLET]),
+		];
+
+		foreach($offers as $name => $eOffer) {
+
+			$get = ['offer' => (string)$eOffer['id'], 'group' => (string)$eCustomerGroup['id']];
+
+			$data = $this->getViewData($this->runPageAs('ajax', 'pass/pass', 'createCollection', 'GET', $get));
+
+			$this->assertEquals([$eCustomer['id']], $data->cCustomer->getIds(), 'témoin : le client du groupe, offre '.$name);
+			$this->assertEquals($body, $this->getBody($this->renderPanel('pass/pass', 'createCollection', $get)), 'la recherche du panneau, offre '.$name);
 
 		}
 

@@ -30,13 +30,13 @@ class SuggestionUi {
 				$h .= '<h2>'.(in_array('legalPostcode', $properties, TRUE) ? s("Où produisez-vous ?") : s("Qui êtes-vous ?")).'</h2>';
 
 				if(in_array('legalPostcode', $properties, TRUE)) {
-					$h .= '<p>'.s("Nous en tirons votre département et votre région, pour vous comparer aux producteurs proches de vous plutôt qu'à une moyenne nationale. Sans lui, vos prix ne peuvent entrer dans aucun calcul. Le code postal lui-même n'apparaît nulle part dans les relevés de prix.").'</p>';
+					$h .= '<p>'.s("Votre département et votre région en sont déduits, pour vous comparer aux producteurs proches de vous plutôt qu'à une moyenne nationale. Sans lui, vos prix ne peuvent entrer dans aucun calcul. Le code postal lui-même n'apparait nulle part dans les relevés de prix.").'</p>';
 				}
 
 				// Le SIRET n'est proposé qu'en France, et il est facultatif : le dire ici
 				// évite qu'on le prenne pour un blocage de plus avant d'accéder aux prix.
 				if(in_array('siret', $properties, TRUE)) {
-					$h .= '<p>'.s("Le numéro SIRET est demandé pour accéder aux relevés de prix : il atteste que vous êtes une structure immatriculée, et non un curieux venu lire les prix des autres. Il n'apparaît nulle part dans les relevés.").'</p>';
+					$h .= '<p>'.s("Le numéro SIRET est demandé pour accéder aux relevés de prix, réservés aux structures immatriculées. Il n'apparait nulle part dans les relevés.").'</p>';
 				}
 
 				$h .= $form->dynamicGroups($eStructure, $properties);
@@ -183,8 +183,8 @@ class SuggestionUi {
 
 		if($status['expired'] > 0) {
 			$alerts[] = p(
-				"{value} est périmé et ne compte plus, confirmez-le pour qu'il reprenne sa place.",
-				"{value} sont périmés et ne comptent plus, confirmez-les pour qu'ils reprennent leur place.",
+				"{value} de vos prix est périmé et ne compte plus, confirmez-le pour qu'il compte de nouveau.",
+				"{value} de vos prix sont périmés et ne comptent plus, confirmez-les pour qu'ils comptent de nouveau.",
 				$status['expired']
 			);
 		}
@@ -230,7 +230,8 @@ class SuggestionUi {
 
 		}
 
-		$h = \main\DesignUi::getAccentCard($accent, NULL, $title, $content, 'quotation-status', '');
+		// Au téléphone, la barre du bas compte déjà les prix remplis et les périmés, et la liste commence plus haut
+		$h = \main\DesignUi::getAccentCard($accent, NULL, $title, $content, 'quotation-status hide-sm-down', '');
 
 		$h .= $this->getAutomation($eStructure, $status, $automatic);
 
@@ -252,12 +253,12 @@ class SuggestionUi {
 		// de lignes déjà remplies, donc ce que la validation coûte vraiment.
 		if($status['proposed'] > 0) {
 			$h = '<p>'.p(
-				"{value} prix vous est proposé d'après vos produits et vos catalogues. Vérifiez-le puis validez le formulaire ci-dessous : il entrera dans le prochain relevé, et vous ouvrira les prix des autres.",
-				"{value} prix vous sont proposés d'après vos produits et vos catalogues. Vérifiez-les puis validez le formulaire ci-dessous : ils entreront dans le prochain relevé, et vous ouvriront les prix des autres.",
+				"{value} prix vous est proposé d'après vos produits et vos catalogues. Vérifiez-le puis confirmez vos prix pour qu'il entre dans le prochain relevé et vous ouvre les prix des autres.",
+				"{value} prix vous sont proposés d'après vos produits et vos catalogues. Vérifiez-les puis confirmez vos prix pour qu'ils entrent dans le prochain relevé et vous ouvrent les prix des autres.",
 				$status['proposed']
 			).'</p>';
 		} else {
-			$h = '<p>'.s("Renseignez vos prix dans le formulaire ci-dessous puis validez-le : ils entreront dans le prochain relevé, et vous ouvriront les prix des autres producteurs et productrices.").'</p>';
+			$h = '<p>'.s("Renseignez vos prix puis confirmez-les pour qu'ils entrent dans le prochain relevé et vous ouvrent les prix des autres producteurs et productrices.").'</p>';
 		}
 
 		return \main\DesignUi::getAccentCard('todo', NULL, s("Vos prix ne sont pas encore transmis"), $h, 'quotation-status', '');
@@ -276,7 +277,6 @@ class SuggestionUi {
 		return \main\DesignUi::getStartPoster(
 			title: s("Situez vos prix par rapport aux autres producteurs avec les relevés de prix"),
 			word: s("relevés de prix"),
-			content: '<p>'.s("Vous comparez ici vos prix à ceux des autres producteurs qui utilisent {siteName}.").'</p>',
 			slate: [
 				'title' => s("Dernier relevé"),
 				'subtitle' => \util\DateUi::textual($reference['date'], \util\DateUi::DATE),
@@ -287,7 +287,7 @@ class SuggestionUi {
 			],
 			tools: [
 				['arrow-left-right', s("Échange entre producteurs"), s("Vous renseignez vos prix et vous voyez ceux des autres producteurs."), 'commercialisation'],
-				['magic', s("Saisie automatique"), s("Connectez vos produits aux relevés de prix, ils se mettent à jour automatiquement."), 'commercialisation'],
+				['magic', s("Saisie automatique"), s("Rattachez vos produits aux cotations, et vos prix sont mis à jour automatiquement."), 'commercialisation'],
 			],
 			toolsLayout: 'cards'
 		);
@@ -328,23 +328,23 @@ class SuggestionUi {
 
 		if($done) {
 
-			$title = p("Votre cotation se tient toute seule", "Vos {value} cotations se tiennent toutes seules", $status['running']);
+			$title = p("Votre cotation est en suivi automatique", "Vos {value} cotations sont en suivi automatique", $status['running']);
 			$info = p("Elle suit chaque nuit le tarif de vos produits et de vos catalogues, et son prix reste valable sans que vous reveniez.", "Elles suivent chaque nuit le tarif de vos produits et de vos catalogues, et leur prix reste valable sans que vous reveniez.", $status['running']);
 
 			// Le même complément que sur la carte qui invite : féliciter sans dire ce qui
 			// reste ferait croire que tout est réglé alors que des cotations attendent
 			// encore un produit.
 			if($status['blocked'] > 0) {
-				$info .= ' '.p("{value} autre attend qu'un produit lui soit rattaché.", "{value} autres attendent qu'un produit leur soit rattaché.", $status['blocked']);
+				$info .= ' '.p("{value} autre attend que vous lui rattachiez un produit.", "{value} autres attendent que vous leur rattachiez un produit.", $status['blocked']);
 			}
 
 		} else if($status['eligible'] > 0) {
 
-			$title = p("{value} de vos cotations peut se tenir toute seule", "{value} de vos cotations peuvent s'actualiser toutes seules", $status['eligible']);
+			$title = p("{value} de vos cotations peut passer en suivi automatique", "{value} de vos cotations peuvent passer en suivi automatique", $status['eligible']);
 			$info = s("Leur prix suivrait chaque nuit le tarif de vos produits et de vos catalogues, et vous n'auriez plus à revenir le confirmer tous les {months} mois.", ['months' => QuotationSetting::VALIDITY_MONTHS]);
 
 			if($status['blocked'] > 0) {
-				$info .= ' '.p("{value} autre attend qu'un produit lui soit rattaché.", "{value} autres attendent qu'un produit leur soit rattaché.", $status['blocked']);
+				$info .= ' '.p("{value} autre attend que vous lui rattachiez un produit.", "{value} autres attendent que vous leur rattachiez un produit.", $status['blocked']);
 			}
 
 		} else {
@@ -358,21 +358,23 @@ class SuggestionUi {
 				return '';
 			}
 
-			$title = s("Vos prix peuvent s'actualiser tout seuls !");
-			$info = s("Rattachez à chaque cotation des relevés de prix l'un de vos propres produits pour que les relevés de prix actualisent automatiquement votre tarif, et qu'il reste valable sans que vous reveniez !");
+			$title = s("Vos prix peuvent passer en suivi automatique");
+			$info = s("Rattachez un de vos produits à une cotation pour que son prix suive chaque nuit le tarif de ce produit et reste valable sans que vous reveniez.");
 
 		}
 
-		$h = '<div class="util-deck quotation-automation">';
+		// Au téléphone, l'offre tient dans son titre et se déplie. La vue filtrée reste ouverte : le retour à toutes les
+		// cotations est dans sa bande.
+		$h = '<div class="util-deck util-deck-fold-sm-down'.($automatic ? ' util-deck-open' : '').' quotation-automation">';
 
-			$h .= \main\DesignUi::getDeckHead('magic', 'commercialisation', $title, $info, large: TRUE);
+			$h .= \main\DesignUi::getDeckHead('magic', 'commercialisation', $title, more: '<p class="util-deck-detail">'.$info.'</p>', large: TRUE, toggle: \main\DesignUi::getDeckToggle());
 
 			// Les boutons n'apparaissent que s'il y a quelque chose à basculer : sur une
 			// structure déjà toute automatique, l'un basculerait zéro cotation et
 			// l'autre isolerait une liste vide.
 			if($status['eligible'] > 0 or $automatic) {
 
-				$h .= '<div class="util-deck-band util-deck-band-doors">';
+				$h .= '<div class="util-deck-band util-deck-band-doors util-deck-detail">';
 
 					// « Voir » avant « Tout passer » : on regarde avant de basculer treize
 					// cotations d'un coup, et l'ordre de lecture doit le permettre. Le même
@@ -418,53 +420,91 @@ class SuggestionUi {
 			return '';
 		}
 
-		$form = new \util\FormUi();
 		$h = '';
 
 		foreach($cCommunity as $eCommunity) {
 
 			$contributes = ($eCommunity['contributes'] ?? FALSE);
 
-			$h .= '<div class="util-card quotation-contribution">';
+			$info = '<div class="util-card-info">'.($contributes ?
+				s("Vos prix comptent dans les relevés de prix de votre réseau, en plus des généraux.") :
+				s("Vos prix ne comptent que dans les relevés de prix généraux. Sans votre contribution, ceux du réseau vous restent fermés.")
+			).'</div>';
 
-				$h .= $form->openAjax('/quotation/suggestion:doUpdateContribution');
-					$h .= $form->hidden('id', $eStructure);
-					$h .= $form->hidden('community', $eCommunity);
-					$h .= $form->hidden('contributes', $contributes ? '0' : '1');
+			$button = '';
 
-					$h .= '<div class="quotation-contribution-body">';
+			if($eCommunity['eCollectAwaited']->notEmpty()) {
 
-						$h .= '<div class="util-card-title">'.s("Transmettre mes prix à {name}", ['name' => encode($eCommunity['name'])]).'</div>';
+				$info .= '<div class="util-card-info"><b>'.s("{name} attend votre confirmation jusqu'au {date}.", [
+					'name' => encode($eCommunity['name']),
+					'date' => \util\DateUi::numeric($eCommunity['eCollectAwaited']['endsAt'], \util\DateUi::DAY_MONTH),
+				]).'</b></div>';
 
-						$h .= '<div class="util-card-info">'.($contributes ?
-							s("Vos prix comptent dans les relevés de prix de votre groupe, en plus des généraux.") :
-							s("Vos prix ne comptent que dans les relevés de prix généraux. Sans votre contribution, ceux du groupe vous restent fermés.")
-						).'</div>';
+				if($confirmable) {
+					$button = '<a href="'.QuotationUi::url($eStructure).'#quotation-confirm" class="btn btn-primary">'.s("Confirmer mes prix").'</a>';
+				}
 
-						if($eCommunity['eCollectAwaited']->notEmpty()) {
-							$h .= '<div class="util-card-info"><b>'.s("{name} attend votre confirmation jusqu'au {date}.", [
-								'name' => encode($eCommunity['name']),
-								'date' => \util\DateUi::numeric($eCommunity['eCollectAwaited']['endsAt'], \util\DateUi::DAY_MONTH),
-							]).'</b></div>';
-						}
+			}
 
-					$h .= '</div>';
-
-					$h .= '<div class="quotation-contribution-action">';
-
-						if($confirmable and $eCommunity['eCollectAwaited']->notEmpty()) {
-							$h .= '<a href="'.QuotationUi::url($eStructure).'#quotation-confirm" class="btn btn-primary">'.s("Confirmer mes prix").'</a>';
-						}
-
-						$h .= $form->submit($contributes ? s("Arrêter") : s("Transmettre"), ['class' => 'btn btn-outline-primary']);
-
-					$h .= '</div>';
-
-				$h .= $form->close();
-
-			$h .= '</div>';
+			$h .= $this->getContributionCard($eStructure, $eCommunity, s("Transmettre mes prix à {name}", ['name' => encode($eCommunity['name'])]), $info, $contributes, $button);
 
 		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Arrêter de transmettre les prix d'une ferme à un réseau, depuis les relevés de prix du réseau : une carte par ferme du
+	 * lecteur qui les transmet (`CollectLib::getStructuresTransmitting()`). La page de prix d'une ferme porte le même geste
+	 * (`getContribution()`), mais se ferme à celle qui ne partage pas ses données ou n'a aucun atelier coté. La ferme qui a
+	 * arrêté reprend en envoyant ses prix.
+	 */
+	public function getTransmitting(\Collection $cStructure, \structure\Structure $eStructureCommunity): string {
+
+		$isSingle = ($cStructure->count() === 1);
+		$h = '';
+
+		foreach($cStructure as $eStructure) {
+
+			$title = $isSingle ?
+				s("Transmettre mes prix à {name}", ['name' => encode($eStructureCommunity['name'])]) :
+				s("Transmettre les prix de la ferme {farm} à {name}", ['farm' => encode($eStructure['name']), 'name' => encode($eStructureCommunity['name'])]);
+
+			$info = '<div class="util-card-info">'.s("Vos prix comptent dans les relevés de prix de votre réseau.").'</div>';
+
+			$h .= $this->getContributionCard($eStructure, $eStructureCommunity, $title, $info, TRUE);
+
+		}
+
+		return ($h === '') ? '' : '<div class="mt-2">'.$h.'</div>';
+
+	}
+
+	private function getContributionCard(\structure\Structure $eStructure, \structure\Structure $eStructureCommunity, string $title, string $info, bool $contributes, string $button = ''): string {
+
+		$form = new \util\FormUi();
+
+		$h = '<div class="util-card quotation-contribution">';
+
+			$h .= $form->openAjax('/quotation/suggestion:doUpdateContribution');
+				$h .= $form->hidden('id', $eStructure);
+				$h .= $form->hidden('community', $eStructureCommunity);
+				$h .= $form->hidden('contributes', $contributes ? '0' : '1');
+
+				$h .= '<div class="quotation-contribution-body">';
+					$h .= '<div class="util-card-title">'.$title.'</div>';
+					$h .= $info;
+				$h .= '</div>';
+
+				$h .= '<div class="quotation-contribution-action">';
+					$h .= $button;
+					$h .= $form->submit($contributes ? s("Arrêter de transmettre") : s("Transmettre"), ['class' => 'btn btn-outline-primary']);
+				$h .= '</div>';
+
+			$h .= $form->close();
+
+		$h .= '</div>';
 
 		return $h;
 
@@ -497,8 +537,10 @@ class SuggestionUi {
 	 *
 	 * Le champ est nommé price[<cotation>_<canal>] — indexé par la propriété, ce
 	 * que buildIndex() attend pour valider chaque prix contre le schéma.
+	 *
+	 * `$cQuotationKnown` rassemble celles dont un prix est déjà renseigné (`SuggestionLib::getKnown()`), en tête de la liste.
 	 */
-	public function getForm(\structure\Structure $eStructure, \Collection $cQuotation, Configuration $eConfiguration, bool $automatic = FALSE): string {
+	public function getForm(\structure\Structure $eStructure, \Collection $cQuotation, \Collection $cQuotationKnown, Configuration $eConfiguration, bool $automatic = FALSE): string {
 
 		$urlAll = QuotationUi::url($eStructure);
 
@@ -521,9 +563,20 @@ class SuggestionUi {
 
 			}
 
-			return '<div class="util-empty">'.s("Aucun produit dans vos relevés de prix.").'</div>';
+			$h = '<div class="util-empty quotation-automation-empty">';
+				$h .= '<div>'.s("Aucune cotation ne vous est proposée pour vos productions.").'</div>';
+				// Le réglage des productions est la seule issue de cet écran vide, et il
+				// n'existe qu'une fois le partage de données accepté, comme dans le menu.
+				if($eStructure['consentData'] === TRUE) {
+					$h .= '<a href="/quotation/suggestion:updateSettings?id='.$eStructure['id'].'" class="btn btn-outline-primary">'.s("Paramétrer les relevés de prix").'</a>';
+				}
+			$h .= '</div>';
+
+			return $h;
 
 		}
+
+		\Asset::js('main', 'basketBar.js');
 
 		$form = new \util\FormUi();
 
@@ -541,38 +594,25 @@ class SuggestionUi {
 		// qu'il annonce.
 		$h = '<div id="quotation-entry">';
 
-		$h .= '<h2>'.($automatic ? s("Les cotations qui peuvent passer en suivi automatique") : s("Transmettre mes prix")).'</h2>';
-		$h .= $form->openAjax('/quotation/suggestion:doUpdatePrices');
+		// Au téléphone, le titre de la page dit déjà qu'on y transmet ses prix. Celui d'une liste filtrée reste : il est seul
+		// à dire qu'elle n'est pas entière.
+		$h .= '<h2'.($automatic ? '' : ' class="hide-sm-down"').'>'.($automatic ? s("Les cotations qui peuvent passer en suivi automatique") : s("Transmettre mes prix")).'</h2>';
+		$h .= $this->getSearch();
+		$h .= $form->openAjax('/quotation/suggestion:doUpdatePrices', ['oninput' => 'QuotationSuggestion.count()']);
 			$h .= $form->hidden('id', $eStructure);
 
-			// Un tableau par référentiel : les légumes et les plants ne se comparent
-			// pas et ne se remplissent pas dans le même mouvement. La collection est
-			// déjà triée par secteur, il suffit de couper au changement.
-			$sector = NULL;
-
-			foreach($cQuotation as $eQuotation) {
-
-				if($eQuotation['sector']['id'] !== $sector) {
-
-					if($sector !== NULL) {
-						$h .= $this->closeTable();
-					}
-
-					$sector = $eQuotation['sector']['id'];
-					$h .= '<div class="quotation-sector">';
-					// `h2` comme sur les trois autres écrans : la hiérarchie était cohérente
-					// dans la page et pas entre les pages, un titre de filière sortant à
-					// 22 px ici et 32 px ailleurs.
-					$h .= '<div class="quotation-sector-head"><h2>'.SectorUi::getLabel($eQuotation['sector']).'</h2></div>';
-					$h .= $this->openTable($vat);
-
-				}
-
-				$h .= $this->getRow($form, $eStructure, $eQuotation, $vat);
-
+			if($cQuotationKnown->notEmpty()) {
+				$h .= $this->getGroup($form, $eStructure, s("Déjà renseignés"), $cQuotationKnown, $vat);
 			}
 
-			$h .= $this->closeTable();
+			// Un tableau par référentiel : les légumes et les plants ne se comparent
+			// pas et ne se remplissent pas dans le même mouvement.
+			$quotationsKnown = $cQuotationKnown->getIds();
+			$cQuotationOther = $cQuotation->find(fn(Quotation $eQuotation) => in_array($eQuotation['id'], $quotationsKnown, TRUE) === FALSE);
+
+			foreach($cQuotationOther->getColumnCollection('sector', 'sector') as $eSector) {
+				$h .= $this->getGroup($form, $eStructure, SectorUi::getLabel($eSector), $cQuotationOther->find(fn(Quotation $eQuotation) => $eQuotation['sector']->is($eSector)), $vat);
+			}
 
 			if($eStructure->conf(\structure\Feature::class)['hasQuotation'] == FALSE) {
 
@@ -589,10 +629,72 @@ class SuggestionUi {
 			// toute la validité. Le bouton ne peut donc pas parler d'enregistrer des
 			// modifications, et la phrase qui l'accompagne est là pour que personne ne
 			// s'abstienne faute d'avoir quelque chose à corriger.
-			$h .= '<br/>';
-			$h .= $form->submit(s("Confirmer mes prix"), ['id' => 'quotation-confirm', 'class' => 'btn btn-primary btn-xl']);
+			$h .= '<br class="hide-sm-down"/>';
+
+			// Au téléphone, le bouton reste en vue avec le compte des champs, tenu par le JS à chaque prix tapé
+			$h .= '<div class="util-basket-bar util-basket-bar-sm-down" id="quotation-bar" onrender="QuotationSuggestion.count(); MainBasketBar.hold(this)">';
+				$h .= '<div>';
+					$h .= '<b data-count="filled" '.attr('data-singular', s("{value} prix rempli", ['value' => '{value}'])).' '.attr('data-plural', s("{value} prix remplis", ['value' => '{value}'])).'></b>';
+					$h .= '<div data-count="expired" '.attr('data-singular', s("dont {value} périmé", ['value' => '{value}'])).' '.attr('data-plural', s("dont {value} périmés", ['value' => '{value}'])).'></div>';
+				$h .= '</div>';
+				$h .= $form->submit(s("Confirmer mes prix"), ['id' => 'quotation-confirm', 'class' => 'btn btn-primary btn-xl', 'onclick' => 'QuotationSuggestion.clearSearch()']);
+			$h .= '</div>';
 
 		$h .= $form->close();
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Au téléphone, la recherche garde les cotations dont le nom contient le texte tapé (`QuotationSuggestion.search()`,
+	 * qui la laisse aussi à l'écran sur une fenêtre élargie tant qu'elle n'est pas vide). Elle est hors du formulaire des
+	 * prix, qu'Entrée enverrait.
+	 */
+	private function getSearch(): string {
+
+		$h = '<div id="quotation-finder" class="hide-md-up">';
+
+			$h .= new \util\FormUi()->text('quotationSearch', attributes: [
+				'id' => 'quotation-search',
+				'prepend' => \Asset::icon('search'),
+				'placeholder' => s("Nom du produit…"),
+				'clearable' => TRUE,
+				'autocomplete' => 'off',
+				'oninput' => 'QuotationSuggestion.search(this)',
+			]);
+
+			$h .= '<div id="quotation-none" class="hide mt-1">'.\main\DesignUi::getBlockEmpty(s("Aucun produit ne correspond à votre recherche")).'</div>';
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * Un tableau et son titre, une filière ou les cotations déjà renseignées.
+	 */
+	private function getGroup(\util\FormUi $form, \structure\Structure $eStructure, string $title, \Collection $cQuotation, bool $vat): string {
+
+		$h = '<div class="quotation-sector">';
+
+			// `h2` comme sur les trois autres écrans : la hiérarchie était cohérente
+			// dans la page et pas entre les pages, un titre de filière sortant à
+			// 22 px ici et 32 px ailleurs.
+			$h .= '<div class="quotation-sector-head"><h2>'.$title.' '.\main\DesignUi::getCounter($cQuotation->count()).'</h2></div>';
+
+			$h .= '<div class="util-table util-table-sticky util-table-plain util-table-stack util-table-stack-compact util-list-cards quotation-entry-grid">';
+
+				$h .= $this->getHeader($vat);
+
+				foreach($cQuotation as $eQuotation) {
+					$h .= $this->getRow($form, $eStructure, $eQuotation, $vat);
+				}
+
+			$h .= '</div>';
 
 		$h .= '</div>';
 
@@ -613,22 +715,20 @@ class SuggestionUi {
 
 		$url = QuotationUi::url($eStructure);
 
-		$h = '<div class="util-block-success">';
+		$h = '<div id="quotation-confirmed" class="util-block-success">';
 
-			$h .= '<h3>'.s("Merci, c'est transmis !").'</h3>';
+			$h .= '<h3>'.s("Merci, vos prix sont transmis.").'</h3>';
 
 			$h .= '<p>'.s("Vos prix alimentent les relevés de prix jusqu'au {date}. Repassez avant cette date pour les confirmer, et ils continueront de compter.", [
 				'date' => \util\DateUi::numeric(SuggestionLib::getValidUntil()),
 			]).'</p>';
 
-			// Boutons blancs et non `btn-primary` : sur le fond vert du bloc, un contour
-			// vert ne se lit pas. `util-buttons` est écarté pour la même raison de
-			// justesse — c'est une grille de trois cartes, pas deux boutons côte à côte.
+			// Pas de `util-buttons` : c'est une grille de trois cartes, pas deux boutons côte à côte.
 			$h .= '<div class="mt-1">';
 
-				$h .= '<a href="'.$url.'/resultats" class="btn btn-white">'.s("Voir les prix du moment").'</a> ';
+				$h .= '<a href="'.$url.'/resultats" class="btn btn-primary">'.s("Voir les prix du moment").'</a> ';
 
-				$h .= '<a href="'.$url.'" class="btn btn-outline-white">'.s("Revoir mes prix").'</a>';
+				$h .= '<a href="'.$url.'" class="btn btn-outline-primary">'.s("Revoir mes prix").'</a>';
 
 			$h .= '</div>';
 
@@ -639,7 +739,7 @@ class SuggestionUi {
 	}
 
 	/**
-	 * L'ouverture d'une filière : la grille et son en-tête.
+	 * L'en-tête d'une grille, que le téléphone ne montre pas : chaque champ y porte son libellé.
 	 *
 	 * Une grille et non un tableau. Les deux disent la même chose ici — des
 	 * colonnes qui s'alignent d'une ligne à l'autre — mais un tableau n'a qu'une
@@ -649,46 +749,39 @@ class SuggestionUi {
 	 * Chaque ligne est elle-même une grille en `subgrid` : elle reprend les pistes
 	 * du conteneur au lieu de les recalculer, ce qui donne l'alignement du tableau
 	 * tout en gardant la ligne comme un seul élément — c'est lui qui porte le
-	 * survol, l'alternance et, en dessous de 992px, le repli de ses cellules sur
-	 * une seconde ligne.
+	 * survol, l'alternance et, au téléphone, la carte.
 	 */
-	private function openTable(bool $vat): string {
+	private function getHeader(bool $vat): string {
 
-		$h = '<div class="util-table util-table-bordered util-table-sticky util-table-plain quotation-entry-grid">';
+		$h = '<div class="util-table-head">';
 
-			$h .= '<div class="util-table-head quotation-entry-header">';
+			$h .= '<div>'.s("Cotation").'</div>';
+			// L'assiette sous l'intitulé plutôt qu'à côté : la colonne est étroite, et
+			// c'est la mention que l'œil cherche en descendant dans la grille.
+			$h .= '<div>'.s("Vente directe").($vat ? '<small class="quotation-head-taxes">'.s("TTC").'</small>' : '').'</div>';
+			$h .= '<div>'.s("Vente en magasin").($vat ? '<small class="quotation-head-taxes">'.s("HT").'</small>' : '').'</div>';
 
-				$h .= '<div>'.s("Cotation").'</div>';
-				// L'assiette sous l'intitulé plutôt qu'à côté : la colonne est étroite, et
-				// c'est la mention que l'œil cherche en descendant dans la grille.
-				$h .= '<div>'.s("Vente directe").($vat ? '<small>'.s("TTC").'</small>' : '').'</div>';
-				$h .= '<div>'.s("Vente en magasin").($vat ? '<small>'.s("HT").'</small>' : '').'</div>';
-
-				// Déléguer la tenue d'un prix demande de savoir ce qu'on délègue :
-				// l'explication vaut pour toute la colonne, elle se donne une fois en
-				// tête plutôt que sur chacune des vingt lignes. En menu déroulant et
-				// non en `title` : deux phrases dans une infobulle de navigateur se
-				// lisent mal et s'effacent au premier mouvement de souris.
-				$h .= '<div>';
-					$h .= s("Suivi automatique du prix").' ';
-					$h .= '<a data-dropdown="bottom-start" class="quotation-info">'.\Asset::icon('info-circle').'</a>';
-					$h .= '<div class="dropdown-list quotation-info-list">';
-						$h .= '<div class="dropdown-text"><b>'.s("Le suivi automatique").'</b> — '.s("chaque nuit, nous calculons la moyenne du tarif de vos produits rattachés et de leurs prix en catalogue, ramenée à l'unité de la cotation.").'</div>';
-						$h .= '<div class="dropdown-text">'.s("Si elle s'écarte de plus de {value} de votre prix actuel, celui-ci est mis à jour et sa validité repart pour {months} mois. Vous gardez la main : corriger un prix à la volée désactive le suivi sur cette cotation.", [
-							'value' => \util\TextUi::money(QuotationSetting::AUTOMATIC_THRESHOLD, precision: 2),
-							'months' => QuotationSetting::VALIDITY_MONTHS,
-						]).'</div>';
-					$h .= '</div>';
+			// Déléguer la tenue d'un prix demande de savoir ce qu'on délègue :
+			// l'explication vaut pour toute la colonne, elle se donne une fois en
+			// tête plutôt que sur chacune des vingt lignes. En menu déroulant et
+			// non en `title` : deux phrases dans une infobulle de navigateur se
+			// lisent mal et s'effacent au premier mouvement de souris.
+			$h .= '<div>';
+				$h .= s("Suivi automatique du prix").' ';
+				$h .= '<a data-dropdown="bottom-start" class="quotation-info">'.\Asset::icon('info-circle').'</a>';
+				$h .= '<div class="dropdown-list quotation-info-list">';
+					$h .= '<div class="dropdown-text"><b>'.s("Le suivi automatique").'</b><br/>'.s("Chaque nuit, la moyenne du tarif de vos produits rattachés et de leurs prix en catalogue est calculée, ramenée à l'unité de la cotation.").'</div>';
+					$h .= '<div class="dropdown-text">'.s("Si elle s'écarte de plus de {value} de votre prix actuel, celui-ci est mis à jour et sa validité repart pour {months} mois. Corriger vous-même un prix désactive le suivi de cette cotation.", [
+						'value' => \util\TextUi::money(QuotationSetting::AUTOMATIC_THRESHOLD, precision: 2),
+						'months' => QuotationSetting::VALIDITY_MONTHS,
+					]).'</div>';
 				$h .= '</div>';
-
 			$h .= '</div>';
+
+		$h .= '</div>';
 
 		return $h;
 
-	}
-
-	private function closeTable(): string {
-		return '</div></div>';
 	}
 
 	/**
@@ -699,19 +792,26 @@ class SuggestionUi {
 	 */
 	public function getRowRefreshed(\structure\Structure $eStructure, Quotation $eQuotation): string {
 
-		return $this->getRow(new \util\FormUi(), $eStructure, $eQuotation, (bool)$eStructure->conf()['hasVat']);
+		// La barre du bas recompte les champs, que la ligne remplacée a pu remplir ou vider
+		return $this->getRow(new \util\FormUi(), $eStructure, $eQuotation, (bool)$eStructure->conf()['hasVat'], 'onrender="QuotationSuggestion.count()"');
 
 	}
 
-	private function getRow(\util\FormUi $form, \structure\Structure $eStructure, Quotation $eQuotation, bool $vat): string {
+	private function getRow(\util\FormUi $form, \structure\Structure $eStructure, Quotation $eQuotation, bool $vat, string $attributes = ''): string {
 
 		$paused = ($eQuotation['paused'] ?? FALSE);
+		$expired = $paused ? NULL : $this->getExpiredTogether($eQuotation);
 
-		$h = '<div id="quotation-entry-row-'.$eQuotation['id'].'" class="util-table-row quotation-entry-row'.($paused ? ' is-paused' : '').'">';
+		// Au téléphone, le rang ouvre la feuille de la cotation, qui porte ce que la dernière colonne porte au bureau. Une
+		// cotation en pause n'a que « Reprendre ».
+		$h = '<div id="quotation-entry-row-'.$eQuotation['id'].'" class="util-table-row quotation-entry-row'.($paused ? ' is-paused' : ' util-table-row-open').'" '.$attributes.'>';
 
-			$name = '<span>';
+			$name = '<span class="util-list-subject">';
 				$name .= '<span>'.encode($eQuotation['name']).'</span> ';
-				$name .= '<span class="quotation-entry-unit">'.s("par {unit}", ['unit' => encode($eQuotation['unit']['singular'])]).'</span>';
+				$name .= '<small class="quotation-entry-unit">'.s("par {unit}", ['unit' => encode($eQuotation['unit']['singular'])]).'</small>';
+				if($expired !== NULL) {
+					$name .= ' <span class="util-table-stack-card-only"><small class="quotation-entry-unit">·&nbsp;</small><small class="util-annotation">'.$expired.'</small></span>';
+				}
 			$name .= '</span>';
 
 			$h .= '<div class="quotation-entry-name">';
@@ -724,8 +824,9 @@ class SuggestionUi {
 
 			} else {
 
-				$h .= $this->getPriceCell($form, $eQuotation, Suggestion::PRIVATE, $vat);
-				$h .= $this->getPriceCell($form, $eQuotation, Suggestion::PRO, $vat);
+				$h .= $this->getPriceCell($form, $eQuotation, Suggestion::PRIVATE, $vat, $expired !== NULL);
+				$h .= $this->getPriceCell($form, $eQuotation, Suggestion::PRO, $vat, $expired !== NULL);
+				$h .= '<div class="util-table-stack-action util-table-stack-card-only"><a href="'.$this->getSheetUrl($eStructure, $eQuotation).'">'.\Asset::icon('chevron-right').'</a></div>';
 				$h .= $this->getSourceCell($form, $eStructure, $eQuotation);
 
 			}
@@ -742,21 +843,21 @@ class SuggestionUi {
 			return '';
 		}
 
-		$call = 'QuotationSuggestion.updatePause(this, '.$eStructure['id'].', '.$eQuotation['id'].', true)';
+		return '<a class="dropdown-item" onclick="'.$this->getPauseCall($eStructure, $eQuotation, TRUE).'">'.s("Ne plus transmettre cette cotation").'</a>';
 
-		return '<a class="dropdown-item" onclick="'.$call.'">'.s("Ne plus transmettre cette cotation").'</a>';
+	}
 
+	private function getPauseCall(\structure\Structure $eStructure, Quotation $eQuotation, bool $paused): string {
+		return 'QuotationSuggestion.updatePause(this, '.$eStructure['id'].', '.$eQuotation['id'].', '.($paused ? 'true' : 'false').')';
 	}
 
 	private function getPause(\structure\Structure $eStructure, Quotation $eQuotation): string {
 
-		$h = '<div class="quotation-pause">';
+		$h = '<div class="quotation-pause util-table-stack-block">';
 
 			$h .= '<span>'.s("Ce prix n'est plus transmis depuis le {value}", ['value' => \util\DateUi::numeric($eQuotation['pausedSince'])]).'</span>';
 
-			$call = 'QuotationSuggestion.updatePause(this, '.$eStructure['id'].', '.$eQuotation['id'].', false)';
-
-			$h .= '<button type="button" class="btn btn-sm btn-outline-primary" onclick="'.$call.'">'.s("Reprendre").'</button>';
+			$h .= '<button type="button" class="btn btn-sm btn-outline-primary" onclick="'.$this->getPauseCall($eStructure, $eQuotation, FALSE).'">'.s("Reprendre").'</button>';
 
 		$h .= '</div>';
 
@@ -779,7 +880,7 @@ class SuggestionUi {
 		// rattachement à droite. Toutes les lignes reçoivent la même piste, donc les
 		// boutons s'alignent d'une ligne à l'autre sans qu'aucune largeur soit fixée —
 		// c'est ce que les deux cellules d'avant servaient à obtenir.
-		$h = '<div class="quotation-source">';
+		$h = '<div class="quotation-source util-table-stack-table-only">';
 
 			$h .= '<div class="quotation-source-head">';
 				$h .= $this->getTracking($form, $eStructure, $eQuotation);
@@ -823,38 +924,7 @@ class SuggestionUi {
 			// La phrase dit quoi faire, elle suffit.
 			if($trackable) {
 
-				// À l'allumage, un panneau dit d'où viendra le prix : quels produits,
-				// comment ils se combinent, et ce que ça donne aujourd'hui. Un producteur
-				// découvrait sinon une moyenne entre deux produits qu'il ne compare pas —
-				// sa courgette et son gros calibre — sans rien pour la rattacher à ce
-				// qu'il vend. Le panneau se coupe depuis lui-même (quotationConfirmTracking),
-				// une fois la règle comprise ; le JS ne l'ouvre que si le réglage le dit.
-				$confirm = ($tracked === FALSE and $eStructure->conf(Configuration::class)['quotationConfirmTracking']);
-
-				$switch = $form->switch(
-					'tracked['.$eQuotation['id'].']',
-					$tracked,
-					[
-						'class' => 'field-switch-sm',
-						'onchange' => 'QuotationSuggestion.updateTracking(input, '.$eStructure['id'].', '.$eQuotation['id'].', '.($confirm ? 'true' : 'false').')',
-					]
-				);
-
-				$h .= '<div class="quotation-source-tracking-head">';
-
-					// La confirmation d'extinction reste native : activer ne fait rien
-					// perdre, éteindre si. Elle est posée sur une enveloppe et non sur
-					// l'interrupteur — `$form->switch()` n'émet que ses propres attributs.
-					// Elle fonctionne malgré le `onclick` en ligne de l'interrupteur parce
-					// que `delegateEventListener` écoute en **capture** : le handler de
-					// `data-confirm` s'exécute avant que l'événement n'atteigne sa cible.
-					if($tracked) {
-						$h .= '<span data-confirm="'.encode(s("Le prix de cette cotation ne se mettra plus à jour tout seul, et vous devrez le confirmer tous les {months} mois. Continuer ?", ['months' => QuotationSetting::VALIDITY_MONTHS])).'">'.$switch.'</span>';
-					} else {
-						$h .= $switch;
-					}
-
-				$h .= '</div>';
+				$h .= '<div class="quotation-source-tracking-head">'.$this->getTrackingSwitch($form, $eStructure, $eQuotation).'</div>';
 
 			}
 
@@ -871,6 +941,44 @@ class SuggestionUi {
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * L'interrupteur seul, sur la ligne d'une cotation et dans sa feuille.
+	 */
+	private function getTrackingSwitch(\util\FormUi $form, \structure\Structure $eStructure, Quotation $eQuotation): string {
+
+		$tracked = ($eQuotation['tracked'] ?? FALSE);
+
+		// À l'allumage, un panneau dit d'où viendra le prix : quels produits,
+		// comment ils se combinent, et ce que ça donne aujourd'hui. Un producteur
+		// découvrait sinon une moyenne entre deux produits qu'il ne compare pas —
+		// sa courgette et son gros calibre — sans rien pour la rattacher à ce
+		// qu'il vend. Le panneau se coupe depuis lui-même (quotationConfirmTracking),
+		// une fois la règle comprise ; le JS ne l'ouvre que si le réglage le dit.
+		$confirm = ($tracked === FALSE and $eStructure->conf(Configuration::class)['quotationConfirmTracking']);
+
+		$switch = $form->switch(
+			'tracked['.$eQuotation['id'].']',
+			$tracked,
+			[
+				'class' => 'field-switch-sm',
+				'onchange' => 'QuotationSuggestion.updateTracking(input, '.$eStructure['id'].', '.$eQuotation['id'].', '.($confirm ? 'true' : 'false').')',
+			]
+		);
+
+		if($tracked === FALSE) {
+			return $switch;
+		}
+
+		// La confirmation d'extinction reste native : activer ne fait rien
+		// perdre, éteindre si. Elle est posée sur une enveloppe et non sur
+		// l'interrupteur — `$form->switch()` n'émet que ses propres attributs.
+		// Elle fonctionne malgré le `onclick` en ligne de l'interrupteur parce
+		// que `delegateEventListener` écoute en **capture** : le handler de
+		// `data-confirm` s'exécute avant que l'événement n'atteigne sa cible.
+		return '<span data-confirm="'.encode(s("Désactiver le suivi automatique de cette cotation ? Son prix ne suivra plus le tarif de vos produits, et vous devrez le confirmer tous les {months} mois.", ['months' => QuotationSetting::VALIDITY_MONTHS])).'">'.$switch.'</span>';
 
 	}
 
@@ -898,15 +1006,15 @@ class SuggestionUi {
 			$body .= $form->hidden('quotation', $eQuotation);
 			$body .= $form->hidden('tracked', 1);
 
-			$text = s("Chaque nuit, les relevés de prix recalculeront le prix de cette cotation à partir du tarif de vos produits et de leurs prix en catalogue, et il restera valable sans que vous reveniez.");
+			$text = s("Chaque nuit, le prix de cette cotation sera recalculé à partir du tarif de vos produits et de leurs prix en catalogue, et il restera valable sans que vous reveniez.");
 			$text .= '<br/>';
 
 			// La règle est dite en clair parce que c'est elle qui surprend : deux
 			// produits de gamme différente pèsent autant l'un que l'autre.
 			if(count($details) > 1) {
-				$text .= s("Pour chaque produit, les relevés de prix font la moyenne de son tarif et de ses prix en catalogue, ramenée à l'unité de la cotation. Le prix retenu est ensuite la moyenne entre les produits, à parts égales.");
+				$text .= s("Pour chaque produit, la moyenne de son tarif et de ses prix en catalogue est ramenée à l'unité de la cotation. Le prix retenu est ensuite la moyenne entre les produits, à parts égales.");
 			} else {
-				$text .= s("Les relevés de prix font la moyenne du tarif du produit et de ses prix en catalogue, ramenée à l'unité de la cotation.");
+				$text .= s("Le prix retenu est la moyenne du tarif du produit et de ses prix en catalogue, ramenée à l'unité de la cotation.");
 			}
 
 			$body .= \main\DesignUi::getCallout('info', '<p>'.$text.'</p>');
@@ -918,8 +1026,8 @@ class SuggestionUi {
 
 				$body .= '<thead><tr>';
 					$body .= '<th>'.($details === [] ? '' : s("Produit")).'</th>';
-					$body .= '<th class="text-end">'.s("Vente directe").($vat ? ' <small>'.s("TTC").'</small>' : '').'</th>';
-					$body .= '<th class="text-end">'.s("Vente en magasin").($vat ? ' <small>'.s("HT").'</small>' : '').'</th>';
+					$body .= '<th class="text-end">'.self::getPriceName(Suggestion::PRIVATE, $vat).'</th>';
+					$body .= '<th class="text-end">'.self::getPriceName(Suggestion::PRO, $vat).'</th>';
 				$body .= '</tr></thead>';
 
 				$body .= '<tbody>';
@@ -988,7 +1096,7 @@ class SuggestionUi {
 
 		$cQuotationProduct = $eQuotation['cQuotationProduct'] ?? new \Collection();
 
-		$url = '/quotation/suggestion:updateProducts?id='.$eStructure['id'].'&quotation='.$eQuotation['id'];
+		$url = $this->getSheetUrl($eStructure, $eQuotation);
 
 		$h = '<div class="quotation-source-products">';
 
@@ -1204,7 +1312,7 @@ class SuggestionUi {
 
 		$call = 'QuotationSuggestion.answer(this, '.$eStructure['id'].', '.$eQuotation['id'].', '.$eProduct['id'].', \''.Product::REFUSED.'\')';
 
-		$confirm = s("{value} ne comptera plus dans le prix de cette cotation. Continuer ?", ['value' => encode($eProduct['name'])]);
+		$confirm = s("Retirer {value} de cette cotation ? Ce produit ne comptera plus dans son prix.", ['value' => encode($eProduct['name'])]);
 
 		// Le bouton vit dans un menu sombre, et `btn-transparent-light` est la variante
 		// du socle pour un fond sombre : icône blanche sur un voile clair.
@@ -1214,8 +1322,45 @@ class SuggestionUi {
 
 	}
 
+	private function getSheetUrl(\structure\Structure $eStructure, Quotation $eQuotation): string {
+		return '/quotation/suggestion:updateProducts?id='.$eStructure['id'].'&quotation='.$eQuotation['id'];
+	}
+
 	/**
-	 * Le panneau de rattachement d'une cotation.
+	 * L'état d'une cotation, en tête de sa feuille : ses deux prix et, dès qu'un produit lui est rattaché, son suivi
+	 * automatique. Un geste fait dans la feuille le réécrit (`suggestion.v.php`).
+	 */
+	public function getSheet(\structure\Structure $eStructure, Quotation $eQuotation): string {
+
+		$vat = (bool)$eStructure->conf()['hasVat'];
+		$unit = encode($eQuotation['unit']['short'] ?? $eQuotation['unit']['singular']);
+
+		$items = '';
+
+		foreach([Suggestion::PRIVATE, Suggestion::PRO] as $type) {
+
+			$price = $this->getPrice($eQuotation, $type);
+			$state = $this->getPriceState($eQuotation, $type, $price);
+
+			$value = ($price === NULL and $state !== '') ? '' : $this->getTrackingPrice($price, $unit).' ';
+
+			$items .= \main\DesignUi::getRecordItem(
+				self::getPriceName($type, $vat),
+				$value.($state === '' ? '' : '<span class="util-annotation">'.$state.'</span>')
+			);
+
+		}
+
+		if($eQuotation['trackable'] ?? FALSE) {
+			$items .= \main\DesignUi::getRecordItem(s("Suivi automatique"), $this->getTrackingSwitch(new \util\FormUi(), $eStructure, $eQuotation));
+		}
+
+		return \main\DesignUi::getRecord('<ul class="util-record-list">'.$items.'</ul>', layout: 'plain', fit: 'wide', attributes: ['id' => 'quotation-sheet'], class: 'mb-1');
+
+	}
+
+	/**
+	 * La feuille d'une cotation : son état, le rattachement de ses produits, et sa mise en pause.
 	 *
 	 * Deux listes et non une : les produits qui portent l'espèce de la cotation,
 	 * puis ceux qui n'en portent aucune. Les seconds ne sont jamais cochés d'avance
@@ -1226,7 +1371,10 @@ class SuggestionUi {
 
 		$form = new \util\FormUi();
 
-		$body = $form->openAjax('/quotation/suggestion:doUpdateProducts');
+		// Hors du formulaire de rattachement : l'interrupteur et la pause postent chacun de leur côté
+		$body = $this->getSheet($eStructure, $eQuotation);
+
+		$body .= $form->openAjax('/quotation/suggestion:doUpdateProducts');
 			$body .= $form->hidden('id', $eStructure);
 			$body .= $form->hidden('quotation', $eQuotation);
 
@@ -1244,7 +1392,7 @@ class SuggestionUi {
 
 			} else {
 
-				$body .= '<p>'.s("Aucun de vos produits ne porte l'espèce de cette cotation. Vous pouvez tout de même en rattacher un.").'</p>';
+				$body .= '<p>'.s("Aucun de vos produits n'est rangé sous l'espèce de cette cotation. Vous pouvez tout de même rattacher un produit qui n'a pas d'espèce.").'</p>';
 
 			}
 
@@ -1259,9 +1407,14 @@ class SuggestionUi {
 
 		$body .= $form->close();
 
+		if(($eQuotation['paused'] ?? FALSE) === FALSE) {
+			$body .= '<button type="button" class="btn btn-outline-primary mt-2" onclick="'.$this->getPauseCall($eStructure, $eQuotation, TRUE).'">'.s("Ne plus transmettre cette cotation").'</button>';
+		}
+
 		return new \Panel(
 			id: 'panel-quotation-products',
 			title: encode($eQuotation['name']),
+			subTitle: s("par {unit}", ['unit' => encode($eQuotation['unit']['singular'])]),
 			body: $body
 		);
 
@@ -1336,36 +1489,110 @@ class SuggestionUi {
 
 	}
 
-	private function getPriceCell(\util\FormUi $form, Quotation $eQuotation, string $type, bool $vat): string {
+	/**
+	 * Le nom d'un prix, le circuit de vente et son assiette quand la structure est assujettie.
+	 */
+	private static function getPriceName(string $type, bool $vat): string {
+
+		return match($type) {
+			Suggestion::PRIVATE => s("Vente directe").($vat ? ' <small>'.s("TTC").'</small>' : ''),
+			Suggestion::PRO => s("Vente en magasin").($vat ? ' <small>'.s("HT").'</small>' : ''),
+		};
+
+	}
+
+	/**
+	 * Le libellé d'un champ de prix, que l'appelant pose au-dessus de lui juste après l'avoir rendu. Il ne se montre
+	 * qu'au téléphone, où chaque champ dit le sien (décidé le 2026-12-26) : la tête de la grille est loin, et deux prix
+	 * côte à côte se confondent. Le bureau garde ses têtes de colonne.
+	 */
+	public static function getPriceLabel(\util\FormUi $form, string $type, bool $vat): string {
+		return '<label for="'.$form->getLastFieldId().'" class="form-control-label util-table-stack-card-only">'.self::getPriceName($type, $vat).'</label>';
+	}
+
+	private function isTracked(Quotation $eQuotation): bool {
+		return (($eQuotation['tracked'] ?? FALSE) and ($eQuotation['trackable'] ?? FALSE));
+	}
+
+	/**
+	 * Le prix vient-il des produits ? Une seule question, posée une fois : elle
+	 * décide du libellé et de la couleur. Les séparer — le texte sur le suivi, la
+	 * couleur sur l'état — donnait deux « d'après vos produits » de teintes
+	 * différentes sur la même page.
+	 */
+	private function isFromProducts(Quotation $eQuotation, string $type): bool {
+		return ($this->isTracked($eQuotation) or ($this->getState($eQuotation, $type)['state'] ?? NULL) === 'proposed');
+	}
+
+	private function getState(Quotation $eQuotation, string $type): ?array {
+		return $eQuotation[($type === Suggestion::PRIVATE) ? 'statePrivate' : 'statePro'] ?? NULL;
+	}
+
+	/**
+	 * Ce que la structure a déclaré, et rien d'autre. La proposition tirée des
+	 * produits et des catalogues n'entre dans le champ que sous suivi
+	 * automatique : ailleurs, un chiffre prérempli se lit comme un prix qu'on
+	 * pratique, alors que c'est une moyenne entre produits que personne n'a
+	 * jamais facturée. Elle reste affichée sous le champ.
+	 *
+	 * Un prix périmé reste dans son champ (décidé le 2026-12-26) : il change peu, et le confirmer suffit.
+	 */
+	private function getPrice(Quotation $eQuotation, string $type): ?float {
 
 		$eSuggestion = $eQuotation[($type === Suggestion::PRIVATE) ? 'eQuotationSuggestionPrivate' : 'eQuotationSuggestionPro'];
 
-		$state = $eQuotation[($type === Suggestion::PRIVATE) ? 'statePrivate' : 'statePro'] ?? NULL;
+		if($eSuggestion->notEmpty()) {
+			return round((float)$eSuggestion['price'], 2);
+		}
 
-		$tracked = (($eQuotation['tracked'] ?? FALSE) and ($eQuotation['trackable'] ?? FALSE));
+		if($this->isTracked($eQuotation)) {
+			return $this->getProposal($eQuotation, $type);
+		}
 
-		// Le prix vient-il des produits ? Une seule question, posée une fois : elle
-		// décide du libellé et de la couleur. Les séparer — le texte sur le suivi, la
-		// couleur sur l'état — donnait deux « d'après vos produits » de teintes
-		// différentes sur la même page.
-		$origin = ($tracked or ($state['state'] ?? NULL) === 'proposed');
+		return $this->isExpired($eQuotation, $type) ? round($this->getState($eQuotation, $type)['price'], 2) : NULL;
+
+	}
+
+	private function isExpired(Quotation $eQuotation, string $type): bool {
+		return (($this->getState($eQuotation, $type)['state'] ?? NULL) === 'expired');
+	}
+
+	private function getProposal(Quotation $eQuotation, string $type): ?float {
+		return $eQuotation[($type === Suggestion::PRIVATE) ? 'proposalPrivate' : 'proposalPro'];
+	}
+
+	/**
+	 * L'ancienneté des deux prix d'une cotation quand ils sont périmés depuis le même jour : au téléphone, elle se lit une
+	 * fois, à côté du nom, et non sous chaque champ.
+	 */
+	private function getExpiredTogether(Quotation $eQuotation): ?string {
+
+		if(
+			$this->isTracked($eQuotation) or
+			$this->isExpired($eQuotation, Suggestion::PRIVATE) === FALSE or
+			$this->isExpired($eQuotation, Suggestion::PRO) === FALSE or
+			$this->getState($eQuotation, Suggestion::PRIVATE)['age'] !== $this->getState($eQuotation, Suggestion::PRO)['age']
+		) {
+			return NULL;
+		}
+
+		return $this->getPriceState($eQuotation, Suggestion::PRIVATE, $this->getPrice($eQuotation, Suggestion::PRIVATE));
+
+	}
+
+	private function getPriceCell(\util\FormUi $form, Quotation $eQuotation, string $type, bool $vat, bool $expiredTogether): string {
+
+		$state = $this->getState($eQuotation, $type);
+		$tracked = $this->isTracked($eQuotation);
+		$origin = $this->isFromProducts($eQuotation, $type);
 
 		// L'état de confirmation n'habille pas un prix suivi : le vert dit « confirmé
 		// et frais », or ce prix-là ne se confirme pas, il se recalcule. Deux lignes
 		// portant la même mention « d'après vos produits » se retrouvaient l'une
 		// cerclée de vert, l'autre non, selon une horloge qui ne les concerne plus.
-		$h = '<div class="quotation-price'.(($state === NULL or $tracked) ? '' : ' is-'.$state['state']).($origin ? ' is-origin' : '').($tracked ? ' is-tracked' : '').'">';
+		$h = '<div class="quotation-price util-table-stack-field'.(($state === NULL or $tracked) ? '' : ' is-'.$state['state']).($origin ? ' is-origin' : '').($tracked ? ' is-tracked' : '').'">';
 
-			// Ce que la structure a déclaré, et rien d'autre. La proposition tirée des
-			// produits et des catalogues n'entre dans le champ que sous suivi
-			// automatique : ailleurs, un chiffre prérempli se lit comme un prix qu'on
-			// pratique, alors que c'est une moyenne entre produits que personne n'a
-			// jamais facturée. Elle reste affichée sous le champ.
-			$proposed = $eSuggestion->notEmpty() ? round((float)$eSuggestion['price'], 2) : NULL;
-
-			if($proposed === NULL and $tracked) {
-				$proposed = $eQuotation[($type === Suggestion::PRIVATE) ? 'proposalPrivate' : 'proposalPro'];
-			}
+			$price = $this->getPrice($eQuotation, $type);
 
 			$guard = $eQuotation[($type === Suggestion::PRIVATE) ? 'guardPrivate' : 'guardPro'] ?? NULL;
 
@@ -1401,11 +1628,9 @@ class SuggestionUi {
 				$attributes['onchange'] = 'QuotationSuggestion.checkPrice(this)';
 			}
 
-			// L'intitulé de la colonne, répété dans la cellule et masqué tant que
-			// l'en-tête est là pour le dire. En dessous de 992px les prix passent sous
-			// le nom de la cotation : l'en-tête ne les surplombe plus, et « € TTC » ne
-			// dit que l'assiette, pas le circuit de vente.
-			$h .= '<div class="quotation-price-label">'.($type === Suggestion::PRIVATE ? s("Vente directe") : s("Vente en magasin")).'</div>';
+			$field = $form->number('price['.$eQuotation['id'].'_'.$type.']', $price, $attributes);
+
+			$h .= self::getPriceLabel($form, $type, $vat);
 
 			// data-wrapper : c'est lui que lime.js cherche pour poser le message d'erreur
 			// sous le champ fautif (`[data-wrapper~="price[<cotation>_<canal>]"]`). Sans
@@ -1423,26 +1648,35 @@ class SuggestionUi {
 				}
 
 				$h .= $form->inputGroup(
-					$form->number('price['.$eQuotation['id'].'_'.$type.']', $proposed, $attributes).
+					$field.
 					// La mention de TVA est répétée sur chaque ligne : l'en-tête est loin
 					// dès qu'on descend dans le tableau, et confondre un prix HT avec un
 					// TTC fausse la saisie de vingt pour cent sans que rien ne le signale.
+					// Au téléphone, le libellé du champ la porte.
 					// L'unité après l'assiette : c'est elle qui décide du montant à saisir.
 					// Un prix au kilo tapé sur une cotation à la pièce ne produit aucune
 					// erreur, il fausse la médiane en silence.
-					$form->unit('€ '.($vat ? '<small>'.($type === Suggestion::PRIVATE ? s("TTC") : s("HT")).'</small> ' : '').'<small class="color-muted">/ '.encode($eQuotation['unit']['short'] ?? $eQuotation['unit']['singular']).'</small>')
+					$form->unit('€ '.($vat ? '<small class="util-table-stack-table-only">'.($type === Suggestion::PRIVATE ? s("TTC") : s("HT")).'</small> ' : '').'<small class="color-muted">/ '.encode($eQuotation['unit']['short'] ?? $eQuotation['unit']['singular']).'</small>')
 				);
 			$h .= '</div>';
 
 			// Le champ est vide mais ce que disent les produits n'est pas perdu : le
 			// chiffre passe sous le champ, nommé pour ce qu'il est. Sans lui, la mention
 			// « d'après vos produits » légendait une case vide.
-			$h .= $this->getPriceState(
-				$state,
-				($eQuotation['cQuotationProduct'] ?? new \Collection())->count(),
-				$origin,
-				($proposed === NULL) ? $eQuotation[($type === Suggestion::PRIVATE) ? 'proposalPrivate' : 'proposalPro'] : NULL
-			);
+			$text = $this->getPriceState($eQuotation, $type, $price);
+
+			if($text !== '') {
+
+				// Au téléphone ne reste sous le champ que ce qui le corrige ou le remplit, un prix périmé ou le montant tiré
+				// des produits : la feuille de la cotation dit le reste.
+				$card = ($expiredTogether === FALSE and (
+					$price === NULL or
+					$state['state'] === 'expired'
+				));
+
+				$h .= '<div class="quotation-price-state'.($card ? '' : ' util-table-stack-table-only').'">'.$text.'</div>';
+
+			}
 
 			// Sous la ligne du champ et non dedans, sinon le message se rangerait à
 			// côté de l'unité. Posé vide et rempli par le JS — le rendre côté serveur
@@ -1453,8 +1687,8 @@ class SuggestionUi {
 			// zéro de moins ne se relisent pas de la même façon.
 			if($guard !== NULL) {
 				$h .= '<div class="quotation-guard" '.
-					'data-message-low="'.encode(s("Votre prix semble anormalement bas, veuillez vérifier votre saisie")).'" '.
-					'data-message-high="'.encode(s("Votre prix semble anormalement haut, veuillez vérifier votre saisie")).'"></div>';
+					'data-message-low="'.encode(s("Votre prix semble anormalement bas, vérifiez votre saisie.")).'" '.
+					'data-message-high="'.encode(s("Votre prix semble anormalement haut, vérifiez votre saisie.")).'"></div>';
 			}
 
 		$h .= '</div>';
@@ -1464,7 +1698,7 @@ class SuggestionUi {
 	}
 
 	/**
-	 * Ce que le prix raconte de lui-même, sous le champ.
+	 * Ce que le prix raconte de lui-même, sous le champ et dans la feuille de la cotation.
 	 *
 	 * Trois états et trois gestes : un prix confirmé n'appelle rien, un prix périmé
 	 * demande d'être reconfirmé, un prix proposé attend qu'on le valide. Ce qui
@@ -1472,21 +1706,26 @@ class SuggestionUi {
 	 * dernière confirmation — celle-ci se déduisait de l'autre et faisait lire deux
 	 * durées là où une seule décide de quelque chose.
 	 *
-	 * `$origin` est décidé par l'appelant, qui en tire aussi la classe de la
-	 * cellule : le libellé et la couleur doivent dire la même chose.
+	 * `$price` est ce que le champ montre : sans prix, le montant tiré des produits s'écrit ici.
 	 */
-	private function getPriceState(?array $state, int $products, bool $origin = FALSE, ?float $proposal = NULL): string {
+	private function getPriceState(Quotation $eQuotation, string $type, ?float $price): string {
+
+		$state = $this->getState($eQuotation, $type);
 
 		if($state === NULL) {
 			return '';
 		}
+
+		$products = ($eQuotation['cQuotationProduct'] ?? new \Collection())->count();
+		$origin = $this->isFromProducts($eQuotation, $type);
+		$proposal = ($price === NULL) ? $this->getProposal($eQuotation, $type) : NULL;
 
 		if($origin and $proposal !== NULL) {
 
 			// Le prix que les produits donnent, quand il n'est pas dans le champ. Écrit
 			// et non seulement annoncé : « d'après vos produits » sans le chiffre ne
 			// dit pas ce qu'il y a à reprendre.
-			$text = p(
+			return p(
 				"{price} d'après votre produit",
 				"{price} d'après vos produits",
 				$products,
@@ -1495,21 +1734,19 @@ class SuggestionUi {
 
 		} else if($origin) {
 
-			$text = p("d'après votre produit", "d'après vos produits", $products);
+			return p("d'après votre produit", "d'après vos produits", $products);
 
 		} else if($state['state'] === 'expired') {
 
-			$text = s("périmé {age}", ['age' => $this->getDelay($state['age'])]);
+			return '<span class="quotation-price-expired">'.s("périmé {age}", ['age' => $this->getDelay($state['age'])]).'</span>';
 
 		} else {
 
-			$text = s("valable {remaining}", [
+			return s("valable {remaining}", [
 				'remaining' => $this->getRemaining($state['remaining']),
 			]);
 
 		}
-
-		return '<div class="quotation-price-state">'.$text.'</div>';
 
 	}
 
@@ -1520,22 +1757,22 @@ class SuggestionUi {
 	private function getDelay(int $days): string {
 
 		if($days < 7) {
-			return ($days <= 1) ? s("aujourd'hui") : s("il y a {value} jours", $days);
+			return ($days <= 1) ? s("aujourd'hui") : s("il&nbsp;y&nbsp;a&nbsp;{value}&nbsp;jours", $days);
 		}
 
 		if($days < 60) {
-			return p("il y a {value} semaine", "il y a {value} semaines", (int)round($days / 7));
+			return p("il&nbsp;y&nbsp;a&nbsp;{value}&nbsp;semaine", "il&nbsp;y&nbsp;a&nbsp;{value}&nbsp;semaines", (int)round($days / 7));
 		}
 
-		return p("il y a {value} mois", "il y a {value} mois", (int)round($days / 30));
+		return p("il&nbsp;y&nbsp;a&nbsp;{value}&nbsp;mois", "il&nbsp;y&nbsp;a&nbsp;{value}&nbsp;mois", (int)round($days / 30));
 
 	}
 
 	private function getRemaining(int $days): string {
 
 		return ($days < 14) ?
-			p("{value} jour", "{value} jours", $days) :
-			p("{value} semaine", "{value} semaines", (int)round($days / 7));
+			p("{value}&nbsp;jour", "{value}&nbsp;jours", $days) :
+			p("{value}&nbsp;semaine", "{value}&nbsp;semaines", (int)round($days / 7));
 
 	}
 

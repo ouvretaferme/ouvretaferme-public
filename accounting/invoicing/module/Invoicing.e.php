@@ -22,10 +22,11 @@ class Invoicing extends InvoicingElement {
 			'buyer' => \thirdParty\ThirdParty::getSelection(),
 			'seller' => \thirdParty\ThirdParty::getSelection(),
 			'invoice' => \selling\InvoiceElement::getSelection() + [
-				'customer' => ['name', 'legalName', 'type', 'destination']
+				'customer' => ['name', 'legalName', 'type', 'destination', 'thirdParty', 'siret']
 			],
 			'cPayment' => \payment\PaymentTransactionLib::delegateByInvoicing(),
 			'cEvent' => \invoicing\EventLib::delegateByInvoicing(),
+			'duplicate?' => fn($e) => InvoicingLib::delegateDuplicate($e),
 			'cLine' => \invoicing\LineLib::delegateByInvoicing(),
 			'cOutgoingEventAbandoned' => OutgoingEventLib::delegateByInvoicing(),
 			'cOutgoingEventPending' => OutgoingEventLib::delegatePendingByInvoicing(),
@@ -37,6 +38,7 @@ class Invoicing extends InvoicingElement {
 
 		return parent::getSelection() + [
 			'cPayment' => \payment\PaymentTransactionLib::delegateByInvoicing(),
+			'duplicate?' => fn($e) => InvoicingLib::delegateDuplicate($e),
 		];
 
 	}
@@ -84,6 +86,19 @@ class Invoicing extends InvoicingElement {
 	}
 
 	/**
+	 * Le document corrige-t-il la facture qu'il cite (BT-25), comme un avoir ou une rectificative ? Citer un acompte
+	 * n'en fait alors pas la finale : une rectificative ne cite que la facture qu'elle corrige (BR-FR-CO-04), et un
+	 * avoir cite au moins la sienne (BR-FR-CO-05), sauf celui de remise globale (262), qui se rattache à un contrat
+	 * (BR-FR-CO-03).
+	 */
+	public function isCorrection(): bool {
+		return (
+			$this->isCreditNote() or
+			in_array($this['type'], InvoicingSetting::CORRECTIVE_TYPE_CODES, TRUE)
+		);
+	}
+
+	/**
 	 * Le document appelle-t-il une entrée d'argent chez nous, plutôt qu'une sortie.
 	 *
 	 * Le rôle ne suffit pas, et c'est ce qui manquait au rapprochement bancaire : un avoir rend ce
@@ -121,6 +136,43 @@ class Invoicing extends InvoicingElement {
 		$this->expects(['type', 'priceIncludingVat']);
 
 		return ($this->isCreditNote() and (float)$this['priceIncludingVat'] >= 0);
+
+	}
+
+	/**
+	 * Ce qui ramène un règlement au signe des totaux du document : -1 quand ils se contredisent, 1 sinon.
+	 *
+	 * Un règlement prend le signe du net (`\bank\ReconciliationLib::create()`). Sur l'avoir d'une vente, la plateforme
+	 * rend des totaux positifs et le net reste celui de la facture de vente, négatif : le règlement y est donc négatif, et
+	 * le renversement de `isReversedEntry()` ne vaut que pour des montants lus dans le sens des totaux.
+	 *
+	 * Seul le vendeur rend de l'argent sur un avoir. Pour l'acheteur, un règlement est une somme rendue par le fournisseur
+	 * quand il est positif, et une somme versée quand il est négatif : le sens des totaux est déjà le bon.
+	 *
+	 * Sur l'avoir d'une vente, un règlement négatif dit son signe lui-même, quels que soient les autres. Positif, il est un
+	 * remboursement noté avant que le net soit celui de la facture de vente, ou une somme reçue : ce qui est réglé en
+	 * tout les départage, puis le net. Sans règlement donné, le signe est celui de ce total. Une facture ordinaire se
+	 * règle dans le sens de ses totaux, même quand son net est négatif après des acomptes trop élevés.
+	 */
+	public function getPaymentSign(\payment\Payment $ePayment = new \payment\Payment()): int {
+
+		$this->expects(['netPriceIncludingVat', 'paymentAmount']);
+
+		if($this->isReversedEntry() === FALSE or $this->isBuyer()) {
+			return 1;
+		}
+
+		if($ePayment->notEmpty() and $ePayment['amountIncludingVat'] < 0.0) {
+			return -1;
+		}
+
+		$reference = (float)$this['paymentAmount'];
+
+		if($reference === 0.0) {
+			$reference = (float)$this['netPriceIncludingVat'];
+		}
+
+		return ($reference < 0.0) ? -1 : 1;
 
 	}
 
@@ -169,6 +221,50 @@ class Invoicing extends InvoicingElement {
 	}
 
 	/**
+	 * Un achat vivant (`isDead()`) et approuvé en partie, dont ni la pièce ni un règlement n'est importé et dont aucune déclaration déposée n'a
+	 * déduit la taxe : `InvoicingLib::whereApprovedPartially()` est la même règle pour une requête, et `ApprovedPartially.t.php`
+	 * tient les deux formes d'accord. `cOutgoingEventApproval`, `hasPaymentImported` et `hasVatDeclared` viennent de
+	 * `InvoicingLib::fillApproval()`.
+	 */
+	public function isApprovedPartially(): bool {
+
+		$this->expects(['direction', 'type', 'accountingHash', 'pdpStatus', 'cEvent', 'cOutgoingEventApproval', 'hasPaymentImported', 'hasVatDeclared']);
+
+		return (
+			$this['accountingHash'] === NULL and
+			$this['hasPaymentImported'] === FALSE and
+			$this['hasVatDeclared'] === FALSE and
+			$this->isBuyer() and
+			$this->isDead() === FALSE and
+			self::isLastApprovalPartial(
+				$this['cEvent']->find(fn(Event $eEvent) => in_array($eEvent['statusCode'], InvoicingSetting::APPROVAL_STATUSES, TRUE)),
+				$this['cOutgoingEventApproval']
+			)
+		);
+
+	}
+
+	/**
+	 * La dernière approbation est-elle partielle ? Les deux collections vont de la plus récente à la plus ancienne. Une fin de
+	 * vie ne se lit pas ici mais dans `pdpStatus` : un rejet ou un refus enregistré ne ferme pas toujours la facture
+	 * (`Event::getLast()`).
+	 *
+	 * @param \Collection $cEvent Les événements enregistrés, aux seuls statuts de `InvoicingSetting::APPROVAL_STATUSES`.
+	 * @param \Collection $cOutgoingEvent Les approbations de la file (`OutgoingEventLib::getApprovalsByInvoicings()`).
+	 */
+	public static function isLastApprovalPartial(\Collection $cEvent, \Collection $cOutgoingEvent): bool {
+
+		$eOutgoingEvent = $cOutgoingEvent->find(fn(OutgoingEvent $eOutgoingEvent) => $eOutgoingEvent->isApprovalUnderway($cEvent), limit: 1, default: new OutgoingEvent());
+
+		if($eOutgoingEvent->notEmpty()) {
+			return ($eOutgoingEvent['statusCode'] === InvoicingSetting::STATUS_APPROVED_PARTIALLY);
+		}
+
+		return ($cEvent->notEmpty() and $cEvent->first()['statusCode'] === InvoicingSetting::STATUS_APPROVED_PARTIALLY);
+
+	}
+
+	/**
 	 * La facture est-elle soldée, ce qui arrête son cycle de vie : plus rien n'est à prendre en
 	 * charge, approuver, refuser, contester, suspendre ni compléter, la décision ayant été prise en
 	 * payant.
@@ -203,21 +299,79 @@ class Invoicing extends InvoicingElement {
 			$this['netPriceIncludingVat'] !== NULL and
 			round((float)$this['netPriceIncludingVat'], 2) === 0.0 and
 			$this->isCreditNote() === FALSE and
-			$this->isError() === FALSE and
-			in_array($this['pdpStatus'], array_merge([InvoicingSetting::STATUS_REFUSED], InvoicingSetting::REJECTED_STATUSES), TRUE) === FALSE
+			// Avant isError() : une facture refusée ou rejetée s'écarte ici sans la requête de son motif (`duplicate?`)
+			in_array($this['pdpStatus'], array_merge([InvoicingSetting::STATUS_REFUSED], InvoicingSetting::REJECTED_STATUSES), TRUE) === FALSE and
+			$this->isError() === FALSE
 		);
 
 	}
 
-	/** Un envoi que la plateforme n'a pas pris, ou qu'elle a refusé : il se reprend sur la facture électronique. */
+	/**
+	 * Un envoi que la plateforme n'a pas pris, ou qu'elle a refusé : il se reprend sur la facture électronique. Un
+	 * doublon dont la première occurrence est connue (`isDuplicateRejected()`) n'a rien à reprendre.
+	 */
 	public function isError(): bool {
 
 		$this->expects(['status', 'pdpStatus']);
 
 		return (
 			$this['status'] === Invoicing::ERROR or
-			($this['status'] === Invoicing::SYNCHRONIZED and in_array($this['pdpStatus'], InvoicingSetting::ERROR_STATUSES))
+			(
+				$this['status'] === Invoicing::SYNCHRONIZED and
+				in_array($this['pdpStatus'], InvoicingSetting::ERROR_STATUSES) and
+				$this->isDuplicateRejected() === FALSE
+			)
 		);
+
+	}
+
+	/**
+	 * Un rejet ou un refus pour doublon (`Event::isDuplicate()`), que la facture ait ou non une première
+	 * occurrence connue. Sans elle, la facture se reprend comme tout rejet : la structure la réémet sous un autre numéro.
+	 */
+	public function isDuplicateReason(): bool {
+
+		return $this->getDuplicate()['reason'];
+
+	}
+
+	/**
+	 * La première occurrence d'une facture rejetée ou refusée pour doublon, vide quand la structure n'en a
+	 * aucune (`InvoicingLib::delegateDuplicate()`).
+	 */
+	public function getDuplicateFirst(): Invoicing {
+
+		return $this->getDuplicate()['eInvoicingFirst'];
+
+	}
+
+	/**
+	 * Une occurrence en doublon d'une facture que la structure a transmise et qui poursuit son cycle de vie : la norme
+	 * l'écarte sans toucher la première (XP Z12-014 annexe A V1.5, § 2.1.1 et § 3.2.1.4).
+	 */
+	public function isDuplicateRejected(): bool {
+
+		return $this->getDuplicateFirst()->notEmpty();
+
+	}
+
+	/**
+	 * Le motif et la première occurrence ne se lisent que sur un statut de `DUPLICATE_STATUSES` : toute autre facture
+	 * d'une liste passe sans requête.
+	 *
+	 * @return array{reason: bool, eInvoicingFirst: Invoicing}
+	 */
+	private function getDuplicate(): array {
+
+		$this->expects(['pdpStatus']);
+
+		if(in_array($this['pdpStatus'], InvoicingSetting::DUPLICATE_STATUSES, TRUE) === FALSE) {
+			return ['reason' => FALSE, 'eInvoicingFirst' => new Invoicing()];
+		}
+
+		$this->expects(['duplicate?']);
+
+		return $this['duplicate?']();
 
 	}
 
@@ -258,6 +412,18 @@ class Invoicing extends InvoicingElement {
 		}
 
 		return $accounts;
+
+	}
+
+	/**
+	 * Le cadre de facturation (BT-23), que la plateforme ne range dans aucune colonne, NULL quand l'émetteur ne le donne
+	 * pas. Sa lettre dit ce qui est facturé : des biens (B), des prestations de services (S) ou les deux (M).
+	 */
+	public function getBusinessProcess(): ?string {
+
+		$this->expects(['raw']);
+
+		return $this['raw']['process_control']['business_process_type'] ?? NULL;
 
 	}
 
@@ -462,13 +628,17 @@ class Invoicing extends InvoicingElement {
 
 	/**
 	 * Ce que les règlements saisis dans Ouvretaferme portent au-delà de ce qu'ils doivent atteindre
-	 * (`getRequiredAmount()`), contre quoi `PaymentTransactionLib::recalculate()` les juge ; NULL sans trop-perçu.
+	 * (`getRequiredAmount()`), contre quoi `PaymentTransactionLib::recalculate()` les juge, dans le même sens : 200 €
+	 * rendus sur un avoir de 160 € en portent 40 de trop ; NULL sans trop-perçu.
 	 */
 	public function getOverpaid(): ?float {
 
 		$this->expects(['paymentAmount']);
 
-		$overpaid = round((float)$this['paymentAmount'] - $this->getRequiredAmount(), 2);
+		$requiredAmount = $this->getRequiredAmount();
+		$sign = ($requiredAmount < 0.0) ? -1 : 1;
+
+		$overpaid = round($sign * ((float)$this['paymentAmount'] - $requiredAmount), 2);
 
 		return ($overpaid > 0.0) ? $overpaid : NULL;
 
@@ -482,9 +652,33 @@ class Invoicing extends InvoicingElement {
 
 		$this->expects(['pdpPaymentAmount']);
 
-		$overpaid = round((float)$this['pdpPaymentAmount'] - round($this->getAmountToPay(), 2), 2);
+		$overpaid = round($this->getSettlementAmount((float)$this['pdpPaymentAmount']) - $this->getSettlementAmount(round($this->getAmountToPay(), 2)), 2);
 
 		return ($overpaid > 0.0) ? $overpaid : NULL;
+
+	}
+
+	/**
+	 * Un montant réglé ou à régler, lu dans le sens où le document se règle : deux montants ne se comparent que lus ainsi.
+	 *
+	 * L'avoir d'une vente a des totaux positifs et un net négatif, comme ses remboursements (`getPaymentSign()`) : 100 €
+	 * rendus sur 160 € en laissent 60 à rendre. Un montant positif y est aussi un remboursement, déclaré au signe des
+	 * totaux : seule la grandeur compte. Un document aux totaux négatifs se règle en négatif, sauf quand il réclame un
+	 * reste dû positif. Une facture que ses acomptes dépassent garde le sens de ses totaux, même quand son net est négatif.
+	 */
+	public function getSettlementAmount(float $amount): float {
+
+		if(round($this->getAmountToPay(), 2) >= 0.0) {
+			return $amount;
+		}
+
+		$this->expects(['priceIncludingVat']);
+
+		if((float)$this['priceIncludingVat'] < 0.0) {
+			return -$amount;
+		}
+
+		return ($this->isReversedEntry() and $this->isSeller()) ? abs($amount) : $amount;
 
 	}
 
@@ -530,7 +724,8 @@ class Invoicing extends InvoicingElement {
 	 * côté : ce qu'elle déclare réglé (BT-113) fait foi. Sinon, le plus grand des deux règlements connus, comme
 	 * `isPaid()` lit les deux : ce que Ouvretaferme y a rapproché, augmenté de l'acompte déjà réglé
 	 * (`getDepositPaid()`), et ce que la plateforme rapporte encaissé, qui le comprend déjà (`getPdpOverpaid()`).
-	 * `InvoicingLib::getRemainingAmountSql()` en est le pendant SQL.
+	 * Le montant rendu garde son signe, négatif sur un remboursement. `InvoicingLib::getRemainingAmountSql()` en est le
+	 * pendant SQL.
 	 */
 	public function getPaidAmount(): float {
 
@@ -540,14 +735,17 @@ class Invoicing extends InvoicingElement {
 			return $this->getPrepaidAmount();
 		}
 
-		return round(max((float)$this['paymentAmount'] + $this->getDepositPaid(), (float)$this['pdpPaymentAmount']), 2);
+		$paymentAmount = round((float)$this['paymentAmount'] + $this->getDepositPaid(), 2);
+		$pdpPaymentAmount = round((float)$this['pdpPaymentAmount'], 2);
+
+		return ($this->getSettlementAmount($pdpPaymentAmount) > $this->getSettlementAmount($paymentAmount)) ? $pdpPaymentAmount : $paymentAmount;
 
 	}
 
-	/** Ce qui reste à payer (`getAmountToPay()`), négatif quand la facture est trop réglée. */
+	/** Ce qui reste à payer (`getAmountToPay()`), ou à rendre sur un avoir, négatif quand la facture est trop réglée. */
 	public function getRemainingAmount(): float {
 
-		return round($this->getAmountToPay() - $this->getPaidAmount(), 2);
+		return round($this->getSettlementAmount($this->getAmountToPay()) - $this->getSettlementAmount($this->getPaidAmount()), 2);
 
 	}
 
@@ -560,12 +758,6 @@ class Invoicing extends InvoicingElement {
 	public function acceptUpdatePayment(): bool {
 
 		return ($this['direction'] === Invoicing::OUT and $this['paymentStatus'] !== Invoicing::PAID and $this->acceptRead() and $this->isUnread() === FALSE);
-
-	}
-
-	public function acceptReplacePayment(): bool {
-
-		return $this->acceptUpdatePayment();
 
 	}
 
@@ -589,15 +781,6 @@ class Invoicing extends InvoicingElement {
 	public function acceptManageAccountingGapAutomatically(): bool {
 
 		return $this['cPayment']->count() <= 1;
-
-	}
-
-	public function acceptNeverPaid(): bool {
-
-		return (
-			$this->acceptReplacePayment() and
-			$this['paymentStatus'] !== Invoicing::NEVER_PAID
-		);
 
 	}
 
@@ -648,7 +831,7 @@ class Invoicing extends InvoicingElement {
 	 */
 	public function acceptReconciliateCashflow(): bool {
 
-		$this->expects(['direction', 'type', 'status', 'pdpStatus', 'netPriceIncludingVat', 'priceIncludingVat', 'paymentAmount', 'cPayment']);
+		$this->expects(['direction', 'type', 'status', 'pdpStatus', 'netPriceIncludingVat', 'priceIncludingVat', 'amountDueForPayment', 'paymentDepositAmount', 'paymentAmount', 'cPayment']);
 
 		if(
 			$this->isSelfBilled() or
@@ -661,7 +844,7 @@ class Invoicing extends InvoicingElement {
 		}
 
 		return (
-			round(abs((float)$this['netPriceIncludingVat']) - abs((float)$this['paymentAmount']), 2) > 0.0 or
+			round(abs($this->getRequiredAmount()) - abs((float)$this['paymentAmount']), 2) > 0.0 or
 			$this->getPaymentPending()->notEmpty()
 		);
 
@@ -763,6 +946,20 @@ class Invoicing extends InvoicingElement {
 	}
 
 	/**
+	 * La facture a-t-elle un destinataire sur le réseau, dont la plateforme de réception rend « Reçue » ou « Rejetée » (XP
+	 * Z12-014 annexe A V1.5, § 2.1.2). Seuls les flux connus pour ne pas en avoir répondent non
+	 * (`InvoicingSetting::PROCESSING_RULES_WITHOUT_RECIPIENT`) : une nature nulle ou inconnue demande la preuve la plus
+	 * forte avant d'écarter un rejet pour doublon (`Event::getWithoutDuplicate()`), et laisse voir le rejet sans elle.
+	 */
+	public function hasRecipient(): bool {
+
+		$this->expects(['processingRule']);
+
+		return in_array($this['processingRule'], InvoicingSetting::PROCESSING_RULES_WITHOUT_RECIPIENT, TRUE) === FALSE;
+
+	}
+
+	/**
 	 * Un statut est-il déjà en route vers la plateforme : en file (cOutgoingEventPending), ou parti sans
 	 * être encore revenu par la synchronisation (pdpPendingStatus). Un geste qui le redemande l'enverrait
 	 * une seconde fois, et les deux partiraient. Chaque geste manuel du cycle de vie le demande pour son
@@ -795,10 +992,13 @@ class Invoicing extends InvoicingElement {
 	 */
 	public function acceptCashed(): bool {
 
-		$this->expects(['direction', 'pdpStatus', 'status']);
+		$this->expects(['direction', 'type', 'pdpStatus', 'status']);
 
+		// L'encaissement est la parole du vendeur, même quand l'acheteur a émis la facture : l'autofacture émise est un achat
+		// de la structure, dont le règlement est un argent versé, et aucun fr:212 n'en part, annulation comprise
 		return (
 			$this['direction'] === Invoicing::OUT and
+			$this->isSeller() and
 			$this->isDead() === FALSE and
 			$this->isUnread() === FALSE and
 			$this->isFromConnectedPartner()

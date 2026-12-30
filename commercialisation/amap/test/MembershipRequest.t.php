@@ -16,7 +16,8 @@ namespace amap;
  *    d'un adhérent sorti de l'AMAP le dit ;
  * 6. une file pleine n'annonce aucune cotisation, et n'empêche aucun envoi ;
  * 7. l'acceptation crée le client, l'adhésion valide et les rattache, une seule fois ;
- * 8. le refus écrit son état, sa date et son message, une seule fois ;
+ * 8. le refus écrit son état, sa date et son message, une seule fois, et son panneau annonce l'e-mail
+ *    qui part à la personne, même sans message ;
  * 9. les portes de l'écran du bureau : qui n'administre pas, une structure qui n'est pas une AMAP ;
  *    le formulaire éteint, l'écran ne garde que les changements de formule (G11-16) ;
  * 10. la page de réglages pose les champs facultatifs en interrupteurs, sort de la liste le champ
@@ -27,7 +28,10 @@ namespace amap;
  *     confirmation que la première : le formulaire anonyme ne dit jamais qu'il connaît une adresse ;
  * 13. la page qui suit l'envoi est la même pour une adresse qui a un compte et pour une adresse qui
  *     n'en a pas (le renvoi du lien est éprouvé par `MembershipRequestConfirmTest`) ;
- * 14. le formulaire servi à un compte connecté reprend son identité.
+ * 14. le formulaire servi à un compte connecté reprend son identité ;
+ * 15. un même poste n'envoie qu'un nombre borné de demandes dans l'heure : au delà, l'envoi est
+ *     refusé avec son message, et rien ne s'écrit ;
+ * 16. à côté de sa date, l'ancienneté d'une demande compte les jours du calendrier.
  *
  * Aucun courriel ne part : `SendLib::send()` rend la main en dev pour une adresse hors de
  * `MailSetting::$devSendOnly`, et les adresses du décor sont en example.org.
@@ -103,6 +107,25 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 		$this->assertEquals($closed, $this->redirection($this->pathCreate(), $this->input(['email' => 'zztest.camille2@example.org'])), 'une demande n\'est pas menée à la page du collectif fermé');
 		$this->assertEquals(1, $this->countRequests($eStructure), 'une demande est écrite sur un collectif fermé');
 		$this->assertFalse(MembershipRequestLib::getNew($eStructureClosed, $eConfiguration)->acceptCreate(), 'la porte de l\'élément, que ModuleApi lira aussi, laisse passer un collectif fermé');
+
+	}
+
+	public function testOneConnectionSendsABoundedNumberOfRequests(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		for($i = 1; $i <= MembershipRequestLib::THROTTLE_LIMIT_IP; $i++) {
+			$this->assertEquals([\ViewAction::class, NULL], $this->executePage($this->pathCreate(), $this->input(['email' => 'zztest.plafond'.$i.'@example.org'])), 'la demande '.$i.' sous le plafond est refusée');
+		}
+
+		$this->assertEquals([\FailAction::class, 'MembershipRequest::throttled'], $this->executePage($this->pathCreate(), $this->input(['email' => 'zztest.plafond0@example.org'])), 'la demande de trop n\'est pas refusée');
+		$this->assertTrue(AlertUi::getError('MembershipRequest::throttled') !== NULL, 'le refus n\'a pas de message');
+		$this->assertEquals(MembershipRequestLib::THROTTLE_LIMIT_IP, $this->countRequests($eStructure), 'la demande refusée est écrite');
 
 	}
 
@@ -295,6 +318,40 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 
 	}
 
+	/** Le bug : reçue la veille à 8 h, la demande se lisait à 23 h « il y a 2 jours », à côté de la date de la veille. */
+	public function testTheAgeOfARequestCountsTheDaysOfTheCalendar(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure);
+
+		$day = \Clock::date();
+
+		$this->setClock($day.' 08:00:00');
+		$this->receive($eStructure, ['fields' => ['charter' => '1']]);
+
+		$getAge = function(string $datetime): string {
+
+			$this->setClock($datetime);
+
+			$text = preg_replace('/\s+/u', ' ', strip_tags(str_replace('<', ' <', $this->screen())));
+
+			return preg_match('/[0-9]{2}\/[0-9]{2}\/[0-9]{4} il y a [0-9]+ \p{L}+/u', $text, $match) === 1 ? $match[0] : 'aucune date de réception';
+
+		};
+
+		$date = \util\DateUi::numeric($day, \util\DateUi::DATE);
+
+		$this->assertEquals($date.' il y a 3 heures', $getAge($day.' 11:00:00'), 'le jour même, l\'heure ne se lit plus');
+		$this->assertEquals($date.' il y a 1 jour', $getAge(date('Y-m-d', strtotime($day.' + 1 day')).' 23:00:00'), 'le lendemain soir compte deux jours');
+		$this->assertFalse(str_contains($this->screen(), 'data-label="Contact"') or str_contains($this->screen(), 'data-label="Reçue le"'), 'chaque demande redit le nom de ses colonnes au téléphone');
+		$this->assertEquals($date.' il y a 2 jours', $getAge(date('Y-m-d', strtotime($day.' + 2 days')).' 06:00:00'), 'le surlendemain matin en compte un');
+
+	}
+
 	public function testAKnownHouseholdIsRecognisedOnArrival(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -384,8 +441,12 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 
 		$eStructure = $this->getStructure($this->amap);
 
-		// Un foyer posé d'abord : la capacité minimale est 1, et une AMAP semée sans client ne pourrait
-		// pas être pleine.
+		// La configuration s'écrit avant la fiche, comme dans les autres décors : dans l'ordre inverse, deux tests
+		// s'interbloquent.
+		$this->configure($eStructure);
+
+		// Un foyer posé avant de compter : la capacité minimale est 1, et une AMAP semée sans client ne
+		// pourrait pas être pleine.
 		$this->createCustomer($eStructure, 'Prudence', 'zztest.prudence@example.org');
 
 		$households = $this->countHouseholds($eStructure);
@@ -418,6 +479,9 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 		}
 
 		$eStructure = $this->getStructure($this->amap);
+
+		// Avant la fiche, comme au-dessus
+		$this->configure($eStructure);
 
 		$this->createCustomer($eStructure, 'Prudence', 'zztest.prudence@example.org');
 
@@ -514,7 +578,8 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 	 * La réponse d'envoi remplace le formulaire par `outerHtml`, que le client refuse dès que le HTML
 	 * porte plus d'une racine (`renderOuter()`, framework/util/static/js/lime.js) : la confirmation
 	 * ne s'affichait alors pas, et le formulaire restait à l'écran. La racine garde l'identifiant du
-	 * formulaire pour qu'un nouvel envoi depuis la page retrouve sa cible.
+	 * formulaire pour qu'un nouvel envoi depuis la page retrouve sa cible, et pour que l'écran y
+	 * remonte : la confirmation est plus courte que le formulaire, dont le bouton est en bas.
 	 */
 	public function testTheSentPageReplacesTheFormWithASingleNode(): void {
 
@@ -537,8 +602,10 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 
 		$instructions = $template->formatInstructions();
 
-		$this->assertEquals(1, count($instructions), 'une seule instruction');
-		$this->assertEquals(['#amap-membership-request-form', 'outerHtml'], [$instructions[0][1], $instructions[0][2][0][0]], 'qui remplace le formulaire');
+		$this->assertEquals([
+			['#amap-membership-request-form', 'outerHtml'],
+			['#amap-membership-request-form', 'scrollTo']
+		], array_map(fn(array $instruction) => [$instruction[1], $instruction[2][0][0]], $instructions), 'la réponse remplace le formulaire, puis ramène l\'écran sur la confirmation');
 
 		$document = new \DOMDocument();
 		$document->loadHTML('<?xml encoding="UTF-8"><body>'.$instructions[0][2][0][1][0].'</body>', LIBXML_NOERROR);
@@ -608,9 +675,14 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 
 		$this->assertFalse(MembershipRequestLib::isEmailLimitReached($eStructure), 'la première demande du jour prévient le bureau');
 
+		// Chaque demande vient ici d'un foyer et d'un poste différents : le plafond par poste, que
+		// `testOneConnectionSendsABoundedNumberOfRequests()` éprouve, se remet à zéro avant chacune.
 		for($received = MembershipRequestLib::countTodayByAmap($eStructure); $received < MembershipRequestLib::EMAIL_LIMIT_PER_DAY; $received++) {
+			\user\ThrottleLib::clear(MembershipRequestLib::THROTTLE_SCOPE, getIp());
 			$this->receive($eStructure, ['email' => 'zztest.file'.$received.'@example.org']);
 		}
+
+		\user\ThrottleLib::clear(MembershipRequestLib::THROTTLE_SCOPE, getIp());
 
 		$this->assertEquals(MembershipRequestLib::EMAIL_LIMIT_PER_DAY, MembershipRequestLib::countTodayByAmap($eStructure), 'la file du jour atteint le plafond');
 		$this->assertFalse(MembershipRequestLib::isEmailLimitReached($eStructure), 'la dernière demande sous le plafond prévient encore');
@@ -634,7 +706,7 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 
 		$eMembershipRequest = $this->receive($eStructure);
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id']]), 'le bureau accepte');
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => (string)$eMembershipRequest['amount']]), 'le bureau accepte');
 
 		$eMembershipRequest = MembershipRequestLib::getById($eMembershipRequest['id']);
 
@@ -649,7 +721,7 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 		$this->assertEquals(25.0, $eMembership['amount'], 'au montant annoncé au foyer, pas à celui des réglages du jour');
 
 		$this->assertFalse($eMembershipRequest->acceptAccept(), 'une demande tranchée ne se retranche pas');
-		$this->assertEquals([\FailAction::class, 'MembershipRequest::status.answered'], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id']]), 'et l\'action le refuse par l\'alerte de la demande tranchée');
+		$this->assertEquals([\FailAction::class, 'MembershipRequest::status.answered'], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => (string)$eMembershipRequest['amount']]), 'et l\'action le refuse par l\'alerte de la demande tranchée');
 
 		$this->assertEquals([25.0], ConfigurationLib::readByStructure($eStructure)['cMembershipPrice']->getColumn('amount'), 'les réglages n\'ont pas bougé');
 
@@ -667,7 +739,7 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 		}
 
 		$eStructure = $this->getStructure($this->amap);
-		$this->configure($eStructure, fields: []);
+		$this->configure($eStructure, features: ['form', 'membership'], fields: []);
 
 		$eMembershipRequest = $this->receive($eStructure);
 
@@ -684,7 +756,7 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 		$eMembershipRequestAccept = MembershipRequestLib::getById($eMembershipRequest['id']);
 		$eMembershipRequestAccept['eConfiguration'] = $eConfiguration;
 		$eMembershipRequestAccept['origin'] = NULL;
-		MembershipRequestLib::fillMembershipCovered($eMembershipRequestAccept['amap'], new \Collection([$eMembershipRequestAccept]));
+		MembershipRequestLib::prepareCollection(new \Collection([$eMembershipRequestAccept]), $eConfiguration);
 
 		$panel = new MembershipRequestUi()->accept($eMembershipRequestAccept, $eConfiguration, 0, 1, new \Collection())->body;
 
@@ -700,7 +772,7 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 		$eMembershipRequestAccept = MembershipRequestLib::getById($eMembershipRequest['id']);
 		$eMembershipRequestAccept['eConfiguration'] = $eConfiguration;
 		$eMembershipRequestAccept['origin'] = NULL;
-		MembershipRequestLib::fillMembershipCovered($eMembershipRequestAccept['amap'], new \Collection([$eMembershipRequestAccept]));
+		MembershipRequestLib::prepareCollection(new \Collection([$eMembershipRequestAccept]), $eConfiguration);
 
 		$panel = new MembershipRequestUi()->accept($eMembershipRequestAccept, $eConfiguration, 0, 1, new \Collection())->body;
 
@@ -715,6 +787,151 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 		$eMembership = MembershipLib::getById(MembershipRequestLib::getById($eMembershipRequest['id'])['membership']['id']);
 
 		$this->assertEquals([9.0, 'Tarif réduit'], [$eMembership['amount'], $eMembership['priceName']], 'l\'adhésion ne prend pas le tarif que le bureau a choisi');
+
+	}
+
+	/**
+	 * Le bug visé : la demande admet « 06.12.34.56.78 », la fiche client non, et le bureau ne peut plus
+	 * accepter la demande qu'il lit.
+	 */
+	public function testAPhoneWrittenWithSignsOpensTheFiche(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		foreach([
+			'zztest.points@example.org' => ['06.39.98.03.04', '06 39 98 03 04'],
+			'zztest.tirets@example.org' => ['06-39 - 98/03/04', '06 39 98 03 04'],
+			'zztest.indicatif@example.org' => [' +33 6.39.98.03.04 ', '+33 6 39 98 03 04'],
+			// Une espace insécable, celle d'un numéro collé depuis une page
+			'zztest.insecable@example.org' => ["06\u{00A0}39\u{00A0}98\u{00A0}03\u{00A0}04", '06 39 98 03 04']
+		] as $email => [$phone, $phoneExpected]) {
+
+			$eMembershipRequest = $this->receive($eStructure, ['email' => $email, 'phone' => $phone]);
+
+			$this->assertEquals($phoneExpected, $eMembershipRequest['phone'], 'la demande ne garde pas les chiffres de « '.$phone.' » séparés par des espaces');
+			$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id']]), 'le bureau ne peut pas accepter la demande qui a donné « '.$phone.' »');
+			$this->assertEquals($phoneExpected, $this->customerPhone($eStructure, $eMembershipRequest), 'la fiche ne porte pas le numéro de la demande');
+
+		}
+
+	}
+
+	/** Le bug visé : un texte, deux chiffres ou deux cents chiffres passent pour un numéro. */
+	public function testAPhoneThatIsNotANumberIsRefusedOnItsField(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: []);
+
+		foreach(['voir mon e-mail', '+33 (0)6 39 98 03 04', '06 39 98 03 04 poste 2', '06', '12345', '1234567890123456', str_repeat('0', 203), '0639+980304', '...'] as $phone) {
+			$this->assertEquals([['MembershipRequest::phone.format', 'phone']], $this->refusals(['phone' => $phone]), 'le numéro « '.$phone.' » n\'est pas refusé sur son champ');
+		}
+
+		$this->assertTrue(str_contains(AlertUi::getError('MembershipRequest::phone.format') ?? '', '06 12 34 56 78'), 'le refus ne montre pas la forme attendue');
+		$this->assertEquals(0, $this->countRequests($eStructure), 'une demande refusée est écrite');
+
+		// Les deux bornes de l'intervalle passent, sans quoi les refus ci-dessus ne prouveraient rien.
+		foreach(['zztest.court@example.org' => '123456', 'zztest.long@example.org' => '+123456789012345'] as $email => $phone) {
+			$this->assertEquals($phone, $this->receive($eStructure, ['email' => $email, 'phone' => $phone])['phone'], 'le numéro « '.$phone.' » est refusé');
+		}
+
+	}
+
+	/**
+	 * Le foyer que l'AMAP connait déjà donne un numéro au formulaire : l'acceptation l'écrit sur sa fiche,
+	 * et son panneau montre les deux quand ils diffèrent. Le bug visé : le numéro est demandé, puis perdu.
+	 */
+	public function testThePhoneOfTheRequestReachesTheKnownFiche(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$eConfiguration = $this->configure($eStructure, fields: []);
+
+		foreach([
+			// Le numéro de la fiche, celui de la demande, celui que la fiche garde, ce que le panneau en montre
+			'zztest.sans@example.org' => [NULL, '06.39.98.03.04', '06 39 98 03 04', ['06 39 98 03 04']],
+			'zztest.autre@example.org' => ['06 39 98 11 11', '06 39 98 22 22', '06 39 98 22 22', ['06 39 98 22 22', '06 39 98 11 11']],
+			'zztest.meme@example.org' => ['0639983333', '06 39 98 33 33', '0639983333', []]
+		] as $email => [$phoneBefore, $phone, $phoneAfter, $phonesPanel]) {
+
+			$eCustomer = $this->createCustomer($eStructure, 'Adèle', $email);
+
+			if($phoneBefore !== NULL) {
+				$this->inStructure($eStructure, function() use($eCustomer, $phoneBefore) {
+					$eCustomer['phone'] = $phoneBefore;
+					\selling\CustomerLib::update($eCustomer, ['phone']);
+				});
+			}
+
+			$eMembershipRequest = $this->receive($eStructure, ['firstName' => 'Adèle', 'email' => $email, 'phone' => $phone]);
+			$eMembershipRequestPanel = $this->acceptPanel($eMembershipRequest);
+
+			foreach([
+				'le panneau' => new MembershipRequestUi()->accept($eMembershipRequestPanel, $eConfiguration, 1, 1, new \Collection()),
+				'le panneau du lot' => $this->acceptCollectionPanel($eMembershipRequest)
+			] as $name => $panel) {
+				preg_match_all('/06[0-9 ]{8,12}/', strip_tags($panel->body), $matches);
+				$this->assertEquals($phonesPanel, array_map(trim(...), $matches[0]), $name.' ne montre pas les numéros de '.$email);
+			}
+
+			$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id']]), 'témoin : le bureau n\'accepte pas la demande de '.$email);
+			$this->assertEquals($eCustomer['id'], $this->customerOf($eMembershipRequest)['id'], 'témoin : la demande n\'est pas acceptée sur la fiche de '.$email);
+			$this->assertEquals($phoneAfter, $this->customerPhone($eStructure, $eMembershipRequest), 'la fiche de '.$email.' ne porte pas le bon numéro');
+
+		}
+
+	}
+
+	/** Le bug visé : « 9223372036854775807 personne » ou « -3 personne » se lisent chez le bureau. */
+	public function testTheHouseholdIsCountedBetweenOneAndNinetyNine(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: [MembershipRequest::FIELD_ADDRESS, MembershipRequest::FIELD_HOUSEHOLD]);
+
+		foreach(['-3', '100', '9223372036854775807', '99999999999999999999'] as $household) {
+			$this->assertEquals([['MembershipRequest::fields.household', 'fields[household]']], $this->refusals(['fields' => ['household' => $household]]), 'un ménage de '.$household.' n\'est pas refusé sur son champ');
+		}
+
+		$this->assertTrue(str_contains(AlertUi::getError('MembershipRequest::fields.household') ?? '', '99'), 'le refus ne dit pas combien de personnes sont admises');
+		$this->assertEquals(0, $this->countRequests($eStructure), 'une demande refusée est écrite');
+
+		foreach(['zztest.seul@example.org' => '1', 'zztest.nombreux@example.org' => '99'] as $email => $household) {
+			$this->assertEquals((int)$household, $this->receive($eStructure, ['email' => $email, 'fields' => ['household' => $household]])->getField(MembershipRequest::FIELD_HOUSEHOLD), 'un ménage de '.$household.' est refusé');
+		}
+
+	}
+
+	/** Le bug visé : une adresse de trois mille caractères remplit la liste des demandes. */
+	public function testTheAddressStaysTheLengthOfAnAddress(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+		$this->configure($eStructure, fields: [MembershipRequest::FIELD_ADDRESS, MembershipRequest::FIELD_HOUSEHOLD]);
+
+		$this->assertEquals([['MembershipRequest::fields.address', 'fields[address]']], $this->refusals(['fields' => ['address' => str_repeat('é', MembershipRequest::ADDRESS_MAX + 1)]]), 'l\'adresse trop longue n\'est pas refusée sur son champ');
+		$this->assertTrue(str_contains(AlertUi::getError('MembershipRequest::fields.address') ?? '', (string)MembershipRequest::ADDRESS_MAX), 'le refus ne dit pas la longueur admise');
+
+		$address = str_repeat('é', MembershipRequest::ADDRESS_MAX);
+
+		$this->assertEquals($address, $this->receive($eStructure, ['fields' => ['address' => $address]])->getField(MembershipRequest::FIELD_ADDRESS), 'l\'adresse de la longueur admise est refusée');
 
 	}
 
@@ -741,8 +958,7 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 
 		$eMembership = MembershipLib::getNew($eStructure, $eCustomer);
 		$eMembership['amount'] = NULL;
-		$eMembership['startAt'] = MembershipLib::getDefaultStartAt($eCustomer);
-		$eMembership['endAt'] = MembershipLib::getDefaultEndAt($eConfiguration, $eMembership['startAt']);
+		[$eMembership['startAt'], $eMembership['endAt']] = MembershipLib::getDefaultPeriod($eConfiguration, $eCustomer, \Clock::date());
 
 		MembershipLib::create($eMembership);
 
@@ -765,6 +981,13 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 		$this->configure($eStructure, fields: []);
 
 		$eMembershipRequest = $this->receive($eStructure);
+
+		$action = $this->executePageAction('amap/membershipRequest:refuse', ['id' => $eMembershipRequest['id']], 'GET');
+		$panel = new MembershipRequestUi()->refuse(new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)->e)->body;
+
+		$this->assertTrue(str_contains($panel, '<b>Camille zzTest D3</b> recevra un e-mail lui annonçant que le bureau ne peut pas donner suite à sa demande.'), 'le panneau de refus tait l\'e-mail qui part à la personne');
+		$this->assertTrue(str_contains($panel, 'Sans message, elle reçoit le refus sans explication.'), 'le panneau de refus ne dit pas ce que la personne reçoit sans message');
+		$this->assertTrue(str_contains($panel, 'vous ne pourrez pas la rouvrir'), 'le panneau de refus ne dit pas que le refus est définitif');
 
 		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doRefuse', [
 			'id' => $eMembershipRequest['id'],
@@ -996,6 +1219,56 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 
 	}
 
+	/** Une personne revenue a deux demandes acceptées sous une même fiche : le bureau ne la lit qu'une fois, au plus près. */
+	public function testAReturningMemberIsNamedOnceInTheHousehold(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eStructure = $this->getStructure($this->amap);
+
+		$this->configure($eStructure, fields: [MembershipRequest::FIELD_ADDRESS]);
+
+		$julien = fn(string $address) => ['firstName' => 'Julien', 'lastName' => 'zzTest Foyer', 'email' => 'zztest.julien@example.org', 'fields' => ['address' => $address]];
+
+		$eMembershipRequestFirst = $this->receive($eStructure, $julien('3 rue des Lilas'));
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequestFirst['id']]), 'témoin : la première demande est refusée');
+
+		$eCustomer = MembershipRequestLib::getById($eMembershipRequestFirst['id'])['customer'];
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/customer:doRetire', ['id' => $eCustomer['id'], 'notify' => 0, 'origin' => '']), 'témoin : la sortie est refusée');
+
+		// Il revient sous une autre adresse : cette demande ne ressemble plus à celle de Clara que par le nom.
+		$eMembershipRequestAgain = $this->receive($eStructure, $julien('12 chemin Vert'));
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequestAgain['id']]), 'témoin : la seconde demande est refusée');
+		$this->assertTrue(MembershipRequestLib::getById($eMembershipRequestAgain['id'])['customer']->is($eCustomer), 'témoin : le retour a créé une autre fiche');
+
+		$eMembershipRequestClara = $this->receive($eStructure, ['firstName' => 'Clara', 'lastName' => 'zzTest Foyer', 'email' => 'zztest.clara@example.org', 'fields' => ['address' => '3 rue des Lilas']]);
+		$eMembershipRequestMarc = $this->receive($eStructure, ['firstName' => 'Marc', 'lastName' => 'zzTest Foyer', 'email' => 'zztest.marc@example.org', 'fields' => ['address' => '1 place Verte']]);
+
+		$cMembershipRequest = MembershipRequestLib::getByAmap($eStructure, MembershipRequest::WAITING);
+
+		MembershipRequestLib::fillHouseholds($eStructure, $cMembershipRequest);
+
+		$named = function(MembershipRequest $e) use($cMembershipRequest, $eCustomer): array {
+
+			$eMembershipRequest = $cMembershipRequest->find(fn(MembershipRequest $eMembershipRequest) => $eMembershipRequest->is($e))->first();
+
+			return array_map(
+				fn(string $property) => array_values($eMembershipRequest[$property]->find(fn(MembershipRequest $eMembershipRequestNamed) => $eMembershipRequestNamed['customer']->is($eCustomer))->getIds()),
+				['cMembershipRequestHousehold', 'cMembershipRequestSameName', 'cMembershipRequestSameAddress']
+			);
+
+		};
+
+		$this->assertEquals([[$eMembershipRequestFirst['id']], [], []], $named($eMembershipRequestClara), 'Clara habite avec Julien, qui se lit deux fois ou seulement par son nom');
+		$this->assertEquals([[], [$eMembershipRequestAgain['id']], []], $named($eMembershipRequestMarc), 'Marc porte le nom de Julien, qui se lit deux fois ou par sa plus ancienne demande');
+
+	}
+
 	public function testTheSettingsPageWritesTheCapacity(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -1141,6 +1414,38 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 
 	}
 
+	/** Les refus du formulaire public posté avec ces champs, chacun avec le champ où il s'affiche. */
+	private function refusals(array $fields): array {
+
+		$action = $this->executePageAction($this->pathCreate(), $this->input($fields));
+
+		if($action instanceof \FailAction === FALSE) {
+			return [];
+		}
+
+		return array_map(fn(array $fail) => [$fail[1], $fail[3]], $action->getFailWatch()->get());
+
+	}
+
+	private function customerOf(MembershipRequest $eMembershipRequest): \selling\Customer {
+		return MembershipRequestLib::getById($eMembershipRequest['id'], ['customer'])['customer'];
+	}
+
+	/** Le numéro que porte la fiche née de la demande, ou qui l'a reçue. */
+	private function customerPhone(\structure\Structure $eStructure, MembershipRequest $eMembershipRequest): ?string {
+		return $this->inStructure($eStructure, fn() => \selling\CustomerLib::getById($this->customerOf($eMembershipRequest)['id'])['phone']);
+	}
+
+	/** Le panneau du lot, rendu sur ce que sa page prépare. */
+	private function acceptCollectionPanel(MembershipRequest $eMembershipRequest): \Panel {
+
+		$action = $this->executePageAction('amap/membershipRequest:acceptCollection', ['ids' => [$eMembershipRequest['id']]], 'GET');
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+
+		return new MembershipRequestUi()->acceptCollection($data->c, $data->cMembershipRequest, $data->c->first()['eConfiguration'], $data->households, 1);
+
+	}
+
 	private function countRequests(\structure\Structure $eStructure): int {
 
 		return MembershipRequest::model()
@@ -1154,7 +1459,7 @@ class MembershipRequestTest extends MembershipRequestFixtureTest {
 
 		$e = MembershipRequestLib::getById($eMembershipRequest['id'])->merge(['origin' => NULL]);
 
-		MembershipRequestLib::fillMembershipCovered($e['amap'], new \Collection([$e]));
+		MembershipRequestLib::prepareCollection(new \Collection([$e]), ConfigurationLib::readByStructure($e['amap']));
 
 		return $e;
 

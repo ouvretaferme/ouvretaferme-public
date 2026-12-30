@@ -76,11 +76,69 @@ class ReviewMailTest extends LearningReviewFixtureTest {
 			$cDateEnrollment[$eDateEnrollment['id']] = $eDateEnrollment;
 		}
 
+		// L'envoi n'a pas d'ordre
+		$reviewable = DateEnrollmentLib::getReviewableAmong($cDateEnrollment)->getIds();
+		sort($reviewable);
+
 		$this->assertEquals(
 			[$lines['hier']['id'], $lines['avant-hier']['id']],
-			DateEnrollmentLib::getReviewableAmong($cDateEnrollment)->getIds(),
+			$reviewable,
 			'hier et avant-hier seulement, écartés : '.implode(', ', array_keys(array_slice($lines, 2)))
 		);
+
+		$this->assertEquals($mail, $this->getLastMail(), 'aucun e-mail écrit en base');
+
+	}
+
+	/**
+	 * L'invitation laisse une personne dont l'absence est notée, que l'avis refuserait. En émargement électronique, personne
+	 * n'est absent tant qu'une demi-journée se signe encore.
+	 */
+	public function testReviewableAbsent(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$mail = $this->getLastMail();
+
+		[$eCourse] = $this->seedCatalog();
+
+		$reviewable = fn(DateEnrollment ...$lines): array => DateEnrollmentLib::getReviewableAmong(new \Collection(array_column(array_map(fn(DateEnrollment $eDateEnrollment) => [$eDateEnrollment['id'], $this->getLine($eDateEnrollment['id'])], $lines), 1, 0)))->getIds();
+
+		$eDate = $this->createDate($eCourse, 10);
+		$eDateEnrollmentPresent = $this->enrollPublicConfirmed($eDate, 'zztest.avis-pointee@example.org');
+		$eDateEnrollmentAbsent = $this->enrollPublicConfirmed($eDate, 'zztest.avis-non-pointee@example.org');
+		$this->moveDate($eDate, -1);
+
+		$this->assertEquals([$eDateEnrollmentPresent['id'], $eDateEnrollmentAbsent['id']], $reviewable($eDateEnrollmentPresent, $eDateEnrollmentAbsent), 'sans appel, les deux');
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('learning/dateEnrollment:doAttend', ['id' => (string)$eDateEnrollmentPresent['id']]), 'décor : une personne pointée');
+
+		$this->assertEquals([$eDateEnrollmentPresent['id']], $reviewable($eDateEnrollmentPresent, $eDateEnrollmentAbsent), 'l\'appel fait, la seule pointée');
+
+		$this->withSigning(function() use($eCourse, $reviewable): void {
+
+			$eDate = $this->createDate($eCourse, 1);
+			$eDateEnrollmentSigned = $this->enrollPublicConfirmed($eDate, 'zztest.avis-signee@example.org');
+			$eDateEnrollmentMissed = $this->enrollPublicConfirmed($eDate, 'zztest.avis-manquee@example.org');
+
+			$this->switchElectronic($eDate);
+
+			[$day, $dayNext] = [$this->day(1), $this->day(2)];
+
+			$this->setClock($day.' 09:30:00');
+			$this->signHalf($eDateEnrollmentSigned, $day, DateSignature::MORNING);
+
+			$this->setClock($dayNext.' 10:00:00');
+
+			$this->assertEquals([$eDateEnrollmentSigned['id'], $eDateEnrollmentMissed['id']], $reviewable($eDateEnrollmentSigned, $eDateEnrollmentMissed), 'l\'émargement ouvert, les deux');
+
+			$this->closeSigning($eDate);
+
+			$this->assertEquals([$eDateEnrollmentSigned['id']], $reviewable($eDateEnrollmentSigned, $eDateEnrollmentMissed), 'clos, la seule qui a signé');
+
+		});
 
 		$this->assertEquals($mail, $this->getLastMail(), 'aucun e-mail écrit en base');
 

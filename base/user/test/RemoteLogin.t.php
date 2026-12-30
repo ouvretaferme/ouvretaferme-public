@@ -141,7 +141,7 @@ class RemoteLoginTest extends \dev\TransactionTest {
 
 	public function testLogInAbsentAccount(): void {
 
-		$this->assertFalse(RemoteLoginLib::logIn(new User()), 'un compte que l\'instance ne connait pas n\'entre pas, sans rien lever');
+		$this->assertFalse(RemoteLoginLib::logIn(new User(), self::ORIGIN), 'un compte que l\'instance ne connait pas n\'entre pas, sans rien lever');
 		$this->assertTrue(ConnectionLib::getOnline()->empty(), 'personne n\'est connecté');
 
 	}
@@ -152,7 +152,7 @@ class RemoteLoginTest extends \dev\TransactionTest {
 
 		UserSetting::$admin[] = $eUser['id'];
 
-		$this->assertFalse(RemoteLoginLib::logIn($eUser), 'un administrateur n\'entre pas sans mot de passe');
+		$this->assertFalse(RemoteLoginLib::logIn($eUser, self::ORIGIN), 'un administrateur n\'entre pas sans mot de passe');
 		$this->assertTrue(ConnectionLib::getOnline()->empty(), 'personne n\'est connecté');
 
 	}
@@ -168,7 +168,7 @@ class RemoteLoginTest extends \dev\TransactionTest {
 			return;
 		}
 
-		$this->assertFalse(RemoteLoginLib::logIn($eUser), 'un compte banni n\'entre pas');
+		$this->assertFalse(RemoteLoginLib::logIn($eUser, self::ORIGIN), 'un compte banni n\'entre pas');
 		$this->assertTrue(ConnectionLib::getOnline()->empty(), 'personne n\'est connecté');
 
 	}
@@ -178,7 +178,7 @@ class RemoteLoginTest extends \dev\TransactionTest {
 		$eUser = $this->createUser('suspendu');
 		$eUser['status'] = User::SUSPENDED;
 
-		$this->assertFalse(RemoteLoginLib::logIn($eUser), 'un compte suspendu n\'entre pas');
+		$this->assertFalse(RemoteLoginLib::logIn($eUser, self::ORIGIN), 'un compte suspendu n\'entre pas');
 		$this->assertTrue(ConnectionLib::getOnline()->empty(), 'personne n\'est connecté');
 
 	}
@@ -187,7 +187,7 @@ class RemoteLoginTest extends \dev\TransactionTest {
 
 		$eUser = $this->createUser('accepte');
 
-		$this->assertTrue(RemoteLoginLib::logIn($eUser), 'un compte actif entre');
+		$this->assertTrue(RemoteLoginLib::logIn($eUser, self::ORIGIN), 'un compte actif entre');
 		$this->assertTrue(ConnectionLib::getOnline()->is($eUser), 'son compte est connecté');
 
 	}

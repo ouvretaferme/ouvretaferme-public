@@ -75,7 +75,7 @@ Class ArchiveDocumentLib extends ArchiveDocumentCrud {
 		self::getIncomeStatementSubLine($document, $values['incomes']['financial'], $values['expenses']['financial'], $cAccount);
 		self::getIncomeStatementSubTotal($document, $totalsIncomes['financial'], $totalsExpenses['financial'], 'financial');
 		self::getIncomeStatementSubLine($document, $values['incomes']['exceptional'], $values['expenses']['exceptional'], $cAccount);
-		self::getIncomeStatementSubTotal($document, $totalsIncomes['exceptional'], $totalsExpenses['exceptional'], 'financial');
+		self::getIncomeStatementSubTotal($document, $totalsIncomes['exceptional'], $totalsExpenses['exceptional'], 'exceptional');
 
 		return $document;
 
@@ -184,6 +184,15 @@ Class ArchiveDocumentLib extends ArchiveDocumentCrud {
 			return self::generateBalanceSheetModel($eFinancialYear, $model, $sheet);
 		}
 
+		return self::getBalanceSheetDocument($eFinancialYear, $balanceSheetData, $totals);
+
+	}
+
+	/**
+	 * La présentation d'un bilan compte par compte, sur dix colonnes, sans modèle.
+	 */
+	public static function getBalanceSheetDocument(FinancialYear $eFinancialYear, array $balanceSheetData, array $totals): array {
+
 		$cAccount = \account\AccountLib::getAll(new \Search(['financialYear' => $eFinancialYear]));
 
 		$document = [
@@ -267,16 +276,7 @@ Class ArchiveDocumentLib extends ArchiveDocumentCrud {
 			$sheet[\overview\BalanceSheetModelLib::LIABILITIES]
 		));
 
-		// Le libellé du plan de l'exercice archivé, et à défaut celui du plan du dernier exercice : un exercice
-		// repris ou ancien peut porter au bilan un compte que son plan n'a pas
-		$cAccount = \account\AccountLib::deferred(\structure\Structure::getConnected(), $eFinancialYear)
-			->find(fn($e) => in_array($e['class'], $classes));
-
-		$classesMissing = array_filter($classes, fn($class) => $cAccount->offsetExists($class) === FALSE);
-
-		if($classesMissing !== []) {
-			$cAccount->appendCollection(\account\AccountLib::askByClasses($classesMissing));
-		}
+		$cAccount = \account\AccountLib::askByClasses($classes, $eFinancialYear);
 
 		$lines = [];
 		$totals = [];
@@ -356,86 +356,54 @@ Class ArchiveDocumentLib extends ArchiveDocumentCrud {
 
 		while(count($assets) > 0 or count($liabilities) > 0) {
 
-			$asset = array_shift($assets);
-			$liability = array_shift($liabilities);
-			$currentLine = [];
-
-			if($asset !== null) {
-
-				if($asset['description'] ?? NULL) {
-
-					if($cAccount->offsetExists((int)trim($asset['class'], '0'))) {
-						$class = encode(ucfirst(mb_strtolower($cAccount[(int)trim($asset['class'], '0')]['description'], 'UTF-8')));
-					} else {
-						$libelle = encode(ucfirst(mb_strtolower($asset['description'], 'UTF-8')));
-					}
-
-				} else {
-
-					$eAccount = $cAccount->find(fn($e) => $e['class'] === $asset['class'], limit: 1, default: new \account\Account());
-					if($eAccount->empty()) {
-						$eAccount = $cAccount->find(fn($e) => $e['class'] === substr($asset['class'], 0, 2), limit: 1, default: new \account\Account());
-					}
-
-					$class = $eAccount['class'];
-					$libelle = encode(ucfirst(mb_strtolower($eAccount['description'], 'UTF-8')));
-
-				}
-
-				$currentLine[] = $asset['class'];
-				$currentLine[] = $libelle;
-				$currentLine[] = \util\TextUi::csvNumber($asset['currentBrut'], 0);
-				$currentLine[] = \util\TextUi::csvNumber($asset['currentDepreciation'] ?? 0, 0);
-				$currentLine[] = \util\TextUi::csvNumber($asset['currentNet'], 0);
-
-			} else {
-
-				$currentLine[] = '';
-				$currentLine[] = '';
-				$currentLine[] = '';
-				$currentLine[] = '';
-				$currentLine[] = '';
-
-			}
-
-			if($liability !== null) {
-
-				if($liability['description'] ?? NULL) {
-					if($cAccount->offsetExists((int)trim($liability['class'], '0'))) {
-						$class = encode(ucfirst(mb_strtolower($cAccount[(int)trim($liability['class'], '0')]['description'], 'UTF-8')));
-					} else {
-						$libelle = encode(ucfirst(mb_strtolower($liability['description'], 'UTF-8')));
-					}
-				} else {
-
-					$eAccount = $cAccount->find(fn($e) => $e['class'] === $liability['class'], limit: 1, default: new \account\Account());
-					if($eAccount->empty()) {
-						$eAccount = $cAccount->find(fn($e) => $e['class'] === substr($liability['class'], 0, 2), limit: 1, default: new \account\Account());
-					}
-
-					$class = $eAccount['class'];
-					$libelle = encode(ucfirst(mb_strtolower($eAccount['description'], 'UTF-8')));
-
-				}
-
-				$currentLine[] = $class;
-				$currentLine[] = $libelle;
-				$currentLine[] = \util\TextUi::csvNumber($liability['currentBrut'], 0);
-				$currentLine[] = \util\TextUi::csvNumber($liability['currentDepreciation'] ?? 0, 0);
-				$currentLine[] = \util\TextUi::csvNumber($liability['currentNet'], 0);
-
-			} else {
-
-				$currentLine[] = '';
-				$currentLine[] = '';
-				$currentLine[] = '';
-				$currentLine[] = '';
-				$currentLine[] = '';
-			}
-
-			$document[] = $currentLine;
+			$document[] = array_merge(
+				self::getBalanceSheetSubLine(array_shift($assets), $cAccount),
+				self::getBalanceSheetSubLine(array_shift($liabilities), $cAccount)
+			);
 
 		}
+
+	}
+
+	/**
+	 * Les cinq cellules d'un côté du bilan, vides quand ce côté n'a plus de ligne. Un compte détaillé prend le libellé du
+	 * plan, à défaut celui que la ligne porte ; une classe absente du plan prend celui de ses deux premiers
+	 * chiffres. Le numéro est toujours celui de la ligne, jamais celui du compte qui lui prête son libellé.
+	 */
+	private static function getBalanceSheetSubLine(?array $line, \Collection $cAccount): array {
+
+		if($line === NULL) {
+			return ['', '', '', '', ''];
+		}
+
+		$class = (string)$line['class'];
+		$find = fn(string $class) => $cAccount->find(fn($e) => $e['class'] === $class, limit: 1, default: new \account\Account());
+
+		if(($line['description'] ?? '') !== '') {
+
+			$eAccount = $find(rtrim($class, '0'));
+			$description = $eAccount->notEmpty() ? $eAccount['description'] : $line['description'];
+
+		} else {
+
+			$eAccount = $find($class);
+
+			if($eAccount->empty()) {
+				$eAccount = $find(substr($class, 0, 2));
+			}
+
+			$description = $eAccount->notEmpty() ? $eAccount['description'] : '';
+
+		}
+
+		return [
+			$class,
+			ucfirst(mb_strtolower($description, 'UTF-8')),
+			\util\TextUi::csvNumber($line['currentBrut'], 0),
+			\util\TextUi::csvNumber($line['currentDepreciation'] ?? 0, 0),
+			\util\TextUi::csvNumber($line['currentNet'], 0),
+		];
+
 	}
 
 	private static function generateAssets(FinancialYear $eFinancialYear, string $from, string $to): array {
@@ -583,7 +551,8 @@ Class ArchiveDocumentLib extends ArchiveDocumentCrud {
 	/**
 	 * Le livre-journal des recettes d'une année civile, une ligne par recette, les sections de
 	 * l'écran mises bout à bout : la catégorie de revenu ouvre chaque ligne, et le mode de règlement
-	 * n'y est jamais vide, alors que le PDF ne le montre qu'en non commercial.
+	 * n'y est jamais vide, alors que le PDF ne le montre qu'en non commercial. Les ventes à retirer de la recette
+	 * agricole (`\journal\IncomeBookLib::getCollectedLater()`) ferment le livre, en négatif et à la date de leur encaissement.
 	 */
 	private static function generateIncomeBook(int $year): array {
 
@@ -608,6 +577,20 @@ Class ArchiveDocumentLib extends ArchiveDocumentCrud {
 				];
 
 			}
+
+		}
+
+		foreach($book['collectedLater']['payments'] ?? [] as ['eOperation' => $eOperation, 'paidAt' => $paidAt, 'amount' => $amount]) {
+
+			$document[] = [
+				\journal\IncomeBookUi::getCollectedLaterName($year),
+				\util\DateUi::numeric($paidAt),
+				$eOperation['document'],
+				$eOperation['description'],
+				$eOperation['thirdParty']->notEmpty() ? $eOperation['thirdParty']['name'] : '',
+				'',
+				\util\TextUi::csvNumber(-$amount),
+			];
 
 		}
 

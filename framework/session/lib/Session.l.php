@@ -60,7 +60,7 @@ class SessionLib {
 	private static bool $tabEnabled = FALSE;
 
 	protected static ?\Cache $cache = NULL;
-	protected static string $cachePrefix = 'session-';
+	private const CACHE_PREFIX = 'session-';
 
 	/**
 	 * Has session been regenerated ?
@@ -89,13 +89,18 @@ class SessionLib {
 	/**
 	 * Rend le processus sans session, pour la passe de tests : une écriture de session faite en ligne de commande
 	 * crée `$_SESSION` sans cookie ni identifiant, et la classe de test suivante, qui joue une requête sans session,
-	 * en hériterait.
+	 * en hériterait. Celle qu'une page jouée par un test a ouverte se referme sans rien écrire.
 	 */
 	public static function reset(): void {
 
 		// PHP_SAPI vient du processus et non de la requête, comme pour Clock::set()
 		if(LIME_ENV !== ENV_DEV or PHP_SAPI !== 'cli' or \Route::getRequestedWith() !== 'cli') {
 			throw new \Exception('Session can only be reset by a test');
+		}
+
+		if(session_status() === PHP_SESSION_ACTIVE) {
+			session_abort();
+			session_id('');
 		}
 
 		unset($_SESSION);
@@ -212,7 +217,7 @@ class SessionLib {
 
 			session_set_save_handler(new SessionHandler());
 
-			register_shutdown_function('session_write_close');
+			register_shutdown_function(session_write_close(...));
 
 			if($domain === NULL or $path === NULL) {
 				$domain = self::getCookieDomain();
@@ -404,7 +409,7 @@ class SessionLib {
 	 * et compte pour étrangère. Une origine absente n'en est pas une : aucun navigateur ne l'omet sur une
 	 * méthode qui écrit, et un client hors navigateur n'emporte pas les cookies d'un visiteur.
 	 */
-	private static function isForeignOrigin(): bool {
+	public static function isForeignOrigin(): bool {
 
 		if(in_array(\Route::getRequestMethod(), self::SAFE_METHODS, TRUE)) {
 			return FALSE;
@@ -845,7 +850,7 @@ HTML;
 
 			self::notify('create', $sid);
 
-			self::getCache()->set(self::$cachePrefix.$sid, self::$content, self::REGENERATION * 2);
+			self::getCache()->set(self::CACHE_PREFIX.$sid, self::$content, self::REGENERATION * 2);
 			return TRUE;
 
 		} else {
@@ -864,7 +869,7 @@ HTML;
 			->whereSid($sid)
 			->delete();
 
-		self::getCache()->delete(self::$cachePrefix.$sid);
+		self::getCache()->delete(self::CACHE_PREFIX.$sid);
 
 		if($affected > 0) {
 			self::notify('delete', $sid);
@@ -882,7 +887,7 @@ HTML;
 			return FALSE;
 		}
 
-		if(self::getCache()->get(self::$cachePrefix.$sid) !== FALSE) {
+		if(self::getCache()->get(self::CACHE_PREFIX.$sid) !== FALSE) {
 			return TRUE;
 		}
 
@@ -898,7 +903,7 @@ HTML;
 	 */
 	public static function read(string $sid): string {
 
-		$result = self::getCache()->get(self::$cachePrefix.$sid);
+		$result = self::getCache()->get(self::CACHE_PREFIX.$sid);
 
 		if($result === FALSE) {
 
@@ -938,7 +943,7 @@ HTML;
 
 				self::$content = $eSession['content'];
 
-				self::getCache()->set(self::$cachePrefix.$sid, self::$content, self::REGENERATION * 2);
+				self::getCache()->set(self::CACHE_PREFIX.$sid, self::$content, self::REGENERATION * 2);
 
 				if($eSession['lastUpdate'] > self::REGENERATION) {
 
@@ -984,9 +989,9 @@ HTML;
 			->update($properties);
 
 		if($affected === 0) {
-			self::getCache()->delete(self::$cachePrefix.$sid);
+			self::getCache()->delete(self::CACHE_PREFIX.$sid);
 		} else {
-			self::getCache()->set(self::$cachePrefix.$sid, $content, self::REGENERATION);
+			self::getCache()->set(self::CACHE_PREFIX.$sid, $content, self::REGENERATION);
 		}
 
 		return TRUE;
@@ -1006,7 +1011,11 @@ HTML;
 			->whereSid($sid)
 			->delete();
 
-		self::getKillCache()->delete(self::$cachePrefix.$sid);
+		self::getKillCache()->delete(self::CACHE_PREFIX.$sid);
+
+		// Sous la transaction d'un appelant, une requête de la session visée peut relire la ligne que
+		// sa lecture voit encore et remettre la clé avant le commit : elle s'efface donc aussi après
+		Session::model()->afterCommit('session-kill-'.$sid, fn() => self::getKillCache()->delete(self::CACHE_PREFIX.$sid));
 
 		return TRUE;
 	}
@@ -1074,19 +1083,6 @@ HTML;
 
 	}
 
-	/**
-	 * Kill all active sessions
-	 */
-	public static function killAll(): void {
-
-		Session::model()
-			->all()
-			->delete();
-
-		self::getCache()->flush();
-
-	}
-
 	public static function getCache(): \Cache {
 
 		if(self::$cache === NULL) {
@@ -1099,10 +1095,6 @@ HTML;
 
 	public static function setCache(\Cache $cache): void {
 		self::$cache = $cache;
-	}
-
-	public static function setCachePrefix(string $prefix): void {
-		self::$cachePrefix = $prefix;
 	}
 
 }

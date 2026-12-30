@@ -18,11 +18,18 @@ class Sequence extends SequenceElement {
 		return ($this['status'] === Sequence::ACTIVE);
 	}
 
+	/**
+	 * Le membre, et le visiteur d'une ferme école, qui en consulte la production. Le groupe qui observe la production
+	 * d'une ferme n'ouvre pas ses itinéraires.
+	 */
 	public function canRead(): bool {
 
 		$this->expects(['structure']);
 
-		return $this['structure']->canWrite();
+		return (
+			$this['structure']->canWrite() or
+			$this['structure']->canSchool()
+		);
 
 	}
 
@@ -36,13 +43,9 @@ class Sequence extends SequenceElement {
 	public static function properties(\PropertyList $l): void {
 
 		$l->property('bedWidth')
-			->addAfterCast('required', function(?int &$bedWidth): bool {
+			->addAfterCast('required', function(?int &$bedWidth, \PropertyList $l): bool {
 
-				try {
-					$this->expects(['use']);
-				} catch(\Exception) {
-					return FALSE;
-				}
+				$l->skipIfInvalid('use');
 
 				$this->expects(['use']);
 
@@ -56,16 +59,13 @@ class Sequence extends SequenceElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('alleyWidth')
-			->addAfterCast('use', function(?int &$alleyWidth): bool {
+			->addAfterCast('use', function(?int &$alleyWidth, \PropertyList $l): bool {
 
-				try {
-					$this->expects(['use']);
-				} catch(\Exception) {
-					return FALSE;
-				}
+				$l->skipIfInvalid('use');
 
 				$this->expects(['use']);
 
@@ -75,7 +75,8 @@ class Sequence extends SequenceElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 		$l->property('plantsList')
 			->replaceCheck(function($plants): bool {
@@ -137,7 +138,8 @@ class Sequence extends SequenceElement {
 
 				return TRUE;
 
-			});
+			})
+			->refuseReplaced();
 
 	}
 

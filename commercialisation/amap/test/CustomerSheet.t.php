@@ -20,7 +20,8 @@ namespace amap;
  *    distribution n'en montre aucune, ni la fiche du second adhérent, la cagnotte étant celle du
  *    titulaire (CAG-04) ;
  * 6. un brouillon ne compte ni dans la colonne Contrats de la liste ni dans la tuile de la fiche ;
- * 7. le nombre de la tête de la liste est celui de la recherche.
+ * 7. le nombre de la tête de la liste est celui de la recherche ;
+ * 8. en carte, un contrat signé ne dit pas son état ; résilié ou en attente de résiliation, il le dit.
  *
  * Décor : `SubscriptionFixtureTest`. La saison part à trente jours, donc toutes ses dates sont à
  * venir ; une permanence passée se pose en reculant sa distribution.
@@ -202,18 +203,17 @@ class CustomerSheetTest extends SubscriptionFixtureTest {
 		$this->assertTrue($eCustomerRow['invite']->empty(), 'l\'adhérent jamais invité porte une invitation');
 		$this->assertTrue($this->row($cCustomer, $eCustomerWith)['user']->is($this->getUser($this->userEmployee)), 'le compte rattaché ne se lit pas');
 
-		// Sans compte, la liste offre une seule porte vers l'invitation : la roue de la liste n'en ajoute
-		// pas une seconde. Le test ne dit pas où la porte est posée, la marque qui suit l'adresse se voit
-		// dans Chrome.
+		// Sans compte, la liste offre deux portes vers l'invitation, chacune à sa largeur : la roue du bureau
+		// et le glissé du téléphone, où elle est cachée (`CustomerPhone`).
 		$html = $this->listHtml($data);
 
 		$this->assertEquals(
-			[1, 0],
+			[2, 0],
 			[
 				substr_count($html, 'href="'.CustomerUi::urlInvite($eCustomerWithout).'"'),
 				substr_count($html, 'href="'.CustomerUi::urlInvite($eCustomerWith).'"')
 			],
-			'la liste n\'offre pas l\'invitation une fois, et une seule, à qui n\'a pas de compte, ou l\'offre à qui en a un'
+			'la liste n\'offre pas l\'invitation une fois par largeur à qui n\'a pas de compte, ou l\'offre à qui en a un'
 		);
 
 	}
@@ -345,7 +345,51 @@ class CustomerSheetTest extends SubscriptionFixtureTest {
 		$this->assertEquals(round($eSubscriptionRead['amountDistribution'], 2), $eSubscriptionRead['deliveredAmount'], 'le montant livré est celui d\'un panier');
 		$this->assertEquals(1, $eSubscriptionRead['notCollected'], 'le panier que Ugo n\'a pas retiré, sur une feuille tenue, n\'est pas dit');
 
-		$this->assertTrue(new CustomerUi()->getOne($data->e, $data->duties) !== '', 'la fiche ne se rend pas avec ses contrats en cours et ses permanences');
+		$this->assertTrue(new CustomerUi()->getOne($data->e, $data->duties, $data->membershipCreate) !== '', 'la fiche ne se rend pas avec ses contrats en cours et ses permanences');
+
+	}
+
+	/** En carte, « Signée » se tait ; résiliée, ou signée avec une annulation demandée, l'état se lit. */
+	public function testACardSaysOnlyTheStateThatIsNotExpected(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$eCustomer = $this->customer($eStructureAmap, 'Will');
+
+		$eSubscription = $this->engage($eStructureAmap, $eContract, $eCustomer, $eProduct, $ePoint, $cDistribution);
+		$eSubscriptionCanceled = $this->engage($eStructureAmap, $this->contractOther($eStructureAmap, $eContract, $cDistribution, $eProduct), $eCustomer, $eProduct, $ePoint, $cDistribution);
+
+		SubscriptionLib::cancel(SubscriptionLib::getById($eSubscriptionCanceled['id'], Subscription::getSelection()), [
+			'endAt' => $this->getDeliveryDate($this->nth($cDistribution, 1)),
+			'canceledReason' => 'zzTest carte',
+			'canceledBy' => Subscription::PRODUCER,
+			'notify' => '0'
+		]);
+
+		$this->connect(self::USER);
+
+		$data = $this->sheetData($eCustomer);
+
+		$said = function(Subscription $eSubscription) use($data): bool {
+
+			$document = \Dom\HTMLDocument::createFromString(new CustomerUi()->getOneTabs($data->e, $data->duties), LIBXML_NOERROR);
+			$row = $document->querySelector('.amap-customer-subscriptions > .util-table-row:has(.util-table-stack-action > a[href="'.SubscriptionUi::urlCollectiveForCustomer($data->e['cSubscription'][$eSubscription['id']], $data->e).'"])');
+
+			return $row->querySelector('.badge')->parentElement->classList->contains('hide-md-down') === FALSE;
+
+		};
+
+		$this->assertEquals([FALSE, TRUE], [$said($eSubscription), $said($eSubscriptionCanceled)], 'la carte écrit « Signée », ou tait la résiliation');
+
+		$data->e['cSubscription'][$eSubscription['id']]['eSubscriptionRequestCancelWaiting'] = new SubscriptionRequest(['id' => 1, 'type' => SubscriptionRequest::CANCEL, 'createdAt' => \Clock::datetime(), 'subscription' => $data->e['cSubscription'][$eSubscription['id']]]);
+
+		$this->assertTrue($said($eSubscription), 'la carte tait l\'annulation que le producteur n\'a pas encore acceptée');
 
 	}
 
@@ -432,6 +476,22 @@ class CustomerSheetTest extends SubscriptionFixtureTest {
 
 		$this->assertTrue(str_contains($html, WalletUi::urlCredit($eCustomerWallet['eProducer'], $eCustomerWallet)), 'le bureau ne peut pas créditer la cagnotte depuis la fiche');
 
+		// La fiche dit la somme qui manque : un solde nul à côté se lirait comme le montant dû.
+		$balance = \util\TextUi::money(0.0);
+
+		$this->assertTrue(str_contains($html, 'Il manque'), 'témoin : la cagnotte vide couvre la prochaine livraison');
+		$this->assertFalse(str_contains($html, $balance), 'la fiche écrit un solde nul à côté de la somme qui manque');
+
+		// Une partie seulement de la prochaine livraison est créditée : il manque encore, et le solde se lit.
+		$this->connect($this->userProducer);
+		$this->executePage('amap/wallet:doCredit', ['id' => $eContract['producer']['id'], 'customer' => $customerProducer, 'amount' => '1', 'method' => $this->methodCash(), 'paidAt' => \Clock::date()]);
+		$this->connect(self::USER);
+
+		$html = new WalletUi()->getByMember($this->sheetData($eCustomer)->e['cCustomerWallet']);
+
+		$this->assertTrue(str_contains($html, 'Il manque'), 'témoin : un euro couvre la prochaine livraison');
+		$this->assertTrue(str_contains($html, '>'.\util\TextUi::money(1.0)), 'la fiche ne dit plus le solde qui reste');
+
 		// La cagnotte est celle du titulaire : le second adhérent tient la souscription sans elle.
 		$eCustomerSecond = $this->customer($eStructureAmap, 'Ulysse');
 		$this->second($eSubscription, $eCustomerSecond);
@@ -454,6 +514,9 @@ class CustomerSheetTest extends SubscriptionFixtureTest {
 
 		$eStructureAmap = $this->getStructure($this->amap);
 
+		// La configuration s'écrit avant la fiche, comme dans les autres décors : dans l'ordre inverse, deux tests s'interbloquent.
+		$this->features($eStructureAmap, ['membership']);
+
 		$eCustomer = $this->customer($eStructureAmap, 'Vera');
 
 		$eMembership = MembershipLib::getNew($eStructureAmap, $eCustomer);
@@ -461,8 +524,6 @@ class CustomerSheetTest extends SubscriptionFixtureTest {
 		$eMembership['startAt'] = $this->day(-10);
 		$eMembership['endAt'] = $this->day(300);
 		MembershipLib::create($eMembership);
-
-		$this->features($eStructureAmap, ['membership']);
 
 		$data = $this->sheetData($eCustomer);
 

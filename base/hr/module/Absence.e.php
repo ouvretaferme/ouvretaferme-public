@@ -163,28 +163,6 @@ class Absence extends AbsenceElement {
 
 	}
 
-	public static function isWeekAbsent(\Collection $cAbsence, string|array $weeks): Absence {
-
-		$intervals = [];
-
-		foreach((array)$weeks as $week) {
-			$intervals[] = [week_date_starts($week), week_date_ends($week)];
-		}
-
-		foreach($cAbsence as $eAbsence) {
-
-			foreach($intervals as [$start, $stop]) {
-				if($stop >= substr($eAbsence['from'], 0, 10) and $start <= substr($eAbsence['to'], 0, 10)) {
-					return $eAbsence;
-				}
-			}
-
-		}
-
-		return new Absence();
-
-	}
-
 	/**
 	 * La part du jour `$date` que couvre l'absence, ou NULL quand elle le couvre en entier. Une absence à la
 	 * journée ne lit une demi-journée que d'une borne à midi (`hr.yml`) : une autre heure vient d'une saisie
@@ -265,20 +243,20 @@ class Absence extends AbsenceElement {
 				return TRUE;
 
 			})
-			->addAfterCheck('consistency', function(string $to): bool {
+			->addAfterCheck('consistency', function(string $to, \PropertyList $l): bool {
 
-				$this->expects([
-					'from'
-				]);
+				if($l->isInvalid('from')) {
+					return TRUE;
+				}
 
 				return ($to > $this['from']);
 
 			})
-			->addAfterCheck('tooLong', function(string $to): bool {
+			->addAfterCheck('tooLong', function(string $to, \PropertyList $l): bool {
 
-				$this->expects([
-					'from'
-				]);
+				if($l->isInvalid('from')) {
+					return TRUE;
+				}
 
 				// Trois ans au plus (décidé le 17/10). La comparaison porte sur des horodatages : au-delà
 				// de l'an 9999, une date écrite se range mal.
@@ -287,9 +265,9 @@ class Absence extends AbsenceElement {
 			})
 			->addAfterCheck('oneDay', function(string $to, \PropertyList $l): bool {
 
-				$this->expects([
-					'from'
-				]);
+				if($l->isInvalid('from')) {
+					return TRUE;
+				}
 
 				// `unit` ne se construit que par la page, qui la place avant les bornes ; une absence construite sans
 				// elle, comme les décors de scène, reçoit la journée de `AbsenceLib::create()`, qui ne passe qu'après

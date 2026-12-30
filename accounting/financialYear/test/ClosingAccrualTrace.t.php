@@ -130,7 +130,7 @@ class ClosingAccrualTraceTest extends \preaccounting\FecFixtureTest {
 
 		$cAccrual = AccrualLib::getBySale([$eSale['id']]);
 
-		$this->assertEquals([[Accrual::CUSTOMER, 100.00, 10.00], [Accrual::CUSTOMER, 50.00, 2.75]], $this->summarize($cAccrual, $eSale['id']), 'les deux lignes de cahier, relues ensemble sur leur vente');
+		$this->assertEquals([[Accrual::CUSTOMER, 50.00, 2.75], [Accrual::CUSTOMER, 100.00, 10.00]], $this->summarize($cAccrual, $eSale['id']), 'les deux lignes de cahier, relues ensemble sur leur vente');
 		$this->assertEquals(0, AccrualLib::getBySale([])->count(), 'un lot vide ne lit rien');
 
 	}
@@ -177,7 +177,7 @@ class ClosingAccrualTraceTest extends \preaccounting\FecFixtureTest {
 
 	}
 
-	/** Les traces d'une pièce, type et montants, dans l'ordre de leur écriture. */
+	/** Les traces d'une pièce, type et montants, rangées par montant : AccrualLib les rend sans ordre. */
 	private function summarize(\Collection $cAccrual, int $documentId): array {
 
 		if($cAccrual->offsetExists($documentId) === FALSE) {
@@ -189,6 +189,8 @@ class ClosingAccrualTraceTest extends \preaccounting\FecFixtureTest {
 		foreach($cAccrual[$documentId] as $eAccrual) {
 			$summary[] = [$eAccrual['type'], (float)$eAccrual['amountExcludingVat'], (float)$eAccrual['vat']];
 		}
+
+		sort($summary);
 
 		return $summary;
 

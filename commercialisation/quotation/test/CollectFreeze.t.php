@@ -102,19 +102,24 @@ class CollectFreezeTest extends CommunityDecorTest {
 	}
 
 	/**
-	 * La passe de 04 h 20 telle que la lance son cron, à l'heure figée du jour demandé.
+	 * La passe de 04 h 20 du jour demandé : la date arrêtée se lit à l'heure figée, comme dans son cron.
+	 * L'arrêté se calcule ensuite à l'heure réelle, où cette date est ancienne : récente, elle lui ferait lire le
+	 * prévisionnel dans la base de chaque structure, que la dev n'a pas toutes.
 	 */
 	private function computeAt(string $date): void {
 
 		$this->setClock($date.' 04:20:00');
-		ReferenceLib::computeDay(ReferenceLib::getCurrentDate());
+		$arrested = ReferenceLib::getCurrentDate();
+
+		\Clock::reset();
+		ReferenceLib::computeDay($arrested);
 
 	}
 
 	private function freezeAt(string $date): void {
 
 		$this->setClock($date.' 00:05:00');
-		CollectLib::freeze();
+		$this->freezeInTransaction();
 
 	}
 
@@ -145,7 +150,7 @@ class CollectFreezeTest extends CommunityDecorTest {
 		$this->assertTrue($eCollect->isPricesLate() === FALSE, 'et n\'est pas passée');
 
 		$this->setClock(self::DATE.' 23:59:00');
-		CollectLib::freeze();
+		$this->freezeInTransaction();
 		$this->assertFalse($this->read($eCollect)->isFrozen(), 'le jour de l\'échéance, la collecte est ouverte et rien ne se gèle');
 
 		$this->freezeAt($this->getDate(1));
@@ -304,7 +309,7 @@ class CollectFreezeTest extends CommunityDecorTest {
 
 		$this->setClock(self::DATE.' 12:00:00');
 
-		$query = ['scope' => PdfLib::COMMUNITY, 'type' => Reference::PRIVATE];
+		$query = ['type' => Reference::PRIVATE];
 
 		$this->assertTrue($this->callRoute($this->eUserAdmin, $this->getPath().'/export', $query)->action !== \NotExpectedAction::class, 'aucune collecte ouverte, l\'export n\'est pas refusé');
 

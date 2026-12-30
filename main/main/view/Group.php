@@ -51,6 +51,11 @@ abstract class GroupTemplate extends BaseTemplate {
 		return FALSE;
 	}
 
+	/** « Chercher une page » ne trouve que les écrans d'une ferme (`SearchSetting::isEnabled()`). */
+	protected function hasSearch(): bool {
+		return FALSE;
+	}
+
 	// La bande d'un réseau ou d'une AMAP ne porte pas de filtre (`DesignUi::getPageMasthead()`) : il ouvre le corps.
 	protected function hasMastheadFilter(): bool {
 		return FALSE;
@@ -197,7 +202,7 @@ abstract class GroupTemplate extends BaseTemplate {
 	/**
 	 * L'attribut `style` qui donne à la bande claire et au corps de l'écran la couleur du collectif,
 	 * même sous une photo, où le bandeau n'en porte plus l'encre (`getBandStyle()`) : la vignette en tire son
-	 * encre, sur le blanc de la vignette et non sur la photo, et une bande util-start du corps son bord.
+	 * encre, sur le blanc de la vignette et non sur la photo, et une affiche util-start-poster du corps sa teinte.
 	 */
 	abstract protected function getMastheadStyle(): string;
 
@@ -308,8 +313,7 @@ abstract class GroupTemplate extends BaseTemplate {
 	}
 
 	/**
-	 * La bande claire en tête de l'écran, qui porte son titre, ou la chaîne vide pour un écran sans
-	 * titre : le tableau de bord d'une AMAP pose sa propre bande dans le corps.
+	 * La bande claire en tête de l'écran, qui porte son titre, ou la chaîne vide pour un écran sans titre.
 	 */
 	protected function getMasthead(): string {
 

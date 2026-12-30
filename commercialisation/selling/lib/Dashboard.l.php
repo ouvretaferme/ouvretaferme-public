@@ -562,6 +562,8 @@ class DashboardLib {
 	private static function getUnpaid(\structure\Structure $eStructure, ?string $focus): ?array {
 
 		$months = in_array((int)$focus, self::UNPAID_PERIODS, TRUE) ? (int)$focus : self::UNPAID_MONTHS;
+		$cInvoicePass = InvoiceLib::getPassAwaiting($eStructure);
+		$remaining = InvoiceLib::getRemainingSql($cInvoicePass);
 
 		$mInvoice = Invoice::model();
 
@@ -570,11 +572,7 @@ class DashboardLib {
 		$eInvoice = $mInvoice
 			->select([
 				'invoices' => new \Sql('COUNT(*)', 'int'),
-				// Le reste dû et non le montant facturé : sur une facture payée à moitié, la moitié
-				// déjà encaissée n'attend plus rien. `paymentAmount` est nullable et ne se remplit
-				// qu'à l'arrivée d'un règlement, donc son absence vaut zéro encaissé ; le second
-				// `COALESCE` couvre le groupe vide, où `SUM()` rend NULL.
-				'amount' => new \Sql('COALESCE(SUM(priceIncludingVat - COALESCE(paymentAmount, 0)), 0)', 'float')
+				'amount' => $remaining
 			])
 			->whereStructure($eStructure)
 			->whereDate('>=', self::getUnpaidDay($months))
@@ -587,7 +585,7 @@ class DashboardLib {
 		$lines = [];
 
 		foreach([Invoice::REMINDER_NONE, Invoice::REMINDER_SECOND, Invoice::REMINDER_FIRST] as $reminder) {
-			$lines[$reminder] = self::getReminder($eStructure, $reminder, $months);
+			$lines[$reminder] = self::getReminder($eStructure, $reminder, $months, $cInvoicePass);
 		}
 
 		return [
@@ -1205,8 +1203,11 @@ class DashboardLib {
 	 * Une facture émise avant `UNPAID_MONTHS` n'y est pas :
 	 * la ligne proposerait de relancer ce que le restant dû du bloc écarte comme probablement réglé,
 	 * et le bouton porte la même borne pour que la liste rende le nombre annoncé.
+	 *
+	 * `$cInvoicePass` porte les finales d'abonnement qui attendent un règlement (`InvoiceLib::getPassAwaiting()`), que
+	 * `getUnpaid()` lit une fois pour toutes ses lignes. Le montant est ce que leur relance réclame.
 	 */
-	private static function getReminder(\structure\Structure $eStructure, string $reminder, int $months): ?array {
+	private static function getReminder(\structure\Structure $eStructure, string $reminder, int $months, \Collection $cInvoicePass): ?array {
 
 		$eConfiguration = $eStructure->conf(Configuration::class);
 
@@ -1219,18 +1220,19 @@ class DashboardLib {
 		}
 
 		$mInvoice = Invoice::model();
+		$lateDate = InvoiceLib::getLateDateSql($cInvoicePass);
 
 		match($reminder) {
-			Invoice::REMINDER_NONE => InvoiceLib::applyUnreminded($mInvoice, $eConfiguration),
-			Invoice::REMINDER_FIRST, Invoice::REMINDER_SECOND => InvoiceLib::applyReminder($mInvoice, $eConfiguration, $reminder)
+			Invoice::REMINDER_NONE => InvoiceLib::applyUnreminded($mInvoice, $eConfiguration, $cInvoicePass),
+			Invoice::REMINDER_FIRST, Invoice::REMINDER_SECOND => InvoiceLib::applyReminder($mInvoice, $eConfiguration, $cInvoicePass, $reminder)
 		};
 
 		$eInvoice = $mInvoice
 			->select([
 				'invoices' => new \Sql('COUNT(*)', 'int'),
-				'amount' => new \Sql('COALESCE(SUM(priceIncludingVat - COALESCE(paymentAmount, 0)), 0)', 'float'),
-				'dueAt' => new \Sql('MIN(dueDate)', 'string'),
-				'waitingDays' => new \Sql('DATEDIFF('.$mInvoice->format(\Clock::date()).', MIN(dueDate))', 'int'),
+				'amount' => InvoiceLib::getLateAmountSql($cInvoicePass),
+				'dueAt' => new \Sql('MIN('.$lateDate.')', 'string'),
+				'waitingDays' => new \Sql('DATEDIFF('.$mInvoice->format(\Clock::date()).', MIN('.$lateDate.'))', 'int'),
 				'secondReminded' => new \Sql('COALESCE(SUM(secondRemindedAt IS NOT NULL), 0)', 'int')
 			])
 			->whereStructure($eStructure)

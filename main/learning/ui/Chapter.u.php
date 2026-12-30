@@ -34,11 +34,22 @@ class ChapterUi {
 	 */
 	public function link(Chapter $eChapter): \Panel {
 
-		$eChapter->expects(['token', 'number', 'written', 'course' => ['status']]);
+		$eChapter->expects(['token', 'number', 'written', 'course' => ['status', 'open']]);
 
 		$eCourse = $eChapter['course'];
 
-		$h = '<p>'.s("Toute personne qui a le lien de ce module peut lire ses leçons, sans créer de compte. Les autres modules lui restent fermés.").'</p>';
+		$text = s("Toute personne qui a le lien de ce module peut lire ses leçons, sans créer de compte.");
+
+		// Une formation en lecture libre et un tutoriel ouvrent tous leurs modules sans compte
+		// (`Course::canReadLessons()`) : aucun ne reste fermé à qui a le lien.
+		if(
+			$eCourse['open'] === FALSE and
+			$eCourse->acceptTutorial() === FALSE
+		) {
+			$text .= ' '.s("Les autres modules lui restent fermés.");
+		}
+
+		$h = '<p>'.$text.'</p>';
 
 		if($eCourse->isPaid() === TRUE) {
 			$h .= $this->getLinkInfo(s("La formation est payante, mais ce lien ouvre ce module sans paiement."));
@@ -115,9 +126,9 @@ class ChapterUi {
 		if($eChapter->assertDelete()) {
 			return '';
 		} else if($eChapter['holdsProgram']) {
-			return s("Ce module porte les dernières leçons d'une formation en ligne publiée. Dépubliez-la d'abord.");
+			return s("Ce module contient toutes les leçons de cette formation en ligne publiée. Dépubliez d'abord la formation.");
 		} else if($eChapter['holdsCompleted']) {
-			return s("Un inscrit a suivi toute la formation. Dépubliez-la d'abord.");
+			return s("Ce module contient toutes les leçons de cette formation publiée, qu'un inscrit a suivie en entier. Dépubliez d'abord la formation.");
 		} else {
 			return '';
 		}
@@ -192,7 +203,7 @@ class ChapterUi {
 	public static function p(string $property): \PropertyDescriber {
 
 		$d = Chapter::model()->describer($property, [
-			'name' => s("Nom du module"),
+			'name' => s("Nom"),
 			'summary' => s("Présentation"),
 		]);
 

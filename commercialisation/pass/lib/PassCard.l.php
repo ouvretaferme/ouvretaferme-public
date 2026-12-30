@@ -10,8 +10,8 @@ namespace pass;
  * `lib/Pass.o.php` de son package, qui rend sa classe, fille de PassCardProviderLib. Une installation en déclare au
  * plus un.
  *
- * Sans déclaration, aucune carte ne s'enregistre, et les échéances se règlent comme avant, par le lien de chaque
- * e-mail ou auprès de la structure. Une opération qui suppose une carte chez le prestataire lève
+ * Sans déclaration, aucune carte ne s'enregistre, et les échéances se règlent comme avant, au retrait du panier ou
+ * auprès de la structure. Une opération qui suppose une carte chez le prestataire lève
  * `payment\PartnerException` sans rien écrire.
  *
  * Le registre ne dépend d'aucune structure : ce sont des déclarations de code, identiques pour tous les tenants,
@@ -39,35 +39,7 @@ class PassCardLib {
 	 */
 	public static function getProvider(): ?string {
 
-		self::$passCard ??= self::check(self::notify('getPassCard'));
-
-		return (self::$passCard === []) ? NULL : self::$passCard[0];
-
-	}
-
-	/**
-	 * Refuse deux déclarations et une classe qui n'étend pas le contrat. Pure, pour être éprouvée sur des déclarations
-	 * construites par un test sans toucher au registre chargé.
-	 *
-	 * @return array<class-string<PassCardProviderLib>> vide ou d'une seule classe
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one pass card provider can be declared, '.count($declarations).' are');
-		}
-
-		$class = first($declarations);
-
-		if(is_subclass_of($class, PassCardProviderLib::class) === FALSE) {
-			throw new \Exception('Pass card provider \''.$class.'\' does not extend PassCardProviderLib');
-		}
-
-		return [$class];
+		return array_first(self::$passCard ??= self::notifyProvider('getPassCard', PassCardProviderLib::class));
 
 	}
 

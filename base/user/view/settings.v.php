@@ -4,7 +4,8 @@ new AdaptativeView('updateUser', function($data, PanelTemplate $t) {
 	return new Panel(
 		id: 'panel-user-update',
 		title: s("Modifier mes informations personnelles"),
-		body: new user\UserUi()->update($data->eUserOnline)
+		body: new user\UserUi()->update($data->eUserOnline),
+		width: Panel::RECORD
 	);
 
 });
@@ -14,7 +15,8 @@ new AdaptativeView('updateEmail', function($data, PanelTemplate $t) {
 	return new Panel(
 		id: 'panel-user-update-email',
 		title: s("Changer mon adresse e-mail"),
-		body: new user\UserUi()->updateEmail($data->eUserOnline)
+		body: new user\UserUi()->updateEmail($data->eUserOnline),
+		width: Panel::SHORT
 	);
 
 });
@@ -30,7 +32,8 @@ new AdaptativeView('updatePassword', function($data, PanelTemplate $t) {
 	return new Panel(
 		id: 'panel-user-update-password',
 		title: $title,
-		body: new user\UserUi()->updatePassword($data->eUserOnline)
+		body: new user\UserUi()->updatePassword($data->eUserOnline),
+		width: Panel::SHORT
 	);
 
 });
@@ -51,7 +54,6 @@ new AdaptativeView('dropAccount', function($data, PanelTemplate $t) {
 });
 
 new JsonView('doUpdateNav', function($data, AjaxTemplate $t) {
-	$t->qs('body')->setAttribute('data-nav', $data->e['nav']);
 	$t->qs('#user-nav-switch')->toggleSwitch('post-nav', [\user\User::DARK, \user\User::LIGHT]);
 });
 ?>

@@ -8,6 +8,9 @@ class SaleLib {
 
 	use \Notifiable;
 
+	/** Un jour : le client dont la réponse s'est perdue valide de nouveau dans la foulée, ou en rouvrant sa page le soir */
+	const SENT_TIMEOUT = 86400;
+
 	/**
 	 * L'adresse où la structure apprend une commande de sa boutique, sa modification ou son annulation, et une
 	 * souscription en ligne : celle de la structure de la vente sur une boutique partagée, où l'adresse de la boutique
@@ -138,21 +141,26 @@ class SaleLib {
 
 	}
 
+	/** Faux pour une adresse dont la référence n'est pas signée par la boutique, comme dans un e-mail trop ancien. */
+	public static function acceptReference(): bool {
+		return (get_exists('reference') === FALSE or self::parseReference(GET('reference')) !== NULL);
+	}
+
 	protected static function readReference(string $reference): int {
+		return self::parseReference($reference) ?? throw new \NotExpectedAction();
+	}
+
+	private static function parseReference(string $reference): ?int {
 
 		$data = \main\CryptLib::verify($reference, 'user');
 
 		if($data === NULL) {
-			throw new \NotExpectedAction();
+			return NULL;
 		}
 
 		$parts = explode(':', $data);
 
-		if(count($parts) === 2 and $parts[0] === 'shopSale' and ctype_digit($parts[1])) {
-			return (int)$parts[1];
-		}
-
-		throw new \NotExpectedAction();
+		return (count($parts) === 2 and $parts[0] === 'shopSale' and ctype_digit($parts[1])) ? (int)$parts[1] : NULL;
 
 	}
 
@@ -212,14 +220,62 @@ class SaleLib {
 
 	public static function existsCurrentSaleForDate(Shop $eShop, Date $eDate, \selling\Customer $eCustomer): bool {
 
+		return self::getCurrentSaleModel($eShop, $eDate, $eCustomer)->exists();
+
+	}
+
+	private static function getCurrentSaleModel(Shop $eShop, Date $eDate, \selling\Customer $eCustomer): \selling\SaleModel {
+
 		return \selling\Sale::model()
 			->whereShop($eShop)
 			->whereShopDate($eDate)
 			->whereCustomer($eCustomer)
 			->whereProfile($eShop->isShared() ? \selling\Sale::SHARED : \selling\Sale::SALE)
-			->wherePreparationStatus('IN', self::getValidStatuses())
-			->exists();
+			->wherePreparationStatus('IN', self::getValidStatuses());
 
+	}
+
+	/**
+	 * La commande qu'un panier a déjà enregistrée, reconnue à la clé que le navigateur lui tire au premier envoi
+	 * (`BasketManage.getSentKey()`). Elle seule reconnait le panier d'une personne sans compte : l'adresse saisie désigne une
+	 * fiche, et rendrait la commande à qui connait l'adresse. Un panier sans clé, ou dont la commande est annulée, ne rend rien.
+	 */
+	public static function getSent(Shop $eShop, Date $eDate, ?string $basketKey): \selling\Sale {
+
+		if(self::isBasketKey($basketKey) === FALSE) {
+			return new \selling\Sale();
+		}
+
+		$sale = \Cache::redis()->get(self::getSentCacheKey($basketKey));
+
+		if($sale === FALSE) {
+			return new \selling\Sale();
+		}
+
+		return \selling\Sale::model()
+			->select('id')
+			->whereId($sale)
+			->whereShop($eShop)
+			->whereShopDate($eDate)
+			->wherePreparationStatus('IN', self::getValidStatuses())
+			->get();
+
+	}
+
+	private static function setSent(\selling\Sale $eSale, ?string $basketKey): void {
+
+		if(self::isBasketKey($basketKey)) {
+			\Cache::redis()->set(self::getSentCacheKey($basketKey), $eSale['id'], self::SENT_TIMEOUT);
+		}
+
+	}
+
+	private static function isBasketKey(?string $basketKey): bool {
+		return ($basketKey !== NULL and preg_match('/^[0-9a-f]{32}$/D', $basketKey) === 1);
+	}
+
+	public static function getSentCacheKey(string $basketKey): string {
+		return 'shop-basket-sent-'.$basketKey;
 	}
 
 	public static function getCurrentSalesForDate(Shop $eShop, Date $eDate, \user\User $eUser, \selling\Customer $eCustomer, \Collection $cCustomerExisting): \Collection {
@@ -257,66 +313,14 @@ class SaleLib {
 
 	public static function getCurrentSalesForDateShared(Shop $eShop, Date $eDate, \user\User $eUser, \selling\Customer $eCustomer, \Collection $cCustomerExisting): \Collection {
 
-		// Une commande passée avant que la boutique ne devienne collective garde son régime : la rattacher
-		// à une mère la rendrait de nouveau modifiable par son client, et la compterait deux fois.
-		// Une vente annulée ou expirée ne se rattache pas : elle rouvrirait dans le panier.
-		$cSaleNotAffected = \selling\Sale::model()
-			->select('id')
-			->whereCustomer('IN', $cCustomerExisting)
-			->whereShop($eShop)
-			->whereShopDate($eDate)
-			->whereProfile(\selling\Sale::SALE)
-			->whereShopShared(TRUE)
-			->whereSharedParent(NULL)
-			->wherePreparationStatus('IN', self::getValidStatuses())
-			->getCollection();
-
-		$cSale = \selling\Sale::model()
-			->select(\selling\Sale::getSelection())
-			->whereShop($eShop)
-			->whereShopDate($eDate)
-			->whereCustomer($eCustomer)
-			->whereProfile(\selling\Sale::SHARED)
-			->wherePreparationStatus('IN', self::getValidStatuses())
-			->sort([
-				'createdAt' => SORT_DESC
-			])
-			->getCollection();
-
-		if($cSale->empty()) {
-
-			if($cSaleNotAffected->empty()) {
-				return new \Collection();
-			} else {
-
-				$eSaleCreate = new \selling\Sale([
-					'shop' => $eShop,
-					'shopDate' => $eDate,
-					'shopPoint' => PointLib::getDefaultSelected($eShop['ccPoint']),
-					'type' => $eDate['type'],
-				]);
-				$eSaleCreate['taxes'] = $eSaleCreate->getTaxesFromType();
-
-				// `$eCustomer` vient d'une simple lecture : le client peut n'avoir encore aucune fiche
-				// sur la structure qui porte la boutique partagée
-				// Elle nait confirmée, pour réunir des ventes déjà confirmées : sa création l'annonce reçue
-				$eSaleShared = self::createSharedByShop($eShop, ShopLib::getOrAutocreateCustomer($eUser, $eShop['structure']), $eSaleCreate);
-
-				$cSale = new \Collection([$eSaleShared]);
-
-			}
-
+		if(self::getSalesNotAffected($eShop, $eDate, $cCustomerExisting)->notEmpty()) {
+			$cSale = self::attachSalesNotAffected($eShop, $eDate, $eUser, $eCustomer, $cCustomerExisting);
+		} else {
+			$cSale = self::getSharedForCustomer($eShop, $eDate, $eCustomer);
 		}
 
-		// On attribue arbitrairement les ventes non affectées à la première de la liste
-		if($cSaleNotAffected->notEmpty()) {
-
-			\selling\Sale::model()
-				->whereId('IN', $cSaleNotAffected)
-				->update([
-					'sharedParent' => $cSale->first()
-				]);
-
+		if($cSale->empty()) {
+			return $cSale;
 		}
 
 		\selling\Sale::model()
@@ -334,6 +338,98 @@ class SaleLib {
 					->delegateCollection('sharedParent', index: 'structure')
 			])
 			->get($cSale);
+
+		return $cSale;
+
+	}
+
+	/**
+	 * Une commande passée avant que la boutique ne devienne collective garde son régime : la rattacher
+	 * à une mère la rendrait de nouveau modifiable par son client, et la compterait deux fois.
+	 * Une vente annulée ou expirée ne se rattache pas : elle rouvrirait dans le panier.
+	 */
+	private static function getSalesNotAffected(Shop $eShop, Date $eDate, \Collection $cCustomerExisting): \Collection {
+
+		return \selling\Sale::model()
+			->select('id')
+			->whereCustomer('IN', $cCustomerExisting)
+			->whereShop($eShop)
+			->whereShopDate($eDate)
+			->whereProfile(\selling\Sale::SALE)
+			->whereShopShared(TRUE)
+			->whereSharedParent(NULL)
+			->wherePreparationStatus('IN', self::getValidStatuses())
+			->getCollection();
+
+	}
+
+	private static function getSharedForCustomer(Shop $eShop, Date $eDate, \selling\Customer $eCustomer): \Collection {
+
+		return \selling\Sale::model()
+			->select(\selling\Sale::getSelection())
+			->whereShop($eShop)
+			->whereShopDate($eDate)
+			->whereCustomer($eCustomer)
+			->whereProfile(\selling\Sale::SHARED)
+			->wherePreparationStatus('IN', self::getValidStatuses())
+			->sort([
+				'createdAt' => SORT_DESC
+			])
+			->getCollection();
+
+	}
+
+	/**
+	 * La page de la date rattache à une commande commune les ventes de son client qui n'en ont pas, et la crée au
+	 * besoin. Deux ouvertures simultanées de la page en créeraient chacune une : les ventes se relisent sous le
+	 * verrou de la date, que la commande prend aussi (`createForShop()`). Rend les commandes communes du client.
+	 */
+	private static function attachSalesNotAffected(Shop $eShop, Date $eDate, \user\User $eUser, \selling\Customer $eCustomer, \Collection $cCustomerExisting): \Collection {
+
+		\selling\Sale::model()->beginTransaction();
+
+			if(Date::model()->reloadForUpdate($eDate, ['status']) === FALSE) {
+				\selling\Sale::model()->commit();
+				throw new \NotExistsAction('shop\Date #'.$eDate['id']);
+			}
+
+			$cSaleNotAffected = self::getSalesNotAffected($eShop, $eDate, $cCustomerExisting);
+			$cSale = self::getSharedForCustomer($eShop, $eDate, $eCustomer);
+
+			if($cSaleNotAffected->empty()) {
+				\selling\Sale::model()->commit();
+				return $cSale;
+			}
+
+			if($cSale->empty()) {
+
+				$eSaleCreate = new \selling\Sale([
+					'shop' => $eShop,
+					'shopDate' => $eDate,
+					'shopPoint' => PointLib::getDefaultSelected($eShop['ccPoint']),
+					'type' => $eDate['type'],
+				]);
+				$eSaleCreate['taxes'] = $eSaleCreate->getTaxesFromType();
+
+				// `$eCustomer` vient d'une simple lecture : le client peut n'avoir encore aucune fiche
+				// sur la structure qui porte la boutique partagée
+				// Elle nait confirmée, pour réunir des ventes déjà confirmées : sa création l'annonce reçue
+				$cSale = new \Collection([self::createSharedByShop($eShop, ShopLib::getOrAutocreateCustomer($eUser, $eShop['structure']), $eSaleCreate)]);
+
+			}
+
+			// On attribue arbitrairement les ventes non affectées à la première de la liste
+			$eSaleShared = $cSale->first();
+
+			\selling\Sale::model()
+				->whereId('IN', $cSaleNotAffected)
+				->update([
+					'sharedParent' => $eSaleShared
+				]);
+
+			self::recalculateShared($eSaleShared, self::getValidByShared($eSaleShared));
+
+		\selling\Sale::model()->commit();
 
 		return $cSale;
 
@@ -430,19 +526,19 @@ class SaleLib {
 
 	}
 
-	public static function createForShop(\selling\Sale $eSaleCreate, \user\User $eUser, array $discounts): ?string {
+	public static function createForShop(\selling\Sale $eSaleCreate, \user\User $eUser, array $discounts, ?string $basketKey = NULL): ?string {
 
 		$eSaleCreate->expects([
 			'shop' => [
 				'cStructure',
 				'structure' => ['name'],
 				'shared',
-				'hasPayment'
+				'hasPayment', 'openingFrequencySeveral'
 			],
-			'shopDate', 'shopPoint',
+			'shopDate' => ['deliveryDate'],
+			'shopPoint',
 			'basket'
 		]);
-
 
 		$eShop = $eSaleCreate['shop'];
 		$eDate = $eSaleCreate['shopDate'];
@@ -475,7 +571,7 @@ class SaleLib {
 			$cStructureServed[$eShop['structure']['id']] = $eShop['structure'];
 		}
 
-		$cCustomer = self::getOrAutocreateCustomers($cStructureServed, $eUser);
+		$cCustomer = self::getOrAutocreateCustomers($eShop, $cStructureServed, $eUser);
 
 		// Une commande que la carte peut payer reste au panier, sans règlement ni courriel, jusqu'au choix du client
 		$sharedCard = (
@@ -485,7 +581,49 @@ class SaleLib {
 
 		\selling\Sale::model()->beginTransaction();
 
-		if(BasketLib::checkAvailableLocked($eSaleCreate['basket'], new \Collection()) === FALSE) {
+		// La date se tient avant les offres, dans l'ordre de `DateLib::delete()`, qui la verrouille avant de compter ses
+		// ventes puis d'effacer ses offres : une suppression en cours se termine d'abord, et la commande trouve la date
+		// disparue au lieu d'écrire une vente qui ne désignerait plus rien
+		if(Date::model()->reloadForUpdate($eDate, ['status', 'orderStartAt', 'orderEndAt', 'catalogs']) === FALSE) {
+			\selling\Sale::model()->commit();
+			throw new \NotExistsAction('shop\Date #'.$eDate['id']);
+		}
+
+		// La règle de `Sale::canBasket()`, rejugée derrière le verrou de la date : le même panier envoyé deux fois, ou
+		// depuis deux onglets, passe deux fois celle de la page. Le second envoi rend la commande du premier, sans rien
+		// écrire. La lecture est nue : sous verrou, elle tiendrait l'intervalle où une autre date insère sa commande.
+		$eSaleCurrent = self::getSent($eShop, $eDate, $basketKey);
+
+		if(
+			$eSaleCurrent->empty() and
+			$eUser->exists() and
+			$eDate['deliveryDate'] !== NULL and
+			$eShop['openingFrequencySeveral'] === FALSE
+		) {
+
+			$eSaleCurrent = self::getCurrentSaleModel($eShop, $eDate, $cCustomer[$eShop['structure']['id']])
+				->select('id')
+				->sort(['id' => SORT_DESC])
+				->get();
+
+		}
+
+		if($eSaleCurrent->notEmpty()) {
+			\selling\Sale::model()->commit();
+			return ShopUi::paymentUrl($eShop, $eDate, $eSaleCurrent);
+		}
+
+		// La page a jugé la date et son panier avant ce verrou : une livraison annulée ou fermée depuis ne prend plus de commande
+		if($eDate->acceptOrder() === FALSE) {
+			\selling\Sale::model()->commit();
+			Date::fail('order.closed');
+			return NULL;
+		}
+
+		if(
+			BasketLib::checkAvailableLocked($eSaleCreate['basket'], new \Collection()) === FALSE or
+			self::isBasketOnSale($eDate, $eSaleCreate['basket']) === FALSE
+		) {
 			self::refuseBasket();
 			return NULL;
 		}
@@ -546,11 +684,14 @@ class SaleLib {
 
 		}
 
+		$eSaleReference = $eShop->isShared() ? $eSaleShared : $cSale->first();
+
+		// Avant la validation, qui libère la date : le second envoi du même panier, qui l'attend, y trouve la commande
+		self::setSent($eSaleReference, $basketKey);
+
 		if($eShop->isShared()) {
 
 			self::recalculateShared($eSaleShared, $cSale);
-
-			$eSaleReference = $eSaleShared;
 
 			if(
 				$sharedCard and
@@ -578,8 +719,6 @@ class SaleLib {
 
 			self::notify('saleConfirmed', $eSaleShared, $cItemLinearized, $group);
 
-		} else {
-			$eSaleReference = $cSale->first();
 		}
 
 		\selling\Sale::model()->commit();
@@ -593,36 +732,104 @@ class SaleLib {
 	}
 
 	/**
-	 * Ferme sous le verrou de la commande les pages de paiement Stripe qu'elle attend, avant de la modifier ou de
-	 * l'annuler. Une page payée dont l'avis n'est pas arrivé refuse : l'avis paierait une commande annulée, ou serait
-	 * écarté sur une commande dont le montant a changé. Une page dont Stripe ne dit rien refuse de même, une page
-	 * expirée ne se paie plus. Le refus se pose par `fail()` sous la clé `$fail`, après `commit()` pour la raison de
-	 * `refuseBasket()`.
+	 * Ferme les pages de paiement que la commande attend, chez Stripe et chez SumUp, avant de la modifier ou de
+	 * l'annuler, et rend les règlements lus. Une page payée dont l'avis n'est pas arrivé refuse : l'avis paierait une commande
+	 * annulée, ou serait écarté sur une commande dont le montant a changé. Son paiement s'enregistre alors quand le
+	 * prestataire le permet. Une page dont le prestataire ne dit rien refuse de même. Le refus se pose par `fail()` sous
+	 * la clé `$fail`, et rend NULL.
+	 *
+	 * Les requêtes partent hors de toute transaction, pour ne pas tenir le verrou de la commande pendant leur durée :
+	 * l'appelant relit ensuite sous verrou ce qu'elles ont pu laisser changer (`hasCheckoutOpenedSince()`).
 	 */
-	private static function closeStripeCheckoutWaiting(\selling\Sale $eSaleReference, string $fail): bool {
+	private static function closeCheckoutsWaiting(\selling\Sale $eSaleReference, string $fail): ?\Collection {
 
-		$cPayment = \payment\PaymentTransactionLib::getAll($eSaleReference)->find(fn(\payment\Payment $ePayment) => $ePayment->isStripeCheckoutWaiting());
+		$cPayment = \payment\PaymentTransactionLib::getAll($eSaleReference);
 
-		foreach($cPayment as $ePayment) {
-
-			try {
-				$closed = \payment\PaymentOnlineLib::expireCheckout($ePayment);
-			} catch(\payment\PartnerCheckoutUnknownException) {
-				$closed = FALSE;
-			} catch(\Exception $e) {
-				\dev\ErrorPhpLib::handle($e);
-				$closed = FALSE;
-			}
-
-			if($closed === FALSE) {
-				\selling\Sale::model()->commit();
-				\selling\Sale::fail($fail);
-				return FALSE;
-			}
-
+		try {
+			$closed = self::expireCheckouts($eSaleReference, $cPayment);
+		} catch(\payment\PartnerCheckoutUnknownException) {
+			$closed = NULL;
+		} catch(\Exception $e) {
+			\dev\ErrorPhpLib::handle($e);
+			$closed = NULL;
 		}
 
-		return TRUE;
+		// Relue : la commande de l'appelant porte déjà le point de retrait demandé, que le courriel du paiement citerait
+		if($closed === FALSE) {
+			self::settleWaiting(\selling\SaleLib::getById($eSaleReference['id']));
+		}
+
+		if($closed !== TRUE) {
+			\selling\Sale::fail($fail);
+			return NULL;
+		}
+
+		return $cPayment;
+
+	}
+
+	/**
+	 * Sous le verrou de la commande, une page de paiement encore payable que `closeCheckoutsWaiting()` n'a pas lue : un
+	 * choix de la carte l'a ouverte pendant la fermeture des autres.
+	 */
+	private static function hasCheckoutOpenedSince(\selling\Sale $eSale, \Collection $cPaymentRead): bool {
+
+		$checkoutsRead = $cPaymentRead->getColumn('onlineCheckoutId');
+
+		return \payment\PaymentTransactionLib::getAll($eSale)->contains(fn(\payment\Payment $ePayment) => (
+			$ePayment['onlineCheckoutId'] !== NULL and
+			in_array($ePayment['status'], [\payment\Payment::NOT_PAID, \payment\Payment::FAILED], TRUE) and
+			in_array($ePayment['onlineCheckoutId'], $checkoutsRead, TRUE) === FALSE
+		));
+
+	}
+
+	/**
+	 * Enregistre le paiement d'une page qui attend l'avis de son prestataire, s'il a eu lieu, et rend TRUE quand la
+	 * commande est payée par elle. Un prestataire qui ne répond pas (`\payment\PartnerProviderLib::settleWaiting()`) et un échec
+	 * de l'enregistrement, qui part au journal, rendent TRUE aussi : le client a peut-être payé, il va à sa confirmation,
+	 * qui relit la page. Une action du cadriciel se relance.
+	 */
+	public static function settleWaiting(\selling\Sale $eSale): bool {
+
+		try {
+			return \payment\PartnerLib::settleWaiting($eSale);
+		} catch(\Action $e) {
+			throw $e;
+		} catch(\Throwable $e) {
+			\dev\ErrorPhpLib::handle($e);
+			return TRUE;
+		}
+
+	}
+
+	/**
+	 * Les produits du panier sont-ils encore en vente à cette date : l'offre active, posée sur la date ou dans un de ses
+	 * catalogues, comme les lit la page (`\catalog\OfferLib::getByDate()`). Sous le verrou que
+	 * `BasketLib::checkAvailableLocked()` vient de prendre sur les mêmes offres, qu'une lecture nue ne verrait pas à jour.
+	 */
+	private static function isBasketOnSale(Date $eDate, array $basket): bool {
+
+		if($basket === []) {
+			return TRUE;
+		}
+
+		$cOffer = \catalog\Offer::model()
+			->select('id', 'status', 'date', 'catalog')
+			->whereId('IN', array_map(fn(array $product) => $product['offer']['id'], array_values($basket)))
+			->sort(['id' => SORT_ASC])
+			->option('for-update')
+			->getCollection();
+
+		$cOfferOnSale = $cOffer->find(fn(\catalog\Offer $eOffer) => (
+			$eOffer['status'] === \catalog\Offer::ACTIVE and
+			(
+				$eOffer['date']->is($eDate) or
+				($eDate->hasCatalog() and $eOffer['catalog']->notEmpty() and in_array($eOffer['catalog']['id'], $eDate['catalogs']))
+			)
+		));
+
+		return ($cOfferOnSale->count() === count($basket));
 
 	}
 
@@ -643,7 +850,8 @@ class SaleLib {
 	}
 
 	/**
-	 * Les fiches client d'une commande, une par structure servie.
+	 * Les fiches client d'une commande, une par structure servie. Un client désactivé par l'une d'elles est refusé. Les
+	 * ventes qu'une commande porte déjà n'y passent pas : elles se modifient, se règlent et s'annulent après la désactivation.
 	 *
 	 * ⚠️ À appeler avant d'ouvrir la transaction. Deux commandes simultanées du même client sur la
 	 * même structure créent la même fiche, et `UNIQUE(structure, user)` arrête la seconde : elle
@@ -651,7 +859,16 @@ class SaleLib {
 	 * ne la voit pas — l'instantané est figé au premier SELECT en REPEATABLE READ (mesuré le
 	 * 12/09/2026) — et la commande partirait sans client.
 	 */
-	protected static function getOrAutocreateCustomers(\Collection $cStructure, \user\User $eUser): \Collection {
+	protected static function getOrAutocreateCustomers(Shop $eShop, \Collection $cStructure, \user\User $eUser): \Collection {
+
+		// Toutes les structures d'abord : un refus ne laisse pas de fiche neuve chez les autres producteurs du panier
+		foreach($cStructure as $eStructure) {
+
+			if(\selling\CustomerLib::acceptShopOrder($eUser, $eStructure) === FALSE) {
+				throw new \FailAction('shop\Sale::customer.refused', ['structure' => $eStructure, 'shop' => $eShop]);
+			}
+
+		}
 
 		$cCustomer = new \Collection();
 
@@ -696,6 +913,17 @@ class SaleLib {
 
 	}
 
+	/** Les ventes qu'une commande collective compte dans son nombre et son total. */
+	private static function getValidByShared(\selling\Sale $eSaleShared): \Collection {
+
+		return \selling\Sale::model()
+			->select(['id', 'structure', 'priceIncludingVat', 'priceExcludingVat'])
+			->whereSharedParent($eSaleShared)
+			->wherePreparationStatus('IN', self::getValidStatuses())
+			->getCollection();
+
+	}
+
 	protected static function recalculateShared(\selling\Sale $eSaleShared, \Collection $cSale, array $updateProperties = []): void {
 
 		$eSaleShared['sharedSales'] = $cSale->count();
@@ -718,10 +946,13 @@ class SaleLib {
 	 *
 	 * La commande appartient à la structure qui tient la boutique, et ses ventes aux participants, présents ou
 	 * partis : `$eSale` est la vente qui part, lue en base par l'appelant, et la commande est la sienne.
+	 *
+	 * `$reopen` sert la vente qui revient dans la commande : annulée ou expirée en son absence, la commande se rouvre,
+	 * confirmée, puisque le producteur prépare et livre de nouveau.
 	 */
-	public static function synchronizeShared(\selling\Sale $eSale): void {
+	public static function synchronizeShared(\selling\Sale $eSale, bool $reopen = FALSE): void {
 
-		// La boutique est celle de la commande : une copie de vente fille garde sa commande, sans boutique ou dans une autre
+		// La boutique est celle de la commande : l'avoir d'une vente fille, et sa copie livrée le même jour, gardent sa commande sans boutique
 		$eSaleShared = \selling\Sale::model()
 			->select(['id', 'structure', 'shop'])
 			->whereId($eSale['sharedParent'])
@@ -739,24 +970,25 @@ class SaleLib {
 			->whereShop($eShop)
 			->get();
 
-		if(
-			$eSaleShared->empty() or
-			in_array($eSaleShared['preparationStatus'], self::getValidStatuses()) === FALSE
-		) {
+		if($eSaleShared->empty()) {
+			return;
+		}
+
+		$closed = (in_array($eSaleShared['preparationStatus'], self::getValidStatuses()) === FALSE);
+
+		if($closed and $reopen === FALSE) {
 			return;
 		}
 
 		// Bornées par la commande, lue chez la structure qui tient la boutique, et non par les participations : un producteur parti garde ses ventes
-		$cSale = \selling\Sale::model()
-			->select(['id', 'structure', 'priceIncludingVat', 'priceExcludingVat'])
-			->whereSharedParent($eSaleShared)
-			->wherePreparationStatus('IN', self::getValidStatuses())
-			->getCollection();
+		$cSale = self::getValidByShared($eSaleShared);
 
 		self::recalculateShared($eSaleShared, $cSale);
 
 		if($cSale->empty()) {
 			\selling\SaleLib::updatePreparationStatus($eSaleShared, \selling\Sale::CANCELED);
+		} else if($closed) {
+			\selling\SaleLib::updatePreparationStatus($eSaleShared, \selling\Sale::CONFIRMED);
 		}
 
 	}
@@ -824,6 +1056,55 @@ class SaleLib {
 			});
 
 		}
+
+	}
+
+	/**
+	 * La commande qui revient reprend au disponible des boutiques ce que sa fermeture lui avait rendu. Elle revient même
+	 * quand le stock ne suffit plus : le vendeur l'a voulu, ou le client vient de la payer.
+	 *
+	 * `$eSale` est la vente relue en base avant l'écriture, `$preparationStatus` l'état qu'elle prend. Appelée dans la
+	 * transaction de `\selling\SaleLib::update()`, avant l'historique du passage.
+	 */
+	public static function takeAvailableBack(\selling\Sale $eSale, string $preparationStatus): void {
+
+		$eSale->expects(['id', 'shop', 'profile', 'preparationStatus']);
+
+		if(
+			$eSale['shop']->empty() or
+			$eSale['profile'] !== \selling\Sale::SALE or
+			in_array($preparationStatus, [\selling\Sale::EXPIRED, \selling\Sale::CANCELED]) or
+			self::hasReturnedAvailable($eSale) === FALSE
+		) {
+			return;
+		}
+
+		\catalog\OfferLib::removeAvailable(\selling\ItemLib::getBySale($eSale), zeroIfNegative: TRUE);
+
+	}
+
+	/**
+	 * Si la fermeture de la vente a rendu ses articles au disponible : expirée, fermée après son expiration avec sa
+	 * livraison (`DateLib::close()`), ou annulée par son client. Le vendeur qui annule laisse le disponible en l'état.
+	 */
+	private static function hasReturnedAvailable(\selling\Sale $eSale): bool {
+
+		if($eSale['preparationStatus'] !== \selling\Sale::CANCELED) {
+			return ($eSale['preparationStatus'] === \selling\Sale::EXPIRED);
+		}
+
+		$statusBefore = \selling\HistoryLib::getLastFqnBySale($eSale, ['sale-basket', 'sale-draft', 'sale-confirmed', 'sale-prepared', 'sale-delivered', 'sale-expired']);
+
+		if($statusBefore === 'sale-expired') {
+			return TRUE;
+		}
+
+		return \selling\HistoryLib::isCanceledByCustomer(
+			\selling\Sale::model()
+				->select(['id', 'customer' => ['user']])
+				->whereId($eSale)
+				->get()
+		);
 
 	}
 
@@ -945,7 +1226,9 @@ class SaleLib {
 
 					$eCustomer = $eSale['customer'];
 
-					if($eCustomer->acceptWallet()) {
+					if($eCustomer->canSpendWalletFromShop() === FALSE) {
+						$eMethod = new \payment\Method();
+					} else if($eCustomer->acceptWallet()) {
 
 					} else if(
 						$eCustomer->acceptHasWallet() and
@@ -966,6 +1249,16 @@ class SaleLib {
 
 			}
 
+			// Une commande d'une boutique sans compte n'est pas réglée par la cagnotte de la fiche à laquelle son adresse e-mail
+			// la rattache : elle se confirme sans règlement, et le producteur choisit comment l'encaisser
+			if(
+				$eMethod->notEmpty() and
+				$eMethod['fqn'] === \payment\MethodLib::WALLET and
+				$eSale['customer']->canSpendWalletFromShop() === FALSE
+			) {
+				$eMethod = new \payment\Method();
+			}
+
 			if(
 				$eMethod->notEmpty() and
 				$eMethod['fqn'] === \payment\MethodLib::WALLET
@@ -981,7 +1274,9 @@ class SaleLib {
 
 	public static function buildReference(\selling\Sale $eSaleReference, \user\User $eUser, array &$properties = []): void {
 
-		$referenceDate = $eSaleReference['shopDate']['deliveryDate'] ?? \Clock::date();
+		// Un créneau sans date de livraison date la vente du jour de sa création. Une commande modifiée garde la sienne :
+		// elle sert ici de référence aux lignes qu'elle recrée, qui doivent porter la date de la vente
+		$referenceDate = $eSaleReference['shopDate']['deliveryDate'] ?? ($eSaleReference->exists() ? $eSaleReference['deliveredAt'] : \Clock::date());
 
 		$eSaleReference->merge([
 			'profile' => \selling\Sale::SALE,
@@ -1192,6 +1487,32 @@ class SaleLib {
 
 	}
 
+	/**
+	 * Remet au panier une commande confirmée dont le client veut changer le moyen de paiement. L'état se relit sous
+	 * verrou : la structure a pu annuler ou préparer la commande, ou un avis la marquer payée, depuis que la page l'a lue.
+	 *
+	 * @return bool FALSE si la commande ne l'accepte plus, rien n'étant alors écrit
+	 */
+	public static function changePaymentByCustomer(\selling\Sale $eSale): bool {
+
+		\selling\Sale::model()->beginTransaction();
+
+		if(
+			\selling\Sale::model()->reloadForUpdate($eSale, ['preparationStatus', 'paymentStatus', 'invoice']) === FALSE or
+			$eSale->acceptUpdatePaymentByCustomer() === FALSE
+		) {
+			\selling\Sale::model()->commit();
+			return FALSE;
+		}
+
+		self::changePaymentForShop($eSale);
+
+		\selling\Sale::model()->commit();
+
+		return TRUE;
+
+	}
+
 	public static function updateForShop(\selling\Sale $eSaleReference, \Collection $cSaleExisting, \user\User $eUser, array $discounts): ?string {
 
 		// La suite décide par le régime de la boutique : sur une commande passée sous l'autre régime,
@@ -1251,6 +1572,7 @@ class SaleLib {
 		// Une structure qui rejoint une commande partagée en cours de route n'a pas encore de vente,
 		// donc pas forcément de fiche client
 		$cCustomer = self::getOrAutocreateCustomers(
+			$eShop,
 			$cStructure->find(fn($eStructure) => (
 				$ccItem->offsetExists($eStructure['id']) and
 				$cSaleExisting->offsetExists($eStructure['id']) === FALSE
@@ -1264,21 +1586,58 @@ class SaleLib {
 			SharedCardLib::readConnections($eSaleReference);
 		}
 
+		$cPaymentRead = self::closeCheckoutsWaiting($eSaleReference, 'updateByCustomer.cardCheckout');
+
+		if($cPaymentRead === NULL) {
+			return NULL;
+		}
+
 		\selling\Sale::model()->beginTransaction();
 
 			// Les ventes d'abord, les offres ensuite : c'est l'ordre du producteur qui ajoute une ligne
 			// (`ItemLib::createCollection()`), et deux ordres contraires s'interbloquent. Les lignes se lisent après
 			// l'attente : un envoi répété relit celles que le précédent vient d'écrire, et ne recrédite pas deux fois
 			// les lignes qu'il a déjà remplacées. La commande commune d'une boutique collective en est, à son rang
-			// d'identifiant, comme dans `cancelForShop()` et `SharedPaymentLib::lock()`
-			\selling\Sale::model()
-				->select('id')
-				->whereId('IN', $eShop->isShared() ? [$eSaleReference['id'], ...$cSaleExisting->getIds()] : $cSaleExisting)
+			// d'identifiant, comme dans `cancelForShop()` et `SharedPaymentLib::lock()`. Dans une boutique personnelle, c'est
+			// la vente elle-même. L'état relu garde ce qui suit
+			$cSaleLocked = \selling\Sale::model()
+				->select(['id', 'preparationStatus', 'paymentStatus'])
+				->whereId('IN', array_unique([$eSaleReference['id'], ...$cSaleExisting->getIds()]))
 				->sort(['id' => SORT_ASC])
 				->option('for-update')
-				->getCollection();
+				->getCollection(index: 'id');
 
-			if(self::closeStripeCheckoutWaiting($eSaleReference, 'updateByCustomer.cardCheckout') === FALSE) {
+			// Les pages se sont fermées hors du verrou : un avis a pu payer la commande pendant ce temps, un choix de la
+			// carte en ouvrir une autre, la structure la préparer ou l'annuler. Rien ne s'écrit alors : `preparationStatus`,
+			// qui vient de la mémoire de l'appelant, rouvrirait une commande annulée. Dans une boutique collective,
+			// `closeAttempt()` juge plus bas la carte et le paiement
+			$eSaleLocked = $cSaleLocked[$eSaleReference['id']];
+
+			if($eShop->isPersonal()) {
+
+				if(self::canUpdateForShop($eSaleLocked) === FALSE) {
+					\selling\Sale::model()->commit();
+					\Fail::log('shop\Sale::update.payment');
+					return NULL;
+				}
+
+				if(self::hasCheckoutOpenedSince($eSaleReference, $cPaymentRead)) {
+					\selling\Sale::model()->commit();
+					\selling\Sale::fail('updateByCustomer.cardCheckout');
+					return NULL;
+				}
+
+			}
+
+			if(in_array($eSaleLocked['preparationStatus'], [\selling\Sale::DRAFT, \selling\Sale::BASKET, \selling\Sale::CONFIRMED], TRUE) === FALSE) {
+				\selling\Sale::model()->commit();
+				return ShopUi::confirmationUrl($eShop, $eDate, $eSaleReference);
+			}
+
+			// Un producteur d'une boutique collective annule ou prépare sa vente sans que la commande commune change d'état :
+			// le client revoit alors son panier
+			if($cSaleExisting->contains(fn(\selling\Sale $eSale) => $cSaleLocked[$eSale['id']]['preparationStatus'] !== $eSale['preparationStatus'])) {
+				self::refuseBasket();
 				return NULL;
 			}
 
@@ -1291,7 +1650,16 @@ class SaleLib {
 				return NULL;
 			}
 
-			if(BasketLib::checkAvailableLocked($eSaleReference['basket'], \selling\ItemLib::getBySales($cSaleExisting)) === FALSE) {
+			// Lue après l'attente du verrou des ventes, et sans verrou : la date passe avant elles dans l'ordre des verrous
+			$eDateCatalogs = Date::model()
+				->select('id', 'catalogs')
+				->whereId($eDate)
+				->get();
+
+			if(
+				BasketLib::checkAvailableLocked($eSaleReference['basket'], \selling\ItemLib::getBySales($cSaleExisting)) === FALSE or
+				self::isBasketOnSale($eDateCatalogs, $eSaleReference['basket']) === FALSE
+			) {
 				self::refuseBasket();
 				return NULL;
 			}
@@ -1418,6 +1786,12 @@ class SaleLib {
 			// (`synchronizeShared()`), qui l'annulerait si les nouvelles n'existaient pas encore
 			if($cSaleCanceled->notEmpty()) {
 				\selling\SaleLib::updatePreparationStatusCollection($cSaleCanceled, \selling\Sale::CANCELED);
+
+				// Comme la commande entière que le client annule (`Shop.o.php`, `saleCanceled()`)
+				foreach($cSaleCanceled as $eSaleCanceled) {
+					\catalog\OfferLib::addAvailable(\selling\ItemLib::getBySale($eSaleCanceled));
+				}
+
 			}
 
 			// Dans la transaction : l'événement de la commande collective y est écrit après son recalcul, et
@@ -1512,12 +1886,100 @@ class SaleLib {
 
 		}
 
-		// Un refus de Stripe marqué pendant la transaction s'annule avec elle, et se marque de nouveau après
-		return \payment\PartnerLib::keepRefusal($eSaleReference['structure'], \payment\Link::STRIPE, fn(): string => self::createPaymentLocked($payment, $eSaleReference));
+		return self::attemptPayment($payment, $eSaleReference);
 
 	}
 
-	private static function createPaymentLocked(?string $payment, \selling\Sale $eSaleReference): string {
+	/**
+	 * Les requêtes au prestataire de la carte partent hors de toute transaction : la page de la tentative précédente se
+	 * ferme, la neuve s'ouvre, puis elle ne s'inscrit sur la vente que si rien n'a changé pendant ces requêtes
+	 * (`createPaymentLocked()`). Une page de trop peut s'ouvrir chez le prestataire, jamais être rendue au client.
+	 *
+	 * `$retry` borne à une la reprise de la requête qui trouve d'autres règlements que ceux qu'elle a lus : elle ferme
+	 * alors la page de l'autre, et lève la seconde fois.
+	 */
+	private static function attemptPayment(?string $payment, \selling\Sale $eSaleReference, bool $retry = TRUE): string {
+
+		$confirmationUrl = ShopUi::confirmationUrl($eSaleReference['shop'], $eSaleReference['shopDate'], $eSaleReference);
+
+		$eSaleRead = \selling\Sale::model()
+			->select(['preparationStatus', 'paymentStatus'])
+			->whereId($eSaleReference)
+			->get();
+
+		if(self::isWaitingPayment($eSaleRead) === FALSE) {
+			return $confirmationUrl;
+		}
+
+		$cPayment = \payment\PaymentTransactionLib::getAll($eSaleReference);
+
+		if(self::expireCheckouts($eSaleReference, $cPayment) === FALSE) {
+
+			// La confirmation montre la commande payée quand le prestataire laisse enregistrer le paiement sans son avis.
+			// Un échec ne renvoie pas le client au choix du règlement : il a payé, et l'avis reste attendu
+			self::settleWaiting($eSaleReference);
+
+			return $confirmationUrl;
+
+		}
+
+		$partner = NULL;
+		$checkout = NULL;
+
+		if($payment === \payment\MethodLib::ONLINE_CARD) {
+
+			$partner = match(\payment\ConfigurationLib::getCardPartner($eSaleReference['structure'])) {
+				\payment\Configuration::STRIPE => \payment\Link::STRIPE,
+				\payment\Configuration::SUMUP => \payment\Link::SUMUP,
+				// La page a proposé la carte, et Stripe vient de refuser la connexion en fermant la page de la tentative
+				// précédente (`payment\PaymentOnlineLib::expireCheckout()`)
+				NULL => throw new \Exception('Stripe connection refused')
+			};
+
+			$checkout = \payment\PartnerLib::createSaleCheckout(
+				$eSaleReference,
+				$confirmationUrl,
+				ShopUi::paymentUrl($eSaleReference['shop'], $eSaleReference['shopDate'], $eSaleReference),
+				self::getCheckoutExpiresAt(),
+				$partner
+			);
+
+		}
+
+		try {
+			$url = self::createPaymentLocked($payment, $eSaleReference, $cPayment, $checkout, $partner);
+		} catch(\Throwable $e) {
+
+			if($checkout !== NULL) {
+				self::closeUnusedCheckout($eSaleReference, $checkout, $partner);
+			}
+
+			throw $e;
+
+		}
+
+		if($checkout !== NULL and $url !== $checkout['url']) {
+			self::closeUnusedCheckout($eSaleReference, $checkout, $partner);
+		}
+
+		if($url !== NULL) {
+			return $url;
+		}
+
+		if($retry === FALSE) {
+			throw new \Exception('Payments of sale #'.$eSaleReference['id'].' changed twice while choosing a payment');
+		}
+
+		return self::attemptPayment($payment, $eSaleReference, retry: FALSE);
+
+	}
+
+	/**
+	 * Remplace les règlements `$cPaymentRead` de la vente par celui du mode choisi, et rend l'adresse où envoyer le
+	 * client : celle de la page `$checkout`, inscrite sur la vente, ou une autre quand elle ne l'est pas. NULL quand la
+	 * vente porte d'autres règlements que `$cPaymentRead`, dont les pages n'ont pas été fermées.
+	 */
+	private static function createPaymentLocked(?string $payment, \selling\Sale $eSaleReference, \Collection $cPaymentRead, ?array $checkout, ?string $partner): ?string {
 
 		\selling\Sale::model()->beginTransaction();
 
@@ -1528,36 +1990,38 @@ class SaleLib {
 			// précède toute lecture de la transaction, pour que les règlements relus derrière lui soient ceux
 			// que l'autre requête a validés pendant l'attente.
 			$eSaleLocked = \selling\Sale::model()
-				->select(['preparationStatus', 'paymentStatus'])
+				->select(['preparationStatus', 'paymentStatus', 'priceIncludingVat'])
 				->whereId($eSaleReference)
 				->getForUpdate();
 
-			// La page a refusé une vente hors panier ou payée sur ce qu'elle a lu avant le verrou : le producteur a pu la
-			// préparer, ou un règlement l'a payée, entre les deux
-			if(
-				$eSaleLocked['preparationStatus'] !== \selling\Sale::BASKET or
-				$eSaleLocked['paymentStatus'] === \selling\Sale::PAID
-			) {
+			// Le producteur a pu préparer ou annuler la vente, ou un règlement l'a payée, depuis la lecture de l'appelant
+			if(self::isWaitingPayment($eSaleLocked) === FALSE) {
 				\selling\Sale::model()->commit();
 				return ShopUi::confirmationUrl($eSaleReference['shop'], $eSaleReference['shopDate'], $eSaleReference);
 			}
 
-			if(self::releasePayments($eSaleReference) === FALSE) {
+			$eSaleReference['cPayment'] = \payment\PaymentTransactionLib::getAll($eSaleReference);
+
+			if($eSaleReference['cPayment']->getIds() !== $cPaymentRead->getIds()) {
 				\selling\Sale::model()->commit();
-				return ShopUi::confirmationUrl($eSaleReference['shop'], $eSaleReference['shopDate'], $eSaleReference);
+				return NULL;
 			}
+
+			// La page ou la cagnotte encaisserait l'ancien montant : le client revient au choix du règlement, qui affiche
+			// le nouveau
+			if($eSaleLocked['priceIncludingVat'] !== $eSaleReference['priceIncludingVat']) {
+				\selling\Sale::model()->commit();
+				return ShopUi::paymentUrl($eSaleReference['shop'], $eSaleReference['shopDate'], $eSaleReference);
+			}
+
+			self::deletePayments($eSaleReference);
 
 			// On crée le paiement
 			switch($payment) {
 
 				case \payment\MethodLib::ONLINE_CARD :
-					$url = match(\payment\ConfigurationLib::getCardPartner($eSaleReference['structure'])) {
-						\payment\Configuration::STRIPE => self::createCardPayment($eSaleReference),
-						\payment\Configuration::SUMUP => self::createPartnerPayment($eSaleReference, \payment\Link::SUMUP),
-						// La page a proposé la carte, et Stripe vient de refuser la connexion en fermant la page de la tentative
-						// précédente (`payment\PaymentOnlineLib::expireCheckout()`)
-						NULL => throw new \Exception('Stripe connection refused')
-					};
+					self::createCheckoutPayment($eSaleReference, $checkout, $partner);
+					$url = $checkout['url'];
 					break;
 
 				case \payment\MethodLib::WALLET :
@@ -1577,8 +2041,7 @@ class SaleLib {
 
 			}
 
-		// Le portefeuille refuse par une action et la carte peut lever chez Stripe : la transaction qui porte
-		// le verrou ne doit pas leur survivre.
+		// Le portefeuille refuse par une action : la transaction qui porte le verrou ne doit pas lui survivre.
 		} catch(\Throwable $e) {
 
 			\selling\Sale::model()->rollBack();
@@ -1590,6 +2053,68 @@ class SaleLib {
 		\selling\Sale::model()->commit();
 
 		return $url;
+
+	}
+
+	// Le mode de règlement ne se choisit que sur une vente au panier, et jamais sur une vente payée
+	private static function isWaitingPayment(\selling\Sale $eSale): bool {
+
+		return (
+			$eSale['preparationStatus'] === \selling\Sale::BASKET and
+			$eSale['paymentStatus'] !== \selling\Sale::PAID
+		);
+
+	}
+
+	/**
+	 * Ferme chez leur prestataire les pages de paiement que portent les règlements en attente `$cPayment`, et rend FALSE
+	 * quand l'une a été payée : son règlement attend l'avis du prestataire, et une autre page ferait payer deux fois.
+	 * Lève quand le prestataire ne dit pas si la page a été payée.
+	 */
+	private static function expireCheckouts(\selling\Sale $eSale, \Collection $cPayment): bool {
+
+		foreach($cPayment as $ePayment) {
+
+			if($ePayment->isStripeCheckoutWaiting()) {
+				$isExpired = \payment\PaymentOnlineLib::expireCheckout($ePayment);
+			// Un compte SumUp délié ne relit plus ses pages : leur règlement se supprime sans les fermer, pour que le
+			// client puisse choisir un autre mode
+			} else if(
+				$ePayment['status'] === \payment\Payment::NOT_PAID and
+				$ePayment['onlineCheckoutId'] !== NULL and
+				\payment\PartnerLib::isPayable($eSale['structure'], \payment\Link::SUMUP)
+			) {
+				$isExpired = \payment\PartnerLib::expireCheckout($ePayment, \payment\Link::SUMUP);
+			} else {
+				continue;
+			}
+
+			if($isExpired === FALSE) {
+				return FALSE;
+			}
+
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Ferme la page neuve que la vente n'a pas reçue. Son adresse n'a été rendue à personne : un échec se signale, sans
+	 * changer la réponse faite au client.
+	 */
+	private static function closeUnusedCheckout(\selling\Sale $eSale, array $checkout, string $partner): void {
+
+		try {
+
+			\payment\PartnerLib::expireCheckout(new \payment\Payment([
+				'structure' => $eSale['structure'],
+				'onlineCheckoutId' => $checkout['id']
+			]), $partner);
+
+		} catch(\Exception $e) {
+			trigger_error('Checkout '.$checkout['id'].' opened for sale #'.$eSale['id'].' of structure #'.$eSale['structure']['id'].' not used but still open: '.$e->getMessage(), E_USER_WARNING);
+		}
 
 	}
 
@@ -1615,35 +2140,28 @@ class SaleLib {
 
 		}
 
-		if($eSaleReference['cPayment']->notEmpty()) {
-
-			SaleLib::changePaymentForShop($eSaleReference);
-
-			// On annule les précédentes tentatives de paiement pour cette vente
-			\payment\PaymentTransactionLib::deleteAll($eSaleReference);
-
-		}
+		self::deletePayments($eSaleReference);
 
 		return TRUE;
 
 	}
 
-	public static function createCardPayment(\selling\Sale $eSale): string {
+	// Annule les précédentes tentatives de paiement de la vente, lues dans `cPayment` sous son verrou
+	private static function deletePayments(\selling\Sale $eSaleReference): void {
 
-		$eSale->expects(['structure', 'shopDate', 'customer', 'cItem']);
+		if($eSaleReference['cPayment']->notEmpty()) {
 
-		return self::createCardCheckout(
-			$eSale,
-			ShopUi::confirmationUrl($eSale['shop'], $eSale['shopDate'], $eSale),
-			ShopUi::paymentUrl($eSale['shop'], $eSale['shopDate'], $eSale),
-			'shop'
-		);
+			SaleLib::changePaymentForShop($eSaleReference);
+
+			\payment\PaymentTransactionLib::deleteAll($eSaleReference);
+
+		}
 
 	}
 
 	/**
-	 * La page de carte Stripe d'une vente de la boutique, et son règlement en attente. `$type` dit quel package fait
-	 * naître ce que la vente paie à l'avis de paiement (`salePaid`) : une vente sans date de la boutique en vend un autre.
+	 * La page de carte Stripe d'une vente sans date de la boutique, et son règlement en attente. `$type` dit quel package
+	 * fait naître ce que la vente paie à l'avis de paiement (`salePaid`).
 	 */
 	public static function createCardCheckout(\selling\Sale $eSale, string $successUrl, string $cancelUrl, string $type): string {
 
@@ -1658,30 +2176,7 @@ class SaleLib {
 			$type
 		);
 
-		\selling\Sale::model()->beginTransaction();
-
-		// On prolonge le délai d'expiration de la vente
-		if($eSale['preparationStatus'] === \selling\Sale::BASKET) {
-
-			$eSale['expiresAt'] = new \Sql('NOW() + INTERVAL 1 HOUR');
-			\selling\SaleLib::update($eSale, ['expiresAt']);
-
-		}
-
-		$eMethod = \payment\MethodLib::getByFqn($eSale['structure'], \payment\MethodLib::ONLINE_CARD);
-
-
-		$ePayment = new \payment\Payment([
-			'method' => $eMethod,
-			'status' => \payment\Payment::NOT_PAID,
-			'onlineCheckoutId' => $checkout['id']
-		]);
-
-		\payment\PaymentTransactionLib::createForTransaction($eSale, $ePayment);
-
-		\selling\HistoryLib::createByElement($eSale, 'shop-payment-initiated', 'Stripe checkout id #'.$checkout['id'], ePayment: $ePayment);
-
-		\selling\Sale::model()->commit();
+		self::createCheckoutPayment($eSale, $checkout, \payment\Link::STRIPE);
 
 		return $checkout['url'];
 
@@ -1695,21 +2190,12 @@ class SaleLib {
 	}
 
 	/**
-	 * La page de paiement d'un prestataire qui encaisse par le moyen `sumup-card` s'ouvre avant d'écrire le règlement :
-	 * le prestataire n'en donne l'identifiant qu'à sa création. Le règlement écrit ici porte le moyen `sumup-card` et
-	 * l'historique d'une page SumUp : `$partner` ne vaut que SumUp, Stripe passant par `createCardPayment()`.
+	 * Le règlement en attente de la page `$checkout` ouverte chez `$partner`, qui n'en donne l'identifiant qu'à sa
+	 * création, et la vente prolongée d'une heure.
 	 */
-	public static function createPartnerPayment(\selling\Sale $eSale, string $partner): string {
+	private static function createCheckoutPayment(\selling\Sale $eSale, array $checkout, string $partner): void {
 
-		$eSale->expects(['structure', 'shopDate', 'customer', 'cItem']);
-
-		$checkout = \payment\PartnerLib::createSaleCheckout(
-			$eSale,
-			ShopUi::confirmationUrl($eSale['shop'], $eSale['shopDate'], $eSale),
-			ShopUi::paymentUrl($eSale['shop'], $eSale['shopDate'], $eSale),
-			self::getCheckoutExpiresAt(),
-			$partner
-		);
+		$eSale->expects(['structure', 'preparationStatus']);
 
 		\selling\Sale::model()->beginTransaction();
 
@@ -1721,18 +2207,24 @@ class SaleLib {
 		}
 
 		$ePayment = new \payment\Payment([
-			'method' => \payment\MethodLib::getOrCreateSumup($eSale['structure'])['eMethod'],
+			'method' => match($partner) {
+				\payment\Link::STRIPE => \payment\MethodLib::getByFqn($eSale['structure'], \payment\MethodLib::ONLINE_CARD),
+				\payment\Link::SUMUP => \payment\MethodLib::getOrCreateSumup($eSale['structure'])['eMethod']
+			},
 			'status' => \payment\Payment::NOT_PAID,
 			'onlineCheckoutId' => $checkout['id']
 		]);
 
 		\payment\PaymentTransactionLib::createForTransaction($eSale, $ePayment);
 
-		\selling\HistoryLib::createByElement($eSale, 'shop-payment-initiated', 'SumUp checkout #'.$checkout['id'], ePayment: $ePayment);
+		$comment = match($partner) {
+			\payment\Link::STRIPE => 'Stripe checkout id #'.$checkout['id'],
+			\payment\Link::SUMUP => 'SumUp checkout #'.$checkout['id']
+		};
+
+		\selling\HistoryLib::createByElement($eSale, 'shop-payment-initiated', $comment, ePayment: $ePayment);
 
 		\selling\Sale::model()->commit();
-
-		return $checkout['url'];
 
 	}
 
@@ -1790,21 +2282,31 @@ class SaleLib {
 			'customer'
 		]);
 
-		if($eSale->acceptWalletPayment() === FALSE) {
-
-			if($eSale['structure']->conf(\selling\Configuration::class)['walletOnline']) {
-
-				if(\payment\LinkLib::getWalletPartner($eSale['structure']) !== NULL) {
-					throw new \TemporaryRedirectAction('/payment/wallet:refill?id='.$eSale['customer']['id'].'&redirect='.urlencode(ShopUi::paymentUrl($eSale['shop'], $eSale['shopDate'], $eSale)));
-				}
-
-			}
-
-			throw new \FailAction('shop\Sale::wallet.check', [$eSale['customer']]);
-
+		if($eSale['customer']->canSpendWalletFromShop() === FALSE) {
+			throw new \NotExpectedAction('Wallet of customer #'.$eSale['customer']['id'].' spent without its account');
 		}
 
 		\selling\Sale::model()->beginTransaction();
+
+			// Le solde se juge sur la fiche tenue : lu avant, avec la vente, il laisserait deux commandes simultanées
+			// le dépenser chacune en entier
+			\selling\Customer::model()->reloadForUpdate($eSale['customer'], ['wallet']);
+
+			if($eSale->acceptWalletPayment() === FALSE) {
+
+				\selling\Sale::model()->commit();
+
+				if($eSale['structure']->conf(\selling\Configuration::class)['walletOnline']) {
+
+					if(\payment\LinkLib::getWalletPartner($eSale['structure']) !== NULL) {
+						throw new \TemporaryRedirectAction('/payment/wallet:refill?id='.$eSale['customer']['id'].'&redirect='.urlencode(ShopUi::paymentUrl($eSale['shop'], $eSale['shopDate'], $eSale)));
+					}
+
+				}
+
+				throw new \FailAction('shop\Sale::wallet.check', [$eSale['customer']]);
+
+			}
 
 			$eSale['preparationStatus'] = \selling\Sale::CONFIRMED;
 			\selling\SaleLib::update($eSale, ['preparationStatus']);
@@ -1887,19 +2389,52 @@ class SaleLib {
 			SharedCardLib::readConnections($eSaleReference);
 		}
 
+		$cPaymentRead = self::closeCheckoutsWaiting($eSaleReference, 'cancelByCustomer.cardCheckout');
+
+		if($cPaymentRead === NULL) {
+			return;
+		}
+
 		\selling\Sale::model()->beginTransaction();
 
-			// Le verrou de `updateForShop()`, dans le même ordre : une relance de paiement (`createPayment()`) attend que
-			// l'annulation ait fermé les pages de paiement en attente, et n'en ouvre pas une sur une commande annulée
-			\selling\Sale::model()
-				->select('id')
-				->whereId('IN', $cSaleUpdate)
+			// Le verrou de `updateForShop()`, dans le même ordre : une relance de paiement qui l'attend relit la commande
+			// annulée sous le sien (`createPaymentLocked()`), et n'y inscrit pas sa page
+			$properties = ['preparationStatus', 'paymentStatus', 'invoice'];
+
+			$cSaleLocked = \selling\Sale::model()
+				->select(['id', ...$properties])
+				->whereId('IN', [$eSaleReference['id'], ...$cSaleUpdate->getIds()])
 				->sort(['id' => SORT_ASC])
 				->option('for-update')
-				->getCollection();
+				->getCollection(index: 'id');
 
-			if(self::closeStripeCheckoutWaiting($eSaleReference, 'cancelByCustomer.cardCheckout') === FALSE) {
+			// L'état jugé avant la transaction se rejuge sur les lignes tenues : un second envoi de l'annulation, passé
+			// derrière le premier, trouve les ventes déjà annulées, et n'annonce ni ne recrédite rien une seconde fois
+			foreach([$eSaleReference, ...$cSaleUpdate] as $eSale) {
+				$eSale->merge($cSaleLocked[$eSale['id']]->extracts($properties));
+			}
+
+			// Comme dans `updateForShop()` : un avis a pu payer la commande pendant la fermeture de ses pages, hors du
+			// verrou, et un choix de la carte en ouvrir une autre. Payée, elle tomberait sinon sous le refus de la part
+			// due d'AMAP
+			if(
+				$eShop->isPersonal() and
+				(
+					$eSaleReference['paymentStatus'] === \selling\Sale::PAID or
+					self::hasCheckoutOpenedSince($eSaleReference, $cPaymentRead)
+				)
+			) {
+				\selling\Sale::model()->commit();
+				\selling\Sale::fail('cancelByCustomer.cardCheckout');
 				return;
+			}
+
+			if(
+				$eSaleReference->acceptCancelByCustomer() === FALSE or
+				$cSale->contains(fn(\selling\Sale $eSale) => $eSale->acceptUpdateByCustomer() === FALSE)
+			) {
+				\selling\Sale::model()->commit();
+				throw new \FailAction('selling\Sale::cancelByCustomer');
 			}
 
 			if(
@@ -1963,7 +2498,7 @@ class SaleLib {
 		$amountExpected = (int)round($price * 100);
 
 		if($amountReceived !== $amountExpected) {
-			trigger_error('Amount received '.($object['amount_received'] / 100).' different from amount expected '.$price.' in sale #'.$eSale['id'].' (event #'.$object['id'].')', E_USER_WARNING);
+			trigger_error('Amount received '.($object['amount_received'] / 100).' different from amount expected '.$price.' in sale #'.$eSale['id'].' of customer #'.$eSale['customer']['id'].' (event #'.$object['id'].')', E_USER_WARNING);
 			return;
 		}
 
@@ -2044,6 +2579,23 @@ class SaleLib {
 
 		}
 
+		self::checkPassCanceled($eSale, $eSaleLocked, $paymentType);
+
+	}
+
+	/**
+	 * La souscription d'un abonnement que le vendeur a annulée et que la carte paie quand même se signale avec son client, comme
+	 * toute carte payée sans abonnement né (`\pass\PassLib::subscribeFromSale()`).
+	 */
+	private static function checkPassCanceled(\selling\Sale $eSale, \selling\Sale $eSaleLocked, ?string $paymentType): void {
+
+		if(
+			$paymentType === 'pass' and
+			$eSaleLocked['preparationStatus'] === \selling\Sale::CANCELED
+		) {
+			trigger_error('Sale #'.$eSale['id'].' of customer #'.$eSale['customer']['id'].' paid as a pass without a pass to create', E_USER_WARNING);
+		}
+
 	}
 
 	/**
@@ -2087,6 +2639,8 @@ class SaleLib {
 
 				}
 
+				self::checkPassCanceled($eSale, $eSaleLocked, $paymentType);
+
 			}
 
 		\selling\Sale::model()->commit();
@@ -2102,49 +2656,66 @@ class SaleLib {
 
 		$price = $eSale['priceIncludingVat'];
 
+		// Lue hors de la transaction, où une lecture simple avant les verrous fixerait ce que liront les suivantes
+		$ePayment = \payment\PaymentOnlineLib::getByCheckoutId($eSale, $checkoutId);
+
 		\selling\Sale::model()->beginTransaction();
 
-		$eSaleLocked = \selling\Sale::model()
-			->select(['preparationStatus'])
-			->whereId($eSale)
-			->getForUpdate();
+		try {
 
-		$hasSucceeded = \payment\PaymentOnlineLib::payByCheckoutId($eSale, $checkoutId, $transactionId, $price);
+			// Une vente facturée depuis l'ouverture de la page se verrouille après sa facture électronique et sa facture, l'ordre
+			// d'un lien payé (`\sumup\LinkLib::settle()`) : la vente prise d'abord, les deux s'interbloqueraient
+			\payment\PaymentTransactionLib::getPassSale($ePayment->empty() ? $eSale : $ePayment->getElement(), forUpdate: TRUE);
 
-		if($hasSucceeded === FALSE) {
+			$eSaleLocked = \selling\Sale::model()
+				->select(['preparationStatus'])
+				->whereId($eSale)
+				->getForUpdate();
 
-			\selling\Sale::model()->commit();
+			$hasSucceeded = \payment\PaymentOnlineLib::payByCheckoutId($eSale, $checkoutId, $transactionId, $price);
 
-			if(\payment\PaymentOnlineLib::isPaidByCheckoutId($eSale, $checkoutId) === FALSE) {
-				trigger_error('SumUp checkout #'.$checkoutId.' paid on sale #'.$eSale['id'].' without waiting payment, payment not recorded', E_USER_WARNING);
+			if($hasSucceeded === FALSE) {
+
+				\selling\Sale::model()->commit();
+
+				if(\payment\PaymentOnlineLib::isPaidByCheckoutId($eSale, $checkoutId) === FALSE) {
+					trigger_error('SumUp checkout #'.$checkoutId.' paid on sale #'.$eSale['id'].' without waiting payment, payment not recorded', E_USER_WARNING);
+				}
+
+				return;
+
 			}
 
-			return;
+			if(self::isConfirmedByPayment($eSaleLocked, 'shop') === FALSE) {
+
+				self::paymentSucceededKept($eSale, $eSaleLocked, 'SumUp transaction #'.$transactionId, 'shop');
+
+				\selling\Sale::model()->commit();
+
+				return;
+
+			}
+
+			$eSale['preparationStatus'] = \selling\Sale::CONFIRMED;
+			\selling\SaleLib::update($eSale, ['preparationStatus']);
+
+			\selling\HistoryLib::createByElement($eSale, 'shop-payment-succeeded', 'SumUp transaction #'.$transactionId);
+
+			$cItem = \selling\ItemLib::getBySale($eSale);
+			$eSale['cPayment'] = \payment\PaymentTransactionLib::getAll($eSale);
+
+			// `notify()` passe ses arguments par référence : le type se pose dans une variable
+			$paymentType = 'shop';
+
+			self::notify('salePaid', $paymentType, $eSale, $cItem);
+
+		} catch(\Throwable $e) {
+
+			\selling\Sale::model()->rollBack();
+
+			throw $e;
 
 		}
-
-		if(self::isConfirmedByPayment($eSaleLocked, 'shop') === FALSE) {
-
-			self::paymentSucceededKept($eSale, $eSaleLocked, 'SumUp transaction #'.$transactionId, 'shop');
-
-			\selling\Sale::model()->commit();
-
-			return;
-
-		}
-
-		$eSale['preparationStatus'] = \selling\Sale::CONFIRMED;
-		\selling\SaleLib::update($eSale, ['preparationStatus']);
-
-		\selling\HistoryLib::createByElement($eSale, 'shop-payment-succeeded', 'SumUp transaction #'.$transactionId);
-
-		$cItem = \selling\ItemLib::getBySale($eSale);
-		$eSale['cPayment'] = \payment\PaymentTransactionLib::getAll($eSale);
-
-		// `notify()` passe ses arguments par référence : le type se pose dans une variable
-		$paymentType = 'shop';
-
-		self::notify('salePaid', $paymentType, $eSale, $cItem);
 
 		\selling\Sale::model()->commit();
 
@@ -2241,7 +2812,7 @@ class SaleLib {
 	public static function cancelExpired(): void {
 
 		// Seule la liste se lit sur tout le parc, et chaque vente se relit puis expire sous sa structure
-		// (`runInStructure()`)
+		// (`runInStructurePass()`)
 		$cSaleExpired = \selling\Sale::model()
 			->select(['id', 'structure'])
 			->wherePreparationStatus(\selling\Sale::BASKET)
@@ -2251,7 +2822,7 @@ class SaleLib {
 		$sharedExpired = [];
 
 		foreach($cSaleExpired as $eSaleExpired) {
-			\structure\StructureLib::runInStructure($eSaleExpired['structure'], migrate: FALSE, closure: function() use($eSaleExpired, &$sharedExpired) {
+			\structure\StructureLib::runInStructurePass($eSaleExpired['structure'], 'shop/cron/clean:expired #'.$eSaleExpired['id'], migrate: FALSE, closure: function() use($eSaleExpired, &$sharedExpired) {
 				self::cancelExpiredSale($eSaleExpired, $sharedExpired);
 			});
 		}
@@ -2292,18 +2863,26 @@ class SaleLib {
 
 		}
 
-		// Gardée ici, ou tranchée par une autre tâche
-		[$cSaleLeft] = self::keepSubscriptionDue(new \Collection([$eSale]));
+		// L'expiration s'écrit sous le verrou que `keepSubscriptionDue()` prend pour relire le panier : relâché avant, il
+		// laisserait un règlement confirmer la vente entre la relecture et l'écriture, et une seconde passe la trouver
+		// encore au panier, puis recréditer le stock une seconde fois
+		\selling\Sale::model()->beginTransaction();
 
-		if($cSaleLeft->empty()) {
-			return;
-		}
+			// Gardée ici, ou tranchée par une autre tâche
+			[$cSaleLeft] = self::keepSubscriptionDue(new \Collection([$eSale]));
 
-		$cItem = \selling\ItemLib::getBySale($eSale);
+			if($cSaleLeft->empty()) {
+				\selling\Sale::model()->commit();
+				return;
+			}
 
-		\selling\SaleLib::updatePreparationStatus($eSale, \selling\Sale::EXPIRED);
+			$cItem = \selling\ItemLib::getBySale($eSale);
 
-		\catalog\OfferLib::addAvailable($cItem);
+			\selling\SaleLib::updatePreparationStatus($eSale, \selling\Sale::EXPIRED);
+
+			\catalog\OfferLib::addAvailable($cItem);
+
+		\selling\Sale::model()->commit();
 
 	}
 

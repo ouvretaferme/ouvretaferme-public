@@ -41,7 +41,7 @@ class StructureEducationUi extends StructureCommunityUi {
 		// À plusieurs fermes, la question part vide et le JS la remplit sur la ferme cochée.
 		if($cStructureProducer->count() === 1) {
 			$eStructureProducer = $cStructureProducerOpen->first();
-			$label = s("Catégorie de {name}", ['name' => encode($eStructureProducer['name'])]);
+			$label = s("Catégorie de la structure {name}", ['name' => encode($eStructureProducer['name'])]);
 		} else {
 			$eStructureProducer = new Structure(['producerType' => NULL]);
 			$label = StructureUi::p('producerType')->label;
@@ -53,15 +53,32 @@ class StructureEducationUi extends StructureCommunityUi {
 
 	}
 
+	/**
+	 * Une formation lit la production de chaque ferme sans la demander, profil fermé compris, et la ferme qu'un étudiant
+	 * apporte n'atteint que les formateurs (`CommunityRightLib::RIGHTS`).
+	 */
+	public static function getShareText(Structure $eStructure, Structure $eStructureProducer): string {
+
+		if($eStructureProducer['profileVisibility'] !== Structure::NONE) {
+			return parent::getShareText($eStructure, $eStructureProducer);
+		}
+
+		return match($eStructure->getCommunityAudience()) {
+			Community::STAFF => s("Les formateurs et les étudiants verront le nom, le lieu et les données de production de votre ferme."),
+			Community::MEMBER => s("Les formateurs verront le nom, le lieu et les données de production de votre ferme.")
+		};
+
+	}
+
 	protected function getOnboardingFarmText(Structure $eStructure): string {
-		return s("C'est avec elle que vous travaillerez dans le cadre de votre formation, pour apprendre à utiliser {siteName} et manipuler l'outil préféré des producteurs déjà installés.");
+		return s("C'est avec elle que vous travaillerez pendant votre formation, pour apprendre à utiliser {siteName}.");
 	}
 
 	/**
 	 * Un étudiant n'a pas à choisir sa catégorie : la ferme qu'il crée depuis sa formation est
 	 * une ferme d'apprenant, et le formulaire s'ouvre directement sur ses champs.
 	 */
-	protected function getOnboardingFarmUrl(): string {
+	protected function getOnboardingFarmUrl(Structure $eStructure): string {
 		return '/demarrer/ferme?producerType='.Structure::LEARNER;
 	}
 
@@ -158,7 +175,7 @@ class StructureEducationUi extends StructureCommunityUi {
 		if($cStructureSchool->empty()) {
 			return self::getEmpty(
 				s("Aucune ferme école"),
-				s("Les fermes école sont des copies anonymisées de fermes réelles. Il n'y en a aucune pour le moment.")
+				s("Les fermes école sont des copies anonymisées de fermes réelles.")
 			);
 		}
 
@@ -384,29 +401,30 @@ class StructureEducationUi extends StructureCommunityUi {
 			'sectionCreate' => s("Nouvelle promotion"),
 			'sectionThe' => s("la promotion"),
 			'sectionThis' => s("cette promotion"),
-			'sectionInvite' => s("Promotion dans laquelle l'invitation fait entrer"),
-			'sectionStaff' => s("Ce rôle encadre tout le groupe et n'entre dans aucune promotion."),
-			'inviteAdminEmail' => s("Lorsque vous créez un lien pour inviter un formateur, vous devez obligatoirement indiquer une adresse e-mail pour des raisons de sécurité."),
-			'inviteAdminEmailRequired' => s("Veuillez réserver l'invitation d'un nouveau formateur à une adresse e-mail"),
-			'inviteAdmin' => '<p>'.s("Un formateur administre le groupe comme vous. Il invite et retire des membres, change leur rôle, gère les promotions, retire des fermes du groupe, modifie son profil et son paramétrage, et peut supprimer le groupe. Il peut aussi vous retirer votre rôle de formateur ou vous retirer du groupe, et il faudra une nouvelle invitation pour y revenir.").'</p>'.'<p>'.s("Il ne prend en revanche aucune main sur les fermes. Le groupe ne fait que lire ce que chaque ferme lui partage, et seul un administrateur d'une ferme décide de ce qu'elle partage.").'</p>'.'<p><b>'.s("N'invitez comme formateurs que les personnes qui encadrent réellement la formation.").'</b></p>',
+			'sectionOf' => s("de la promotion"),
+			'sectionInvite' => s("Promotion de la personne invitée"),
+			'sectionStaff' => s("Les personnes de ce rôle encadrent tout le groupe. Ne choisissez pas de promotion."),
+			'inviteAdminEmail' => s("Pour inviter un formateur, indiquez son adresse e-mail, le lien ne vaudra que pour elle."),
+			'inviteAdminEmailRequired' => s("Indiquez l'adresse e-mail du nouveau formateur."),
+			'inviteAdmin' => '<p>'.s("Un formateur administre le groupe comme vous. Il invite et retire des membres, change leur rôle, gère les promotions, retire des fermes du groupe, modifie son profil et son paramétrage, et peut supprimer le groupe. Il peut aussi vous retirer votre rôle de formateur ou vous retirer du groupe, et il faudra une nouvelle invitation pour y revenir.").'</p>'.'<p>'.s("Il n'a en revanche aucun droit sur les fermes. Les formateurs voient seulement ce que chaque ferme partage avec le groupe, et seul un administrateur de la ferme décide de ce qu'elle partage.").'</p>'.'<p><b>'.s("N'invitez comme formateurs que les personnes qui encadrent réellement la formation.").'</b></p>',
 			'sectionStartTitle' => s("Créez votre première promotion"),
 			'sectionEmpty' => s("Vous n'avez pas encore créé de promotion."),
-			'sectionStartText' => s("Une promotion range vos étudiants par année. C'est elle qui décide de ce que chacun voit : un étudiant ne voit que la sienne. Vous inviterez vos étudiants juste après."),
+			'sectionStartText' => s("Rangez vos étudiants par promotion, une par année. Un étudiant ne voit que sa promotion. Vous inviterez vos étudiants juste après."),
 			'sectionStartButton' => s("Créer une promotion"),
 			'sectionCreated' => s("{value} créée", $value),
 			'sectionOther' => s("Créer une autre promotion"),
-			'sectionShareText' => s("Votre promotion verra vos données de production. Vous choisissez ce que vous ouvrez, et vous pouvez le refermer à tout moment."),
+			'sectionShareText' => s("Les formateurs et votre promotion verront vos données de production. Vous choisissez ce que vous ouvrez, et vous pouvez le refermer à tout moment."),
 			'membersInvite' => s("Inviter des étudiants"),
 			'membersInviteAll' => s("Inviter"),
-			'membersInviteText' => s("Invitez vos étudiants à la rejoindre en leur envoyant un lien d'invitation."),
+			'membersInviteText' => s("Invitez vos étudiants à rejoindre le groupe en leur envoyant un lien d'invitation."),
 			'sectionDeleteWarning' => p("{value} personne ne sera plus rangée dans aucune promotion.", "{value} personnes ne seront plus rangées dans aucune promotion.", $value),
 			'create' => s("Créer un groupe"),
 			'createButton' => s("Créer le groupe"),
-			'created' => s("Votre groupe est créé !"),
+			'created' => s("Votre groupe est créé."),
 			'ready' => s("Votre groupe est prêt"),
 			'delete' => s("Supprimer le groupe"),
 			'leave' => s("Quitter le groupe"),
-			'leaveLastAdmin' => s("Vous êtes le dernier administrateur de ce groupe. Nommez-en un autre avant de partir, sans quoi personne ne pourrait plus l'administrer."),
+			'leaveLastAdmin' => s("Vous êtes le dernier formateur de ce groupe. Nommez-en un autre avant de partir, sans quoi personne ne pourrait plus l'administrer."),
 			'leaveFarms' => p("Vous ne verrez plus <b>la structure</b> partagée par le groupe.", "Vous ne verrez plus <b>les {value} structures</b> partagées par le groupe.", $value),
 			'leaveMine' => p("<b>{value} de vos structures</b> quittera également le groupe.", "<b>{value} de vos structures</b> quitteront également le groupe.", $value),
 			'leaveAccess' => s("Vous perdrez l'accès au groupe."),

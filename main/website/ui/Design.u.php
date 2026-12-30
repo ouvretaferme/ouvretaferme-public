@@ -30,28 +30,10 @@ class DesignUi {
 		$font = $getFont('customFont', \main\CustomizeUi::getFont(...));
 		$titleFont = $getFont('customTitleFont', \main\CustomizeUi::getTitleFont(...));
 
-		$families = [];
-
-		if($font !== NULL) {
-			$families[] = 'family='.($font['link'] ?? $font['label']);
-		}
-
-		if($titleFont !== NULL) {
-			$families[] = 'family='.($titleFont['link'] ?? $titleFont['label']);
-		}
-
 		$get = fn(string $property) => $preview ? Website::GET($property, $property, $eWebsite[$property]) : $eWebsite[$property];
 
 		$containerMaxWidth = $get('customWidth');
 		$text = $get('customText');
-
-		$h = '';
-
-		if($families) {
-			$h = '<link rel="preconnect" href="https://fonts.googleapis.com">';
-			$h .= '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>';
-			$h .= '<link href="https://fonts.googleapis.com/css2?'.implode('&', $families).'" rel="stylesheet">';
-		}
 
 		$color = $get('customColor');
 		$background = $get('customBackground');
@@ -59,6 +41,7 @@ class DesignUi {
 		// Une couleur de lien vide dans l'adresse dit « pas de couleur de lien », d'où le NULL admis.
 		$linkColor = ($preview and get_exists('customLinkColor')) ? Website::GET('customLinkColor', '?customLinkColor', $eWebsite['customLinkColor']) : $eWebsite['customLinkColor'];
 
+		$h = \main\CustomizeUi::getFontLinks($font, $titleFont);
 		$h .= '<style>';
 			$h .= $context.' {
 				--background: '.$background.';

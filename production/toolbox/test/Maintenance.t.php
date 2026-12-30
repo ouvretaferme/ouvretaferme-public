@@ -606,7 +606,7 @@ class MaintenanceTest extends \dev\TransactionTest {
 		$eMaintenanceRead = EquipmentLib::getByStructure($eStructure)[$eEquipment['id']]['cMaintenanceScheduled'][$eMaintenance['id']];
 
 		$this->assertEquals('value', $eMaintenanceRead['dueBy'], 'au premier relevé, le compteur décide');
-		$this->assertEquals('dans 280 h', strip_tags(MaintenanceUi::getDueText($eMaintenanceRead, near: FALSE)), 'et le reste se dit');
+		$this->assertEquals('dans 280 h', strip_tags(MaintenanceUi::getDueText($eMaintenanceRead)), 'et le reste se dit');
 
 	}
 
@@ -1388,7 +1388,10 @@ class MaintenanceTest extends \dev\TransactionTest {
 		$html = new EquipmentUi()->getEquipments($eStructure, new \Collection([$eEquipmentSecond]), new Equipment());
 
 		$this->assertTrue(str_contains($html, 'id="maintenance-history-'.$eEquipment['id'].'"'), 'l\'historique porte le nœud que la pagination remplace');
-		$this->assertTrue(str_contains($html, '/toolbox/equipment:history?structure='.$eStructure['id'].'&id='.$eEquipment['id'].'&page=1'), 'la pagination mène à la page du matériel');
+
+		preg_match('/<a [^>]*href="([^"]*)"[^>]* data-page="1"/', $html, $link);
+
+		$this->assertEquals('/toolbox/equipment:history?structure='.$eStructure['id'].'&id='.$eEquipment['id'].'&page=1', html_entity_decode($link[1] ?? ''), 'la pagination mène à la page du matériel');
 
 	}
 

@@ -35,4 +35,27 @@ class FranceTraceTest extends \Test {
 
 	}
 
+	/**
+	 * La peinture de nuit ne vaut que sous le mot `night` du gabarit et le réglage sombre de l'appareil, et un code hors du tracé
+	 * n'entre dans aucune des deux : il couperait la feuille en ligne, et tout ce qui s'écrit après lui.
+	 */
+	public function testNightFills() {
+
+		$fills = ['[N' => 'red', '63' => '#123456'];
+
+		$h = FranceUi::getMap($fills, [], '', ['night' => ['[N' => 'red', '63' => 'var(--teinte)']]);
+
+		preg_match('/<div id="([^"]+)"[^>]*><style>(.*?)<\/style>/s', $h, $match);
+
+		$this->assertEquals(
+			'#'.$match[1].' .fr-63{fill:#123456}@media screen and (prefers-color-scheme: dark){body[data-template~="night"] #'.$match[1].' .fr-63{fill:var(--teinte)}}',
+			$match[2]
+		);
+
+		preg_match('/<style>(.*?)<\/style>/s', FranceUi::getMap($fills, []), $match);
+
+		$this->assertEquals(1, substr_count($match[1], 'fill:'), 'sans peinture de nuit, la carte n\'en écrit aucune');
+
+	}
+
 }

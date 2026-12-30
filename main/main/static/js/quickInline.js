@@ -127,8 +127,6 @@ class MainQuickInline {
 
 		if(box.dataset.quickInlineSubmitOnBlur !== undefined) {
 			box.qs('.util-quick-inline-field', form => form.reset());
-			// hideErrors() ne parcourt que les descendants de ce qu'on lui passe, et le refus pose aussi
-			// form-error sur le formulaire lui-même, qui ferait encore luire le bouton d'envoi
 			Lime.Alert.hideErrors(box);
 			this.hiddens(box).forEach(field => field.value = field.dataset.quickInlineOrigin ?? field.value);
 			delete box.dataset.quickInlineRefused;
@@ -317,12 +315,15 @@ class MainQuickInline {
 	}
 
 	// Une fenêtre qui perd le focus ne referme rien : c'est ce qui arrive quand un champ fichier ouvre le
-	// sélecteur du système, et la boîte doit être encore là pour recevoir le fichier choisi
+	// sélecteur du système, et la boîte doit être encore là pour recevoir le fichier choisi. Au doigt, une saisie à
+	// suggestions qui passe en plein écran perd le focus en quittant sa place (AutocompleteField.move()) : la refermer
+	// là emporterait la liste qui s'ouvre
 	static leave(box, e) {
 
 		if(
 			box.classList.contains('util-quick-inline-open') &&
 			document.hasFocus() &&
+			box.querySelector('.autocomplete-placeholder') === null &&
 			(box.dataset.quickInlineLocal === undefined || e.relatedTarget !== null) &&
 			this.within(box, e.relatedTarget) === false
 		) {
@@ -393,6 +394,22 @@ document.addEventListener('pointerdown', e => {
 
 });
 
+// Au doigt, la liste refermée sans choix rend le champ à sa boîte sans lui rendre le focus, dont la perte ne peut plus
+// refermer la boîte : le pointeur posé hors d'elle s'en charge
+document.addEventListener('pointerdown', e => {
+
+	document.qsa('.util-quick-inline-open:not(.util-quick-inline-local) input[data-autocomplete-url]', input => {
+
+		const box = input.closest('.util-quick-inline');
+
+		if(MainQuickInline.within(box, document.activeElement) === false && MainQuickInline.within(box, e.target) === false) {
+			MainQuickInline.blur(box);
+		}
+
+	});
+
+});
+
 // Échap n'abandonne que la saisie : le panneau qui contient la boîte, fermé au relâchement d'Échap
 // (Lime.Panel.closeEscape()), attend l'appui suivant. Lime.Escape retient l'appui et son relâchement, et passe
 // d'abord la main au menu ouvert dans la boîte
@@ -445,5 +462,11 @@ document.delegateEventListener('focusout', '[data-quick-inline-for]', function(e
 // focus referme tout avant que le clic n'arrive. Le libellé d'un bouton radio le lui donne malgré tout,
 // à son activation : c'est within() qui garde alors la boîte ouverte
 document.delegateEventListener('mousedown', '[data-quick-inline-for]', function(e) {
+	e.preventDefault();
+});
+
+// De même pour une suggestion du champ, dans une boîte qui se referme à la perte du focus : la liste partirait avec
+// elle avant que le clic choisisse. Une boîte locale juge sa sortie au pointeur
+document.delegateEventListener('mousedown', '.util-quick-inline:not(.util-quick-inline-local) .autocomplete-dropdown', function(e) {
 	e.preventDefault();
 });

@@ -9,7 +9,8 @@ namespace structure;
  * 1. le nom, la ville et le SIRET manquent chacun seul ;
  * 2. hors de France, le SIRET ne manque jamais, et il n'est pas lu ;
  * 3. plusieurs champs manquent ensemble, dans l'ordre nom, ville, SIRET ;
- * 4. une structure sans existence juridique n'a rien à donner.
+ * 4. une structure sans existence juridique n'a rien à donner ;
+ * 5. le nom laissé vide est refusé avec sa phrase, sauf pour un réseau.
  *
  * Décor : aucun. Les structures sont des éléments en mémoire, que la règle lit sans aller en base.
  *
@@ -73,6 +74,27 @@ class LegalMissingTest extends \Test {
 
 		$this->assertEquals([], $eStructure->getLegalMissing(), 'une structure sans existence juridique a des informations légales à donner');
 		$this->assertTrue($eStructure->isLegalInfo(), 'une structure sans existence juridique est tenue de donner ses informations légales');
+
+	}
+
+	public function testEmptyLegalNameIsAskedWithItsMessage(): void {
+
+		$getRefusals = function(array $values): array {
+
+			$fw = new \FailWatch();
+			$this->getStructure(\user\UserSetting::FR, $values)->build(['legalName'], ['legalName' => ''], new \PropertyList('update'));
+
+			return array_column($fw->format(), 1, 0);
+
+		};
+
+		$this->assertEquals(
+			['Structure::legalName.empty' => 'Indiquez la raison sociale de votre structure.'],
+			$getRefusals(['type' => Structure::PRODUCER, 'communityType' => NULL]),
+			'une ferme enregistre une raison sociale vide, ou son refus n\'a pas de phrase'
+		);
+
+		$this->assertEquals([], $getRefusals(['type' => Structure::COMMUNITY, 'communityType' => Structure::NETWORK]), 'un réseau ne peut pas se passer de raison sociale');
 
 	}
 

@@ -68,55 +68,20 @@ class ToolboxMaintenance {
 
 	}
 
-	static refreshNextTimeout = null;
-	static refreshNextRunning = false;
-	static refreshNextAgain = false;
-
 	/**
 	 * « Prochaine fois » suit la date de l'entretien fait, et le compteur quand il est mis à jour. Le
 	 * compteur la relit à la frappe : la requête attend que la saisie se pose, pour ne pas partir à
-	 * chaque chiffre.
+	 * chaque chiffre. Elle n'a pas le formulaire pour contexte : une relecture n'a ni bouton à bloquer
+	 * ni erreur à effacer.
 	 */
 	static refreshNext(field) {
 
-		const form = field.firstParent('form');
-
-		clearTimeout(this.refreshNextTimeout);
-		this.refreshNextTimeout = setTimeout(() => this.fetchNext(form), 300);
-
-	}
-
-	/**
-	 * Une requête à la fois, et la dernière saisie toujours relue : une saisie arrivée pendant une
-	 * requête en relance une à son retour, si bien qu'une réponse ancienne ne reste jamais affichée.
-	 * La requête n'a pas le formulaire pour contexte : son verrou refuserait la relance au lieu de
-	 * l'attendre, et une relecture n'a ni bouton à bloquer ni erreur à effacer.
-	 */
-	static fetchNext(form) {
-
-		if(this.refreshNextRunning) {
-			this.refreshNextAgain = true;
-			return;
-		}
-
-		this.refreshNextRunning = true;
-
-		const done = () => {
-
-			this.refreshNextRunning = false;
-
-			if(this.refreshNextAgain) {
-				this.refreshNextAgain = false;
-				this.fetchNext(form);
-			}
-
-		};
-
 		new Ajax.Query()
+			.trigger(field)
+			.latest('maintenance-next', 300)
 			.url('/toolbox/maintenanceDone:next')
-			.body(new FormData(form))
-			.fetch()
-			.then(done, done);
+			.body(new FormData(field.firstParent('form')))
+			.fetch();
 
 	}
 

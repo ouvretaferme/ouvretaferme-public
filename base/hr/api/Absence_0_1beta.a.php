@@ -81,5 +81,19 @@ class Absence_0_1betaApi extends \ModuleApi {
 
 	}
 
+	/**
+	 * Les bornes et la durée vont ensemble : leur ordre et les jours de présence ne sont jugés que sur `to`, et la durée
+	 * que la période contient que sur `duration` (Absence::properties()).
+	 */
+	public function getStandalonePropertiesUpdate(\ApiData $data): array {
+
+		return [
+			'group' => [
+				['from', 'to', 'duration'],
+			]
+		] + parent::getStandalonePropertiesUpdate($data);
+
+	}
+
 }
 ?>

@@ -21,34 +21,7 @@ class OnlineRefundUi {
 	 */
 	public static function getProvider(): ?string {
 
-		self::$onlineRefund ??= self::check(self::notify('getOnlineRefundUi'));
-
-		return (self::$onlineRefund === []) ? NULL : self::$onlineRefund[0];
-
-	}
-
-	/**
-	 * Les mêmes refus que `OnlineRefundLib::check()`, sur le contrat de l'écran.
-	 *
-	 * @return array<class-string<OnlineRefundProviderUi>> vide ou d'une seule classe
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one online refund screen can be declared, '.count($declarations).' are');
-		}
-
-		$class = first($declarations);
-
-		if(is_subclass_of($class, OnlineRefundProviderUi::class) === FALSE) {
-			throw new \Exception('Online refund screen \''.$class.'\' does not extend OnlineRefundProviderUi');
-		}
-
-		return [$class];
+		return array_first(self::$onlineRefund ??= self::notifyProvider('getOnlineRefundUi', OnlineRefundProviderUi::class));
 
 	}
 
@@ -81,6 +54,14 @@ class OnlineRefundUi {
 		$provider = self::getProvider();
 
 		return ($provider === NULL) ? '' : $provider::getBadge($e, $alert);
+
+	}
+
+	public static function getLostToNoteText(float $amount, bool $disputeLost): string {
+
+		$provider = self::getProvider();
+
+		return ($provider === NULL) ? '' : $provider::getLostToNoteText($amount, $disputeLost);
 
 	}
 

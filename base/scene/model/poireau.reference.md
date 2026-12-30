@@ -31,7 +31,7 @@ Le modèle exagère, pour tenir à 20 px/m, le diamètre du fût et la largeur d
 - Sombre : `#3d6e66`, les feuilles extérieures et retombantes, vert bleuté profond (la feuille d'hiver « bleue »).
 
 ## Contraintes du chantier
-- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles** (le modèle en compte 99), **4 couleurs** (`base/scene/test/ModelSentinel.t.php`). Jusqu'à 1 344 plants le même jour.
+- Contrat `build(THREE, helpers)`, voir `base/scene/CLAUDE.md`. Plafond **300 triangles**, **4 couleurs** (`base/scene/test/ModelSentinel.t.php`). Jusqu'à 1 344 plants le même jour.
 - Ce qui doit marcher : la vue « jeu » de la planche (rang à 20 px/m), où le plant fait une quinzaine de pixels de haut.
 
 ## Sources
@@ -51,7 +51,7 @@ Au lot 25, la version p est nommée poireau par les 3 juges, tous sûrs. L'ancie
 
 ## Restructuration du 2026-10-08
 
-Demandée sur une capture de la scène, où le fût se lisait comme une chandelle blanche nue sous un plumet. Le modèle s'écarte de la fiche sur deux points, voulus : le fût blanc ne monte plus qu'à 14 cm (22 % de la hauteur au lieu de 40 %), et les feuilles sortent du plan de l'éventail de 0,3 rad de part et d'autre, pour qu'un plant vu par la tranche garde une largeur. La gaine vert pâle s'élargit en éventail sur trois étages jusqu'à 36 cm, et les six feuilles sont plus larges. 81 triangles, 4 couleurs. Cette version n'a pas été rejugée à l'aveugle.
+Demandée sur une capture de la scène, où le fût se lisait comme une chandelle blanche nue sous un plumet. Le modèle s'écarte de la fiche sur deux points, voulus : le fût blanc ne montait plus qu'à 14 cm (22 % de la hauteur au lieu de 40 %), et les feuilles sortent du plan de l'éventail de 0,3 rad de part et d'autre, pour qu'un plant vu par la tranche garde une largeur. La gaine vert pâle s'élargit en éventail sur trois étages jusqu'à 36 cm, et les six feuilles sont plus larges. 81 triangles, 4 couleurs. Cette version n'a pas été rejugée à l'aveugle.
 
 ## Raccord des feuilles au fût, 2026-10-10
 
@@ -59,4 +59,9 @@ Demandé sur une capture de la scène, où les feuilles se lisaient posées sur 
 
 ## Modèle
 
-`poireau.js`, 99 triangles, 4 couleurs, d 0,757, h 0,755. Généré par Blender depuis `poireau.blend` (skill 3d). Le fût blanc, 12 triangles, monte à 21 cm (28 % de la hauteur) pour 12 cm de large, soit un rapport longueur sur diamètre de 1,7 ; la gaine vert pâle, 24 triangles, le prolonge de 21 à 44 cm et s'élargit à 19 cm. Neuf feuilles de 7 triangles, d'une seule couleur chacune, six `#5f9488` et trois `#3d6e66`, longues de 34 à 38 cm et larges de 10 à 18 cm (rapport longueur sur largeur de 2 à 3,4), naissent entre 28 et 46 cm du sol et sortent du plan de l'éventail de 36° au plus. Fût et gaine sont immobiles au vent, les feuilles bougent. Ce module remplace les versions décrites ci-dessus, dont il garde les deux écarts voulus à la fiche (fût court, feuilles hors du plan) : le jugement à l'aveugle ne porte pas sur lui.
+`poireau.js`, 140 triangles, 4 couleurs, d 0,757, h 0,755. Généré par Blender depuis `poireau.blend` (skill 3d).
+
+## Version 5.6, 2026-12-22
+- Trait 2 : les lames sortent l'une après l'autre, un bord puis l'autre, sur toute la hauteur de la gaine pâle, et non d'un seul point en haut. Chacune se dresse, puis verse.
+- Le fût blanc fait 28 % de la hauteur, les lames restent à 36° au plus du plan de l'éventail.
+- Sources : celles de cette fiche.

@@ -50,7 +50,7 @@ new AdaptativeView('denied', function($data, \shop\ShopTemplate $t) {
 				if($data->eShop['structure']->isAmap()) {
 					echo s("Cette boutique est réservée aux adhérents de l'AMAP. Pour adhérer, rapprochez-vous de son bureau.");
 				} else {
-					echo s("Vous n'avez pas accès à cette page, rapprochez-vous de la ferme pour corriger ce problème.");
+					echo s("Vous n'avez pas accès à cette boutique.");
 				}
 
 			echo '</div>';
@@ -135,6 +135,14 @@ new AdaptativeView('shop', function($data, \shop\ShopTemplate $t) {
 				}
 
 			} else {
+
+				if(
+					$data->canBasket === FALSE and
+					$data->eCustomer->notEmpty() and
+					$data->eCustomer->acceptShopOrder() === FALSE
+				) {
+					echo '<div class="util-block-info"><p>'.\shop\SaleUi::getCustomerRefused($data->eShop, $data->eShop['structure']).'</p></div>';
+				}
 
 				if(
 					\shop\Shop::isEmbed() === FALSE and
@@ -291,7 +299,7 @@ new JsonView('/shop/public/{fqn}/{date}/:getBasket', function($data, AjaxTemplat
 	$t->push('basketPriceDue', $data->priceDue);
 	$t->push('basketApproximate', $data->approximate);
 	$t->push('basketProducts', $data->basketProducts);
-	$t->push('basketChanged', $uiBasket->getChanged($data->eSaleWriteReference, $data->basketChanged, $data->refused));
+	$t->push('basketChanged', $uiBasket->getChanged($data->eSaleWriteReference, $data->basketChanged, $data->basketWithdrawn, $data->refused));
 
 });
 
@@ -330,7 +338,7 @@ new AdaptativeView('/shop/public/{fqn}/{date}/paiement', function($data, \shop\S
 	$cardOnlyWithdrawn = \shop\BasketUi::isCardOnlyWithdrawn($data->eShop);
 
 	echo $uiBasket->getPaymentOrder($data->eShop, $data->eDate, $data->eSaleWriteReference, withModify: $cardOnlyWithdrawn === FALSE);
-	echo $uiBasket->getSteps($data->eShop, $data->eDate, $data->step, cardOnlyWithdrawn: $cardOnlyWithdrawn);
+	echo $uiBasket->getSteps($data->eShop, $data->eDate, $data->step, withoutPayment: $data->eShop['paymentsSelected'] === []);
 	echo $uiBasket->getPayment($data->eShop, $data->eDate, $data->eSaleWriteReference, $data->walletOnline);
 
 });

@@ -5,9 +5,9 @@ class TipLib extends TipCrud {
 
 	public static function getList(): array {
 		return [
-			'sequence-weeks', 'mailing-campaign-help', 'series-forecast-help', 'selling-photo', 'selling-purchase', 'selling-market-start', 'selling-catalog-start', 'selling-wallet',
+			'sequence-weeks', 'series-forecast-help', 'selling-photo', 'selling-purchase', 'selling-market-start', 'selling-catalog-start', 'selling-wallet',
 			'accounting-invoice-cashflow',
-			'accounting-cashflow-attach', 'accounting-operation-attach', 'accounting-pre-accounting-fec', 'accounting-pre-accounting-summary', 'accounting-custom-account',
+			'accounting-pre-accounting-fec', 'accounting-custom-account',
 			'build-beta', 'build-contribute'
 		];
 	}
@@ -43,8 +43,7 @@ class TipLib extends TipCrud {
 		if(StructureSetting::hasAccountingApp()) {
 
 			return match($id) {
-				'accounting-pre-accounting-fec', 'accounting-pre-accounting-summary' => \learning\HelpUi::url('compta-introduction'),
-				'accounting-cashflow-attach', 'accounting-operation-attach' => \learning\HelpUi::url('banque-rattacher'),
+				'accounting-pre-accounting-fec' => \learning\HelpUi::url('compta-introduction'),
 				default => NULL
 			};
 
@@ -66,10 +65,14 @@ class TipLib extends TipCrud {
 
 		Tip::model()->beginTransaction();
 
+		// Les astuces d'un compte se sérialisent sur sa ligne, qui existe toujours : deux pages ouvertes ensemble
+		// réécriraient sinon chacune la liste entière lue au même instant, et l'une effacerait l'astuce de l'autre.
+		\user\User::model()->lockForUpdate($eUser);
+
 		$eTip = Tip::model()
 			->select('list')
 			->whereUser($eUser)
-			->get();
+			->getForUpdate();
 
 		$list = $eTip->empty() ? [] : $eTip['list'];
 

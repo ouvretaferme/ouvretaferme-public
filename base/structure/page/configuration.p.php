@@ -15,6 +15,8 @@ new \structure\StructurePage()
 		// Les taux proposés aux ventes, qu'une structure non redevable de la TVA n'a pas à choisir ; un assujettissement encore inconnu (NULL) les propose
 		$data->vatSelling = (\structure\StructureSetting::hasCommercialisationApp() and $data->eStructure->conf()['hasVat'] !== FALSE);
 
+		$data->vatToCorrect = \structure\StructureSetting::hasCommercialisationApp() ? \selling\VatChangeLib::getToCorrect($data->eStructure) : [];
+
 		throw new ViewAction($data);
 
 	}, page: 'updateVat')
@@ -56,14 +58,31 @@ new \structure\StructurePage()
 
 		$effectiveAt = GET('effectiveAt');
 
-		if(
+		$isChange = (
 			\util\DateLib::isValid($effectiveAt) and
 			\structure\Configuration::isHistoryChange($data->eStructure, $data->field, $value, $eConfiguration[$data->field], $effectiveAt)
-		) {
+		);
+
+		if($isChange) {
 			$data->cConfigurationHistory = \structure\ConfigurationHistoryLib::getReplaced($data->eStructure, $data->field, $effectiveAt);
 		} else {
 			$data->cConfigurationHistory = new Collection();
 		}
+
+		if(
+			$isChange and
+			$data->field === 'hasVat' and
+			\structure\StructureSetting::hasCommercialisationApp()
+		) {
+			$data->salesToCorrect = \selling\VatChangeLib::countAfter($data->eStructure, $value, $effectiveAt);
+			$data->salesFrom = \selling\VatChangeLib::getFrom($effectiveAt);
+		} else {
+			$data->salesToCorrect = 0;
+			$data->salesFrom = NULL;
+		}
+
+		$data->value = $value;
+		$data->effectiveAt = $effectiveAt;
 
 		if($data->cConfigurationHistory->notEmpty()) {
 			$data->cDeclaration = \structure\StructureLib::getVatDeclarationsFrom($data->eStructure, $effectiveAt, ($data->field === 'hasVat') ? $value : NULL);
@@ -89,6 +108,28 @@ new \structure\StructurePage()
 		\structure\ConfigurationHistoryLib::cancel($data->e, POST('field'), POST('date'));
 
 		throw new ReloadAction('structure', 'ConfigurationHistory::deleted');
+	})
+	->write('doIgnoreVatSales', function($data) {
+
+		// Le droit de la structure dit « est membre » : celui de ne plus signaler ses ventes est celui de changer le réglage
+		$data->e->conf()->validate('canUpdate', 'acceptUpdateVat');
+
+		if(
+			\structure\StructureSetting::hasCommercialisationApp() === FALSE or
+			\util\DateLib::isValid(POST('date')) === FALSE
+		) {
+			throw new NotExistsAction();
+		}
+
+		$direction = POST('direction', [\selling\VatChangeLib::EXCESS, \selling\VatChangeLib::MISSING], fn() => throw new NotExistsAction());
+		$number = POST('number', 'int');
+
+		if(\structure\ConfigurationHistoryLib::ignoreSales($data->e, POST('date'), $direction, $number) === FALSE) {
+			throw new FailAction('structure\ConfigurationHistory::salesIgnoredAt.check');
+		}
+
+		throw new ReloadAction('structure', ($number === 1) ? 'ConfigurationHistory::salesIgnored' : 'ConfigurationHistory::salesIgnoredAll');
+
 	})
 	->update(function($data) {
 

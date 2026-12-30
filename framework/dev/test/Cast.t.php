@@ -2,8 +2,8 @@
 namespace dev;
 
 /**
- * Le cast d'une propriété (ModuleModel::cast(), framework/core/Module.php) pour un élément et un booléen, et le type
- * qu'une propriété hors colonne reçoit de ses étapes (Data::build(), framework/core/Data.php)
+ * Le cast d'une propriété (ModuleModel::cast(), framework/core/Module.php) pour un élément, un texte, un booléen, un
+ * point et un polygone, et le type qu'une propriété hors colonne reçoit de ses étapes (Data::build(), framework/core/Data.php)
  */
 class CastTest extends \Test {
 
@@ -114,6 +114,125 @@ class CastTest extends \Test {
 		unset($_POST['lime-test-password']);
 
 		$this->assertEquals("\u{A0}", var_filter("\u{A0}", 'string'));
+
+	}
+
+	/**
+	 * Un formulaire et la base donnent un point ou un polygone en JSON, un corps d'API le donne décodé : les deux se
+	 * lisent, et une coordonnée écrite en texte reste admise.
+	 */
+	public function testPointReadsAJsonTextOrAList(): void {
+
+		// `center` est un point nullable de user\Country, `coordinates` un polygone nullable de map\Zone
+		$cases = [
+			'un point en JSON' => [\user\Country::model(), 'center', '[3.13,45.67]', [3.13, 45.67]],
+			'un point décodé' => [\user\Country::model(), 'center', [3.13, 45.67], [3.13, 45.67]],
+			'des coordonnées en texte' => [\user\Country::model(), 'center', ['4.5', '45.67'], ['4.5', '45.67']],
+			'un polygone en JSON' => [\map\Zone::model(), 'coordinates', '[[3,45],[4,45],[4,46]]', [[3, 45], [4, 45], [4, 46]]],
+			'un polygone décodé' => [\map\Zone::model(), 'coordinates', [[3, 45], [4, 45], [4, 46]], [[3, 45], [4, 45], [4, 46]]],
+		];
+
+		foreach($cases as $case => [$m, $property, $value, $expected]) {
+			$this->assertFalse($m->cast($property, $value) === FALSE, $case.' se lit');
+			$this->assertEquals($expected, $value, $case);
+			$this->assertTrue($m->check($property, $value), $case.' passe le contrôle du schéma');
+		}
+
+	}
+
+	public function testPointIsEmptyOnlyWhenAbsent(): void {
+
+		foreach([NULL, '', 'null'] as $absent) {
+
+			$value = $absent;
+			$this->assertFalse(\user\Country::model()->cast('center', $value) === FALSE, var_export($absent, TRUE).' se lit');
+			$this->assertEquals(NULL, $value, var_export($absent, TRUE).' est un point absent');
+			$this->assertTrue(\user\Country::model()->check('center', $value), 'une colonne nullable l\'admet');
+
+			// `coordinates` est un point obligatoire de map\Decor
+			$value = $absent;
+			\map\Decor::model()->cast('coordinates', $value);
+			$this->assertFalse(\map\Decor::model()->check('coordinates', $value), 'une colonne obligatoire la refuse');
+
+		}
+
+	}
+
+	/** Une valeur qui n'est ni un point ni son absence est refusée sous le nom du champ, au lieu de vider la colonne */
+	public function testPointUnreadableIsRefused(): void {
+
+		$build = function(mixed $value): \FailWatch {
+
+			$fw = new \FailWatch();
+			new \user\Country()->build(['center'], ['center' => $value]);
+
+			return $fw;
+
+		};
+
+		$this->assertTrue($build([3.13, 45.67])->ok(), 'un point passe');
+
+		$refused = [
+			'Lyon', '[3.13,45.67', '5', 5, 4.5, TRUE, FALSE,
+			[], [3.13], [TRUE, 45.67], [[3.13], [45.67]], ['lng' => 3.13, 'lat' => 45.67]
+		];
+
+		foreach($refused as $value) {
+			$this->assertTrue($build($value)->has('Country::center.check'), var_export($value, TRUE).' n\'est pas un point');
+		}
+
+	}
+
+	/** L'écriture lit le premier et le dernier point d'un polygone par leur rang (MySQLApi::encodePolygon()) */
+	public function testPolygonWithoutAFirstPointIsRefused(): void {
+
+		$m = \map\Zone::model();
+
+		foreach(['[]', [], ['a' => [3, 45], 'b' => [4, 45], 'c' => [4, 46]]] as $polygon) {
+			$value = $polygon;
+			$m->cast('coordinates', $value);
+			$this->assertFalse($m->check('coordinates', $value), var_export($polygon, TRUE).' n\'est pas un contour');
+		}
+
+	}
+
+	/** Lu '', FALSE effacerait une valeur facultative sans rien dire, et TRUE s'écrirait « 1 ». */
+	public function testBooleanIsNotAText(): void {
+
+		// Un texte facultatif, un texte obligatoire, une date facultative et un enum facultatif
+		foreach([
+			[\user\User::model(), 'firstName'],
+			[\user\User::model(), 'lastName'],
+			[\user\User::model(), 'birthDate'],
+			[\api\Webhook::model(), 'disabledReason'],
+		] as [$m, $property]) {
+
+			foreach([FALSE, TRUE] as $boolean) {
+
+				$value = $boolean;
+				$this->assertFalse($m->cast($property, $value), var_export($boolean, TRUE).' n\'est pas une valeur de '.$property);
+				$this->assertEquals($boolean, $value, 'et '.$property.' garde ce qui a été envoyé');
+
+			}
+
+		}
+
+		// Une propriété hors du schéma prend le type de sa première étape
+		foreach([FALSE, TRUE] as $boolean) {
+
+			$l = new \PropertyList();
+			$l->property('zzText')->replaceCheck(fn(?string $text): bool => TRUE);
+
+			new \user\Ban()->build(['zzText'], ['zzText' => $boolean], $l);
+
+			$this->assertEquals(['zzText'], $l->getInvalid(), var_export($boolean, TRUE).' hors du schéma');
+
+		}
+
+		foreach([FALSE, TRUE] as $boolean) {
+			$value = $boolean;
+			$this->assertTrue(\user\User::model()->cast('roleCustomer', $value) !== FALSE and $value === $boolean, 'une propriété booléenne lit toujours '.var_export($boolean, TRUE));
+		}
 
 	}
 
@@ -269,6 +388,19 @@ class CastTest extends \Test {
 		new \user\Ban()->build(['zzFlag'], ['zzFlag' => ['x']], $l);
 		$this->assertEquals(['zzFlag'], $l->getInvalid());
 		$this->assertEquals(['user\\Ban::zzFlag.array'], $l->getInvalidMessages(), 'le refus porte le nom de l\'étape');
+
+	}
+
+	public function testListComparesTheTextExactly(): void {
+
+		$this->assertEquals('10', var_filter('10', ['10', '20']));
+		$this->assertEquals('2', var_filter('2', [1, 2, 3]), 'une liste d\'entiers lit le texte reçu');
+		$this->assertEquals(NULL, var_filter('1e1', ['10', '20']), 'une notation exponentielle n\'est pas la valeur');
+		$this->assertEquals(NULL, var_filter('1.0', [1, 2]), 'un décimal n\'est pas l\'entier');
+		$this->assertEquals(NULL, var_filter(' 1', [1, 2]), 'des espaces autour');
+		$this->assertEquals('x', var_filter('zz', ['a', 'b'], 'x'), 'hors liste, le défaut');
+		$this->assertEquals(NULL, var_filter('abc', [TRUE]), 'un texte quelconque n\'est pas vrai');
+		$this->assertEquals(NULL, var_filter(['a'], ['a']), 'un tableau n\'est pas dans la liste');
 
 	}
 

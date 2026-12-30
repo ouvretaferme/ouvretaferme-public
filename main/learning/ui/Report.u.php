@@ -207,7 +207,7 @@ class ReportUi {
 
 				$h .= '<tr class="pdf-tr-ml-1">';
 					$h .= '<td>'.AttestationUi::getAttendedDate($eDateEnrollment['date'], $modesWhere).'</td>';
-					$h .= '<td>'.s("Présente, pointée").'</td>';
+					$h .= '<td>'.s("Présence pointée").'</td>';
 					$h .= '<td class="text-end">'.\util\DateUi::numeric($eDateEnrollment['attendedAt'], \util\DateUi::DATE).'</td>';
 					$h .= '<td class="text-end">'.CourseUi::getDuration($eDateEnrollment['minutesAttended']).'</td>';
 					$h .= '<td class="text-end"></td>';

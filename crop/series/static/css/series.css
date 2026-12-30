@@ -303,8 +303,8 @@ div.series-item-body {
 	padding: 0.125rem 0;
 }
 
-.series-item-title-plant div.plant-vignette,
-.series-item-title-plant div.media-circle-view {
+.series-item-title-plant .plant-vignette,
+.series-item-title-plant .media-circle-view {
 	margin-right: 0.75rem;
 }
 
@@ -340,12 +340,12 @@ a.series-item-title-plant-safety {
 	margin-top: 0.25rem;
 }
 
-.series-item.series-item-title div.media-circle-view {
+.series-item.series-item-title .media-circle-view {
 	margin-top: -0.3rem;
 	margin-bottom: -0.3rem;
 }
 
-.series-item.series-item-title div.plant-vignette {
+.series-item.series-item-title .plant-vignette {
 	margin-top: -1.3rem;
 	margin-bottom: -1rem;
 }
@@ -1704,13 +1704,13 @@ div.series-submit {
 }
 
 /* Dans la fiche, le retrait vient de la fiche seule : la grille rend le sien, et sa ligne de titres
-   perd le rem que `.util-table-header` prend en haut d'un tableau, le filet de l'en-tête en tenant
+   perd l'air que `.util-table-head` prend en haut d'un tableau, le filet de l'en-tête en tenant
    lieu ici. */
 #series-soil .series-soil-grid {
 	padding: 0;
 }
 
-#series-soil .series-soil-grid > .util-table-header {
+#series-soil .series-soil-grid > .util-table-head > * {
 	padding-top: 0;
 }
 
@@ -1734,6 +1734,16 @@ div.series-submit {
 	background-color: var(--secondary-selected);
 }
 
+/* Le plan prend la largeur de l'écran, et le panneau n'est plus à cette largeur au-dessus du téléphone */
+@media (min-width: 768px) {
+
+	:is(#panel-series-import-annual, #panel-series-import-perennial) #series-wrapper {
+		width: auto;
+		transform: none;
+	}
+
+}
+
 /* La reprise des pérennes (SeriesUi::importPerennial()) : pas de case, et les deux gestes de chaque série au bout de sa
    cellule, que la colonne du nom gagne en largeur comme dans le mode « Modifier » (seriesPlan.css) */
 #panel-series-import-perennial #series-wrapper.series-plan {
@@ -1745,9 +1755,9 @@ div.series-submit {
 	display: flex;
 }
 
-/* Au téléphone, les gestes passent sous le nom, et la colonne ne gagne que ce qu'il faut à leur ligne : élargie de
-   toute leur largeur, elle pousserait la frise hors de l'écran */
-@media not all and (min-width: 768px) {
+/* Tant que la frise n'a pas la place à côté d'eux, les gestes passent sous le nom, et la colonne ne gagne que ce qu'il
+   faut à leur ligne : élargie de toute leur largeur, elle pousserait la frise hors du panneau */
+@media not all and (min-width: 992px) {
 
 	#panel-series-import-perennial #series-wrapper.series-plan {
 		--series-plan-edit-actions: 2rem;
@@ -1760,80 +1770,75 @@ div.series-submit {
 
 }
 
-/* Affichage des emplacements */
+/* Affichage des emplacements, dans la carte de la série ou sous un titre du panneau d'une intervention : les rangs n'y
+   prennent ni bande ni retrait, et tiennent dans la largeur du volet util-overflow-md que le panneau leur pose. */
 div.series-soil-grid {
-	display: grid;
-	align-items: center;
-	grid-row-gap: 0.25rem;
-	grid-column-gap: 1rem;
-	padding: 0.5rem;
-	min-width: 600px;
+	--background-odd: transparent;
+	--background-even: transparent;
+	min-width: 0;
 }
 
-div.series-soil-grid-series {
-	grid-template-columns: auto auto auto auto auto 1fr;
+.series-soil-grid.util-table-stack-headed > :is(.util-table-head, .util-table-row) {
+	grid-auto-flow: dense;
+	padding-inline: 0;
 }
 
-div.series-soil-grid-series.series-soil-grid-target {
-	grid-template-columns: auto auto auto auto auto auto 1fr;
+.series-soil-grid-zone {
+	text-transform: uppercase;
 }
 
-div.series-soil-grid-task {
-	grid-template-columns: auto auto 1fr;
+.util-table-row > .series-soil-grid-bed,
+.series-soil-grid-zone:not(.util-table-stack-muted) {
+	font-weight: bold;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 992px) {
 
 	div.series-soil-grid {
-		display: grid;
-		align-items: center;
-		grid-column-gap: 1.5rem;
+		--table-head-border: 0;
+		--table-row-rule-light: none;
+		gap: 0.25rem 1.5rem;
+		padding: 0.5rem;
 	}
 
 	div.series-soil-grid-series {
-		grid-template-columns: auto auto auto 1fr auto auto;
+		grid-template-columns: auto auto [bed] auto 1fr auto auto;
 	}
 
-	div.series-soil-grid-series.series-soil-grid-target {
-		grid-template-columns: auto auto auto 1fr auto auto auto;
+	div.series-soil-grid-target {
+		grid-template-columns: auto auto [bed] auto 1fr auto auto auto;
 	}
 
 	div.series-soil-grid-task {
-		grid-template-columns: auto auto 1fr;
+		grid-template-columns: auto auto [bed] 1fr;
 	}
 
-}
+	div.series-soil-grid > .util-table-head > * {
+		padding-inline: 0;
+	}
 
-div.series-soil-grid div.series-soil-grid-total {
-	border-top: 1px solid var(--border);
-	align-self: start;
-}
+	div.series-soil-grid > .util-table-row > * {
+		padding: 0;
+	}
 
-div.series-soil-grid div.series-soil-grid-zone {
-	text-transform: uppercase;
-	white-space: nowrap;
-}
+	div.series-soil-grid > .util-table-row > :not(.series-soil-grid-total) {
+		white-space: nowrap;
+	}
 
-div.series-soil-grid div.series-soil-grid-plot {
-	white-space: nowrap;
-}
+	/* La planche ouvre le rang du téléphone, et vient au bureau après la parcelle et le jardin. */
+	.series-soil-grid-bed {
+		grid-column: bed;
+	}
 
-div.series-soil-grid div.series-soil-grid-bed {
-	font-weight: bold;
-	white-space: nowrap;
-}
+	.series-soil-grid-zone:not(.util-table-stack-muted) {
+		font-weight: normal;
+	}
 
-div.series-soil-grid div.series-soil-grid-size {
-	text-align: right;
-}
+	.series-soil-grid-total {
+		border-top: 1px solid var(--border);
+		align-self: start;
+	}
 
-div.series-soil-grid div.series-soil-grid-use {
-	text-align: right;
-}
-
-div.series-soil-grid div.series-soil-grid-area {
-	text-align: right;
-	white-space: nowrap;
 }
 
 /* Affichage du temps de travail sur une série */
@@ -2022,20 +2027,14 @@ td.series-field-cultivations {
 	align-self: end;
 }
 
-/* Un nom long passe à la ligne, son suffixe en vue et d'un seul tenant, et le champ prend la hauteur de ses lignes */
+/* Un nom long qui passe à la ligne garde son suffixe en vue et d'un seul tenant */
 #series-duplicate .series-duplicate-name-field {
-	display: block;
-	resize: none;
-	overflow: hidden;
-	field-sizing: content;
 	text-wrap: balance;
 }
 
-/* form.css rougit un input refusé, pas un textarea */
+/* Refusé, le champ s'écarte du message ; form.css dessine son cadre rouge */
 #series-duplicate div.series-duplicate-name.form-error-wrapper > .series-duplicate-name-field {
 	margin-top: var(--space-xxs);
-	color: var(--danger);
-	border-color: var(--danger);
 }
 
 /* Le compteur et son refus partagent leur data-wrapper, et chacun se place dans la rangée : le refus court dessous, de
@@ -2132,7 +2131,7 @@ td.series-field-cultivations {
 	gap: var(--space-xs);
 }
 
-#series-duplicate .series-duplicate-action > div.action-circle {
+#series-duplicate .series-duplicate-action > .action-circle {
 	flex-shrink: 0;
 	margin-top: calc((1lh - var(--action-circle)) / 2);
 }
@@ -2467,10 +2466,11 @@ body:not([data-place-editing="1"]).series-selector-shown #series-selector-button
 
 }
 
+/* L'en-tête collé passe devant tout le corps de la frise, pastilles (3), fiche cochée (4) et trait d'insertion (5) compris. */
 .flow-timeline-vertical .flow-timeline-header {
 	position: sticky;
 	top: calc(var(--mainSticky) - 1px);
-	z-index: 2;
+	z-index: 6;
 	background: var(--background-body);
 	border-bottom: 1px solid var(--border-light);
 }
@@ -2501,6 +2501,10 @@ body:not([data-place-editing="1"]).series-selector-shown #series-selector-button
 	font: inherit;
 	color: inherit;
 	text-transform: inherit;
+}
+
+.flow-timeline-vertical .flow-timeline-rows-header .flow-timeline-update-readonly {
+	cursor: default;
 }
 
 
@@ -3045,6 +3049,11 @@ body:not([data-place-editing="1"]).series-selector-shown #series-selector-button
 		flex-wrap: wrap;
 	}
 
+	/* Un nom long va à la ligne à côté de sa case, au lieu de passer sous elle. */
+	.flow-timeline-vertical .flow-timeline-card-head .flow-timeline-text {
+		max-width: calc(100% - var(--flow-check));
+	}
+
 	.flow-timeline-vertical .flow-timeline-card-head .flow-timeline-description {
 		flex-basis: 100%;
 		order: 10;
@@ -3401,12 +3410,6 @@ body:not([data-place-editing="1"]).series-selector-shown #series-selector-button
 
 /* ---- l'itinéraire technique : le diagramme de la page de série, plus un trait
    par intervention qui se répète, entre la pastille et la fiche ---- */
-
-/* L'en-tête collé passe devant les fiches : sans ça, la première fiche de la
-   page lui monte dessus au défilement, les deux étant à z-index 2. */
-.flow-timeline-sequence .flow-timeline-header {
-	z-index: 3;
-}
 
 .flow-timeline-sequence .flow-timeline-row {
 	display: grid;
@@ -3906,14 +3909,6 @@ span.series-selector-name {
 	border-radius: 0.125rem;
 }
 
-.series-close-lot {
-	grid-template-columns: minmax(0, 1fr) auto auto;
-}
-
-.series-close-lot.series-close-lot-harvested {
-	grid-template-columns: minmax(0, 1fr) auto 8rem auto;
-}
-
 .series-close-outcome .field-radio-group-item svg {
 	font-size: 1.5rem;
 }
@@ -3937,33 +3932,46 @@ span.series-selector-name {
 	font-size: 0.75rem;
 }
 
-/* La note est la dernière cellule de la rangée, même repliée : c'est elle qui prend le retrait de
-   droite que util-table pose sur :last-child, et le dénouement le perd. */
-.series-close-lot > .util-table-row > .series-close-lot-outcome {
-	padding-right: 1rem;
-}
-
-.series-close-lot .series-close-lot-comment {
-	grid-column: 1 / -1;
-	padding-inline: 1rem;
-}
 /* La hauteur par défaut de l'éditeur, répétée à chaque série du lot, repousserait le bouton de clôture loin sous l'écran. */
 .series-close-lot .series-close-lot-comment div.editor {
 	min-height: 4.5rem;
 }
 
-@media (max-width: 767px) {
+/* En carte, la note prend sa rangée sous le dénouement, et son libellé dit déjà ce que l'invite du champ répéterait */
+@media not all and (min-width: 992px) {
 
-	.series-close-lot.series-close-lot-harvested {
-		grid-template-columns: minmax(0, 1fr) auto auto auto;
+	.series-close-lot > .util-table-row > .series-close-lot-comment {
+		flex-basis: 100%;
 	}
 
-	.series-close-lot .series-close-lot-outcome {
+	.series-close-lot .series-close-lot-comment div.editor:empty::before {
+		content: none;
+	}
+
+}
+
+@media (min-width: 992px) {
+
+	/* Un filet entre les séries, sans bande : deux fonds derrière des champs se liraient comme deux états. */
+	.series-close-lot {
+		--background-even: var(--background-odd);
+		--table-row-rule-light: var(--table-row-rule);
+		grid-template-columns: minmax(0, 1fr) auto auto;
+	}
+
+	.series-close-lot-harvested {
+		grid-template-columns: minmax(0, 1fr) auto 8rem auto;
+	}
+
+	/* La note est la dernière cellule de la rangée, même repliée : c'est elle qui prend le retrait de
+	   droite que util-table pose sur :last-child, et le dénouement le perd. */
+	.series-close-lot > .util-table-row > .series-close-lot-outcome {
+		padding-right: 1rem;
+	}
+
+	.series-close-lot .series-close-lot-comment {
 		grid-column: 1 / -1;
-	}
-
-	.series-close-lot .util-table-head > .series-close-lot-outcome {
-		display: none;
+		padding-inline: 1rem;
 	}
 
 }

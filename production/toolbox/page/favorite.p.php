@@ -16,6 +16,10 @@ new Page(function($data) {
 			throw new NotExpectedAction('Unknown tool');
 		}
 
+		// L'étoile de l'en-tête est sur la page de l'outil, celle d'une carte sur la Boîte : l'onglet Ferme renvoyé
+		// allume l'une ou l'autre.
+		$data->subNav = (POST('origin') === 'header') ? $data->tool : 'toolbox';
+
 		$eMember = $data->eStructure->getMember();
 
 		// `Member::properties()` demande à la structure si l'outil ajouté lui est ouvert, ce qui lit son
@@ -35,7 +39,6 @@ new Page(function($data) {
 		$data->toolsFavorite = \toolbox\ToolLib::getFavorites($data->eStructure);
 		$data->cGauge = \toolbox\RainLib::getGauges($data->eStructure);
 		$data->cCompositionFormula = $data->eStructure->acceptComposition() ? \toolbox\CompositionFormulaLib::getByStructure($data->eStructure) : new \Collection();
-		$data->treatments = \toolbox\TreatmentLib::getSummary($data->eStructure);
 		$data->maintenances = \toolbox\EquipmentLib::getSummary($data->eStructure);
 		$data->waters = \toolbox\WaterReadingLib::getSummary($data->eStructure);
 

@@ -240,7 +240,7 @@ class ShopRhythmTest extends ShopSharedFixtureTest {
 
 		$grid = substr($h, $decks, strpos($h, '</a></div>', $decks) - $decks);
 
-		$this->assertEquals(3, preg_match_all('#<a href="([^"]*[?&]sales=(all|week|toDeliver))" data-ajax="\1" data-ajax-method="get" data-ajax-class="DateManage\.Open" class="util-deck#', $grid), 'la ligne En continu ne porte pas trois decks qui filtrent sans quitter l\'écran');
+		$this->assertEquals(3, preg_match_all('#<a href="([^"]*[?&]sales=(all|week|toDeliver))" data-ajax="\1" data-ajax-method="get" data-ajax-class="DateManage\.Open" class="util-deck#', html_entity_decode($grid)), 'la ligne En continu ne porte pas trois decks qui filtrent sans quitter l\'écran');
 		$this->assertEquals(2, substr_count($grid, '€'), 'le montant est dit sur Toutes les ventes et 7 derniers jours seulement');
 		$this->assertFalse(str_contains($h, '/shop/date:downloadPdf?id='), 'une ligne En continu propose un export');
 		$this->assertTrue(str_contains($h, '/selling/sale:createCollection?'));
@@ -375,9 +375,9 @@ class ShopRhythmTest extends ShopSharedFixtureTest {
 	public function testWelcomeWithoutUpcomingDelivery(): void {
 
 		$eShop = $this->createShop();
-		$this->createDate($eShop, NULL, Date::CLOSED);
+		$eDateContinuous = $this->createDate($eShop, NULL, Date::CLOSED);
 
-		// L'adresse de création revisitée quand la seule vente, en continu, est close : aucune date ne reçoit les produits
+		// L'adresse de création revisitée quand la seule vente, en continu, est close, avant qu'elle soit rouverte plus bas : aucune date ne reçoit les produits
 		$eShopPage = $this->runShopPage($eShop, ['welcome' => 1]);
 		$this->assertEquals(NULL, $eShopPage['welcome'], 'l\'accueil propose des produits sans date qui les reçoive');
 
@@ -390,8 +390,9 @@ class ShopRhythmTest extends ShopSharedFixtureTest {
 		$eDatePast = $this->createDate($eShop, -7);
 		$this->assertTrue(DateLib::getForWelcome($eShop)->is($eDatePast), 'l\'accueil ne retient pas la dernière livraison passée');
 
-		// La vente en continu passe avant les passées
-		$eDateContinuous = $this->createDate($eShop, NULL, Date::INACTIVE);
+		// La vente en continu passe avant les passées, rouverte : une boutique n'a qu'une ligne En continu, même close
+		$eDateContinuous['status'] = Date::INACTIVE;
+		DateLib::update($eDateContinuous, ['status']);
 		$this->assertTrue(DateLib::getForWelcome($eShop)->is($eDateContinuous), 'une livraison passée passe avant la vente en continu');
 
 		// La plus proche des livraisons à venir, même pas encore ouverte, avant tout le reste ; une close ne compte pas

@@ -11,7 +11,8 @@ abstract class PassCardProviderUi {
 
 	/**
 	 * Le formulaire de la carte autour de `$content`, qui porte le texte de l'accord et le bouton. `$form` donne ses
-	 * adresses (`setupUrl`, `saveUrl`, `returnUrl`, `declinedUrl`) et les messages d'un refus (`declined`, `failed`).
+	 * adresses (`setupUrl`, `saveUrl`, `returnUrl`, `declinedUrl`), les messages d'un refus (`declined`, `failed`), et
+	 * ceux d'un envoi à `setupUrl` ou à `saveUrl` resté sans réponse lisible (`setupFailed`, `saveFailed`), en HTML.
 	 */
 	abstract public static function getForm(array $form, string $content): string;
 

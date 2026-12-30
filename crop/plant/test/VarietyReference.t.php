@@ -33,6 +33,25 @@ class VarietyReferenceTest extends PlantFixtureTest {
 
 	}
 
+	private function createVarietyCopy(\reference\PlantVariety $eVarietyReference, Plant $ePlant): Variety {
+
+		// build() refuserait `fqn` et `reference`, qu'aucun formulaire ne pose : c'est la copie telle que SliceLib la fabrique.
+		$eVarietyCopy = new Variety([
+			'name' => $eVarietyReference['name'],
+			'fqn' => $eVarietyReference['fqn'],
+			'reference' => $eVarietyReference,
+			'structure' => $this->eStructure,
+			'plant' => $ePlant,
+			'supplierSeed' => new \work\Supplier(),
+			'supplierPlant' => new \work\Supplier(),
+		]);
+
+		VarietyLib::create($eVarietyCopy);
+
+		return $eVarietyCopy;
+
+	}
+
 	public function testModelMakesAnUnsavedCopy(): void {
 
 		$ePlantReference = $this->createPlantGlobal();
@@ -79,22 +98,41 @@ class VarietyReferenceTest extends PlantFixtureTest {
 		$eVarietyReference = $this->createVarietyGlobal($ePlantReference);
 
 		$ePlant = $this->getPlantCopy($ePlantReference);
-		// build() refuserait `fqn` et `reference`, qu'aucun formulaire ne pose : c'est la copie telle que SliceLib la fabrique.
-		$eVarietyCopy = new Variety([
-			'name' => $eVarietyReference['name'],
-			'fqn' => $eVarietyReference['fqn'],
-			'reference' => $eVarietyReference,
-			'structure' => $this->eStructure,
-			'plant' => $ePlant,
-			'supplierSeed' => new \work\Supplier(),
-			'supplierPlant' => new \work\Supplier(),
-		]);
-
-		VarietyLib::create($eVarietyCopy);
+		$eVarietyCopy = $this->createVarietyCopy($eVarietyReference, $ePlant);
 
 		$eVariety = $this->getVarietyById($ePlant, $eVarietyReference['id']);
 
 		$this->assertEquals($eVarietyCopy['id'], $eVariety['id']);
+
+	}
+
+	/** Deux espèces de la structure renvoient à la même du référentiel : chacune a sa copie de la variété. */
+	public function testModelFindsTheCopyOfItsOwnPlant(): void {
+
+		$ePlantReference = $this->createPlantGlobal();
+		$eVarietyReference = $this->createVarietyGlobal($ePlantReference);
+
+		$ePlant = $this->getPlantCopy($ePlantReference);
+		$ePlantSecond = $this->createPlant();
+		$ePlantSecond['reference'] = $ePlantReference;
+
+		$eVarietyCopy = $this->createVarietyCopy($eVarietyReference, $ePlantSecond);
+
+		$eVariety = $this->getVarietyById($ePlant, $eVarietyReference['id']);
+
+		$this->assertFalse($eVariety->offsetExists('id'), 'la copie de l\'autre espèce ne se reprend pas');
+		$this->assertTrue($eVariety['plant']->is($ePlant), 'la copie à écrire est de l\'espèce de la culture');
+		$this->assertEquals($eVarietyReference['id'], $eVariety['reference']['id']);
+
+		$this->assertEquals($eVarietyCopy['id'], $this->getVarietyById($ePlantSecond, $eVarietyReference['id'])['id'], 'témoin : l\'autre espèce reprend la sienne');
+
+		$eVarietyCopyOwn = $this->createVarietyCopy($eVarietyReference, $ePlant);
+
+		$this->assertEquals(
+			[$eVarietyCopyOwn['id'], $eVarietyCopy['id']],
+			[$this->getVarietyById($ePlant, $eVarietyReference['id'])['id'], $this->getVarietyById($ePlantSecond, $eVarietyReference['id'])['id']],
+			'chacune la sienne'
+		);
 
 	}
 
@@ -119,10 +157,14 @@ class VarietyReferenceTest extends PlantFixtureTest {
 
 	public function testSpecialVarietyStaysInVariety(): void {
 
-		$eVariety = $this->getVarietyById($this->getPlant(), PlantSetting::VARIETY_UNKNOWN);
+		foreach([PlantSetting::VARIETY_UNKNOWN, PlantSetting::VARIETY_MIX] as $varietyId) {
 
-		$this->assertEquals(PlantSetting::VARIETY_UNKNOWN, $eVariety['id']);
-		$this->assertTrue($eVariety instanceof Variety);
+			$eVariety = $this->getVarietyById($this->getPlant(), $varietyId);
+
+			$this->assertEquals($varietyId, $eVariety['id']);
+			$this->assertTrue($eVariety instanceof Variety);
+
+		}
 
 	}
 

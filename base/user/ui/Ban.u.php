@@ -65,8 +65,9 @@ Attention : ce texte sera affiché à l'utilisateur.")])
 
 		return new \Panel(
 			id: 'panel-user-ban',
-			title: $eUser->notEmpty() ? s("Bannir {email}", ['email' => encode($eUser['email'])]) : s("Bannir l'adresse {ip}", ['ip' => encode($userToBanIp)]),
-			body: $h
+			title: $eUser->notEmpty() ? s("Bannir {email}", ['email' => UserUi::getEmailOrName($eUser)]) : s("Bannir l'adresse {ip}", ['ip' => encode($userToBanIp)]),
+			body: $h,
+			width: \Panel::SHORT
 		);
 
 	}
@@ -79,7 +80,7 @@ Attention : ce texte sera affiché à l'utilisateur.")])
 			$h .= $form->searchField($form->select('type', [
 				BanLib::ACTIVE => s("En cours"),
 				BanLib::ENDED => s("Terminés"),
-			], $status, ['mandatory' => TRUE]));
+			], $status, ['required' => TRUE]));
 			if($eUserSelected->notEmpty()) {
 				$h .= $form->hidden('user', $eUserSelected);
 			}
@@ -87,7 +88,7 @@ Attention : ce texte sera affiché à l'utilisateur.")])
 				'/user/admin/ban?type='.$status,
 				$eUserSelected->notEmpty(),
 				$nBan,
-				resetLabel: $eUserSelected->empty() ? '' : encode($eUserSelected['email'] ?? $eUserSelected->getName())
+				resetLabel: $eUserSelected->empty() ? '' : UserUi::getEmailOrName($eUserSelected)
 			);
 		$h .= $form->close();
 
@@ -104,67 +105,121 @@ Attention : ce texte sera affiché à l'utilisateur.")])
 			}.'</div>';
 		}
 
-		$h = '<div class="util-overflow-sm">';
-			$h .= '<table class="tr-even tr-hover">';
-				$h .= '<thead>';
-					$h .= '<tr>';
-						$h .= '<th>'.s("Utilisateur ou adresse").'</th>';
-						$h .= '<th>'.s("Depuis le").'</th>';
-						$h .= '<th>'.s("Jusqu'au").'</th>';
-						$h .= '<th>'.s("Motif").'</th>';
-						$h .= '<th class="hide-sm-down">'.s("Par").'</th>';
-						if($status === BanLib::ACTIVE) {
-							$h .= '<th></th>';
-						}
-					$h .= '</tr>';
-				$h .= '</thead>';
-				$h .= '<tbody>';
+		// En cartes dès 991 px : le motif, une phrase, n'aurait plus que quelques mots par ligne
+		$h = '<table class="util-table-stack util-table-stack-md-down util-table-stack-headed util-list-cards util-list-cards-subject-md-up admin-list">';
+			$h .= '<thead class="thead-sticky">';
+				$h .= '<tr>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Utilisateur ou adresse").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Depuis le").'</th>';
+					$h .= '<th>'.s("Jusqu'au").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Motif").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Par").'</th>';
+					$h .= '<th'.($status === BanLib::ACTIVE ? '' : ' class="util-table-stack-card-only"').'></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
+			$h .= '<tbody>';
 
-				foreach($cBan as $eBan) {
+			foreach($cBan as $eBan) {
 
-					$h .= '<tr>';
-						$h .= '<td>'.$this->getTarget($eBan).'</td>';
-						$h .= '<td>'.\util\DateUi::numeric($eBan['since'], \util\DateUi::DATE_HOUR_MINUTE).'</td>';
-						$h .= '<td>'.($eBan['until'] === NULL ? s("Indéfiniment") : \util\DateUi::numeric($eBan['until'], \util\DateUi::DATE_HOUR_MINUTE)).'</td>';
-						$h .= '<td>'.encode($eBan['reason']).'</td>';
-						$h .= '<td class="hide-sm-down">'.$eBan['admin']->getName().'</td>';
-						if($status === BanLib::ACTIVE) {
-							$h .= '<td class="text-end">'.$this->getActions($eBan).'</td>';
-						}
-					$h .= '</tr>';
+				$since = \util\DateUi::numeric($eBan['since'], \util\DateUi::DATE_HOUR_MINUTE);
+				$details = s("Depuis le {date}, par {name}", ['date' => $since, 'name' => $eBan['admin']->getName()]);
 
+				// L'adresse d'un compte suit le motif au téléphone : sous le compte, elle ferait descendre la date de fin
+				if($eBan['user']->notEmpty() and $eBan['ip'] !== NULL) {
+					$details = encode($eBan['ip']).' · '.$details;
 				}
 
-				$h .= '</tbody>';
-			$h .= '</table>';
-		$h .= '</div>';
+				$isOpen = ($status === BanLib::ACTIVE or $eBan['user']->notEmpty());
 
-		return $h;
+				$h .= '<tr'.($isOpen ? ' class="util-table-row-open"' : '').'>';
+					$h .= '<td class="util-list-subject">'.$this->getTarget($eBan).'</td>';
+					$h .= '<td class="util-table-stack-table-only">'.$since.'</td>';
+					$h .= '<td class="util-table-stack-action util-table-stack-action-text">'.($eBan['until'] === NULL ? s("Indéfiniment") : \util\DateUi::numeric($eBan['until'], \util\DateUi::DATE_HOUR_MINUTE)).'</td>';
+					$h .= '<td>';
+						$h .= encode($eBan['reason']);
+						$h .= '<div class="util-annotation util-table-stack-card-only">'.$details.'</div>';
+					$h .= '</td>';
+					$h .= '<td class="util-table-stack-table-only">'.$eBan['admin']->getName().'</td>';
+					if($status === BanLib::ACTIVE) {
+						$h .= \main\DesignUi::getListSwipe($this->getSwipe($eBan));
+						$h .= '<td class="text-end util-table-stack-action">'.$this->getActions($eBan).'</td>';
+					} else {
+						$h .= '<td class="util-table-stack-action util-table-stack-card-only">';
+							// Sans compte à ouvrir, un chevron caché garde les dates alignées d'un rang à l'autre
+							$h .= $isOpen ? '<a href="'.self::urlAccount($eBan).'">'.\Asset::icon('chevron-right').'</a>' : '<span class="not-visible">'.\Asset::icon('chevron-right').'</span>';
+						$h .= '</td>';
+					}
+				$h .= '</tr>';
+
+			}
+
+			$h .= '</tbody>';
+		$h .= '</table>';
+
+		return \main\AdminUi::getBlock($h);
 
 	}
 
 	protected function getTarget(Ban $eBan): string {
 
-		$h = '';
-
-		if($eBan['user']->notEmpty()) {
-			$h .= '<a href="/user/admin/?id='.$eBan['user']['id'].'">'.encode($eBan['user']['email']).'</a>';
+		if($eBan['user']->empty()) {
+			return encode($eBan['ip']);
 		}
 
+		$h = '<a href="/user/admin/?id='.$eBan['user']['id'].'" class="util-table-row-name">'.UserUi::getEmailOrName($eBan['user']).'</a>';
+
 		if($eBan['ip'] !== NULL) {
-			$h .= '<div class="util-annotation">'.encode($eBan['ip']).'</div>';
+			$h .= '<div class="util-annotation util-table-stack-table-only">'.encode($eBan['ip']).'</div>';
 		}
 
 		return $h;
 
 	}
 
+	/** La page de modification et non la fiche (`/user/admin/:get`), qui ne trouve que les comptes publics : un compte banni peut être privé. */
+	private static function urlAccount(Ban $eBan): string {
+		return '/user/admin/:update?id='.$eBan['user']['id'];
+	}
+
 	protected function getActions(Ban $eBan): string {
 
-		$items = '<a href="/user/admin/ban:updateEndDate?id='.$eBan['id'].'" class="dropdown-item">'.s("Changer la date de fin").'</a>';
-		$items .= '<a data-ajax="/user/admin/ban:doEnd" post-id="'.$eBan['id'].'" class="dropdown-item" data-confirm="'.s("Mettre fin à ce bannissement ?").'">'.s("Mettre fin").'</a>';
+		$items = '';
 
-		return \main\DesignUi::getGear($items);
+		if($eBan['user']->notEmpty()) {
+			$items .= '<a href="'.self::urlAccount($eBan).'" class="dropdown-item hide-lg-up">'.s("Modifier l'utilisateur").'</a>'; // le CSS ne fait pas du nom du rang une entrée de sa roue
+		}
+
+		foreach($this->getGestures($eBan) as ['label' => $label, 'attributes' => $attributes]) {
+			$items .= '<a '.attrs($attributes + ['class' => 'dropdown-item']).'>'.$label.'</a>';
+		}
+
+		return \main\DesignUi::getGear($items, $eBan['user']->empty() ? encode($eBan['ip']) : UserUi::getEmailOrName($eBan['user']), rowMenu: TRUE);
+
+	}
+
+	protected function getSwipe(Ban $eBan): string {
+
+		$h = '';
+
+		foreach($this->getGestures($eBan) as ['swipe' => $label, 'icon' => $icon, 'tone' => $tone, 'attributes' => $attributes]) {
+			$h .= \main\DesignUi::getListSwipeAction($icon, $label, $tone, attrs($attributes));
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Les gestes d'un bannissement en cours, pour sa roue et pour le plateau du glissé, où `swipe` les nomme.
+	 *
+	 * @return array<array{label: string, swipe: string, icon: string, tone: string, attributes: array}>
+	 */
+	protected function getGestures(Ban $eBan): array {
+
+		return [
+			['label' => s("Changer la date de fin"), 'swipe' => s("Date de fin"), 'icon' => 'calendar-event', 'tone' => 'secondary', 'attributes' => ['href' => '/user/admin/ban:updateEndDate?id='.$eBan['id']]],
+			['label' => s("Mettre fin"), 'swipe' => s("Mettre fin"), 'icon' => 'unlock', 'tone' => 'success', 'attributes' => ['data-ajax' => '/user/admin/ban:doEnd', 'post-id' => $eBan['id'], 'data-confirm' => s("Mettre fin à ce bannissement ?")]]
+		];
 
 	}
 
@@ -181,7 +236,8 @@ Attention : ce texte sera affiché à l'utilisateur.")])
 		return new \Panel(
 			id: 'panel-user-ban-duration',
 			title: s("Changer la fin du bannissement"),
-			body: $h
+			body: $h,
+			width: \Panel::SHORT
 		);
 
 	}
@@ -237,10 +293,17 @@ Attention : ce texte sera affiché à l'utilisateur.")])
 
 	public function getSignUpBanned(Ban $eBan): string {
 
-		return s(
-			"Impossible de créer un compte, car votre adresse IP est bannie jusqu'au {date} pour la raison suivante : {reason}",
-			['date' => \util\DateUi::textual($eBan['until'], \util\DateUi::DATE), 'reason' => encode($eBan['reason'])]
-		);
+		if($eBan['until'] === NULL) {
+			return s(
+				"Impossible de créer un compte, car votre adresse IP est bannie pour la raison suivante : {reason}",
+				['reason' => encode($eBan['reason'])]
+			);
+		} else {
+			return s(
+				"Impossible de créer un compte, car votre adresse IP est bannie jusqu'au {date} pour la raison suivante : {reason}",
+				['date' => \util\DateUi::textual($eBan['until'], \util\DateUi::DATE), 'reason' => encode($eBan['reason'])]
+			);
+		}
 
 	}
 

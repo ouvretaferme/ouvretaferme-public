@@ -38,7 +38,7 @@ class CashReceiptsAccountSearchTest extends AccountingTest {
 			$this->assertEquals($cAccountNature->count(), count($naturesKept), $regime.' : chacun porte sa catégorie');
 
 			foreach($cAccountNature as $eAccount) {
-				$this->assertTrue(\journal\CashReceiptsBookLib::acceptAccount($eAccount['class'], FALSE, FALSE, $eFinancialYear->isIndividual()), $regime.' : '.$eAccount['class'].' est un compte du livre');
+				$this->assertTrue(\journal\CashReceiptsBookLib::acceptAccount($eAccount['class'], FALSE, FALSE, $eFinancialYear['legalCategory']), $regime.' : '.$eAccount['class'].' est un compte du livre');
 			}
 
 			foreach($cAccountName as $eAccount) {
@@ -66,7 +66,7 @@ class CashReceiptsAccountSearchTest extends AccountingTest {
 			$classes = $this->search($eFinancialYear, '', FALSE)['classes'];
 
 			foreach($classes as $class) {
-				$this->assertTrue(\journal\CashReceiptsBookLib::acceptAccount($class, FALSE, FALSE, $eFinancialYear->isIndividual()), $regime.' : '.$class.' est un compte du livre');
+				$this->assertTrue(\journal\CashReceiptsBookLib::acceptAccount($class, FALSE, FALSE, $eFinancialYear['legalCategory']), $regime.' : '.$class.' est un compte du livre');
 			}
 
 			foreach(['401', '580', '681', '603'] as $prefix) {
@@ -77,6 +77,46 @@ class CashReceiptsAccountSearchTest extends AccountingTest {
 
 			$classesBank = $this->search($eFinancialYear, '58', TRUE)['classes'];
 			$this->assertTrue(count(array_filter($classesBank, fn(string $class) => str_starts_with($class, (string)AccountSetting::FINANCIAL_INTERNAL_TRANSFER_CLASS))) > 0, $regime.' : depuis la banque, le virement interne est proposé');
+
+		});
+
+	}
+
+	/**
+	 * Une opération dont le solde peut être indifféremment débiteur ou créditeur s'écrit au 467 ou au 468 (PCG,
+	 * art. 1214-46), dont la somme encaissée ou payée pour un tiers en mandataire, comme au dépôt-vente (PCG,
+	 * art. 621-11) : le livre propose les deux, quelle que soit la forme, depuis la saisie comme depuis la banque.
+	 */
+	public function testEachRegimeTheBookProposesTheThirdPartyAccounts(): void {
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			if($accountingMode !== \financialYear\FinancialYear::CASH_RECEIPTS) {
+				return;
+			}
+
+			$regime = $accountingMode.($hasVat ? ', assujettie' : ', non assujettie');
+
+			$eFinancialYear = $this->setRegime($accountingMode, $hasVat);
+
+			foreach([AccountSetting::OTHER_DEBTORS_CREDITORS_ACCOUNT_SUBCLASS, AccountSetting::OTHER_CREDITORS_ACCOUNT_SUBCLASS] as $prefix) {
+
+				foreach([FALSE, TRUE] as $fromBank) {
+
+					$classes = array_values(array_filter($this->search($eFinancialYear, (string)$prefix, $fromBank)['classes'], fn(string $class) => str_starts_with($class, (string)$prefix)));
+
+					$this->assertTrue($classes !== [], $regime.' : le '.$prefix.' se trouve par son numéro'.($fromBank ? ' depuis la banque' : ''));
+
+				}
+
+				foreach([NULL, \structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL, \structure\StructureSetting::CATEGORIE_JURIDIQUE_SARL, \structure\StructureSetting::CATEGORIE_JURIDIQUE_AUTRE] as $legalCategory) {
+					$this->assertTrue(\journal\CashReceiptsBookLib::acceptAccount((string)$prefix, FALSE, FALSE, $legalCategory), $regime.' : le '.$prefix.' est un compte du livre, forme '.($legalCategory ?? 'inconnue'));
+				}
+
+				$this->assertEquals(\journal\CashReceiptsBookLib::OTHERS, \journal\CashReceiptsBookLib::getSection(AccountLabelLib::pad((string)$prefix)), $regime.' : le '.$prefix.' est hors recettes et dépenses');
+				$this->assertEquals(\journal\CashReceiptsBookLib::DEPOSITS, \journal\CashReceiptsBookLib::getOtherNature(AccountLabelLib::pad((string)$prefix)), $regime.' : le '.$prefix.' est rangé avec le dépôt-vente');
+
+			}
 
 		});
 
@@ -107,12 +147,25 @@ class CashReceiptsAccountSearchTest extends AccountingTest {
 			$this->assertEquals([], $startsWith($classes, (string)AccountSetting::CAPITAL_CLASS), $regime.' : mais pas le capital');
 			$this->assertEquals([], $startsWith($classes, AccountSetting::ASSOCIATE_ACCOUNT_CLASS), $regime.' : ni un compte courant d\'associé');
 
-			// Société à responsabilité limitée, au répertoire des entreprises
-			$eFinancialYear['legalCategory'] = 5499;
+			$eFinancialYear['legalCategory'] = \structure\StructureSetting::CATEGORIE_JURIDIQUE_SARL;
 			$classes = $this->search($eFinancialYear, '', FALSE)['classes'];
 
 			$this->assertEquals([], $startsWith($classes, (string)AccountSetting::OWNER_S_ACCOUNT_CLASS), $regime.' : une société ne se voit pas proposer le compte de l\'exploitant');
 			$this->assertTrue($startsWith($classes, (string)AccountSetting::CAPITAL_CLASS) !== [], $regime.' : mais le capital');
+
+			// La société en participation est de la liste (`\cash\CashSetting::SOCIETY_LEGAL_CATEGORIES`)
+			$eFinancialYear['legalCategory'] = \structure\StructureSetting::CATEGORIE_JURIDIQUE_SOCIETE_EN_PARTICIPATION;
+			$classes = $this->search($eFinancialYear, '', FALSE)['classes'];
+
+			$this->assertTrue($startsWith($classes, AccountSetting::ASSOCIATE_ACCOUNT_CLASS) !== [], $regime.' : une société en participation se voit proposer un compte courant d\'associé');
+
+			// Une autre forme peut être une association, dont le 455 reçoit les fonds des partenaires (ANC 2018-06, art. 333-2)
+			$eFinancialYear['legalCategory'] = \structure\StructureSetting::CATEGORIE_JURIDIQUE_AUTRE;
+			$classes = $this->search($eFinancialYear, '', FALSE)['classes'];
+
+			foreach([(string)AccountSetting::OWNER_S_ACCOUNT_CLASS, (string)AccountSetting::CAPITAL_CLASS, AccountSetting::ASSOCIATE_ACCOUNT_CLASS] as $prefix) {
+				$this->assertEquals([], $startsWith($classes, $prefix), $regime.' : une autre forme ne se voit pas proposer le '.$prefix);
+			}
 
 		});
 

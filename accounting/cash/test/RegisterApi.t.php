@@ -102,20 +102,17 @@ class RegisterApiTest extends \dev\ApiTest {
 
 	}
 
-	/**
-	 * Le compte de frais d'un cahier carte tenu à la main est facultatif à l'API comme à l'écran : une
-	 * modification complète qui ne le nomme pas est acceptée et le laisse tel quel, une qui le nomme l'écrit.
-	 */
-	public function testUpdateCardRegisterWithoutFeeAccount(): void {
+	/** Un cahier « Carte bancaire » en comptabilité, qui tient les comptes `$accounts` ; vide quand le décor manque. */
+	private function createCardRegister(array $accounts): Register {
 
 		if($this->assertDecorPresent(RegisterLib::isCashReceipts() === FALSE, 'un exercice en comptabilité, où le cahier tient ses comptes') === FALSE) {
-			return;
+			return new Register();
 		}
 
 		$eMethod = \payment\MethodLib::getByFqn($this->eStructure, \payment\MethodLib::CARD);
 
 		if($this->assertDecorPresent($eMethod->notEmpty(), 'un mode « Carte bancaire »') === FALSE) {
-			return;
+			return new Register();
 		}
 
 		if($eMethod['status'] !== \payment\Method::ACTIVE) {
@@ -123,12 +120,6 @@ class RegisterApiTest extends \dev\ApiTest {
 			// Sans build() : le mode existe déjà, seul son statut change, et le test veut ce mode-là
 			\payment\MethodLib::update($eMethod, ['status']);
 		}
-
-		$accounts = [
-			'hasAccounts' => TRUE,
-			'accountNumber' => '5113',
-			'bankAccountNumber' => '5121',
-		];
 
 		// Par le Lib, sans build() : le cahier doit tenir ses comptes quelle que soit la règle de création
 		// (RegisterLib::acceptAccounts()), ce dont dépend la question éprouvée.
@@ -140,6 +131,28 @@ class RegisterApiTest extends \dev\ApiTest {
 		] + $accounts);
 
 		RegisterLib::create($eRegister);
+
+		return $eRegister;
+
+	}
+
+	/**
+	 * Le compte de frais d'un cahier carte tenu à la main est facultatif à l'API comme à l'écran : une
+	 * modification complète qui ne le nomme pas est acceptée et le laisse tel quel, une qui le nomme l'écrit.
+	 */
+	public function testUpdateCardRegisterWithoutFeeAccount(): void {
+
+		$accounts = [
+			'hasAccounts' => TRUE,
+			'accountNumber' => '5113',
+			'bankAccountNumber' => '5121',
+		];
+
+		$eRegister = $this->createCardRegister($accounts);
+
+		if($eRegister->empty()) {
+			return;
+		}
 
 		$id = $eRegister['id'];
 
@@ -172,6 +185,74 @@ class RegisterApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(400, $update['status'], 'une modification partielle qui nomme le compte de frais doit le porter');
 		$this->assertEquals('Register::feeAccountNumber.missing', $update['body'][0]['code'] ?? NULL);
+
+	}
+
+	/**
+	 * En comptabilité, chaque numéro du cahier se juge d'après `hasAccounts`, que l'écran poste toujours avec les deux
+	 * numéros : l'API demande les trois ensemble. Renoncer aux comptes sans nommer les numéros les laisserait en base.
+	 */
+	public function testAccountsChangeTogether(): void {
+
+		$accounts = [
+			'hasAccounts' => TRUE,
+			'accountNumber' => '5113',
+			'bankAccountNumber' => '5121',
+		];
+
+		$eRegister = $this->createCardRegister($accounts);
+
+		if($eRegister->empty()) {
+			return;
+		}
+
+		$get = ['id' => $eRegister['id']];
+		$readAccounts = fn() => Register::model()
+			->select(array_keys($accounts))
+			->whereId($eRegister['id'])
+			->get()
+			->extracts(array_keys($accounts));
+
+		$values = [
+			'hasAccounts' => FALSE,
+			'accountNumber' => '5114',
+			'bankAccountNumber' => '5122',
+		];
+
+		foreach([
+			['accountNumber'],
+			['bankAccountNumber'],
+			['hasAccounts'],
+			['accountNumber', 'bankAccountNumber'],
+			['hasAccounts', 'accountNumber'],
+			['hasAccounts', 'bankAccountNumber'],
+			['color', 'accountNumber'],
+		] as $properties) {
+
+			$label = implode(' et ', $properties);
+
+			$response = $this->callApi('PUT', 'register/{id}', body: ['properties' => $properties] + array_intersect_key($values + ['color' => '#123456'], array_flip($properties)), get: $get);
+
+			$this->assertEquals(400, $response['status'], $label.' sans le reste du groupe : refusé');
+			$this->assertEquals('property_together', $response['body'][0]['code'] ?? NULL, $label.' : le refus dit que les champs vont ensemble');
+			$this->assertEquals([], array_filter(array_keys($values), fn(string $property) => str_contains($response['body'][0]['message'] ?? '', $property) === FALSE), $label.' : le message nomme les trois');
+			$this->assertEquals($accounts, $readAccounts(), $label.' : le cahier garde ses comptes');
+
+		}
+
+		$response = $this->callApi('PUT', 'register/{id}', body: ['properties' => array_keys($values), 'hasAccounts' => TRUE] + $values, get: $get);
+
+		$this->assertEquals(200, $response['status'], 'les trois ensemble : acceptés');
+		$this->assertEquals(['hasAccounts' => TRUE] + $values, $readAccounts(), 'et écrits');
+
+		$response = $this->callApi('PUT', 'register/{id}', body: ['properties' => array_keys($values)] + $values, get: $get);
+
+		$this->assertEquals(200, $response['status'], 'renoncer aux comptes : accepté');
+		$this->assertEquals(['hasAccounts' => FALSE, 'accountNumber' => NULL, 'bankAccountNumber' => NULL], $readAccounts(), 'et les deux numéros sont retirés');
+
+		foreach(['color' => '#123456', 'feeAccountNumber' => '627'] as $property => $value) {
+			$this->assertEquals(200, $this->callApi('PUT', 'register/{id}', body: ['properties' => [$property], $property => $value], get: $get)['status'], $property.', hors du groupe, se change seul');
+		}
 
 	}
 
@@ -265,6 +346,7 @@ class RegisterApiTest extends \dev\ApiTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_create', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['POST register']['precondition']['accept_create'], $response['body'][0]['message'] ?? NULL);
 
 		// Le contrôle sait trouver : le même corps, sur l'entreprise, crée le cahier
 		$this->assertEquals(201, $this->callApi('POST', 'register', body: $body)['status']);

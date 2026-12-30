@@ -40,12 +40,16 @@ class PurchaseBookUi {
 		}
 
 		$h = '<p>'.p(
-			"Il totalise {amount} HT sur {year}. Le registre ne compte que les achats enregistrés en comptabilité.",
+			"Son montant est de {amount} HT. Le registre ne compte que les achats enregistrés en comptabilité.",
 			"Ils totalisent {amount} HT sur {year}. Le registre ne compte que les achats enregistrés en comptabilité.",
 			$cashPending['count'],
 			['amount' => \util\TextUi::money($cashPending['amount']), 'year' => $year]
 		).'</p>';
-		$h .= '<a href="'.\structure\StructureUi::urlCash().'" class="btn btn-outline-primary">'.s("Ouvrir le cahier de caisse").'</a>';
+
+		// Le cahier refuse le rôle qui ne fait qu'analyser la comptabilité, alors que ce livre lui est ouvert
+		if(\structure\Structure::getConnected()->canObserveAccounting()) {
+			$h .= '<a href="'.\structure\StructureUi::urlCash().'" class="btn btn-outline-primary">'.s("Ouvrir le cahier de caisse").'</a>';
+		}
 
 		return \main\DesignUi::getAccentCard('todo', NULL, p("{value} achat du cahier de caisse n'est pas en comptabilité", "{value} achats du cahier de caisse ne sont pas en comptabilité", $cashPending['count']), $h);
 

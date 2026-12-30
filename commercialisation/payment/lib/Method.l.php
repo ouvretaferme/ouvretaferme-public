@@ -319,11 +319,20 @@ class MethodLib extends MethodCrud {
 
 	public static function deferred(\structure\Structure $eStructure): \Collection {
 
-		return self::$cMethodByStructure[$eStructure['id']] ??= Method::model()
+		return self::$cMethodByStructure[$eStructure['id']] ??= self::memorize(Method::model()
 			->select(Method::getSelection())
 			->whereStructure($eStructure)
 			->sort(['name' => SORT_ASC])
-			->getCollection(index: 'id');
+			->getCollection(index: 'id'));
+
+	}
+
+	// Confie l'oubli des modes à `ConfigurationLib::forgetEverywhere()`, que la file joue avant chaque tâche
+	private static function memorize(\Collection $cMethod): \Collection {
+
+		\structure\ConfigurationLib::addForget(self::class, self::forgetAll(...));
+
+		return $cMethod;
 
 	}
 
@@ -345,6 +354,10 @@ class MethodLib extends MethodCrud {
 			self::$cMethodByStructure = [];
 		}
 
+	}
+
+	public static function forgetAll(): void {
+		self::$cMethodByStructure = [];
 	}
 
 	public static function deleteCache(\structure\Structure $eStructure): void {
@@ -708,6 +721,52 @@ class MethodLib extends MethodCrud {
 	}
 
 	/**
+	 * Retire un client ou un groupe supprimé des listes de restriction des moyens de paiement de sa structure.
+	 *
+	 * Appelées par `CustomerLib::delete()` et `CustomerGroupLib::delete()`. Une liste d'autorisation
+	 * dont l'identifiant est la dernière entrée le garde : la vider ouvrirait le moyen de paiement à tous les
+	 * clients, quand l'identifiant d'une fiche disparue ne l'ouvre à personne.
+	 */
+	public static function dissociateCustomer(\selling\Customer $eCustomer): void {
+		self::dissociateRestriction($eCustomer['structure'], 'limitCustomers', 'excludeCustomers', $eCustomer['id']);
+	}
+
+	public static function dissociateGroup(\selling\CustomerGroup $eCustomerGroup): void {
+		self::dissociateRestriction($eCustomerGroup['structure'], 'limitGroups', 'excludeGroups', $eCustomerGroup['id']);
+	}
+
+	private static function dissociateRestriction(\structure\Structure $eStructure, string $propertyLimit, string $propertyExclude, int $id): void {
+
+		// Une écriture de masse garde un tableau de valeurs : `update()` sur un élément porteur d'un id
+		// ajouterait `AND id = <id>` et ne toucherait qu'une ligne.
+		Method::model()
+			->or(
+				fn() => $this->whereStructure($eStructure),
+				fn() => $this->whereStructure(NULL)
+			)
+			->where('JSON_CONTAINS('.Method::model()->field($propertyExclude).', \''.$id.'\')')
+			->update([
+				$propertyExclude => new \Sql(Method::model()->pdo()->api->jsonRemove($propertyExclude, $id))
+			]);
+
+		Method::model()
+			->or(
+				fn() => $this->whereStructure($eStructure),
+				fn() => $this->whereStructure(NULL)
+			)
+			->where('JSON_CONTAINS('.Method::model()->field($propertyLimit).', \''.$id.'\')')
+			->where('JSON_LENGTH('.Method::model()->field('limitCustomers').') + JSON_LENGTH('.Method::model()->field('limitGroups').') > 1')
+			->update([
+				$propertyLimit => new \Sql(Method::model()->pdo()->api->jsonRemove($propertyLimit, $id))
+			]);
+
+		// Les lignes modèles (structure NULL) n'entrent dans aucun mémo, que deferred() borne à une
+		// structure : seule celle du client est à relire.
+		self::deleteCache($eStructure);
+
+	}
+
+	/**
 	 * Ce qui distingue une carte d'une autre dans la structure, et en fait le nom : son prestataire, ou le nom donné à un
 	 * autre prestataire, sans casse, accents, espaces ni ponctuation, pour qu'un « Up 2 Pay » saisi ne double pas Up2Pay.
 	 * Un autre prestataire sans nom vaut `Method::OTHER`, et n'en admet donc qu'un.
@@ -835,6 +894,14 @@ class MethodLib extends MethodCrud {
 
 	public static function update(Method $e, array $properties): void {
 
+		if(
+			in_array('status', $properties) and
+			$e['status'] === Method::DELETED and
+			self::checkDelete($e) === FALSE
+		) {
+			return;
+		}
+
 		if(in_array('cardProvider', $properties)) {
 
 			Method::model()->beginTransaction();
@@ -870,18 +937,99 @@ class MethodLib extends MethodCrud {
 
 	}
 
+	/**
+	 * Pose `used` sur les modes créés par la structure, les seuls qui se suppriment : vrai quand `delete()` refuserait.
+	 */
+	public static function fillUsed(\structure\Structure $eStructure, \Collection $cMethod): void {
+
+		$cMethodCreated = $cMethod->find(fn(Method $eMethod) => $eMethod['fqn'] === NULL, clone: FALSE);
+
+		if($cMethodCreated->empty()) {
+			return;
+		}
+
+		$used = self::getUsedByPayment($eStructure, $cMethodCreated);
+
+		if($eStructure->hasAccounting()) {
+
+			\structure\StructureLib::connectDatabase($eStructure);
+
+			$used = array_merge($used, self::getUsedByRegister($cMethodCreated), self::getUsedByOperation($cMethodCreated));
+
+		}
+
+		foreach($cMethodCreated as $eMethod) {
+			$eMethod['used'] = in_array($eMethod['id'], $used);
+		}
+
+	}
+
+	/** Les ids des modes de `$cMethod` cités par un règlement. */
+	private static function getUsedByPayment(\structure\Structure $eStructure, \Collection $cMethod): array {
+
+		return Payment::model()
+			->whereStructure($eStructure)
+			->whereMethod('IN', $cMethod)
+			->group('method')
+			->getColumn('method')
+			->getIds();
+
+	}
+
+	/** Les ids des modes de `$cMethod` cités par un cahier de caisse, la base de la structure étant connectée. */
+	private static function getUsedByRegister(\Collection $cMethod): array {
+
+		// Un mode reçu par un cahier « Carte bancaire » y est utilisé comme le mode d'un cahier
+		return array_merge(
+			\cash\Register::model()
+				->wherePaymentMethod('IN', $cMethod)
+				->group('paymentMethod')
+				->getColumn('paymentMethod')
+				->getIds(),
+			\cash\RegisterMethod::model()
+				->wherePaymentMethod('IN', $cMethod)
+				->getColumn('paymentMethod')
+				->getIds()
+		);
+
+	}
+
+	/** Les ids des modes de `$cMethod` cités par une écriture, la base de la structure étant connectée. */
+	private static function getUsedByOperation(\Collection $cMethod): array {
+
+		// Une écriture saisie au journal garde son mode sans règlement : supprimé, il lui laisserait un id sans nom
+		return \journal\Operation::model()
+			->wherePaymentMethod('IN', $cMethod)
+			->group('paymentMethod')
+			->getColumn('paymentMethod')
+			->getIds();
+
+	}
+
 	public static function delete(Method $e): void {
+
+		if(self::checkDelete($e) === FALSE) {
+			return;
+		}
+
+		parent::delete($e);
+
+		self::clearCache($e);
+
+	}
+
+	/**
+	 * Un mode utilisé ne se supprime pas, que le geste efface sa ligne ou la passe à DELETED (`update()`).
+	 */
+	private static function checkDelete(Method $e): bool {
 
 		$e->expects(['id', 'structure']);
 
-		if(
-			Payment::model()
-				->whereStructure($e['structure'])
-				->whereMethod($e)
-				->exists()
-		) {
+		$cMethod = new \Collection([$e]);
+
+		if(self::getUsedByPayment($e['structure'], $cMethod)) {
 			Method::fail('deleteUsed');
-			return;
+			return FALSE;
 		}
 
 		if($e['structure']->hasAccounting()) {
@@ -889,25 +1037,19 @@ class MethodLib extends MethodCrud {
 			$e['structure'] = \structure\StructureLib::getById($e['structure']);
 			\structure\StructureLib::connectDatabase($e['structure']);
 
-			// Un mode reçu par un cahier « Carte bancaire » y est utilisé comme le mode d'un cahier
-			if(
-				\cash\Register::model()
-				->wherePaymentMethod($e)
-				->exists() or
-				\cash\RegisterMethod::model()
-				->wherePaymentMethod($e)
-				->exists()
-			) {
+			if(self::getUsedByRegister($cMethod)) {
 				Method::fail('deleteCashUsed');
-				return;
+				return FALSE;
+			}
 
-			};
+			if(self::getUsedByOperation($cMethod)) {
+				Method::fail('deleteOperationUsed');
+				return FALSE;
+			}
 
 		}
 
-		parent::delete($e);
-
-		self::clearCache($e);
+		return TRUE;
 
 	}
 }

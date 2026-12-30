@@ -8,8 +8,8 @@ namespace amap;
  */
 class SubscriptionPaymentUi {
 
-	/** Le nombre d'adhérents dont les rangs restent ouverts dans « Chèques à remettre », les autres se repliant. */
-	private const CHECKS_OPEN = 3;
+	/** Le nombre d'adhérents dont les rangs restent ouverts dans un groupe qui réunit leurs dates, les autres se repliant. */
+	private const CUSTOMERS_OPEN = 3;
 
 	public function __construct() {
 		\Asset::css('amap', 'subscription.css');
@@ -61,9 +61,14 @@ class SubscriptionPaymentUi {
 
 			foreach($dates as $date => ['count' => $count, 'paid' => $paid, 'withYear' => $withYear]) {
 
-				$state = ($paid === 0)
-					? s("aucune réglée sur {count}", ['count' => $count])
-					: p("{value} réglée sur {count}", "{value} réglées sur {count}", $paid, ['count' => $count]);
+				// Une date dont les échéances ne demandent plus rien n'a que des chèques à rendre.
+				if($count === 0) {
+					$state = s("chèque à rendre");
+				} else if($paid === 0) {
+					$state = s("aucune réglée sur {count}", ['count' => $count]);
+				} else {
+					$state = p("{value} réglée sur {count}", "{value} réglées sur {count}", $paid, ['count' => $count]);
+				}
 
 				$h .= '<a href="'.self::urlDate($eStructureProducer, $eProducer, $date).'" class="dropdown-item'.($date === $selected ? ' selected' : '').'">';
 					$h .= s("{day}, {state}", ['day' => DistributionUi::getDayTitle($date, $withYear), 'state' => $state]);
@@ -120,7 +125,7 @@ class SubscriptionPaymentUi {
 		$selectable = FALSE;
 
 		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
-			$selectable = ($selectable or ($eSubscriptionPayment['dueAt'] === $date and $eSubscriptionPayment->assertPay()));
+			$selectable = ($selectable or ($eSubscriptionPayment['dueAt'] === $date and self::isSelectable($eSubscriptionPayment, NULL)));
 		}
 
 		$h .= '<div class="util-table amap-payment-remise amap-payment-schedule util-table-stack util-table-stack-compact util-list-cards"'.($selectable ? ' data-batch="#batch-amap-payment"' : '').'>';
@@ -138,11 +143,11 @@ class SubscriptionPaymentUi {
 			$h .= '</div>';
 
 			// Le contrat ne distingue les rangs que quand la date en porte plusieurs.
-			$group = ['withContract' => $figures['contracts'] > 1];
+			$group = ['withContract' => $figures['contracts'] > 1, 'checkOnly' => $figures['checkOnly']];
 
 			foreach($cSubscriptionPayment as $eSubscriptionPayment) {
 
-				$h .= '<div class="util-table-row">';
+				$h .= '<div class="util-table-row util-table-row-open">';
 					$h .= ($eSubscriptionPayment['dueAt'] === $date)
 						? $this->getScheduledCells($eStructureProducer, $eProducer, $group, $eSubscriptionPayment, NULL)
 						: $this->getPostponedCells($eStructureProducer, $eProducer, $group, $eSubscriptionPayment);
@@ -176,6 +181,10 @@ class SubscriptionPaymentUi {
 
 			$label = p("{value} échéance à régler", "{value} échéances à régler", $figures['dueCount']);
 
+			if($figures['checkOnly'] and $figures['remainingCount'] > 0) {
+				$label .= ' · '.p("{value} chèque à remettre", "{value} chèques à remettre", $figures['remainingCount']);
+			}
+
 			if($figures['late'] > 0) {
 				$label .= ' · <b class="util-text-state util-deck-accent-warning">'.p("{value} jour de retard", "{value} jours de retard", $figures['late']).'</b>';
 			}
@@ -183,6 +192,8 @@ class SubscriptionPaymentUi {
 			$items[] = \main\DesignUi::getFiguresLineItem(\util\TextUi::money($figures['due']), $label);
 
 		}
+
+		$items = [...$items, ...self::getDateExceedingFigures($figures)];
 
 		if($figures['paidCount'] > 0) {
 			$items[] = \main\DesignUi::getFiguresLineItem(\util\TextUi::money($figures['paid']), p("{value} échéance réglée", "{value} échéances réglées", $figures['paidCount']));
@@ -200,9 +211,26 @@ class SubscriptionPaymentUi {
 
 	}
 
+	/** Les chèques reçus qui dépassent leur échéance, à remplacer ou à rendre, à ce qu'ils valent, sous tous les moyens de la page. */
+	private static function getDateExceedingFigures(array $figures): array {
+
+		$items = [];
+
+		if($figures['toReplaceCount'] > 0) {
+			$items[] = \main\DesignUi::getFiguresLineItem(\util\TextUi::money($figures['toReplace']), p("{value} chèque à remplacer", "{value} chèques à remplacer", $figures['toReplaceCount']), tone: 'todo');
+		}
+
+		if($figures['toReturnCount'] > 0) {
+			$items[] = \main\DesignUi::getFiguresLineItem(\util\TextUi::money($figures['toReturn']), p("{value} chèque à rendre", "{value} chèques à rendre", $figures['toReturnCount']), tone: 'todo');
+		}
+
+		return $items;
+
+	}
+
 	/**
-	 * Les chiffres sous le chèque : les chèques reçus, ceux qui restent à remettre, en teinte du retard
-	 * quand la date est passée, puis ceux reportés et ceux réglés.
+	 * Les chiffres sous le chèque : les chèques reçus, ceux à remplacer ou à rendre, ceux qui restent à remettre, en
+	 * teinte du retard quand la date est passée, puis ceux reportés et ceux réglés, à ce qu'ils valaient.
 	 */
 	private static function getDateCheckFigures(array $figures): array {
 
@@ -211,6 +239,8 @@ class SubscriptionPaymentUi {
 		if($figures['receivedCount'] > 0) {
 			$items[] = \main\DesignUi::getFiguresLineItem(\util\TextUi::money($figures['received']), p("{value} chèque reçu", "{value} chèques reçus", $figures['receivedCount']));
 		}
+
+		$items = [...$items, ...self::getDateExceedingFigures($figures)];
 
 		if($figures['remainingCount'] > 0) {
 
@@ -233,7 +263,7 @@ class SubscriptionPaymentUi {
 		}
 
 		if($figures['paidCount'] > 0) {
-			$items[] = \main\DesignUi::getFiguresLineItem(\util\TextUi::money($figures['paid']), p("{value} chèque réglé", "{value} chèques réglés", $figures['paidCount']));
+			$items[] = \main\DesignUi::getFiguresLineItem(\util\TextUi::money($figures['credited']), p("{value} chèque réglé", "{value} chèques réglés", $figures['paidCount']));
 		}
 
 		return $items;
@@ -255,7 +285,7 @@ class SubscriptionPaymentUi {
 
 		$h .= $this->getMember($eStructureProducer, $eSubscriptionPayment['subscription'], $group['withContract']);
 
-		$h .= '<div class="color-muted" data-label="'.s("Règlement").'">'.s("Reporté au {value}", self::getShortDay($eSubscriptionPayment['dueAt'])).'</div>';
+		$h .= '<div class="color-muted">'.s("Reportée au {value}", self::getShortDay($eSubscriptionPayment['dueAt'])).'</div>';
 
 		$h .= '<div class="text-end util-table-stack-action color-muted">'.\util\TextUi::money($eSubscriptionPayment['amount']).'</div>';
 
@@ -270,7 +300,7 @@ class SubscriptionPaymentUi {
 
 			$items .= self::getHistoryItem($eProducer, $eSubscriptionPayment['subscription']['customerProducer'], FALSE);
 
-			$h .= \main\DesignUi::getGear($items, s("Échéance du {value}", ContractWaitingUi::getDay($eSubscriptionPayment['postponedFrom'])), 'btn-sm');
+			$h .= $this->getRowMenu($eStructureProducer, $eSubscriptionPayment['subscription'], $items, s("Échéance du {value}", ContractWaitingUi::getDay($eSubscriptionPayment['postponedFrom'])));
 
 		$h .= '</div>';
 
@@ -283,16 +313,83 @@ class SubscriptionPaymentUi {
 	}
 
 	/**
-	 * L'état du chèque d'une échéance à régler, après son interrupteur : reçu, avec qui l'a reçu et quand,
+	 * Un chèque reçu qui vaut plus que son échéance (`SubscriptionPayment::isCheckExceeding()`), avec son montant : à
+	 * remplacer tant qu'elle demande quelque chose, à rendre quand elle ne demande plus rien, ou qu'un autre moyen l'a
+	 * réglée. La fiche de la souscription, l'onglet, la page d'une échéance, son pointage et Mon espace le disent des
+	 * mêmes mots.
+	 */
+	public static function getCheckExceeding(SubscriptionPayment $eSubscriptionPayment): string {
+
+		$check = \util\TextUi::money($eSubscriptionPayment['amountCalled']);
+
+		return '<span class="util-text-state util-deck-accent-todo">'.(($eSubscriptionPayment->isCheckToReturn() or $eSubscriptionPayment->isCheckKept())
+			? s("Chèque de {value} à rendre", $check)
+			: s("Chèque de {value} à remplacer", $check)).'</span>';
+
+	}
+
+	/**
+	 * Les mêmes chèques en paires, là où le montant de l'échéance ne se lit pas à côté : le panneau d'une résiliation
+	 * et les e-mails (`\main\MailStructureUi::getItems()`). Chacun se nomme par son échéance, et celui qui est à remplacer
+	 * dit le montant du nouveau.
+	 */
+	public static function getExceedingFacts(\Collection $cSubscriptionPayment): array {
+
+		$facts = [];
+
+		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+
+			$check = \util\TextUi::money($eSubscriptionPayment['amountCalled']);
+
+			$facts[] = [
+				s("Échéance du {value}", \util\DateUi::numeric($eSubscriptionPayment['dueAt'], \util\DateUi::DATE)),
+				$eSubscriptionPayment->isCheckToReturn()
+					? s("Chèque de {value} à rendre", $check)
+					: s("Chèque de {check} à remplacer par un chèque de {amount}", ['check' => $check, 'amount' => \util\TextUi::money($eSubscriptionPayment['amount'])])
+			];
+
+		}
+
+		return $facts;
+
+	}
+
+	/** Le chèque déposé qui valait plus que l'échéance réglée, sous son état ; rien quand le règlement vaut l'échéance. */
+	public static function getCheckDeposited(SubscriptionPayment $eSubscriptionPayment): string {
+
+		return ($eSubscriptionPayment->getCredited() > $eSubscriptionPayment['amount'])
+			? '<div class="util-annotation">'.s("par un chèque de {value}", \util\TextUi::money($eSubscriptionPayment->getCredited())).'</div>'
+			: '';
+
+	}
+
+	/** Le chèque à rendre d'une échéance réglée à un autre moyen, sous son état ; rien sinon. */
+	public static function getCheckKept(SubscriptionPayment $eSubscriptionPayment): string {
+		return $eSubscriptionPayment->isCheckKept() ? '<div>'.self::getCheckExceeding($eSubscriptionPayment).'</div>' : '';
+	}
+
+	/**
+	 * L'état du chèque d'une échéance à régler, après son interrupteur : reçu, avec qui l'a reçu et quand, à
+	 * remplacer ou à rendre quand il la dépasse (`getCheckExceeding()`),
 	 * ou à remettre quand l'échéance attend un chèque (`SubscriptionPaymentLib::fillChecks()`), en teinte
 	 * du retard une fois sa date passée. Rien pour une échéance qui n'attend pas de chèque. Une échéance
 	 * reportée dit d'où elle vient, sous son état.
+	 *
+	 * `$counted` tait le chèque à remettre, que la tête de la date compte déjà pour tous ses rangs.
 	 */
-	public static function getCheckState(SubscriptionPayment $eSubscriptionPayment): string {
+	public static function getCheckState(SubscriptionPayment $eSubscriptionPayment, bool $counted = FALSE): string {
 
 		$h = '';
 
-		if($eSubscriptionPayment['checkReceivedAt'] !== NULL) {
+		if($eSubscriptionPayment->isCheckExceeding()) {
+
+			$day = \util\DateUi::numeric($eSubscriptionPayment['checkReceivedAt'], \util\DateUi::DATE);
+
+			$h .= self::getCheckExceeding($eSubscriptionPayment).' <span class="color-muted">'.($eSubscriptionPayment['checkReceivedByReferent']
+				? s("reçu par le référent le {value}", $day)
+				: s("reçu par le producteur le {value}", $day)).'</span>';
+
+		} else if($eSubscriptionPayment['checkReceivedAt'] !== NULL) {
 
 			$day = \util\DateUi::numeric($eSubscriptionPayment['checkReceivedAt'], \util\DateUi::DATE);
 
@@ -300,16 +397,12 @@ class SubscriptionPaymentUi {
 				? s("par le référent le {value}", $day)
 				: s("par le producteur le {value}", $day)).'</span>';
 
-		} else if($eSubscriptionPayment['checkExpected']) {
-
-			$accent = ($eSubscriptionPayment['dueAt'] < \Clock::date()) ? 'warning' : 'todo';
-
-			$h .= '<span class="util-text-state util-deck-accent-'.$accent.'">'.s("Chèque à remettre").'</span>';
-
+		} else if($eSubscriptionPayment['checkExpected'] and $counted === FALSE) {
+			$h .= self::getDueState($eSubscriptionPayment['dueAt'], TRUE);
 		}
 
 		if($eSubscriptionPayment['postponedFrom'] !== NULL) {
-			$h .= '<div class="util-annotation">'.s("Reporté du {value}", self::getShortDay($eSubscriptionPayment['postponedFrom'])).'</div>';
+			$h .= '<div class="util-annotation">'.s("Reportée du {value}", self::getShortDay($eSubscriptionPayment['postponedFrom'])).'</div>';
 		}
 
 		return $h;
@@ -317,32 +410,100 @@ class SubscriptionPaymentUi {
 	}
 
 	/**
-	 * L'état d'une échéance dans Mon espace : réglée, chèque reçu, en teinte de succès puisque l'adhérent
-	 * n'a plus rien à faire, chèque à remettre, en teinte du retard une fois sa date passée, ou à régler.
-	 * Une échéance reportée dit d'où elle vient.
+	 * Ce qu'une échéance a de propre sous le titre de son état (`getDueGroups()`), dans Mon espace : le jour où elle est
+	 * réglée, celui où son chèque est reçu et par qui, le chèque à remplacer ou à rendre quand il la dépasse, ou le
+	 * chèque à remettre. Une échéance reportée dit d'où elle vient tant qu'elle n'est pas réglée.
 	 */
-	private static function getSpaceState(SubscriptionPayment $eSubscriptionPayment): string {
+	private static function getSpaceDetail(SubscriptionPayment $eSubscriptionPayment): string {
+
+		$h = '';
 
 		if($eSubscriptionPayment['paidAt'] !== NULL) {
-			$h = '<span class="util-text-state util-deck-accent-success">'.\Asset::icon('check-lg').' '.s("Réglée le {value}", \util\DateUi::numeric($eSubscriptionPayment['paidAt'], \util\DateUi::DATE)).'</span>';
+			$h .= self::getPaidDetail($eSubscriptionPayment);
 		} else if($eSubscriptionPayment['checkReceivedAt'] !== NULL) {
 
 			$day = \util\DateUi::numeric($eSubscriptionPayment['checkReceivedAt'], \util\DateUi::DATE);
 
-			$h = '<span class="util-text-state util-deck-accent-success">'.($eSubscriptionPayment['checkReceivedByReferent']
-				? s("Chèque reçu par le référent le {value}", $day)
-				: s("Chèque reçu par le producteur le {value}", $day)).'</span>';
+			if($eSubscriptionPayment->isCheckExceeding()) {
+				$h .= '<div>'.self::getCheckExceeding($eSubscriptionPayment).'</div>';
+			}
+
+			$h .= '<div class="util-annotation">'.($eSubscriptionPayment['checkReceivedByReferent']
+				? s("reçu par le référent le {value}", $day)
+				: s("reçu par le producteur le {value}", $day)).'</div>';
 
 		} else if($eSubscriptionPayment['checkExpected']) {
-			$accent = ($eSubscriptionPayment['dueAt'] < \Clock::date()) ? 'warning' : 'todo';
-			$h = '<span class="util-text-state util-deck-accent-'.$accent.'">'.s("Chèque à remettre").'</span>';
-		} else {
-			$h = s("À régler");
+			$h .= '<div class="util-annotation">'.s("Chèque à remettre").'</div>';
 		}
 
 		if($eSubscriptionPayment['postponedFrom'] !== NULL and $eSubscriptionPayment['paidAt'] === NULL) {
-			$h .= '<div class="util-annotation">'.s("Reporté du {value}", self::getShortDay($eSubscriptionPayment['postponedFrom'])).'</div>';
+			$h .= '<div class="util-annotation">'.s("Reportée du {value}", self::getShortDay($eSubscriptionPayment['postponedFrom'])).'</div>';
 		}
+
+		return $h;
+
+	}
+
+	/** Le jour où une échéance est réglée, le chèque déposé au-dessus de son montant, et celui qui reste à rendre. */
+	public static function getPaidDetail(SubscriptionPayment $eSubscriptionPayment): string {
+
+		return '<div class="util-annotation">'.s("réglée le {value}", \util\DateUi::numeric($eSubscriptionPayment['paidAt'], \util\DateUi::DATE)).'</div>'.
+			self::getCheckDeposited($eSubscriptionPayment).
+			self::getCheckKept($eSubscriptionPayment);
+
+	}
+
+	/**
+	 * Des échéances rangées par état (`SubscriptionPayment::getDueGroup()`) : en retard, à venir, chèque reçu, réglées.
+	 * Le titre dit l'état, qu'aucun rang ne répète, et la somme de ses rangs quand il en a plusieurs. `$forCustomer` les
+	 * donne à lire à l'adhérent, qui a remis ses chèques, et `$checkExpected` dit sur le titre que les échéances à régler
+	 * attendent les leurs.
+	 *
+	 * @param list<array{group: string, date: string, detail: string, amount: float, label: string, url: ?string}> $rows
+	 *   dans l'ordre des dates : `detail` et `label`, le montant tel qu'il se lit, sont du HTML
+	 */
+	public static function getDueGroups(array $rows, bool $forCustomer, string $class = '', bool $checkExpected = FALSE): string {
+
+		\Asset::css('amap', 'subscription.css');
+
+		$h = '<div class="util-table amap-payment-dues '.$class.'">';
+
+		foreach([
+			'late' => s("En retard"),
+			'upcoming' => s("À venir"),
+			'received' => $forCustomer ? s("Chèques remis") : s("Chèques reçus"),
+			'paid' => s("Réglé")
+		] as $group => $title) {
+
+			$rowsGroup = array_filter($rows, fn(array $row) => $row['group'] === $group);
+
+			if($rowsGroup === []) {
+				continue;
+			}
+
+			$checks = ($checkExpected and in_array($group, ['late', 'upcoming'], TRUE))
+				? '<span class="amap-payment-remise-total color-muted">'.p("chèque à remettre", "chèques à remettre", count($rowsGroup)).'</span>'
+				: '';
+
+			$h .= self::getGroupTitle([
+				'alert' => ($group === 'late'),
+				'lateDays' => 0,
+				'quiet' => FALSE,
+				'contract' => NULL,
+				'total' => (count($rowsGroup) > 1) ? round(array_sum(array_column($rowsGroup, 'amount')), 2) : NULL
+			], $title, $checks);
+
+			foreach($rowsGroup as ['date' => $date, 'detail' => $detail, 'label' => $label, 'url' => $url]) {
+				$h .= ($url === NULL) ? '<div class="util-table-row">' : '<a href="'.$url.'" class="util-table-row">';
+					$h .= '<div>'.\util\DateUi::numeric($date, \util\DateUi::DATE).'</div>';
+					$h .= '<div>'.$detail.'</div>';
+					$h .= '<div class="text-end"><b>'.$label.'</b></div>';
+				$h .= ($url === NULL) ? '</div>' : '</a>';
+			}
+
+		}
+
+		$h .= '</div>';
 
 		return $h;
 
@@ -370,16 +531,19 @@ class SubscriptionPaymentUi {
 
 	/**
 	 * Comment une échéance a été réglée : le moyen et la date de réception que porte le règlement de sa
-	 * ligne de cagnotte, ou le seul jour du geste pour une échéance réglée avant que la note crédite la
-	 * cagnotte, qui n'a pas de ligne. L'onglet le pose après son interrupteur, la page d'une échéance et
-	 * le pointage imprimé tels quels. Sous `$redate`, la date de réception se corrige sur place quand le
-	 * producteur le peut (`SubscriptionPayment::assertRedate()`), et la feuille poste `$origin`, comme les
-	 * gestes du rang (`getScheduledCells()`).
+	 * ligne de cagnotte, avec le montant du chèque quand il la dépassait, ou le seul jour du geste pour une
+	 * échéance réglée avant que la note crédite la cagnotte, qui n'a pas de ligne. L'onglet le pose après
+	 * son interrupteur, la page d'une échéance et le pointage imprimé tels quels. Sous `$redate`, la date de
+	 * réception se corrige sur place quand le producteur le peut (`SubscriptionPayment::assertRedate()`), et
+	 * la feuille poste `$origin`, comme les gestes du rang (`getScheduledCells()`).
 	 */
 	public static function getPaid(SubscriptionPayment $eSubscriptionPayment, bool $redate = FALSE, ?string $origin = NULL): string {
 
 		if($eSubscriptionPayment['wallet']->notEmpty()) {
 			$method = encode($eSubscriptionPayment['wallet']['payment']['methodName']).' ';
+			if($eSubscriptionPayment->getCredited() > $eSubscriptionPayment['amount']) {
+				$method .= s("de {value}", \util\TextUi::money($eSubscriptionPayment->getCredited())).' ';
+			}
 			$day = \util\DateUi::numeric($eSubscriptionPayment['wallet']['payment']['paidAt'], \util\DateUi::DATE);
 		} else {
 			$method = '';
@@ -408,7 +572,9 @@ class SubscriptionPaymentUi {
 	 * date se choisit par les boutons des règlements de ventes
 	 * (`\payment\PaymentTransactionUi::updatePaymentStatusCollection()`) : aujourd'hui, le jour de
 	 * l'échéance quand il est passé, ou un autre jour. Le jour de l'échéance à venir serait refusé, et le
-	 * jour même doublerait « Aujourd'hui ».
+	 * jour même doublerait « Aujourd'hui ». Devant des chèques reçus, le panneau dit sous les moyens ce
+	 * qu'en fait celui qui est coché : au chèque, ce que ceux qui dépassent leur échéance laissent dans les
+	 * cagnottes ; à un autre moyen, que tous restent à rendre (`subscription.css`).
 	 */
 	public function payCollection(string $date, bool $withYear, \Collection $cSubscriptionPayment, \Collection $cMethod, \payment\Method $eMethodDefault, float $amount, ?string $paidAt): \Panel {
 
@@ -426,7 +592,7 @@ class SubscriptionPaymentUi {
 
 			if($cMethod->empty()) {
 
-				$h .= '<div class="util-block-info">'.s("Les échéances sélectionnées n'acceptent aucun moyen de règlement en commun. Notez-les en plusieurs fois, par contrat.").'</div>';
+				$h .= '<div class="util-block-info">'.s("Aucun moyen de règlement n'est commun aux échéances sélectionnées. Notez-les en plusieurs fois, par contrat.").'</div>';
 
 			} else {
 
@@ -438,9 +604,38 @@ class SubscriptionPaymentUi {
 
 				$h .= $form->group(
 					s("Moyen de règlement reçu"),
-					$form->radios('method', $methods, $eMethodDefault->empty() ? NULL : $eMethodDefault['id'], ['required' => TRUE]),
+					$form->radios('method', $methods, $eMethodDefault->empty() ? NULL : $eMethodDefault['id'], [
+						'required' => TRUE,
+						'callbackRadioAttributes' => fn(string $name, int $method) => ($cMethod[$method]['fqn'] === \payment\MethodLib::CHECK) ? ['data-check' => 'check'] : []
+					]),
 					['data-wrapper' => 'method']
 				);
+
+				$gaps = array_values($cSubscriptionPayment
+					->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->isCheckExceeding())
+					->makeArray(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->getCheckGap()));
+
+				if($gaps !== []) {
+					$h .= '<div class="util-block-info amap-payment-collection-deposit">'.p(
+						"Un des chèques reçus vaut {amount} de plus que son échéance. Si vous le déposez, cette somme reste dans la cagnotte de l'adhérent.",
+						"{value} des chèques reçus valent en tout {amount} de plus que leurs échéances. Si vous les déposez, cette somme reste dans les cagnottes des adhérents.",
+						count($gaps),
+						['amount' => \util\TextUi::money(array_sum($gaps))]
+					).'</div>';
+				}
+
+				$checks = array_values($cSubscriptionPayment
+					->find(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['checkReceivedAt'] !== NULL)
+					->makeArray(fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment['amountCalled']));
+
+				if($checks !== []) {
+					$h .= '<div class="util-block-info amap-payment-collection-return">'.p(
+						"Le chèque de {amount} déjà reçu reste à rendre à l'adhérent.",
+						"Les {value} chèques déjà reçus, de {amount} en tout, restent à rendre à leurs adhérents.",
+						count($checks),
+						['amount' => \util\TextUi::money(array_sum($checks))]
+					).'</div>';
+				}
 
 				$today = \Clock::date();
 
@@ -495,18 +690,44 @@ class SubscriptionPaymentUi {
 	 * le menu « Voir une échéance » sur leurs dates (`$dates`, `getDatesMenu()`), et le pointage imprimé
 	 * de la date `$pdfDate` (`SubscriptionPaymentLib::getPdfDate()`).
 	 */
-	public function getForProducer(\structure\Structure $eStructureProducer, Producer $eProducer, array $modes, ?string $mode, array $dates = [], ?string $pdfDate = NULL): string {
+	public function getForProducer(\structure\Structure $eStructureProducer, Producer $eProducer, array $modes, ?string $mode, array $late, array $dates = [], ?string $pdfDate = NULL): string {
 
 		if($mode === NULL) {
 
 			return \main\DesignUi::getBlockEmpty(
-				s("Aucun règlement pour l'instant"),
-				s("Les règlements des adhérents paraissent ici dès la publication d'un contrat.")
+				s("Aucun règlement pour l'instant")
 			);
 
 		}
 
-		$h = '';
+		$h = $this->getHead($eStructureProducer, $eProducer, $modes, $mode, $late);
+
+		$h .= match($mode) {
+			'scheduled' => $this->getScheduled($eStructureProducer, $eProducer, $modes[$mode]['groups'], $modes[$mode]['checks'], $dates, $pdfDate),
+			'invoice' => $this->getInvoice($eStructureProducer, $eProducer, $modes[$mode]['groups']),
+			'wallet' => $this->getWallet($eProducer, $modes[$mode]['groups']),
+			'sale' => $this->getSale($eStructureProducer, $eProducer, $modes[$mode]['groups'], $modes[$mode]['several'])
+		};
+
+		return $h;
+
+	}
+
+	/**
+	 * Au-dessus du tableau de l'onglet : ce que les adhérents doivent en retard, tous modes réunis
+	 * (`SubscriptionPaymentLib::getLateByModes()`), puis le choix du mode, où chaque nom compte ses rangs en retard. Un
+	 * règlement noté sur un rang redessine les deux.
+	 */
+	public function getHead(\structure\Structure $eStructureProducer, Producer $eProducer, array $modes, string $mode, array $late): string {
+
+		$h = '<div id="amap-payment-head">';
+
+		if($late['amount'] > 0.0) {
+			$h .= \main\DesignUi::getFiguresLine([
+				\main\DesignUi::getFiguresLineItem(\util\TextUi::money($late['amount']), s("en retard"), tone: 'warning'),
+				\main\DesignUi::getFiguresLineItem((string)$late['customers'], p("adhérent", "adhérents", $late['customers']))
+			], 'mb-2', 'card');
+		}
 
 		if(count($modes) > 1) {
 
@@ -520,14 +741,16 @@ class SubscriptionPaymentUi {
 
 		}
 
-		$h .= match($mode) {
-			'scheduled' => $this->getScheduled($eStructureProducer, $eProducer, $modes[$mode]['groups'], $modes[$mode]['checks'], $dates, $pdfDate),
-			'invoice' => $this->getInvoice($eStructureProducer, $eProducer, $modes[$mode]['groups']),
-			'wallet' => $this->getWallet($eProducer, $modes[$mode]['groups']),
-			'sale' => $this->getSale($eStructureProducer, $eProducer, $modes[$mode]['groups'])
-		};
+		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/** « Noter les chèques reçus » note d'un geste, à la date du jour, les chèques qu'une souscription doit encore remettre. */
+	public static function getReceiveChecks(Subscription $eSubscription, int $checks): string {
+
+		return '<a data-ajax="/amap/subscriptionPayment:doReceiveChecks" post-subscription="'.$eSubscription['id'].'" data-confirm="'.p("Noter le chèque reçu aujourd'hui ?", "Noter les {value} chèques reçus aujourd'hui ?", $checks).'" class="btn btn-sm btn-outline-primary">'.\main\DesignUi::getActionLabel('check-lg', p("Noter le chèque reçu", "Noter les chèques reçus", $checks)).'</a>';
 
 	}
 
@@ -549,7 +772,7 @@ class SubscriptionPaymentUi {
 	 */
 	protected function getWallet(Producer $eProducer, array $groups): string {
 
-		$h = '<div class="util-block-info mb-2">'.s("Le bureau de {amap} voit ces règlements et peut créditer une cagnotte.", ['amap' => encode($eProducer['amap']['name'])]).'</div>';
+		$h = '<div class="util-block-info mb-2">'.s("Le bureau de l'AMAP voit ces règlements et peut créditer une cagnotte.").'</div>';
 
 		if($groups === []) {
 			return $h.\main\DesignUi::getBlockEmpty(s("Aucune cagnotte d'adhérent pour l'instant"));
@@ -569,7 +792,7 @@ class SubscriptionPaymentUi {
 	 * reste à recevoir, les jours de retard d'un groupe daté, et le geste du groupe (`$action`). Un groupe en retard qui n'est pas daté
 	 * porte l'alerte sur son nom ; un groupe à venir recule à l'encre atténuée. `$id` nomme le titre qu'un geste redessine.
 	 */
-	public static function getGroupTitle(array $group, string $title, string $action = '', ?string $id = NULL): string {
+	public static function getGroupTitle(array $group, string $title, string $action = '', ?string $id = NULL, string $detail = ''): string {
 
 		if($group['alert'] and $group['lateDays'] === 0) {
 			$class = 'util-text-state util-deck-accent-warning';
@@ -590,6 +813,9 @@ class SubscriptionPaymentUi {
 				if($group['total'] !== NULL) {
 					$h .= '<span class="amap-payment-remise-total">'.\util\TextUi::money($group['total']).'</span>';
 				}
+				if($detail !== '') {
+					$h .= '<span class="amap-payment-remise-total color-muted">'.$detail.'</span>';
+				}
 				if($group['lateDays'] > 0) {
 					$h .= '<span class="util-text-state util-deck-accent-warning amap-payment-remise-late">'.\Asset::icon('exclamation-circle').' '.p("{value} jour de retard", "{value} jours de retard", $group['lateDays']).'</span>';
 				}
@@ -604,7 +830,7 @@ class SubscriptionPaymentUi {
 	/**
 	 * Le groupe « Chèques à remettre », en tête du tableau Échéances : un rang par souscription qui attend
 	 * encore des chèques, dates passées et à venir réunies (`SubscriptionPaymentLib::getChecks()`).
-	 * « Chèques reçus » les note tous reçus d'un geste, et « Relancer » écrit à chaque adhérent du groupe.
+	 * « Noter les chèques reçus » les note d'un geste, et « Relancer » écrit à chaque adhérent du groupe.
 	 * Rien quand aucun chèque ne manque.
 	 */
 	protected function getChecks(\structure\Structure $eStructureProducer, Producer $eProducer, array $checks): string {
@@ -613,7 +839,7 @@ class SubscriptionPaymentUi {
 
 	/**
 	 * Le groupe en nœuds de la grille, son titre puis ses rangs, que le redessin d'un rang pose un à un
-	 * sous la tête du tableau (`renderAdjacentHTML()` ne prend qu'un nœud à la fois).
+	 * sous la tête du tableau.
 	 *
 	 * @return list<string>
 	 */
@@ -636,7 +862,7 @@ class SubscriptionPaymentUi {
 		// Les premiers adhérents restent ouverts, les autres se replient sous un lien qui les compte, comme
 		// les échéances réglées d'un groupe. Le repli se fait par adhérent, pour que ses contrats restent ensemble.
 		$customers = array_values(array_unique(array_map(fn(array $row) => $row['eSubscription']['customer']['id'], $checks['rows'])));
-		$customersOpen = (count($customers) > self::CHECKS_OPEN + 1) ? array_slice($customers, 0, self::CHECKS_OPEN) : $customers;
+		$customersOpen = (count($customers) > self::CUSTOMERS_OPEN + 1) ? array_slice($customers, 0, self::CUSTOMERS_OPEN) : $customers;
 
 		$folded = FALSE;
 
@@ -649,25 +875,25 @@ class SubscriptionPaymentUi {
 				$folded = TRUE;
 			}
 
-			$h = '<div class="util-table-row'.($fold ? ' amap-payment-remise-fold' : '').'" data-checks'.($fold ? ' data-fold="checks"' : '').'>';
+			$h = '<div class="util-table-row util-table-row-open'.($fold ? ' amap-payment-remise-fold' : '').'" data-checks'.($fold ? ' data-fold="checks"' : '').'>';
 
 				$h .= '<div></div>';
 
 				$h .= $this->getMember($eStructureProducer, $eSubscription, count($contracts) > 1);
 
-				$h .= '<div data-label="'.s("Règlement").'">';
+				$h .= '<div>';
 					$h .= ($received === 0)
-						? p("{value} chèque à remettre", "{value} chèques à remettre", $remaining)
-						: s("{remaining}, {received}", [
-							'remaining' => p("{value} chèque à remettre", "{value} chèques à remettre", $remaining),
-							'received' => p("{value} reçu", "{value} reçus", $received)
-						]);
+						? p("{value} chèque", "{value} chèques", $remaining)
+						: p("{value} chèque sur {total}", "{value} chèques sur {total}", $remaining, ['total' => $remaining + $received]);
 				$h .= '</div>';
 
-				$h .= '<div class="text-end util-table-stack-action"><b>'.\util\TextUi::money($amount).'</b></div>';
-
 				$h .= '<div class="text-end util-table-stack-action">';
-					$h .= '<a data-ajax="/amap/subscriptionPayment:doReceiveChecks" post-subscription="'.$eSubscription['id'].'" data-confirm="'.p("Noter le chèque reçu aujourd'hui ?", "Noter les {value} chèques reçus aujourd'hui ?", $remaining).'" class="btn btn-sm btn-outline-primary">'.\main\DesignUi::getActionLabel('check-lg', p("Chèque reçu", "Chèques reçus", $remaining)).'</a>';
+					$h .= '<b>'.\util\TextUi::money($amount).'</b>';
+					$h .= ' <a href="'.SubscriptionUi::url($eStructureProducer, $eSubscription).'" class="util-table-stack-card-only">'.\Asset::icon('chevron-right').'<span class="util-icon-name">'.s("Voir la souscription").'</span></a>';
+				$h .= '</div>';
+
+				$h .= '<div class="text-end util-table-stack-action util-table-stack-action-below">';
+					$h .= self::getRowButton(self::getReceiveChecks($eSubscription, $remaining));
 				$h .= '</div>';
 
 			$h .= '</div>';
@@ -715,6 +941,29 @@ class SubscriptionPaymentUi {
 
 	}
 
+	/**
+	 * La roue d'un rang, que le rang entier ouvre au téléphone : son menu commence alors par la souscription, que le nom
+	 * ouvre au bureau. Un bouton du rang s'écrit devant elle par `getRowButton()`.
+	 */
+	protected function getRowMenu(\structure\Structure $eStructureProducer, Subscription $eSubscription, string $items, string $title): string {
+		return \main\DesignUi::getGear(self::getNameItem(SubscriptionUi::url($eStructureProducer, $eSubscription), s("Voir la souscription")).$items, $title, 'btn-sm', rowMenu: TRUE);
+	}
+
+	/** La page que le nom d'un rang ouvre au bureau, en tête du menu que le rang ouvre au téléphone. */
+	public static function getNameItem(string $url, string $label): string {
+		return '<a href="'.$url.'" class="dropdown-item hide-md-up">'.$label.'</a>'; // le CSS ne fait pas du nom du rang une entrée de sa roue
+	}
+
+	/** Le bouton d'un rang qui ouvre un menu : posé à même la cellule, il couvrirait le rang (`util-table-row-open`). */
+	public static function getRowButton(string $button): string {
+		return '<span>'.$button.'</span> ';
+	}
+
+	/** Le glissé d'une facture ou d'une vente que son menu note réglée ; rien sur un rang qui en porte le bouton. */
+	private static function getPaySwipe(string $attributes): string {
+		return \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('check-lg', s("Marquer réglée"), 'success', $attributes), 'div');
+	}
+
 	/** « Historique des règlements » de l'adhérent, dans la roue d'un rang. */
 	public static function getHistoryItem(Producer $eProducer, \selling\Customer $eCustomer, bool $forCollective): string {
 		return '<a href="'.PaymentHistoryUi::url($eProducer, $eCustomer, $forCollective).'" class="dropdown-item">'.s("Historique des règlements").'</a>';
@@ -726,8 +975,8 @@ class SubscriptionPaymentUi {
 	 * moyen ; celles d'une date se notent ensemble par « Marquer réglées » de son titre, qui demande le
 	 * moyen et la date, ou se cochent pour la barre, au moyen choisi dans son menu. Une échéance de la
 	 * prochaine date se note par sa roue, l'action groupée n'en prenant aucune à venir. Une case ne
-	 * paraît que sur une échéance arrivée que l'action accepte, et la case de tête et la barre seulement
-	 * s'il y en a une. Un moyen ne s'offre que si chaque échéance cochée l'accepte (`methods`), le
+	 * paraît que sur une échéance arrivée que l'action accepte (`isSelectable()`), et la case de tête et la barre
+	 * seulement s'il y en a une. Un moyen ne s'offre que si chaque échéance cochée l'accepte (`methods`), le
 	 * contrat bornant les siens.
 	 */
 	protected function getScheduled(\structure\Structure $eStructureProducer, Producer $eProducer, array $groups, array $checks, array $dates, ?string $pdfDate): string {
@@ -756,7 +1005,7 @@ class SubscriptionPaymentUi {
 
 		foreach($groups as $group) {
 			foreach($group['rows'] as $eSubscriptionPayment) {
-				$selectable = ($selectable or $eSubscriptionPayment->assertPay());
+				$selectable = ($selectable or self::isSelectable($eSubscriptionPayment, 'scheduled'));
 			}
 		}
 
@@ -855,12 +1104,14 @@ class SubscriptionPaymentUi {
 
 		if(
 			$group['quiet'] === FALSE and
-			array_any($group['rows'], fn(SubscriptionPayment $eSubscriptionPayment) => $eSubscriptionPayment->assertPay())
+			array_any($group['rows'], fn(SubscriptionPayment $eSubscriptionPayment) => ($eSubscriptionPayment->assertPay() and $eSubscriptionPayment->isCheckToReturn() === FALSE))
 		) {
 			$action = '<a data-ajax="/amap/subscriptionPayment:payCollection?producer='.$eProducer['id'].'&dueAt='.$group['date'].'" data-ajax-method="get" class="btn btn-outline-primary">'.\main\DesignUi::getActionLabel('check-lg', s("Marquer réglées")).'</a>';
 		}
 
-		return self::getGroupTitle($group, $day, $action, self::getScheduledTitleId($group['date']));
+		$detail = ($group['checksRemaining'] > 0) ? p("{value} chèque à remettre", "{value} chèques à remettre", $group['checksRemaining']) : '';
+
+		return self::getGroupTitle($group, $day, $action, self::getScheduledTitleId($group['date']), $detail);
 
 	}
 
@@ -878,11 +1129,69 @@ class SubscriptionPaymentUi {
 	 */
 	protected function getScheduledRow(\structure\Structure $eStructureProducer, Producer $eProducer, array $group, SubscriptionPayment $eSubscriptionPayment, ?string $fold): string {
 
-		$h = '<div id="'.self::getScheduledRowId($eSubscriptionPayment).'" class="util-table-row'.($fold === NULL ? '' : ' amap-payment-remise-fold').'"'.($fold === NULL ? '' : ' data-fold="'.$fold.'"').'>';
+		$h = '<div id="'.self::getScheduledRowId($eSubscriptionPayment).'" class="util-table-row util-table-row-open'.($fold === NULL ? '' : ' amap-payment-remise-fold').'"'.($fold === NULL ? '' : ' data-fold="'.$fold.'"').'>';
 			$h .= $this->getScheduledCells($eStructureProducer, $eProducer, $group, $eSubscriptionPayment);
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * L'échéance se coche pour « Marquer réglées ». Un chèque à rendre ne se dépose que par sa roue. La barre de
+	 * l'onglet (`$origin`) note sans panneau, et ne prend pas non plus un chèque à remplacer, qui se note seul devant
+	 * ce qu'il laisse dans la cagnotte (`getPayQuestion()`) ; le panneau de la page d'une échéance le dit.
+	 */
+	private static function isSelectable(SubscriptionPayment $eSubscriptionPayment, ?string $origin): bool {
+
+		return (
+			$eSubscriptionPayment->assertPay() and
+			(($origin === NULL) ? $eSubscriptionPayment->isCheckToReturn() : $eSubscriptionPayment->isCheckExceeding()) === FALSE
+		);
+
+	}
+
+	/**
+	 * La question qui précède la note d'une échéance à ce moyen. Un autre moyen que le chèque laisse à rendre celui qui
+	 * est reçu, et elle le dit. Devant un chèque qui dépasse l'échéance, elle dit ce que son dépôt laisse dans la cagnotte.
+	 */
+	private static function getPayQuestion(SubscriptionPayment $eSubscriptionPayment, \payment\Method $eMethod): string {
+
+		$returned = ($eSubscriptionPayment['checkReceivedAt'] !== NULL and $eMethod['fqn'] !== \payment\MethodLib::CHECK);
+
+		if($eSubscriptionPayment->isCheckExceeding() === FALSE and $returned === FALSE) {
+			return s("Noter l'échéance réglée aujourd'hui ?");
+		}
+
+		$values = [
+			'amount' => \util\TextUi::money($eSubscriptionPayment['amount']),
+			'check' => \util\TextUi::money($eSubscriptionPayment['amountCalled']),
+			'gap' => \util\TextUi::money($eSubscriptionPayment->getCheckGap())
+		];
+
+		if($returned) {
+			return s("Noter l'échéance de {amount} réglée aujourd'hui sans le chèque reçu ? Le chèque de {check} reste à rendre à l'adhérent.", $values);
+		}
+
+		return $eSubscriptionPayment->isCheckToReturn()
+			? s("Noter le chèque de {check} déposé aujourd'hui ? Il n'y a plus rien à régler pour cette échéance, et les {check} restent dans la cagnotte de l'adhérent.", $values)
+			: s("Noter l'échéance de {amount} réglée aujourd'hui par le chèque de {check} ? Les {gap} en trop restent dans la cagnotte de l'adhérent.", $values);
+
+	}
+
+	/**
+	 * Le chèque reçu n'est plus chez le producteur. Celui qui est à rendre, ou à échanger contre un autre, demande à
+	 * confirmer : son montant s'efface avec lui, et rien ne le redonne. Noté par erreur, il se renote « Chèque reçu ».
+	 */
+	private static function getUnreceiveItem(SubscriptionPayment $eSubscriptionPayment): string {
+
+		$return = ($eSubscriptionPayment->isCheckExceeding() or $eSubscriptionPayment->isCheckKept());
+
+		$confirm = $return
+			? ' data-confirm="'.s("Noter le chèque de {check} rendu à {customer} ?", ['check' => \util\TextUi::money($eSubscriptionPayment['amountCalled']), 'customer' => encode($eSubscriptionPayment['subscription']['customerProducer']->getName())]).'"'
+			: '';
+
+		return '<a data-ajax="/amap/subscriptionPayment:doUnreceiveCheck" post-id="'.$eSubscriptionPayment['id'].'"'.$confirm.' class="dropdown-item">'.($return ? s("Chèque rendu") : s("Chèque non reçu")).'</a>';
 
 	}
 
@@ -894,7 +1203,11 @@ class SubscriptionPaymentUi {
 	 * ou un compte qui ne note pas les règlements. Une échéance à régler dit après lui l'état de son
 	 * chèque (`getCheckState()`). La roue note le chèque reçu, reporte l'échéance sur la suivante de la
 	 * souscription (`postponeAt`), note à un autre moyen que le défaut, annule et mène à l'historique.
-	 * Une échéance arrivée à régler se coche pour la barre de sélection.
+	 * Une échéance arrivée à régler se coche pour la barre de sélection (`isSelectable()`).
+	 *
+	 * Devant un chèque qui dépasse l'échéance, l'interrupteur demande avant de noter (`getPayQuestion()`) et la roue
+	 * note le chèque rendu, comme celui d'une échéance réglée à un autre moyen, qui se dit sous son état. Une échéance à
+	 * zéro n'a pas d'interrupteur, qui la dirait à régler : la roue rend son chèque ou le note déposé.
 	 *
 	 * `$origin` est le tableau qui ne redessine que le rang (`scheduled`, l'onglet) ; la page d'une
 	 * échéance, `NULL`, se recharge, et y coche aussi une échéance à venir, dont le chèque reçu
@@ -913,7 +1226,7 @@ class SubscriptionPaymentUi {
 		$postOrigin = ($origin === NULL) ? [] : ['post-origin' => $origin];
 
 		$h = '<div>';
-			if($pay and $arrived) {
+			if($arrived and self::isSelectable($eSubscriptionPayment, $origin)) {
 				$h .= \main\DesignUi::getCheckbox('label', new \util\FormUi()->inputCheckbox('batch[]', $eSubscriptionPayment['id'], [
 					'oninput' => 'AmapSubscriptionPayment.changeSelection()',
 					'data-batch' => implode(' ', ['accept-pay', ...array_map(fn(int $method) => 'accept-pay-method-'.$method, $eSubscriptionPayment['methods'])])
@@ -929,26 +1242,28 @@ class SubscriptionPaymentUi {
 				? ['data-ajax' => '/amap/subscriptionPayment:doUnpay', 'post-id' => $eSubscriptionPayment['id'], 'data-confirm' => s("Annuler le règlement de cette échéance ?")] + $postOrigin
 				: ['disabled' => TRUE];
 
-			$h .= '<div data-label="'.s("Règlement").'">';
-				$h .= self::getSwitch($switch, TRUE).' '.self::getPaid($eSubscriptionPayment, redate: TRUE, origin: $origin);
+			$h .= '<div>';
+				$h .= self::getSwitch($switch, TRUE).' '.self::getPaid($eSubscriptionPayment, redate: TRUE, origin: $origin).self::getCheckKept($eSubscriptionPayment);
 			$h .= '</div>';
 
 		} else {
 
-			$state = self::getCheckState($eSubscriptionPayment);
+			$state = self::getCheckState($eSubscriptionPayment, $group['checkOnly']);
 
-			if($arrived and $eSubscriptionPayment['methods'] !== []) {
+			if($arrived and $eSubscriptionPayment['methods'] !== [] and $eSubscriptionPayment->isCheckToReturn() === FALSE) {
+
+				$confirm = ($eSubscriptionPayment->isCheckExceeding() or ($eSubscriptionPayment['checkReceivedAt'] !== NULL and $eSubscriptionPayment['checkExpected'] === FALSE)) ? ['data-confirm' => self::getPayQuestion($eSubscriptionPayment, $eSubscriptionPayment['eMethod'])] : [];
 
 				$switch = $methods->notEmpty()
-					? ['data-ajax' => '/amap/subscriptionPayment:doPay', 'post-id' => $eSubscriptionPayment['id']] + $postOrigin
+					? ['data-ajax' => '/amap/subscriptionPayment:doPay', 'post-id' => $eSubscriptionPayment['id']] + $confirm + $postOrigin
 					: ['disabled' => TRUE];
 
-				$h .= '<div data-label="'.s("Règlement").'">';
+				$h .= '<div>';
 					$h .= self::getSwitch($switch, FALSE).' '.$state;
 				$h .= '</div>';
 
 			} else if($state !== '') {
-				$h .= '<div data-label="'.s("Règlement").'">'.$state.'</div>';
+				$h .= '<div>'.$state.'</div>';
 			} else {
 				$h .= '<div class="hide-sm-down"></div>';
 			}
@@ -959,6 +1274,15 @@ class SubscriptionPaymentUi {
 			$h .= \util\TextUi::money($eSubscriptionPayment['amount']);
 		$h .= '</div>';
 
+		$receive = ($paid === FALSE and $eSubscriptionPayment['checkAccepted'] and $eSubscriptionPayment->assertReceiveCheck())
+			? 'data-ajax="/amap/subscriptionPayment:doReceiveCheck" post-id="'.$eSubscriptionPayment['id'].'"'
+			: NULL;
+
+		// Le chèque reçu est le geste qu'on vient faire d'un rang à l'autre : l'interrupteur, lui, reste sur la carte.
+		if($receive !== NULL) {
+			$h .= \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('check-lg', s("Chèque reçu"), 'success', $receive), 'div');
+		}
+
 		$h .= '<div class="text-end util-table-stack-action">';
 
 			$items = '';
@@ -967,12 +1291,18 @@ class SubscriptionPaymentUi {
 
 				$itemsCheck = '';
 
-				if($eSubscriptionPayment['checkExpected'] and $eSubscriptionPayment->assertReceiveCheck()) {
-					$itemsCheck .= '<a data-ajax="/amap/subscriptionPayment:doReceiveCheck" post-id="'.$eSubscriptionPayment['id'].'" class="dropdown-item">'.s("Chèque reçu").'</a>';
+				if($receive !== NULL) {
+
+					$itemsCheck .= '<a '.$receive.' class="dropdown-item">'.s("Chèque reçu").'</a>';
+
+					if($eSubscriptionPayment['checksRemaining'] > 1) {
+						$itemsCheck .= '<a data-ajax="/amap/subscriptionPayment:doReceiveChecks" post-subscription="'.$eSubscriptionPayment['subscription']['id'].'" class="dropdown-item" data-confirm="'.p("Noter le chèque reçu aujourd'hui ?", "Noter les {value} chèques reçus aujourd'hui ?", $eSubscriptionPayment['checksRemaining']).'">'.s("Chèques reçus pour toutes les échéances").'</a>';
+					}
+
 				}
 
 				if($eSubscriptionPayment->assertUnreceiveCheck()) {
-					$itemsCheck .= '<a data-ajax="/amap/subscriptionPayment:doUnreceiveCheck" post-id="'.$eSubscriptionPayment['id'].'" class="dropdown-item">'.s("Chèque non reçu").'</a>';
+					$itemsCheck .= self::getUnreceiveItem($eSubscriptionPayment);
 				}
 
 				if($eSubscriptionPayment['postponeAt'] !== NULL and $eSubscriptionPayment->assertPostpone()) {
@@ -991,14 +1321,22 @@ class SubscriptionPaymentUi {
 
 			if($methods->notEmpty()) {
 
-				$items .= '<div class="dropdown-subtitle">'.s("Marquer réglée").'</div>';
+				$toReturn = $eSubscriptionPayment->isCheckToReturn();
+
+				if($toReturn === FALSE) {
+					$items .= '<div class="dropdown-subtitle">'.s("Marquer réglée").'</div>';
+				}
 
 				foreach($methods as $eMethod) {
-					$items .= '<a data-ajax="/amap/subscriptionPayment:doPay" post-id="'.$eSubscriptionPayment['id'].'" post-method="'.$eMethod['id'].'"'.($origin === NULL ? '' : ' post-origin="'.$origin.'"').' data-confirm="'.s("Noter l'échéance réglée aujourd'hui ?").'" class="dropdown-item">'.\payment\MethodUi::getName($eMethod).'</a>';
+					$items .= '<a data-ajax="/amap/subscriptionPayment:doPay" post-id="'.$eSubscriptionPayment['id'].'" post-method="'.$eMethod['id'].'"'.($origin === NULL ? '' : ' post-origin="'.$origin.'"').' data-confirm="'.self::getPayQuestion($eSubscriptionPayment, $eMethod).'" class="dropdown-item">'.($toReturn ? s("Chèque déposé") : \payment\MethodUi::getName($eMethod)).'</a>';
 				}
 
 				$items .= '<div class="dropdown-divider"></div>';
 
+			}
+
+			if($paid and $eSubscriptionPayment->assertUnreceiveCheck()) {
+				$items .= self::getUnreceiveItem($eSubscriptionPayment).'<div class="dropdown-divider"></div>';
 			}
 
 			if($paid and $eSubscriptionPayment->assertUnpay()) {
@@ -1007,7 +1345,7 @@ class SubscriptionPaymentUi {
 
 			$items .= self::getHistoryItem($eProducer, $eSubscriptionPayment['subscription']['customerProducer'], FALSE);
 
-			$h .= \main\DesignUi::getGear($items, s("Échéance du {value}", ContractWaitingUi::getDay($eSubscriptionPayment['dueAt'])), 'btn-sm');
+			$h .= $this->getRowMenu($eStructureProducer, $eSubscriptionPayment['subscription'], $items, s("Échéance du {value}", ContractWaitingUi::getDay($eSubscriptionPayment['dueAt'])));
 
 		$h .= '</div>';
 
@@ -1114,16 +1452,16 @@ class SubscriptionPaymentUi {
 		$eInvoice = $row['eInvoice'];
 		$issued = ($eInvoice->notEmpty() and $eInvoice['status'] !== \selling\Invoice::DRAFT);
 
-		$h = '<div class="util-table-row'.($fold === NULL ? '' : ' amap-payment-remise-fold').'"'.($fold === NULL ? '' : ' data-fold="'.$fold.'"').'>';
+		$h = '<div class="util-table-row util-table-row-open'.($fold === NULL ? '' : ' amap-payment-remise-fold').'"'.($fold === NULL ? '' : ' data-fold="'.$fold.'"').'>';
 
 			$h .= '<div>';
-				$h .= '<a href="'.SubscriptionUi::url($eStructureProducer, $eSubscription).'" class="util-list-subject">'.encode($eSubscription['customerProducer']->getName()).'</a>';
+				$h .= '<a href="'.SubscriptionUi::url($eStructureProducer, $eSubscription).'" class="util-list-subject util-table-row-name">'.encode($eSubscription['customerProducer']->getName()).'</a>';
 				if($group['withContract']) {
 					$h .= '<div class="util-annotation">'.encode($eSubscription['contract']['name']).'</div>';
 				}
 			$h .= '</div>';
 
-			$h .= '<div data-label="'.s("Livraisons").'">'.mb_ucfirst(\util\DateUi::textual($row['month'].'-01', \util\DateUi::MONTH_YEAR)).' '.\main\DesignUi::getCounter($row['baskets']).'</div>';
+			$h .= '<div>'.mb_ucfirst(\util\DateUi::textual($row['month'].'-01', \util\DateUi::MONTH_YEAR)).' <span class="color-muted util-unit">· '.p("{value} livraison", "{value} livraisons", $row['baskets']).'</span></div>';
 
 			$h .= '<div>';
 				// Un brouillon reste à facturer, et s'ouvre depuis sa ligne pour être émis.
@@ -1149,22 +1487,26 @@ class SubscriptionPaymentUi {
 				$h .= \util\TextUi::money($row['amount']);
 			$h .= '</div>';
 
-			$h .= '<div class="text-end util-table-stack-action">';
+			$items = '';
+			$button = '';
 
-				$items = '';
-				$pay = '/selling/invoice:updatePaymentStatusCollection?ids[]='.($issued ? $eInvoice['id'] : '');
+			if($row['pay']) {
 
-				if($row['pay']) {
-					if($group['type'] === 'late') {
-						$h .= '<a data-ajax="'.$pay.'" data-ajax-method="get" class="btn btn-sm btn-outline-primary">'.\main\DesignUi::getGestureLabel('check-lg', s("Marquer réglée")).'</a> ';
-					} else {
-						$items .= '<a data-ajax="'.$pay.'" data-ajax-method="get" class="dropdown-item">'.s("Marquer réglée").'</a>';
-					}
+				$pay = 'data-ajax="/selling/invoice:updatePaymentStatusCollection?ids[]='.$eInvoice['id'].'" data-ajax-method="get"';
+
+				if($group['type'] === 'late') {
+					$button = self::getRowButton('<a '.$pay.' class="btn btn-sm btn-outline-primary">'.\main\DesignUi::getGestureLabel('check-lg', s("Marquer réglée")).'</a>');
+				} else {
+					$items .= '<a '.$pay.' class="dropdown-item">'.s("Marquer réglée").'</a>';
+					$h .= self::getPaySwipe($pay);
 				}
 
-				$items .= self::getHistoryItem($eProducer, $eSubscription['customerProducer'], FALSE);
+			}
 
-				$h .= \main\DesignUi::getGear($items, encode($eSubscription['customerProducer']->getName()), 'btn-sm');
+			$items .= self::getHistoryItem($eProducer, $eSubscription['customerProducer'], FALSE);
+
+			$h .= '<div class="text-end util-table-stack-action">';
+				$h .= $button.$this->getRowMenu($eStructureProducer, $eSubscription, $items, encode($eSubscription['customerProducer']->getName()));
 
 			$h .= '</div>';
 
@@ -1176,11 +1518,15 @@ class SubscriptionPaymentUi {
 
 	/**
 	 * À chaque distribution : un groupe par distribution, celles déjà livrées qui gardent une vente à
-	 * régler, puis la prochaine, repliée. Le titre d'une distribution livrée mène à sa feuille, où
+	 * régler, puis la prochaine, repliée. Le titre d'une distribution mène à sa feuille, où
 	 * « Réglé » règle ses ventes ensemble ; une vente se marque aussi payée seule par le panneau des
 	 * ventes (`updatePaymentStatusCollection`), en contour quand elle est en retard, dans la roue sinon.
+	 * « Ouvrir la feuille » se pose à côté du titre quand la distribution garde une vente que seule la feuille règle
+	 * (`paySheet`, `SubscriptionPaymentLib::getSaleMode()`).
+	 *
+	 * En tête, ce que doit chaque adhérent qui a plusieurs ventes livrées à régler (`$several`).
 	 */
-	protected function getSale(\structure\Structure $eStructureProducer, Producer $eProducer, array $groups): string {
+	protected function getSale(\structure\Structure $eStructureProducer, Producer $eProducer, array $groups, array $several): string {
 
 		if($groups === []) {
 			return \main\DesignUi::getBlockEmpty(s("Aucune vente à régler"));
@@ -1195,12 +1541,20 @@ class SubscriptionPaymentUi {
 				$h .= '<div></div>';
 			$h .= '</div>';
 
+			$h .= $this->getSaleSeveral($eStructureProducer, $eProducer, $several);
+
 			foreach($groups as $key => $group) {
 
 				$day = DistributionUi::getDayTitle($group['date'], $group['withYear']);
 				$sheet = $group['eDistribution']->empty() ? NULL : SheetUi::url($group['eDistribution'], $eProducer);
 
-				$h .= self::getGroupTitle($group, ($sheet === NULL or $group['quiet']) ? $day : '<a href="'.$sheet.'">'.$day.'</a>');
+				// La feuille est la même pour tous les rangs de la date : son lien se dit une fois, sur le jour, et le bouton quand
+				// une vente ne se règle que par elle.
+				$action = ($sheet !== NULL and $group['quiet'] === FALSE and array_any($group['rows'], fn(array $row) => $row['paySheet']))
+					? '<a href="'.$sheet.'" class="btn btn-outline-primary">'.\Asset::icon('file-earmark-text').' '.s("Ouvrir la feuille").'</a>'
+					: '';
+
+				$h .= self::getGroupTitle($group, ($sheet === NULL) ? $day : '<a href="'.$sheet.'">'.$day.'</a>', $action);
 
 				$fold = NULL;
 
@@ -1211,33 +1565,32 @@ class SubscriptionPaymentUi {
 
 				foreach([...$group['rows'], ...$group['fold']] as $row) {
 
-					$h .= '<div class="util-table-row'.($fold === NULL ? '' : ' amap-payment-remise-fold').'"'.($fold === NULL ? '' : ' data-fold="'.$fold.'"').'>';
+					$h .= '<div class="util-table-row util-table-row-open'.($fold === NULL ? '' : ' amap-payment-remise-fold').'"'.($fold === NULL ? '' : ' data-fold="'.$fold.'"').'>';
 
 						$h .= $this->getMember($eStructureProducer, $row['eSubscription'], $group['withContract']);
 						$h .= '<div class="hide-sm-down"></div>';
 						$h .= '<div class="text-end util-table-stack-action">'.\util\TextUi::money($row['amount']).'</div>';
 
+						$items = '';
+						$button = '';
+
+						if($row['pay']) {
+
+							$pay = 'data-ajax="/selling/sale:updatePaymentStatusCollection?ids[]='.$row['eSale']['id'].'" data-ajax-method="get"';
+
+							if($group['quiet'] === FALSE) {
+								$button = self::getRowButton('<a '.$pay.' class="btn btn-sm btn-outline-primary">'.\main\DesignUi::getGestureLabel('check-lg', s("Marquer réglée")).'</a>');
+							} else {
+								$items .= '<a '.$pay.' class="dropdown-item">'.s("Marquer réglée").'</a>';
+								$h .= self::getPaySwipe($pay);
+							}
+
+						}
+
+						$items .= self::getHistoryItem($eProducer, $row['eCustomer'], FALSE);
+
 						$h .= '<div class="text-end util-table-stack-action">';
-
-							$items = '';
-							$pay = '/selling/sale:updatePaymentStatusCollection?ids[]='.$row['eSale']['id'];
-
-							if($row['pay']) {
-								if($group['alert'] or $group['quiet'] === FALSE) {
-									$h .= '<a data-ajax="'.$pay.'" data-ajax-method="get" class="btn btn-sm btn-outline-primary">'.\main\DesignUi::getGestureLabel('check-lg', s("Marquer réglée")).'</a> ';
-								} else {
-									$items .= '<a data-ajax="'.$pay.'" data-ajax-method="get" class="dropdown-item">'.s("Marquer réglée").'</a>';
-								}
-							}
-
-							if($sheet !== NULL) {
-								$items .= '<a href="'.$sheet.'" class="dropdown-item">'.s("Ouvrir la feuille").'</a>';
-							}
-
-							$items .= self::getHistoryItem($eProducer, $row['eCustomer'], FALSE);
-
-							$h .= \main\DesignUi::getGear($items, encode($row['eCustomer']->getName()), 'btn-sm');
-
+							$h .= $button.$this->getRowMenu($eStructureProducer, $row['eSubscription'], $items, encode($row['eCustomer']->getName()));
 						$h .= '</div>';
 
 					$h .= '</div>';
@@ -1253,10 +1606,59 @@ class SubscriptionPaymentUi {
 	}
 
 	/**
+	 * Le groupe des adhérents qui ont plusieurs ventes livrées à régler (`SubscriptionPaymentLib::getSeveralSales()`), un
+	 * rang chacun, comme « Chèques à remettre » réunit les chèques d'une souscription. « Encaisser » les règle
+	 * d'un geste, et chacune se règle aussi sous sa date. Il ne redit pas la somme du rang, sauf quand il en
+	 * encaisse moins : une vente close ou facturée se règle ailleurs.
+	 */
+	protected function getSaleSeveral(\structure\Structure $eStructureProducer, Producer $eProducer, array $several): string {
+
+		if($several === []) {
+			return '';
+		}
+
+		$h = self::getGroupTitle(['alert' => FALSE, 'lateDays' => 0, 'quiet' => FALSE, 'contract' => NULL, 'total' => NULL], s("Plusieurs ventes à régler"));
+
+		$open = (count($several) > self::CUSTOMERS_OPEN + 1) ? self::CUSTOMERS_OPEN : count($several);
+
+		foreach($several as $position => ['eCustomer' => $eCustomer, 'eSubscription' => $eSubscription, 'sales' => $sales, 'amount' => $amount, 'pay' => $pay]) {
+
+			$fold = ($position >= $open);
+
+			if($position === $open) {
+				$h .= self::getFoldToggle('several', p("{value} autre adhérent", "{value} autres adhérents", count($several) - $open));
+			}
+
+			$h .= '<div class="util-table-row util-table-row-open'.($fold ? ' amap-payment-remise-fold' : '').'"'.($fold ? ' data-fold="several"' : '').'>';
+				$h .= $this->getMember($eStructureProducer, $eSubscription, FALSE);
+				$h .= '<div>'.p("{value} vente livrée", "{value} ventes livrées", $sales).SheetUi::getSent($eCustomer).'</div>';
+				$h .= '<div class="text-end util-table-stack-action"><b>'.\util\TextUi::money($amount).'</b></div>';
+				$h .= '<div class="text-end util-table-stack-action">';
+
+					if($pay) {
+						$h .= self::getRowButton(SheetUi::getPayMethods(
+							($eCustomer['amountPayable'] === $amount) ? s("Encaisser") : s("Encaisser {value}", \util\TextUi::money($eCustomer['amountPayable'])),
+							['data-ajax' => '/amap/subscriptionPayment:doPaySales', 'post-id' => $eProducer['id'], 'post-customer' => $eCustomer['id']],
+							$eCustomer['cMethod']
+						));
+					}
+
+					$h .= $this->getRowMenu($eStructureProducer, $eSubscription, self::getHistoryItem($eProducer, $eCustomer, FALSE), encode($eCustomer->getName()));
+
+				$h .= '</div>';
+			$h .= '</div>';
+
+		}
+
+		return $h;
+
+	}
+
+	/**
 	 * La page Cagnottes du bureau : les cagnottes de ses adhérents chez chaque producteur, sous son nom
 	 * et « Créditer des cagnottes », dans le tableau Cagnotte de l'onglet Règlements
 	 * (`WalletUi::getModeTable()`), sous le filtre des retirés
-	 * (`getAmapFilters()`), qui ne montre que les cagnottes dont le solde reste à rendre ou à recouvrer.
+	 * (`getAmapFilters()`), qui ne montre que les cagnottes à solder (`WalletLib::countByRetired()`).
 	 *
 	 * @param array{active: int, retired: int} $counts
 	 */
@@ -1266,7 +1668,7 @@ class SubscriptionPaymentUi {
 
 			return \main\DesignUi::getBlockEmpty(
 				s("Aucune cagnotte d'adhérent pour l'instant"),
-				s("Les cagnottes des adhérents paraissent ici dès qu'ils souscrivent à un contrat réglé par la cagnotte.")
+				s("Un adhérent a une cagnotte dès qu'il souscrit à un contrat réglé par la cagnotte.")
 			);
 
 		}
@@ -1276,7 +1678,7 @@ class SubscriptionPaymentUi {
 		if($cProducer->empty()) {
 
 			$empty = $retired
-				? s("Aucun ancien adhérent n'a de solde dans une cagnotte.")
+				? s("Aucune cagnotte d'ancien adhérent à solder.")
 				: s("Il ne reste que des cagnottes d'anciens adhérents.");
 
 			return $h.'<div class="util-empty">'.$empty.'</div>';
@@ -1331,7 +1733,11 @@ class SubscriptionPaymentUi {
 	protected function getMember(\structure\Structure $eStructureProducer, Subscription $eSubscription, bool $withContract = TRUE): string {
 
 		$h = '<div>';
-			$h .= '<a href="'.SubscriptionUi::url($eStructureProducer, $eSubscription).'" class="util-list-subject">'.encode($eSubscription['customer']->getName()).'</a>';
+			$h .= '<a href="'.SubscriptionUi::url($eStructureProducer, $eSubscription).'" class="util-list-subject util-table-row-name">'.encode($eSubscription['customerProducer']->getName()).'</a>';
+			if($eSubscription['status'] === Subscription::CANCELED) {
+				[$label, $tint] = SubscriptionUi::getStatusTone($eSubscription['status']);
+				$h .= ' <span class="badge '.$tint.' badge-dot">'.$label.'</span>';
+			}
 			if($withContract) {
 				$h .= '<div class="util-annotation">'.encode($eSubscription['contract']['name']).'</div>';
 			}
@@ -1357,69 +1763,181 @@ class SubscriptionPaymentUi {
 	}
 
 	/**
-	 * L'onglet Règlements de Mon espace : les échéances de tous les contrats, dans l'ordre des dates, pour savoir
-	 * ce qui se règle quand sans ouvrir chaque contrat, puis les cagnottes que la prochaine distribution ne met
-	 * pas en défaut (les autres restent en tête du tableau de bord, `HomeUi::get()`). Une échéance que le
-	 * producteur a notée réglée reste dans la liste et le dit dans sa colonne, comme l'échéancier de la fiche du
-	 * contrat. Comment chacun se règle reste sur la fiche, qui le dit avec ses moyens et l'ordre du chèque
-	 * (`SubscriptionUi::getPayment()`).
+	 * L'onglet Règlements de Mon espace, dans l'ordre de ce qui presse : les cagnottes à recharger, les échéances
+	 * (`getSpaceList()`), les autres cagnottes, puis la cotisation due, qui se règle depuis son onglet, et pour le
+	 * second adhérent d'un partage qui règle et comment. Comment chacun se règle reste sur la fiche, qui le dit avec
+	 * ses moyens et l'ordre du chèque (`SubscriptionUi::getPayment()`).
 	 *
-	 * L'ancien montant ne se barre que sur la fiche : Mon espace dit ce qui est à régler, et l'histoire d'un
-	 * montant qui a baissé appartient au contrat.
-	 *
-	 * Statique : le constructeur charge le script des gestes du producteur, que l'adhérent n'a pas.
-	 * Sans échéance, l'onglet le dit en une ligne, comme toute liste vide du package.
+	 * Statique : le constructeur charge le script des gestes du producteur, que l'adhérent n'a pas. La page d'un
+	 * adhérent sorti de l'AMAP la rend aussi (`HomeUi::getRetired()`), et y ramène une recharge (`$redirect`), sans lien
+	 * vers la fiche des contrats, qu'il n'ouvre plus.
+	 * Un onglet qui n'a rien à montrer le dit en une ligne, comme toute liste vide du package.
 	 */
-	public static function getSpace(\structure\Structure $eStructureAmap, \Collection $cSubscriptionPayment, \Collection $cCustomerWallet): string {
+	public static function getSpace(\structure\Structure $eStructureAmap, \Collection $cSubscriptionPayment, array $pieces, \Collection $cWalletRefund, \Collection $cCustomerWallet, \Collection $cMembershipDue, \Collection $cSubscriptionSecond, ?string $redirect = NULL): string {
+
+		$withLink = ($redirect === NULL);
+		$redirect ??= HomeUi::urlSpace($eStructureAmap, 'payment');
+
+		$h = self::getSpaceWallets($cCustomerWallet, TRUE, $redirect);
+		$h .= self::getSpaceList($eStructureAmap, $cSubscriptionPayment, $pieces, $withLink);
+		$h .= self::getSpaceWallets($cCustomerWallet, FALSE, $redirect);
+
+		$tiles = [];
+
+		if($cMembershipDue->notEmpty()) {
+			$tiles[] = HomeUi::getTile(
+				'person-vcard',
+				p("Cotisation", "Cotisations", $cMembershipDue->count()),
+				HomeUi::getTileFigure(\util\TextUi::money($cMembershipDue->sum('remaining')), s("à régler"), 'warning'),
+				HomeUi::urlSpace($eStructureAmap, 'membership'),
+				s("Voir mon adhésion")
+			);
+		}
+
+		if($cSubscriptionSecond->notEmpty()) {
+			$tiles[] = HomeUi::getTile('people', s("Contrats partagés"), HomeUi::getTileRows($cSubscriptionSecond->makeArray(fn(Subscription $eSubscription) => [
+				encode($eSubscription['contract']['name']).'<div class="util-annotation">'.SubscriptionUi::getPaymentModeBySecond($eSubscription).'</div>',
+				''
+			])));
+		}
+
+		$h .= new HomeUi()->getTiles($tiles);
+		$h .= self::getSpaceRefunds($cWalletRefund);
+
+		return ($h === '') ? \main\DesignUi::getBlockEmpty(s("Aucune échéance")) : $h;
+
+	}
+
+	/**
+	 * Ce que les producteurs ont rendu à l'adhérent dans l'année (`WalletRefundLib::getForMember()`), au jour et par le
+	 * moyen qu'ils ont saisis, dans la forme des échéances.
+	 */
+	private static function getSpaceRefunds(\Collection $cWalletRefund): string {
+
+		if($cWalletRefund->empty()) {
+			return '';
+		}
+
+		\Asset::css('amap', 'subscription.css');
+
+		$h = \main\DesignUi::getTitle('h2', s("Sommes rendues"), class: 'mt-2');
+
+		$h .= '<div class="util-table amap-wallet-refunds mb-2">';
+
+			$h .= '<div class="util-table-head">';
+				$h .= '<div>'.s("Date").'</div>';
+				$h .= '<div>'.s("Producteur").'</div>';
+				$h .= '<div class="text-end">'.s("Montant").'</div>';
+				$h .= '<div>'.s("Moyen").'</div>';
+			$h .= '</div>';
+
+			foreach($cWalletRefund as $eWalletRefund) {
+
+				$eWallet = $eWalletRefund['wallet'];
+
+				$h .= '<div class="util-table-row">';
+					$h .= '<div>'.\util\DateUi::numeric($eWallet['payment']['paidAt'], \util\DateUi::DATE).'</div>';
+					$h .= '<div>'.encode($eWallet['customer']['structure']['name']).'</div>';
+					$h .= '<div class="text-end"><b>'.\util\TextUi::money(abs($eWallet['amount'])).'</b></div>';
+					$h .= '<div>'.\payment\MethodUi::getName($eWallet['payment']['method']).'</div>';
+				$h .= '</div>';
+
+			}
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** Les cagnottes que la prochaine distribution met en défaut (`$due`), ou les autres. La recharge revient sur la page (`$redirect`). */
+	private static function getSpaceWallets(\Collection $cCustomerWallet, bool $due, string $redirect): string {
 
 		$h = '';
 
-		if($cSubscriptionPayment->empty()) {
-			$h .= \main\DesignUi::getBlockEmpty(s("Aucune échéance"));
-		} else {
-
-			\Asset::css('amap', 'subscription.css');
-
-			$h .= \main\DesignUi::getTitle('h2', s("Le règlement"));
-
-			$h .= '<div class="util-table amap-home-payments mb-2">';
-
-				$h .= '<div class="util-table-head">';
-					$h .= '<div>'.s("Échéance").'</div>';
-					$h .= '<div>'.s("Contrat").'</div>';
-					$h .= '<div class="text-end">'.s("Montant").'</div>';
-					$h .= '<div>'.s("Règlement").'</div>';
-				$h .= '</div>';
-
-				// Une échéance reportée a deux rangs (`SubscriptionPaymentLib::getSpaceRows()`) : celui de sa date
-				// d'origine, atténué, qui dit où elle est partie, et celui de sa nouvelle date, qui dit d'où elle vient.
-				foreach($cSubscriptionPayment as $eSubscriptionPayment) {
-
-					$postponed = ($eSubscriptionPayment['postponedTo'] !== NULL);
-
-					$h .= '<div class="util-table-row">';
-						$h .= '<div>'.\util\DateUi::numeric($postponed ? $eSubscriptionPayment['postponedFrom'] : $eSubscriptionPayment['dueAt'], \util\DateUi::DATE).'</div>';
-						$h .= '<div>'.encode($eSubscriptionPayment['subscription']['contract']['name']).'</div>';
-						$h .= $postponed
-							? '<div class="text-end color-muted">'.\util\TextUi::money($eSubscriptionPayment['amount']).'</div>'
-							: '<div class="text-end"><b>'.\util\TextUi::money($eSubscriptionPayment['amount']).'</b></div>';
-						$h .= '<div>'.($postponed ? '<span class="color-muted">'.s("Reporté au {value}", self::getShortDay($eSubscriptionPayment['postponedTo'])).'</span>' : self::getSpaceState($eSubscriptionPayment)).'</div>';
-					$h .= '</div>';
-
-				}
-
-			$h .= '</div>';
-
-		}
-
-		// La recharge revient sur cet onglet, où la cagnotte se relit créditée.
 		foreach($cCustomerWallet as $eCustomerWallet) {
-			if($eCustomerWallet['due'] === FALSE) {
-				$h .= new WalletUi()->getHome($eCustomerWallet, HomeUi::urlSpace($eStructureAmap, 'payment'));
+			if($eCustomerWallet['due'] === $due) {
+				$h .= new WalletUi()->getHome($eCustomerWallet, $redirect);
 			}
 		}
 
 		return $h;
+
+	}
+
+	/**
+	 * Ce qui se règle quand, tous contrats réunis et rangé par état (`getDueGroups()`) : les échéances de l'échéancier
+	 * (`PaymentDueLib::getScheduled()`), les ventes des distributions et les factures (`PaymentDueLib::getPieces()`). Une
+	 * échéance que le producteur a notée réglée reste dans la liste, comme sur la fiche du contrat. Une vente ou une
+	 * facture soldée en sort. Un rang ouvre la fiche de son contrat (`$withLink`), et une vente qui en réunit plusieurs
+	 * porte le lien de chacun sur son nom.
+	 *
+	 * L'ancien montant ne se barre que sur la fiche : Mon espace dit ce qui est à régler, et l'histoire d'un
+	 * montant qui a baissé appartient au contrat.
+	 */
+	private static function getSpaceList(\structure\Structure $eStructureAmap, \Collection $cSubscriptionPayment, array $pieces, bool $withLink): string {
+
+		$rows = [];
+
+		foreach($cSubscriptionPayment as $eSubscriptionPayment) {
+
+			$eSubscription = $eSubscriptionPayment['subscription'];
+
+			$rows[] = [
+				'group' => $eSubscriptionPayment->getDueGroup(),
+				'date' => $eSubscriptionPayment['dueAt'],
+				'detail' => '<div>'.encode($eSubscription['contract']['name']).'</div>'.self::getSpaceDetail($eSubscriptionPayment),
+				'amount' => $eSubscriptionPayment['amount'],
+				'label' => \util\TextUi::money($eSubscriptionPayment['amount']),
+				'url' => $withLink ? SubscriptionUi::urlSubscription($eStructureAmap, $eSubscription) : NULL
+			];
+
+		}
+
+		foreach($pieces as ['date' => $date, 'amount' => $amount, 'cSubscription' => $cSubscription, 'eInvoice' => $eInvoice]) {
+
+			$several = ($cSubscription->count() > 1);
+
+			$contracts = $cSubscription->makeArray(fn(Subscription $eSubscription) => ($withLink and $several)
+				? '<a href="'.SubscriptionUi::urlSubscription($eStructureAmap, $eSubscription).'">'.encode($eSubscription['contract']['name']).'</a>'
+				: encode($eSubscription['contract']['name']));
+
+			$rows[] = [
+				'group' => ($date < \Clock::date()) ? 'late' : 'upcoming',
+				'date' => $date,
+				'detail' => '<div>'.self::getList(array_values(array_unique($contracts))).'</div>'.($eInvoice->empty() ? '' : '<div class="util-annotation">'.s("Facture {value}", encode($eInvoice['number'])).'</div>'),
+				'amount' => $amount,
+				'label' => \util\TextUi::money($amount),
+				'url' => ($withLink and $several === FALSE) ? SubscriptionUi::urlSubscription($eStructureAmap, $cSubscription->first()) : NULL
+			];
+
+		}
+
+		if($rows === []) {
+			return '';
+		}
+
+		usort($rows, fn(array $row1, array $row2) => $row1['date'] <=> $row2['date']);
+
+		return \main\DesignUi::getTitle('h2', s("Échéances")).self::getDueGroups($rows, TRUE, 'amap-payment-dues-contracts mb-2');
+
+	}
+
+	/**
+	 * L'état d'une échéance que rien n'a réglée, en retard une fois sa date passée. Celle qui attend un chèque
+	 * (`$check`, `SubscriptionPaymentLib::getExpected()`) dit qu'il reste à remettre, de la même teinte.
+	 */
+	public static function getDueState(string $date, bool $check = FALSE): string {
+
+		$late = ($date < \Clock::date());
+
+		if($check) {
+			return '<span class="util-text-state util-deck-accent-'.($late ? 'warning' : 'todo').'">'.s("Chèque à remettre").'</span>';
+		}
+
+		return $late
+			? '<span class="util-text-state util-deck-accent-warning">'.s("En retard").'</span>'
+			: s("À régler");
 
 	}
 

@@ -12,7 +12,7 @@ class ApiKeyUi {
 	 * (la pagination de l'historique, le retour d'une création de clé), comme
 	 * `website/ui/Manage.u.php`.
 	 */
-	public function getManage(Structure $eStructure, \user\User $eUserOnline, \Collection $cAccessToken, \Collection $cAccessTokenRevoked, \Collection $cAccessTokenApplication, ?string $jwt, array $limitsReached, ?int $dayLimit, \Collection $cLog, int $nLog, int $logPage, float $nLogPage, ?string $tab = NULL, bool $tosPending = FALSE, array $apiKeyTabs = [], array $closedPage = [], ?string $webhooks = NULL, int $nWebhook = 0): string {
+	public function getManage(Structure $eStructure, \user\User $eUserOnline, \Collection $cAccessToken, \Collection $cAccessTokenRevoked, \Collection $cAccessTokenApplication, ?string $jwt, array $limitsReached, ?int $dayLimit, \Collection $cLog, int $nLog, int $logPage, float $nLogPage, ?string $tab = NULL, bool $tosPending = FALSE, array $apiKeyTabs = [], array $closedPage = [], ?string $webhooks = NULL, int $nWebhook = 0, ?string $urlRequest = NULL, ?string $urlRequests = NULL): string {
 
 		\Asset::css('structure', 'apiKey.css');
 		\Asset::js('structure', 'apiKey.js');
@@ -26,7 +26,7 @@ class ApiKeyUi {
 			$start .= '<p>'.s("Vous retrouvez aussi l'historique des appels, chaque requête reçue avec sa réponse.").'</p>';
 			$start .= '<p>'.$this->getWriteAccess($eStructure).'</p>';
 
-			$buttons = '<a href="/structure/apiKey:create?structure='.$eStructure['id'].'" class="btn btn-primary btn-xl">'.s("Créer ma première clé d'API personnelle").'</a>';
+			$buttons = '<a href="/structure/apiKey:create?structure='.$eStructure['id'].'" class="btn btn-primary btn-xl">'.s("Générer ma première clé d'API personnelle").'</a>';
 			$buttons .= '<a href="https://ouvretaferme.gitbook.io/ouvretaferme" class="btn btn-outline-primary btn-xl">'.s("Consulter la documentation de l'API").'</a>';
 
 			return \main\DesignUi::getStartPoster(
@@ -37,7 +37,7 @@ class ApiKeyUi {
 				friend: 'carte-bancaire',
 				tools: [
 					['key', s("Vos clés"), s("Chacune avec ses accès, en lecture ou en écriture, révocable à tout moment"), 'settings'],
-					['plug', s("Les applications reliées"), s("Celles que vous avez autorisées à travailler sur la structure"), 'settings'],
+					['plug', s("Les applications reliées"), s("Celles que vous avez autorisées à accéder aux données de la structure"), 'settings'],
 				],
 				toolsLayout: 'cards',
 				friendAbove: TRUE
@@ -69,7 +69,7 @@ class ApiKeyUi {
 		$tools .= '</div>';
 
 		$panels = '<div class="tab-panel selected" data-tab="keys">'.$this->getKeys($eStructure, $eUserOnline, $cAccessToken, $cAccessTokenRevoked, $jwt, $closed).'</div>';
-		$panels .= '<div class="tab-panel" data-tab="applications">'.$this->getApplications($eStructure, $cAccessTokenApplication).'</div>';
+		$panels .= '<div class="tab-panel" data-tab="applications">'.$this->getApplications($eStructure, $cAccessTokenApplication, $urlRequest, $urlRequests).'</div>';
 		$panels .= '<div class="tab-panel" data-tab="history">'.$this->getHistory($eStructure, $cLog, $nLog, $logPage, $nLogPage).'</div>';
 
 		if($webhooks !== NULL) {
@@ -98,7 +98,7 @@ class ApiKeyUi {
 
 	protected function getKeys(Structure $eStructure, \user\User $eUserOnline, \Collection $cAccessToken, \Collection $cAccessTokenRevoked, ?string $jwt, bool $closed): string {
 
-		$h = ($jwt === NULL) ? '' : $this->getCreatedBanner('api-key-created', s("Votre clé API a été générée"), s("Copiez cette clé maintenant : elle ne sera plus jamais affichée par la suite."), $jwt, s("Clé copiée"));
+		$h = ($jwt === NULL) ? '' : $this->getCreatedBanner('api-key-created', s("Votre clé d'API est générée"), s("Copiez cette clé maintenant, elle ne sera plus affichée."), $jwt, s("Clé copiée"));
 
 		if($cAccessToken->empty()) {
 
@@ -129,7 +129,7 @@ class ApiKeyUi {
 	private function getWriteAccess(Structure $eStructure): string {
 
 		if($eStructure->acceptApiWrite()) {
-			return s("L'API est en bêta, et votre structure participe à celle de l'écriture : les accès en lecture et en écriture lui sont ouverts.");
+			return s("L'API est en bêta, et votre structure participe à la bêta de l'écriture. Vos clés peuvent lire et modifier toutes les données que l'API ouvre.");
 		} else if(
 			$eStructure->acceptApiScope('production:write') and
 			$eStructure->acceptApiScope('accounting.proof:write')
@@ -138,11 +138,11 @@ class ApiKeyUi {
 		} else if($eStructure->acceptApiScope('production:write')) {
 			return s("L'API est en bêta. Vos clés peuvent lire et modifier la production, et seulement lire le reste.");
 		} else if($eStructure->acceptApiScope('learning:write')) {
-			return s("L'API est en bêta. Vos formations s'ouvrent en lecture et en écriture, les autres accès en lecture seule. Leur écriture viendra plus tard.");
+			return s("L'API est en bêta. Vos clés peuvent lire et modifier vos formations, et seulement lire le reste.");
 		} else if($eStructure->acceptApiScope('accounting.proof:write')) {
-			return s("L'API est en bêta. Les justificatifs s'ouvrent en lecture et en dépôt, les autres accès en lecture seule. Leur écriture viendra plus tard.");
+			return s("L'API est en bêta. Vos clés peuvent lire et déposer les justificatifs, et seulement lire le reste.");
 		} else {
-			return s("L'API est en bêta : seuls les accès en lecture sont disponibles, ceux en écriture le seront ultérieurement.");
+			return s("L'API est en bêta. Vos clés peuvent seulement lire les données.");
 		}
 
 	}
@@ -201,7 +201,7 @@ class ApiKeyUi {
 						$h .= '<a href="/structure/apiKey:create?structure='.$eStructure['id'].'&renew='.$eAccessToken['id'].'" class="btn btn-sm btn-light">'.\Asset::icon('arrow-clockwise').' '.s("Renouveler").'</a>';
 					}
 
-					$h .= '<a data-ajax="/structure/apiKey:doRevoke" post-structure="'.$eStructure['id'].'" post-id="'.$eAccessToken['id'].'" class="btn btn-sm btn-danger-light" data-confirm="'.s("Voulez-vous vraiment révoquer cette clé ? Elle ne pourra plus être utilisée une fois révoquée.").'">'.\Asset::icon('trash').' '.s("Révoquer").'</a>';
+					$h .= '<a data-ajax="/structure/apiKey:doRevoke" post-structure="'.$eStructure['id'].'" post-id="'.$eAccessToken['id'].'" class="btn btn-sm btn-danger-light" data-confirm="'.s("Révoquer cette clé ? Elle ne pourra plus être utilisée.").'">'.\Asset::icon('trash').' '.s("Révoquer").'</a>';
 
 				$h .= '</div>';
 
@@ -266,13 +266,17 @@ class ApiKeyUi {
 
 	}
 
-	protected function getApplications(Structure $eStructure, \Collection $cAccessTokenApplication): string {
+	/**
+	 * `$urlRequest` mène à la demande d'accès d'une application : `/api/demande` par défaut, celle de Construire depuis
+	 * Mes accès à l'API. `$urlRequests` mène aux demandes du compte, que seul Construire donne : la page des
+	 * intégrations les laisse à Mon compte.
+	 */
+	protected function getApplications(Structure $eStructure, \Collection $cAccessTokenApplication, ?string $urlRequest, ?string $urlRequests): string {
 
 		if($cAccessTokenApplication->empty()) {
 
 			$h = \main\DesignUi::getBlockEmpty(
-				s("Aucune application autorisée"),
-				s("Les applications que vous autorisez à accéder aux données de la structure s'afficheront ici, avec leurs accès.")
+				s("Aucune application autorisée")
 			);
 
 		} else {
@@ -289,7 +293,11 @@ class ApiKeyUi {
 
 		$h .= '<div class="util-block-optional mt-2">';
 			$h .= '<h3>'.s("Vous avez développé une application et souhaitez la déployer ?").'</h3>';
-			$h .= '<a href="'.\Lime::getUrl().'/api/demande" class="btn btn-outline-primary">'.s("Demander des accès pour mon application").'</a>';
+			$h .= '<a href="'.($urlRequest ?? \Lime::getUrl().'/api/demande').'" class="btn btn-outline-primary">'.s("Demander des accès pour mon application").'</a>';
+
+			if($urlRequests !== NULL) {
+				$h .= ' <a href="'.$urlRequests.'" class="btn btn-outline-primary">'.s("Mes demandes d'accès").'</a>';
+			}
 		$h .= '</div>';
 
 		return $h;
@@ -349,12 +357,12 @@ class ApiKeyUi {
 		}
 
 		if($eAccessToken['redirectHost'] === NULL) {
-			return s("Application enregistrée seule");
+			return s("Application non identifiée");
 		}
 
 		// Le consentement dit « l'application installée sur cet ordinateur » : seule en titre, la phrase garde son nom
 		if(in_array($eAccessToken['redirectHost'], \api\Client::LOOPBACK_HOSTS, TRUE)) {
-			return s("Application installée sur cet ordinateur");
+			return s("Application installée sur un ordinateur");
 		}
 
 		return new \api\AuthorizeUi()->getClientName($eAccessToken['client'], $eAccessToken['redirectHost']);
@@ -431,28 +439,31 @@ class ApiKeyUi {
 		if($nLog === 0) {
 
 			return \main\DesignUi::getBlockEmpty(
-				s("Aucun appel ces {value} derniers jours", \api\ApiSetting::LOG_RETENTION_DAYS),
-				s("Les appels que les clés et les applications tierces de la structure font à l'API s'afficheront ici.")
+				s("Aucun appel ces {value} derniers jours", \api\ApiSetting::LOG_RETENTION_DAYS)
 			);
 
 		}
 
 		$h = '<p class="util-annotation">'.p("{value} appel sur les {days} derniers jours", "{value} appels sur les {days} derniers jours", $nLog, ['days' => \api\ApiSetting::LOG_RETENTION_DAYS]).'</p>';
 
-		$h .= '<table class="tr-even apiKey-log">';
+		$h .= '<table class="util-table-stack util-list-cards apiKey-log">';
 
 			$h .= '<thead>';
 				$h .= '<tr>';
 					$h .= '<th>'.s("Date").'</th>';
 					$h .= '<th>'.s("Appel").'</th>';
-					$h .= '<th class="hide-sm-down">'.s("Clé").'</th>';
-					$h .= '<th class="hide-sm-down text-end">'.s("Durée").'</th>';
+					$h .= '<th>'.s("Clé").'</th>';
+					$h .= '<th class="text-end">'.s("Durée").'</th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
 
-			foreach($cLog as $eLog) {
-				$h .= $this->getLog($eStructure, $eLog);
-			}
+			$h .= '<tbody>';
+
+				foreach($cLog as $eLog) {
+					$h .= $this->getLog($eStructure, $eLog);
+				}
+
+			$h .= '</tbody>';
 
 		$h .= '</table>';
 
@@ -558,27 +569,30 @@ class ApiKeyUi {
 
 		$time = match($eLog['status']) {
 			\api\Log::CREATED => '',
-			default => s("{value} s", round($eLog['time'], 3))
+			default => s("{value} s", \util\TextUi::number($eLog['time'], 3))
 		};
 
 		$h = '<tr>';
 
-			$h .= '<td class="td-min-content apiKey-log-date">'.\util\DateUi::numeric($eLog['createdAt']).'</td>';
+			$h .= '<td class="td-min-content apiKey-log-date util-table-stack-table-only">'.\util\DateUi::numeric($eLog['createdAt']).'</td>';
 
-			$h .= '<td class="apiKey-log-request">';
+			// La réponse dépliée tient au téléphone sa graisse de la cellule, qui reste donc un sujet
+			$h .= '<td class="util-list-subject util-table-stack-parts">';
 
 				$h .= $this->getLogExpand($eStructure, $eLog);
 
-				// La clé et la durée sont redonnées ici parce que leurs colonnes disparaissent sous 768px
-				$h .= '<div class="apiKey-log-meta hide-md-up">'.$key.($time === '' ? '' : ' · '.$time).'</div>';
+				// Au téléphone, la clé et la durée se lisent sous l'appel, leurs colonnes n'y sont pas
+				$h .= '<div class="util-annotation util-table-stack-block util-table-stack-card-only">'.$key.($time === '' ? '' : ' · '.$time).'</div>';
 
-				$h .= '<div id="apiKey-log-response-'.$eLog['id'].'" class="apiKey-log-response hide"></div>';
+				$h .= '<div id="apiKey-log-response-'.$eLog['id'].'" class="apiKey-log-response util-table-stack-block hide"></div>';
 
 			$h .= '</td>';
 
-			$h .= '<td class="td-min-content apiKey-log-key hide-sm-down">'.$key.'</td>';
+			$h .= self::getLogMoment($eLog['createdAt']);
 
-			$h .= '<td class="td-min-content text-end apiKey-log-time hide-sm-down">'.$time.'</td>';
+			$h .= '<td class="td-min-content apiKey-log-key util-table-stack-table-only">'.$key.'</td>';
+
+			$h .= '<td class="td-min-content text-end apiKey-log-time util-table-stack-table-only">'.$time.'</td>';
 
 		$h .= '</tr>';
 
@@ -586,21 +600,30 @@ class ApiKeyUi {
 
 	}
 
+	/**
+	 * La date d'une ligne au téléphone, en fin de première rangée, pour le journal des appels et pour les envois d'un
+	 * abonnement (`WebhookUi`). Sans année ni secondes : leurs lignes s'effacent après deux semaines, et le bureau garde
+	 * la date entière.
+	 */
+	public static function getLogMoment(string $createdAt): string {
+		return '<td class="util-annotation util-table-stack-action util-table-stack-card-only">'.\util\DateUi::numeric($createdAt, \util\DateUi::DAY_MONTH).' '.\util\DateUi::numeric($createdAt, \util\DateUi::TIME_HOUR_MINUTE).'</td>';
+	}
+
 	protected function getLogExpand(Structure $eStructure, \api\Log $eLog): string {
 
-		$line = $this->getLogStatus($eLog);
-		$line .= '<span class="apiKey-log-method">'.strtoupper($eLog['requestMethod']).'</span>';
+		$line = $this->getLogStatus($eLog).' ';
+		$line .= '<span class="apiKey-log-method">'.strtoupper($eLog['requestMethod']).'</span> ';
 		$line .= '<span class="apiKey-log-url">'.encode($eLog['requestUrl']).'</span>';
 
 		// Un appel interrompu n'a pas de réponse à montrer, et le corps d'une réponse réussie s'efface
 		// avant sa ligne
 		if($eLog['status'] === \api\Log::CREATED or $eLog['hasResponseBody'] === FALSE) {
-			return '<div class="apiKey-log-line">'.$line.'</div>';
+			return '<div class="util-list-subject apiKey-log-line">'.$line.'</div>';
 		}
 
 		$url = '/structure/apiKey:logResponse?structure='.$eStructure['id'].'&id='.$eLog['id'];
 
-		$h = '<a id="apiKey-log-expand-'.$eLog['id'].'" class="apiKey-log-line" data-action="apiKey-log-expand" data-log="'.$eLog['id'].'" data-url="'.$url.'">';
+		$h = '<a id="apiKey-log-expand-'.$eLog['id'].'" class="util-list-subject apiKey-log-line util-link-cover" data-action="apiKey-log-expand" data-log="'.$eLog['id'].'" data-url="'.$url.'">';
 			$h .= $line;
 			$h .= '<span class="apiKey-log-chevron">'.\Asset::icon('chevron-down').'</span>';
 		$h .= '</a>';
@@ -609,10 +632,14 @@ class ApiKeyUi {
 
 	}
 
+	/**
+	 * L'état attendu s'écrit en texte au téléphone, où presque tous les rangs le portent : seuls les autres y gardent leur
+	 * pastille.
+	 */
 	protected function getLogStatus(\api\Log $eLog): string {
 
 		return match($eLog['status']) {
-			\api\Log::SUCCESS => '<span class="badge badge-success">'.$eLog['responseStatusCode'].'</span>',
+			\api\Log::SUCCESS => '<span class="badge badge-success badge-text-sm-down">'.$eLog['responseStatusCode'].'</span>',
 			\api\Log::ERROR => '<span class="badge badge-danger">'.$eLog['responseStatusCode'].'</span>',
 			\api\Log::RATE_LIMIT => '<span class="badge badge-warning">'.$eLog['responseStatusCode'].'</span>',
 			\api\Log::CREATED => '<span class="badge badge-neutral">'.s("Interrompu").'</span>'
@@ -651,7 +678,7 @@ class ApiKeyUi {
 			if($eAccessTokenRenew->notEmpty()) {
 
 				$title = \Asset::icon('arrow-clockwise').' '.s("Renouvellement d'une clé expirée");
-				$content = '<p>'.s("Le nom et les accès de <b>{value}</b> sont repris ci-dessous. La clé expirée reste à révoquer une fois la nouvelle en place.", encode($eAccessTokenRenew['name'] ?? '')).'</p>';
+				$content = '<p>'.s("Le nom et les accès de la clé <b>{value}</b> sont déjà remplis. Révoquez la clé expirée une fois la nouvelle en place.", encode($eAccessTokenRenew['name'] ?? '')).'</p>';
 				$h .= \main\DesignUi::getAccentCard('info', NULL, $title, $content);
 
 			}
@@ -695,7 +722,7 @@ class ApiKeyUi {
 
 		return new \Panel(
 			id: 'panel-api-key-create',
-			title: s("Générer une clé API personnelle"),
+			title: s("Générer une clé d'API personnelle"),
 			body: $h
 		);
 
@@ -816,7 +843,7 @@ class ApiKeyUi {
 			'commercialisation' => s("Clients, ventes, produits et boutiques"),
 			'accounting' => s("Écritures, factures, immobilisations et TVA"),
 			'accounting.proof' => s("Factures, tickets et autres pièces justificatives"),
-			'learning' => s("Chapitres, leçons, dates et inscriptions")
+			'learning' => s("Modules, leçons, dates et inscriptions")
 		};
 
 	}

@@ -5,11 +5,9 @@
  *
  * L'omnibox porte le châssis, ce fichier ne fait que deux choses : il traduit le choix d'une
  * suggestion selon sa nature (`intention:`, `plant:`, `object:`, `cultivation:`, `task:`, `category:`, `duration:`, `all`,
- * `write`, `date:` et `dateOther` dans toutes les intentions, pour une vente `validate`, `line:`, `status:`,
- * `discount:`, et pour une intervention les mêmes puces d'état, avec `week:` et `weekOther`, `method:`, `tool:`,
- * `describe` et `description`), et il tient à jour ce que la
- * lecture suivante enverra au serveur
- * (`data-suggestions-body`).
+ * `write`, `date:` et `dateOther` dans toutes les intentions, et pour une intervention `status:`, `week:` et
+ * `weekOther`, `method:`, `tool:`, `describe` et `description`), et il tient à jour ce que la lecture suivante
+ * enverra au serveur (`data-suggestions-body`).
  *
  * Le serveur relit toute la phrase à chaque demande : les jetons posés font le préfixe, la frappe la
  * suite, la réponse à la question voyage à part. Rien de la lecture n'est tenu ici que ce qu'elle
@@ -20,24 +18,17 @@ class EntryField {
 	// La case ouverte qu'un `pointerdown` a quittée, dont le clic qui suit ne fait que la fermer (HN-B19).
 	static cellOutside = null;
 
-	// Le délai, en millisecondes, sous lequel un appui suit encore celui qui a validé l'article (`pick()`).
-	static VALIDATE_DELAY = 500;
-
 	/*
 	 * Les jetons que le plein écran du téléphone ne montre pas (`data-aside`, component.css) : leur valeur se lit et
 	 * se change dans le ticket ou par une puce allumée, et le champ n'y garde que le verbe et l'objet, la saisie sur un
-	 * rang à elle. Un article validé y entre, l'article qu'on tape non : sans quantité, il n'est encore dans aucun
-	 * ticket. Ils restent dans le champ, qui fait d'eux la phrase envoyée (`refresh()`).
+	 * rang à elle. Ils restent dans le champ, qui fait d'eux la phrase envoyée (`refresh()`).
 	 */
 	static ASIDE = ['date', 'week', 'day', 'variety', 'harvestSize', 'unit', 'method', 'tool', 'description'];
 
 	static setAside(box) {
 
 		box.qsa('.util-omnibox-token', token => {
-			token.toggleAttribute('data-aside', (
-				EntryField.ASIDE.includes(token.dataset.group) ||
-				(token.dataset.group === 'line' && token.classList.contains('is-done'))
-			));
+			token.toggleAttribute('data-aside', EntryField.ASIDE.includes(token.dataset.group));
 		});
 
 	}
@@ -94,15 +85,14 @@ class EntryField {
 	static reset(box, date = null, user = null, intention = null, again = null) {
 
 		box.entryPlant = undefined;
-		box.entryRetyped = undefined;
 
 		box.qsa('.util-omnibox-token', token => token.remove());
 		box.qs('.util-omnibox-input').value = '';
 		UtilOmnibox.forgetRead(box);
 
-		// Les réponses voyagent par leurs jetons, que la ligne vient de retirer, sauf « Toutes les séries », l'état et
-		// la remise choisis en puce, qui n'en ont pas : sans cela, la phrase suivante cocherait toutes les séries ou
-		// reprendrait l'état et la remise sans qu'on les choisisse. La description en cours d'écriture non
+		// Les réponses voyagent par leurs jetons, que la ligne vient de retirer, sauf « Toutes les séries » et l'état
+		// choisi en puce, qui n'en ont pas : sans cela, la phrase suivante cocherait toutes les séries ou reprendrait
+		// l'état sans qu'on le choisisse. La description en cours d'écriture non
 		// plus : la phrase suivante se lirait comme une description. Ni les familles touchées (`chosen`) : sur la
 		// coche suivante, l'absence de jetons retirerait ce que l'intervention porte.
 		const body = EntryField.getBody(box);
@@ -121,10 +111,6 @@ class EntryField {
 
 		EntryField.setCompletion(box, null);
 		EntryField.setReceipt(box, null);
-		EntryField.setPad(box, null);
-		box.entryPadClosed = null;
-		box.entryPadCurrent = null;
-		box.entryPadKept = {};
 		EntryField.restorePlaceholder(box);
 
 		if(intention !== null) {
@@ -154,53 +140,17 @@ class EntryField {
 	}
 
 	/*
-	 * La ligne rouverte (`retype()`) reprend son jeton et sa place, telle qu'elle était avant la correction, et les
-	 * produits mis de côté avec elle reviennent derrière.
-	 */
-	static restoreRetyped(box) {
-
-		const retyped = box.entryRetyped;
-
-		if(retyped === undefined) {
-			return null;
-		}
-
-		box.entryRetyped = undefined;
-
-		// Le jeton rendu garde ses cases : celles que la correction avait changées partent avec elle.
-		box.entryPadCurrent = null;
-
-		// Comme `UtilOmnibox.addToken()`, après le dernier jeton quand celui qui le suivait est parti.
-		const anchor = (retyped.next !== null && box.contains(retyped.next)) ? retyped.next :
-			(box.qs('.util-omnibox-clear-all') ?? box.qs('.util-omnibox-tail'));
-
-		anchor.before(retyped.token);
-
-		UtilOmnibox.synchronizeFields(box);
-
-		EntryField.restoreOpenLines(box, retyped.held);
-
-		return retyped;
-
-	}
-
-	/*
-	 * La croix du champ n'efface que la frappe : les jetons restent, chacun avec sa croix, et la vente commencée
-	 * garde ses articles et son ticket. Un article rouvert (`retype()`) reprend son jeton
-	 * tel qu'il était : la croix annule la correction, elle ne retire pas un article validé (décidé le 2026-10-31).
-	 * Sans jeton, il ne reste rien de la phrase, qui repart du départ comme avec `reset()`.
+	 * La croix du champ n'efface que la frappe : les jetons restent, chacun avec sa croix. Sans jeton, il ne reste
+	 * rien de la phrase, qui repart du départ comme avec `reset()`.
 	 */
 	static clearTyping(box) {
-
-		const retyped = EntryField.restoreRetyped(box);
 
 		if(box.qs('.util-omnibox-token') === null) {
 			EntryField.reset(box);
 			return;
 		}
 
-		// La correction annulée, le champ revient à ce qu'il était avant elle, la ligne qu'on tapait comprise.
-		box.qs('.util-omnibox-input').value = EntryField.withTyping('', retyped?.typing ?? '');
+		box.qs('.util-omnibox-input').value = '';
 
 		EntryField.refresh(box);
 
@@ -382,59 +332,7 @@ class EntryField {
 
 		const body = {...EntryField.getBody(box), ...changes};
 
-		// Une vente sans client rouvre son choix sans emporter les articles : ils attendent sous leur jeton (`held`), que
-		// le préfixe ne lit pas, sans quoi leurs noms chercheraient le client suivant. Le client choisi les reprend tous,
-		// dans leur ordre (`releaseHeld()`). La règle tient à l'état et non au retrait du client : un article rouvert
-		// pendant ce retrait revient au champ après lui (`restoreRetyped()`), et une ligne ne naît que derrière un client.
-		// Une correction en cours s'abandonne avec le client : l'article rouvert revient tel qu'il était, et sa frappe
-		// quitte le champ, où elle chercherait le client.
-		if(UtilOmnibox.getTokens(box).some(token => token.group === 'object') === false) {
-
-			if(EntryField.restoreRetyped(box) !== null) {
-				box.qs('.util-omnibox-input').value = '';
-			}
-
-			box.qsa('.util-omnibox-token[data-group="line"]', token => token.dataset.group = 'held');
-
-		}
-
-		// Au plein écran du téléphone, les articles validés ne se montrent pas dans le champ (`ASIDE`), ni la croix qui
-		// les retire : l'article rouvert trouve son retrait dans la liste (`SaleIntentionUi::getRemoveResult()`), tant que
-		// la saisie lit son produit, que le serveur compare à la valeur de son jeton.
-		if(box.entryRetyped !== undefined && UtilOmnibox.isFullscreenBottom(box)) {
-			body.retyped = box.entryRetyped.token.dataset.value;
-		} else {
-			delete body.retyped;
-		}
-
-		// Les objets des lignes voyagent aussi par leurs jetons, dans l'ordre des lignes : leur libellé ne les
-		// départage pas toujours (`lines`, `EntryLib::read()`).
-		body.lines = UtilOmnibox.getTokens(box)
-			.filter(token => token.group === 'line')
-			.map(token => token.value)
-			.join(',');
-
-		// Les lignes validées sont celles que leur jeton fige entières, toujours en tête (`validate()`).
-		body.done = UtilOmnibox.getTokens(box)
-			.filter(token => token.group === 'line' && token.done)
-			.length;
-
-		// Les cases du pavé que la personne a changées, que la phrase ne dit pas, par position de ligne
-		// (`getLineKeypads()`). Le corps part à plat, une clé par case (`keypad`, `SaleIntentionLib::readKeypad()`).
-		Object.keys(body)
-			.filter(key => key.startsWith('keypad['))
-			.forEach(key => delete body[key]);
-
-		EntryField.getLineKeypads(box).forEach((keypad, position) => {
-			if(keypad !== null) {
-				Object.entries({product: keypad.product, ...keypad.values}).forEach(([name, value]) => body['keypad['+ position +']['+ name +']'] = value);
-			}
-		});
-
-		// Le champ tient le pavé de l'article en cours, au bureau comme au téléphone (`setPad()`).
-		body.pad = 1;
-
-		// Les jours qu'un temps ajoute au sien aussi, que la phrase ne dit pas (`TimeIntentionLib::getDays()`).
+		// Les jours qu'un temps ajoute au sien, que la phrase ne dit pas (`TimeIntentionLib::getDays()`).
 		body.days = UtilOmnibox.getTokens(box)
 			.filter(token => token.group === 'day')
 			.map(token => token.value)
@@ -465,12 +363,6 @@ class EntryField {
 			}
 
 		});
-
-		// Le produit choisi avant son client et les articles d'une vente dont on a retiré le client attendent la vente :
-		// le verbe retiré les emporte (`releaseHeld()`).
-		if(UtilOmnibox.getTokens(box).some(token => token.group === 'intention') === false) {
-			box.qsa('.util-omnibox-token[data-group="held"]', token => token.remove());
-		}
 
 		// Une espèce retirée emporte la réponse qui la concernait. Une espèce tapée sans être choisie
 		// n'a pas de jeton : la réponse posée à sa suite reste.
@@ -535,7 +427,7 @@ class EntryField {
 		// minutes. La variété et le calibre partent par le mot que leur jeton porte, leur nom ou le mot-clé de la
 		// part sans couple, que le libellé « Non spécifiée » ne dit pas, et l'unité par le mot que le serveur lit.
 		body.prefix = UtilOmnibox.getTokens(box)
-			.filter(token => ['intention', 'date', 'week', 'plant', 'object', 'line', 'duration', 'variety', 'harvestSize', 'unit'].includes(token.group))
+			.filter(token => ['intention', 'date', 'week', 'plant', 'object', 'duration', 'variety', 'harvestSize', 'unit'].includes(token.group))
 			.map(token => EntryField.getPrefixWord(token))
 			.concat(box.entryPlant === undefined ? [] : [box.entryPlant.label])
 			.join(' ');
@@ -696,8 +588,8 @@ class EntryField {
 	 * est découpé de la même façon et les morceaux sont retrouvés en partant de la fin. Un mot tapé dont
 	 * un morceau est retrouvé ne garde que ses autres morceaux, élision exceptée : « d'aub » part entier,
 	 * « 12courg » laisse « 12 ».
-	 * Sans mot en attente, rien : la lecture a compris chaque mot tapé, « vente » compris quand on choisit le
-	 * client qu'il demande.
+	 * Sans mot en attente, rien : la lecture a compris chaque mot tapé, « récolte » compris quand on choisit
+	 * l'espèce qu'il demande.
 	 * La lecture rend les mots en attente sans leurs liaisons (`EntryLib::readText()`) : une liaison tapée entre
 	 * deux mots retrouvés, ou derrière le dernier, part avec eux, « chou de b » et « chou de␠ » pour Chou de
 	 * Bruxelles (HN-B67).
@@ -777,68 +669,6 @@ class EntryField {
 
 	}
 
-	/*
-	 * La ligne en cours de frappe, telle qu'elle est tapée : depuis son premier mot en attente, ce qui suit compris,
-	 * sa quantité par exemple, ou à défaut ce que la lecture laisse au champ (`rest`). Une ligne complète n'en
-	 * laisse rien, elle passe en jeton.
-	 */
-	static getTyping(box) {
-
-		const pending = box.entry?.pending ?? null;
-
-		if(pending === null) {
-			return (box.entry?.rest ?? '').trim();
-		}
-
-		const {words, pieces} = EntryField.matchPending(box.qs('.util-omnibox-input').value, pending);
-		const first = pieces.find(piece => piece.matched);
-
-		return (first === undefined) ? '' : words.slice(first.index).join(' ');
-
-	}
-
-	/*
-	 * Le produit choisi depuis le champ vide avant tout client, ou les articles d'une vente dont on a retiré le client
-	 * (`held`), deviennent les lignes de la vente : leurs jetons passent derrière celui du client, dans leur ordre, et
-	 * portent leur id jusqu'au serveur (`lines`). Un article validé le reste.
-	 */
-	static releaseHeld(box) {
-
-		box.qsa('.util-omnibox-token[data-group="held"]', held => {
-
-			held.remove();
-
-			const token = UtilOmnibox.addToken(box, 'line', held.dataset.value, held.dataset.label, held.dataset.icon);
-
-			if(held.classList.contains('is-done')) {
-				token.classList.add('is-done');
-			}
-
-		});
-
-	}
-
-	/*
-	 * Les produits choisis dans la liste qui attendent encore leur quantité. Ils suivent les lignes que la lecture
-	 * redit en jetons (`setTokens()`), qui ne redit que des lignes entières : au-delà de leur nombre, un jeton est
-	 * une ligne ouverte, et celui qu'une quantité tapée a complété est compté parmi elles. Ils quittent le champ avec
-	 * ce qu'il faut pour les y reposer.
-	 */
-	static holdOpenLines(box) {
-
-		const read = box.entry.tokens.filter(token => token.group === 'line').length;
-		const held = [...box.querySelectorAll('.util-omnibox-token[data-group="line"]')].slice(read);
-
-		held.forEach(token => token.remove());
-
-		return held.map(token => ({value: token.dataset.value, label: token.dataset.label, icon: token.dataset.icon}));
-
-	}
-
-	static restoreOpenLines(box, held) {
-		held.forEach(line => UtilOmnibox.addToken(box, 'line', line.value, line.label, line.icon));
-	}
-
 	static pick(box, item) {
 
 		// La famille s'arrête au premier deux-points : la valeur d'une puce du couple est un nom, qui peut en porter.
@@ -847,13 +677,6 @@ class EntryField {
 
 		const label = item.dataset.label;
 		const input = box.qs('.util-omnibox-input');
-
-		// L'article se valide sur sa ligne, que la lecture suivante remplace par l'article validé, puis par les produits
-		// suivants et « Valider la vente » : l'appui qui suit de près celui qui a validé le continue, et ne rouvre,
-		// ne choisit ni n'écrit rien (`validateLine()`).
-		if(Date.now() - (box.entryValidatedAt ?? 0) < EntryField.VALIDATE_DELAY) {
-			return;
-		}
 
 		// Un geste pendant que la description s'écrit la note d'abord : la frappe redevient la phrase, que les gestes
 		// lisent et changent. La ligne qui écrit l'emporte telle quelle (`entry.p.php`).
@@ -871,22 +694,6 @@ class EntryField {
 			case 'plant' :
 			case 'object' :
 
-				// Une intention qui lit des lignes redit la phrase en jetons (`setTokens()`), pour que l'objet
-				// choisi vienne après elles dans la phrase relue. Il ouvre une ligne : son jeton en est une, et
-				// porte son id jusqu'au serveur, que son nom ne départage pas toujours d'un autre.
-				// Pendant une correction, le produit choisi prend la place de la ligne mise de côté, comme hors
-				// correction il prend celle de la ligne commencée (`retype()`).
-				if(kind === 'object' && (box.entry?.tokens ?? null) !== null) {
-					if(box.entryRetyped !== undefined) {
-						box.entryRetyped.typing = '';
-						box.entryRetyped.held = [];
-					}
-					EntryField.validate(box);
-					UtilOmnibox.addToken(box, 'line', value, label, item.dataset.icon);
-					EntryField.refresh(box);
-					break;
-				}
-
 				// Un objet ou une espèce répond à la phrase : ce qu'elle a déjà dit passe d'abord en jetons, l'action
 				// tapée en entier devant l'espèce qu'elle demande (`setSaid()`).
 				if(kind !== 'intention') {
@@ -901,17 +708,11 @@ class EntryField {
 				UtilOmnibox.addToken(box, kind, token, ((kind === 'intention') ? EntryField.getIntentionToken(box, token) : null) ?? label, item.dataset.icon);
 				input.value = EntryField.withoutPending(input.value, box.entry?.pending ?? null, box.entry?.typingPrefix ?? false);
 
-				// Le produit choisi avant son client devient la ligne de la vente, derrière le client choisi.
-				if(kind === 'object') {
-					EntryField.releaseHeld(box);
-				}
-
 				EntryField.refresh(box, (status === undefined) ? {} : {status: status});
 				break;
 
 			// Ce que le champ vide a trouvé chez une intention que la phrase n'a pas prise (`EntryUi::getSearchResults()`) :
 			// son choix pose le verbe de cette intention, puis ce qu'il désigne, à la place des mots qui l'ont cherché.
-			// Un produit choisi avant son client attend sous son jeton (`held`), que le préfixe ne lit pas.
 			case 'search' : {
 
 				const [intention, kindSearched, ...valueSearched] = value.split(':');
@@ -976,13 +777,6 @@ class EntryField {
 				break;
 			}
 
-			// Une puce qui tape son mot à la suite de la phrase, qui se relit : le colis ou l'unité d'une vente après
-			// un nombre qui ne dit ni l'un ni l'autre, « 2 » devenant « 2 colis » ou « 2 kg ».
-			case 'type' :
-				EntryField.type(box, value +' ');
-				EntryField.refresh(box);
-				break;
-
 			case 'all' :
 				EntryField.refresh(box, {all: 1});
 				break;
@@ -1000,64 +794,16 @@ class EntryField {
 				EntryField.write(box);
 				return;
 
-			case 'validate' :
-				EntryField.validateLine(box);
-				break;
-
-			// L'article rouvert part avec sa correction, et le champ revient à ce qu'il était avant elle, sans lui
-			// (`clearTyping()` le rend à sa place).
-			case 'remove' : {
-				const retyped = box.entryRetyped;
-				box.entryPadCurrent = null;
-				if(retyped !== undefined) {
-					box.entryRetyped = undefined;
-					input.value = EntryField.withTyping('', retyped.typing);
-					EntryField.restoreOpenLines(box, retyped.held);
-				}
-				EntryField.refresh(box);
-				break;
-			}
-
-			// Un article validé se rouvre : les lignes encore tapées passent d'abord en jetons, pour que sa position
-			// soit celle de son jeton, et la ligne en cours avec elles, que le geste vers une autre valide. Une ligne
-			// commencée sans être complète, « poireau » tapé ou Poireau choisi dans la liste, attend que l'article
-			// rouvert repasse en jeton (`retype()`).
-			case 'line' : {
-				const typing = EntryField.getTyping(box);
-				const held = EntryField.holdOpenLines(box);
-				const typingKept = EntryField.setTokens(box);
-				const heldKept = EntryField.holdOpenLines(box);
-				const typingAll = [typingKept, typing].filter(text => text !== '').join(' ');
-				EntryField.retype(box, Number(value), typingAll, [...heldKept, ...held]);
-				break;
-			}
-
-			// Un produit de la vente attend sa quantité (`SaleIntentionUi::getAwaitingResults()`) : rien ne s'écrit
-			// sans elle, et un article validé ne s'y rouvre pas, le produit tapé n'ayant pas encore de jeton. Le geste
-			// clôt le nombre en frappe, que la lecture laisse de côté tant qu'il peut encore changer : « 0 » pourrait
-			// devenir « 0,5 » (`SaleIntentionLib::readQuantity()`), et se lit alors pour dire son refus.
-			case 'awaiting' :
-				if(/[0-9][.,]?$/.test(input.value)) {
-					input.value += ' ';
-					EntryField.refresh(box);
-				}
-				break;
-
 			case 'date' :
 				EntryField.date(box, value);
 				break;
 
 			// Un autre jour se dit avec le vocabulaire du champ (`DateComplementLib`) : « le 12 », « lundi ». Le jeton
-			// du jour retenu reste en tête de la phrase jusqu'à ce que la frappe dise un autre jour (`load()`).
-			// Sous une intention sans lignes, sans jetons à redire, le jour que la phrase disait part, et l'autre se tape
-			// à sa place.
+			// du jour retenu reste en tête de la phrase jusqu'à ce que la frappe dise un autre jour. Le jour que la
+			// phrase disait part, et l'autre se tape à sa place.
 			case 'dateOther' :
-				if((box.entry?.tokens ?? null) === null) {
-					EntryField.unsay(box, ['date']);
-					EntryField.type(box, 'le ');
-				} else {
-					input.value = EntryField.withTyping('', EntryField.setTokens(box)) +'le ';
-				}
+				EntryField.unsay(box, ['date']);
+				EntryField.type(box, 'le ');
 				EntryField.refresh(box);
 				break;
 
@@ -1077,25 +823,11 @@ class EntryField {
 				break;
 
 			// L'état d'une intervention change ce qui la date, le jour d'une faite, la semaine d'une à faire : ce que la
-			// phrase en disait part avec lui. Celui d'une vente laisse le jour, qui vaut pour les deux.
+			// phrase en disait part avec lui.
 			case 'status' :
-				if((box.entry?.tokens ?? null) === null) {
-					EntryField.unsay(box, ['date', 'week']);
-				}
+				EntryField.unsay(box, ['date', 'week']);
 				EntryField.refresh(box, {status: value});
 				break;
-
-			// La remise d'une vente, comme son état, voyage avec chaque lecture jusqu'à ce que la vente s'écrive ou perde
-			// son client (`forgetChoices()`). Les mots qui la disaient dans la phrase partent avec la puce, que la phrase
-			// sinon remplacerait.
-			case 'discount' : {
-				const named = box.entry?.complementsNamed?.discount ?? null;
-				if(named !== null) {
-					input.value = EntryField.withoutPending(input.value, named, box.entry?.typingPrefix ?? false);
-				}
-				EntryField.refresh(box, {discount: value});
-				break;
-			}
 
 			// Une puce du couple ou d'unité devient un jeton, un par famille, et remplace ce qui disait déjà la famille,
 			// son jeton ou ses mots tapés (« cœur de bœuf », « bottes »), comme le début de nom tapé qui l'a fait
@@ -1272,110 +1004,25 @@ class EntryField {
 
 	}
 
-	// L'état et la remise choisis en puce valent pour une vente : la phrase suivante repart de ceux par défaut.
+	// L'état choisi en puce vaut pour une intervention : la phrase suivante repart de celui par défaut.
 	static forgetChoices(box) {
 
 		const body = EntryField.getBody(box);
 
 		delete body.status;
-		delete body.discount;
 
 		box.dataset.suggestionsBody = JSON.stringify(body);
 
 	}
 
 	/*
-	 * La ligne en cours passe en jeton, comme `validate()`, et l'heure où la lecture qui suit arrive est notée par
-	 * `load()` : c'est elle qui remplace la ligne validée, et un appui qui la suit de près continue celui qui a
-	 * validé (`pick()`). Une Entrée tapée pendant la lecture attend sa réponse (`UtilOmnibox.afterRead()`), que `load()`
-	 * reçoit avant elle : l'heure ne peut donc pas se noter dans une attente, que cette Entrée remplacerait.
-	 */
-	static validateLine(box) {
-
-		EntryField.validate(box);
-		EntryField.refresh(box);
-
-		box.entryValidating = true;
-
-	}
-
-	/*
-	 * Les lignes complètes passent en jetons validés (`setTokens()`), la ligne en cours comprise, et le champ ne
-	 * garde que ce qui les suit.
-	 */
-	static validate(box) {
-
-		const typing = EntryField.setTokens(box);
-
-		box.qs('.util-omnibox-input').value = EntryField.withTyping(box.entry.rest, typing);
-
-	}
-
-	// Ce que la lecture laisse au champ, suivi de la ligne mise de côté par un article rouvert (`retype()`).
-	static withTyping(value, typing) {
-		return (typing === '') ? value : value + typing +' ';
-	}
-
-	/*
-	 * Un article choisi dans la vente revient dans le champ, sous le libellé de son jeton, pour qu'on en retape
-	 * la quantité, qui est sélectionnée. Il est relu après les autres et passe donc en dernier. Un article encore
-	 * tapé n'a pas de jeton : il est déjà dans le champ.
-	 * Seul dans le champ, il se relit sans la ligne qu'on tapait (`typing`, `held` pour un produit choisi), qui
-	 * l'aurait suivi ou précédé dans la phrase : elle revient quand il repasse en jeton (`setTokens()`), ou que la
-	 * croix l'y remet.
-	 */
-	static retype(box, position, typing, held) {
-
-		const token = [...box.querySelectorAll('.util-omnibox-token[data-group="line"]')][position];
-
-		if(token === undefined) {
-			return;
-		}
-
-		const input = box.qs('.util-omnibox-input');
-		const label = token.dataset.label;
-
-		input.value = label;
-
-		// Ses cases reviennent au pavé avec lui, et partent avec sa correction (`setTokens()`).
-		box.entryPadCurrent = (token.dataset.entryKeypad === undefined) ? null : JSON.parse(token.dataset.entryKeypad);
-
-		// Le jeton est gardé hors du champ avec celui qui le suit, pour que la croix le rende à sa place
-		// (`restoreRetyped()`), jusqu'à ce que la phrase repasse en jetons, sa correction avec elle (`setTokens()`). Un
-		// jeton et non un rang : le retrait du client décale tous les rangs.
-		const tokens = [...box.querySelectorAll('.util-omnibox-token')];
-		box.entryRetyped = {token: token, next: tokens[tokens.indexOf(token) + 1] ?? null, typing: typing, held: held};
-
-		token.remove();
-
-		// La quantité est le dernier nombre du libellé (`SaleIntentionUi::getLineLabel()`) : le nom du produit peut
-		// en porter, l'unité jamais.
-		const quantity = [...label.matchAll(/\d+(?:,\d+)?/g)].pop();
-
-		if(quantity !== undefined) {
-			input.setSelectionRange(quantity.index, quantity.index + quantity[0].length);
-		}
-
-		EntryField.refresh(box);
-
-	}
-
-	/*
 	 * Le jour d'une puce : son jeton en tête, comme celui que `reset()` repose, ou aucun pour
-	 * aujourd'hui. Un jour encore tapé (« le 12 ») passe d'abord en jeton, pour être remplacé lui aussi. Une
-	 * intention sans lignes n'a pas de jetons à redire : ce que la phrase a déjà dit y passe en jetons
-	 * (`setSaid()`), et le jour tapé s'efface du champ.
+	 * aujourd'hui. Ce que la phrase a déjà dit passe d'abord en jetons (`setSaid()`), et le jour tapé s'efface du
+	 * champ.
 	 */
 	static date(box, label) {
 
-		const input = box.qs('.util-omnibox-input');
-
-		if(box.entry.tokens === null) {
-			EntryField.unsay(box, ['date']);
-		} else {
-			EntryField.validate(box);
-			box.qsa('.util-omnibox-token[data-group="date"]', token => token.remove());
-		}
+		EntryField.unsay(box, ['date']);
 
 		if(label !== '') {
 
@@ -1705,11 +1352,6 @@ class EntryField {
 
 		box.entry = entry;
 
-		if(box.entryValidating === true) {
-			box.entryValidatedAt = Date.now();
-			delete box.entryValidating;
-		}
-
 		// Une réponse que la lecture n'a pas retenue (l'espèce ou l'action tapée a changé) ne reste pas
 		// affichée au-dessus d'une confirmation qui porte sur une autre culture ou une autre intervention.
 		const dropped = UtilOmnibox.getTokens(box).filter(token => (
@@ -1746,45 +1388,14 @@ class EntryField {
 			return;
 		}
 
-		// De même pour le jeton du jour qu'une puce a posé, dès que la frappe dit un autre jour : le champ ne montre
-		// que celui qui s'écrira, et la phrase relue sans lui ne le garde pas en douce. Le jeton d'une puce porte le
-		// libellé pour valeur, celui de la lecture la date : les deux se comparent par le libellé. Une lecture sans
-		// lignes ne rend pas de jetons (`EntryUi::getEntry()`) : sous une intention sans lignes, `date()` retire lui-même le jour.
-		if(entry.step === 'write' && entry.tokens !== null) {
-
-			const date = entry.tokens.find(token => token.group === 'date');
-			const dateDropped = [...box.qsa('.util-omnibox-token[data-group="date"]')].filter(token => token.dataset.label !== date?.label);
-
-			if(dateDropped.length > 0) {
-				dateDropped.forEach(token => token.remove());
-				EntryField.refresh(box);
-				return;
-			}
-
-		}
-
-		// Le client tapé jusqu'à ce que la lecture le nomme répond comme celui qu'on choisit dans la liste : le produit
-		// choisi avant lui devient la ligne de la vente, derrière son jeton (`releaseHeld()`). Sans cela, la phrase
-		// relue sans le produit en attente ferait prendre à Entrée le premier produit que la quantité tapée propose.
-		if((entry.object ?? null) !== null && box.qs('.util-omnibox-token[data-group="held"]') !== null) {
-			EntryField.setSaid(box, 'object');
-			EntryField.releaseHeld(box);
-			EntryField.refresh(box);
-			return;
-		}
-
-		// Sans objet, la phrase n'est plus la vente pour laquelle l'état et la remise ont été choisis.
+		// Sans objet, la phrase n'est plus l'intervention pour laquelle l'état a été choisi.
 		if(['intention', 'object'].includes(entry.step)) {
 			EntryField.forgetChoices(box);
 		}
 
 		EntryField.setCompletion(box, entry.completion, entry.hint);
 
-		if(entry.receiptKept === false) {
-			EntryField.setReceipt(box, entry.receipt);
-		}
-
-		EntryField.setPad(box, entry.pad);
+		EntryField.setReceipt(box, entry.receipt);
 
 		box.qs('.util-omnibox-input').placeholder = entry.placeholder;
 
@@ -1810,9 +1421,7 @@ class EntryField {
 	}
 
 	/*
-	 * Le ticket de la phrase (`IntentionUi::getReceipt()`), `null` pour le cacher. Ses lignes se comparent à celles
-	 * d'avant, chacune par son produit et sa quantité : celle qui vient d'arriver s'allume. Un ticket qui apparaît
-	 * n'allume rien, tout y serait neuf. Changé, il montre sa dernière ligne, la plus récente.
+	 * Le ticket de la phrase (`IntentionUi::getReceipt()`), `null` pour le cacher.
 	 */
 	static setReceipt(box, html) {
 
@@ -1822,45 +1431,9 @@ class EntryField {
 			return;
 		}
 
-		const before = receipt.hidden ? null : [...receipt.qsa('[data-entry-receipt]')].map(row => row.dataset.entryReceipt);
-
 		receipt.entryHtml = html;
 		receipt.hidden = (html === null);
 		receipt.innerHTML = html ?? '';
-
-		EntryField.placeReceipt(box, receipt);
-
-		if(html !== null) {
-			EntryField.showReceiptLast(receipt);
-		}
-
-		if(before === null) {
-			return;
-		}
-
-		const added = [...receipt.qsa('[data-entry-receipt]')].filter(row => {
-
-			const index = before.indexOf(row.dataset.entryReceipt);
-
-			if(index === -1) {
-				return true;
-			}
-
-			before.splice(index, 1);
-			return false;
-
-		});
-
-		if(added.length > 0) {
-			added.forEach(row => MainJuiciness.flash(row, 'success'));
-		}
-
-		// La feuille fermée ne montre pas la ligne qui arrive : le bouton qui la compte s'allume à sa place.
-		const opener = receipt.qs(':scope > .entry-receipt-opener');
-
-		if(added.length > 0 && opener !== null && EntryField.isReceiptOpen(receipt) === false) {
-			MainJuiciness.flash(opener, 'success');
-		}
 
 	}
 
@@ -1885,510 +1458,11 @@ class EntryField {
 			receipt.className = 'entry-receipt';
 			receipt.hidden = true;
 
-			// Le clavier qui se lève ou se baisse change la place du ticket sans rien lui rendre : il retrouve sa
-			// dernière ligne à chaque hauteur.
-			new ResizeObserver(() => {
-				if(receipt.hidden === false) {
-					EntryField.showReceiptLast(receipt);
-				}
-			}).observe(receipt);
-
 			place.prepend(receipt);
 
 		}
 
 		return receipt;
-
-	}
-
-	/*
-	 * Au plein écran du téléphone, le ticket qui porte son bouton (`SaleIntentionUi::getReceipt()`) ne prend pas la
-	 * hauteur de la liste : il passe dans le corps de sa feuille, fermée, et le bouton se range à gauche de celui qui
-	 * écrit (`util-omnibox-beside`). La feuille ouverte le reste d'une lecture à l'autre, que chaque article ajouté ou
-	 * corrigé refait. Ailleurs, le ticket reste à côté de la liste et le bouton ne se montre pas (entry.css).
-	 */
-	static placeReceipt(box, receipt) {
-
-		const sheet = receipt.qs(':scope > #entry-receipt-sheet');
-		const placed = (sheet !== null && UtilOmnibox.isFullscreenBottom(box));
-
-		receipt.classList.toggle('util-omnibox-beside', placed && receipt.qs(':scope > .entry-receipt-opener') !== null);
-
-		if(placed === false) {
-			receipt.entryOpen = false;
-			return;
-		}
-
-		sheet.qs('.util-sheet-body').append(receipt.qs(':scope > .entry-receipt-ticket'));
-
-		if(receipt.entryOpen === true) {
-			EntryField.openReceipt(receipt);
-		}
-
-	}
-
-	static isReceiptOpen(receipt) {
-		return receipt.qs(':scope > #entry-receipt-sheet:not([hidden])') !== null;
-	}
-
-	/*
-	 * Comme le bon de l'étal (`SellingStall.openTicket()`), la feuille s'arrête au-dessus de la rangée du bouton, qui
-	 * reste en vue et la referme : sa hauteur se mesure à l'ouverture, et le clavier qui se lève ou se baisse la déplace
-	 * (`followReceipt()`). Elle passe au-dessus du plein écran, comme toute couche qui s'ouvre sur lui, qui couvre déjà
-	 * la page : `util-sheet-open` n'a rien à y bloquer, et le plein écran quitté par le retour ne le laisse pas en place.
-	 */
-	static openReceipt(receipt) {
-
-		const sheet = receipt.qs(':scope > #entry-receipt-sheet');
-		const opener = receipt.qs(':scope > .entry-receipt-opener');
-
-		if(sheet === null || opener === null) {
-			EntryField.closeReceipt(receipt);
-			return;
-		}
-
-		receipt.entryOpen = true;
-
-		sheet.style.zIndex = Lime.getZIndex();
-		sheet.hidden = false;
-
-		opener.classList.add('active');
-
-		EntryField.followReceipt(receipt);
-		EntryField.showReceiptLast(receipt);
-
-	}
-
-	static closeReceipt(receipt) {
-
-		receipt.entryOpen = false;
-
-		const sheet = receipt.qs(':scope > #entry-receipt-sheet');
-
-		if(sheet !== null) {
-			sheet.hidden = true;
-		}
-
-		receipt.qs(':scope > .entry-receipt-opener')?.classList.remove('active');
-
-	}
-
-	static followReceipt(receipt) {
-
-		if(EntryField.isReceiptOpen(receipt) === false) {
-			return;
-		}
-
-		const top = receipt.qs(':scope > .entry-receipt-opener').getBoundingClientRect().top;
-
-		receipt.qs(':scope > #entry-receipt-sheet').style.setProperty('--entry-receipt-bottom', (window.innerHeight - top) +'px');
-
-	}
-
-	/*
-	 * Un ticket plus haut que la place qu'on lui cède défile jusqu'à sa dernière ligne d'article, la plus récente,
-	 * entière au-dessus du total, qui reste au bas du ticket (entry.css).
-	 */
-	static showReceiptLast(receipt) {
-
-		const ticket = receipt.qs('.entry-receipt-ticket');
-		const lines = ticket.qsa('[data-entry-receipt]');
-
-		if(lines.length === 0) {
-			return;
-		}
-
-		const line = lines[lines.length - 1].getBoundingClientRect();
-		const total = ticket.qs('.util-basket-total').getBoundingClientRect();
-
-		// Dans la feuille du panier, le ticket suit sa hauteur, et c'est le corps de la feuille qui défile.
-		const scroller = ticket.closest('.util-sheet-body') ?? ticket;
-
-		scroller.scrollTop += Math.max(0, line.bottom - total.top);
-
-	}
-
-	/*
-	 * Le pavé de l'article en cours (`SaleIntentionUi::getPad()`), `null` sans article à compter. Le champ le garde tant
-	 * que la ligne est la même et que la personne écrit dans ses cases : la lecture qu'elles relancent n'y change que les
-	 * refus, qu'elle dit sous leur case, et aucune réponse n'écrase une case en cours de saisie. Ailleurs, la réponse le
-	 * remplace, avec les cases que la lecture a reçues.
-	 * Au téléphone, il prend la place du clavier du système, sous le ticket (`entry-pad-wrapper`) : il s'ouvre quand la
-	 * ligne attend sa quantité (`awaiting`), sur une lecture de la phrase que le champ porte encore, et la suit jusqu'à
-	 * sa validation. Au bureau, il se pose sous la ligne « Article en cours » (`placePad()`).
-	 */
-	static setPad(box, html) {
-
-		const template = document.createElement('template');
-		template.innerHTML = html ?? '';
-
-		const pad = template.content.firstElementChild;
-
-		if(pad === null) {
-
-			// Une lecture sans pavé, un produit encore à choisir, ne perd pas les cases changées de la ligne qu'il quitte :
-			// elles restent à sa position, où le pavé suivant les reprend.
-			const left = box.entryPadNode?.dataset.entryPadPosition;
-
-			if(left !== undefined && (box.entryPadCurrent ?? null) !== null) {
-				box.entryPadKept ??= {};
-				box.entryPadKept[left] = box.entryPadCurrent;
-				box.entryPadCurrent = null;
-			}
-
-			EntryField.removePad(box);
-			box.entryPad = false;
-			EntryField.showPad(box);
-			return;
-
-		}
-
-		const kept = (
-			EntryField.getPadKeypad(box)?.contains(document.activeElement) === true &&
-			box.entryPadNode.dataset.entryPadLine === pad.dataset.entryPadLine
-		);
-
-		if(kept) {
-
-			['entryPad', 'entryPadUnit', 'entryPadErrors'].forEach(key => box.entryPadNode.dataset[key] = pad.dataset[key]);
-
-		} else {
-
-			// Le pavé passe à une autre ligne, celle qu'une frappe de la suivante valide : les cases changées de la ligne
-			// qu'il quitte restent à sa position, et celles de la ligne où il revient lui sont rendues (`getLineKeypads()`).
-			const left = box.entryPadNode?.dataset.entryPadPosition;
-			const position = pad.dataset.entryPadPosition;
-
-			if(left !== undefined && left !== position) {
-
-				box.entryPadKept ??= {};
-
-				if((box.entryPadCurrent ?? null) !== null) {
-					box.entryPadKept[left] = box.entryPadCurrent;
-				}
-
-				box.entryPadCurrent = box.entryPadKept[position] ?? null;
-				delete box.entryPadKept[position];
-
-			}
-
-			// Les cases changées valent pour leur produit : la ligne qui en nomme un autre repart de sa grille.
-			if(box.entryPadCurrent?.product !== pad.dataset.entryPadLine) {
-				box.entryPadCurrent = null;
-			}
-
-			EntryField.removePad(box);
-
-			box.entryPadNode = pad;
-			box.entryPadKeypad = pad.qs('.util-keypad');
-			box.entryPadHead = undefined;
-
-			// Au téléphone, le pavé remplit sa place sous le ticket, les touches au bas. Au bureau, il se pose sous la ligne
-			// de l'article en cours, au bord de sa famille de la liste, et ses touches ne viennent qu'au doigt, où OK
-			// remplace « Valider l'article » (`placePad()`).
-			const bottom = (box.closest('.util-omnibox-wrapper-bottom') !== null);
-
-			box.entryPadKeypad.classList.toggle('util-keypad-fill', bottom);
-			box.entryPadKeypad.classList.toggle('util-keypad-inset', bottom === false);
-			box.entryPadKeypad.qs('.util-keypad-keys')?.classList.toggle('util-keypad-keys-touch', bottom === false);
-
-			SellingEntryKeypad.init(box.entryPadKeypad, document.body.dataset.touch === 'yes' || bottom);
-
-			// La case où l'on écrit, que le rendu de la liste retire et que `placePad()` repose : un focus parti hors des
-			// cases, au champ ou ailleurs, n'y revient pas. Il part vers sa cible dès qu'il la nomme, avant le rendu que
-			// le clic dans la phrase relance ; la case retirée du rendu ne nomme rien, et se juge une fois le rendu passé.
-			const keypad = box.entryPadKeypad;
-			keypad.addEventListener('focusin', () => box.entryPadFocused = true);
-			keypad.addEventListener('focusout', e => {
-
-				if(e.relatedTarget !== null && keypad.contains(e.relatedTarget) === false) {
-					box.entryPadFocused = false;
-					return;
-				}
-
-				setTimeout(() => {
-					if(keypad.isConnected && keypad.contains(document.activeElement) === false) {
-						box.entryPadFocused = false;
-					}
-				}, 0);
-
-			});
-
-			box.entryPadOriginal = EntryField.getPadValues(box.entryPadKeypad);
-
-		}
-
-		Lime.Alert.showErrors(box.entryPadKeypad, JSON.parse(box.entryPadNode.dataset.entryPadErrors));
-
-		const wrapper = box.closest('.util-omnibox-wrapper-bottom');
-
-		if(wrapper === null) {
-			EntryField.placePad(box);
-			return;
-		}
-
-		let place = wrapper.qs('.entry-pad-wrapper');
-
-		if(place === null) {
-
-			place = document.createElement('div');
-			place.className = 'entry-pad-wrapper';
-			place.hidden = true;
-
-			// Le pavé vit hors de la boîte : un appui sur lui n'en ferme pas la liste (`UtilOmnibox`)
-			place.addEventListener('click', e => e.stopPropagation());
-
-			box.after(place);
-
-		}
-
-		if(kept === false) {
-			place.replaceChildren(pad);
-		}
-
-		const input = box.qs('.util-omnibox-input');
-
-		if(
-			box.entryPadNode.dataset.entryPad === 'awaiting' &&
-			box.entryPad !== true &&
-			box.omniboxLoaded === input.value &&
-			box.entryPadClosed !== input.value.trim()
-		) {
-			box.entryPad = true;
-		}
-
-		EntryField.showPad(box);
-
-	}
-
-	// Les cases du pavé que le champ montre, ou `null`.
-	static getPadKeypad(box) {
-		return (box?.entryPadKeypad?.isConnected === true) ? box.entryPadKeypad : null;
-	}
-
-	static removePad(box) {
-
-		box.entryPadNode?.remove();
-		box.entryPadKeypad?.remove();
-
-		box.entryPadNode = null;
-		box.entryPadKeypad = null;
-		box.entryPadFocused = false;
-
-	}
-
-	/*
-	 * Au téléphone, le pavé ouvert cache le champ et sa liste (`is-entry-pad`, entry.css) et écrit dans Vendu, qui prend
-	 * le focus : `inputmode="none"` garde le clavier du système fermé si on touche le champ.
-	 */
-	static showPad(box) {
-
-		const wrapper = box.closest('.util-omnibox-wrapper-bottom');
-		const place = wrapper?.qs('.entry-pad-wrapper') ?? null;
-
-		if(place === null) {
-			return;
-		}
-
-		const shown = (box.entryPad === true && box.entryPadKeypad !== null);
-		const input = box.qs('.util-omnibox-input');
-
-		place.hidden = (shown === false);
-		wrapper.classList.toggle('is-entry-pad', shown);
-
-		if(shown) {
-
-			input.inputMode = 'none';
-
-			if(box.entryPadKeypad.contains(document.activeElement) === false) {
-				input.blur();
-				SellingEntryKeypad.getFreeField(box.entryPadKeypad)?.focus({preventScroll: true});
-			}
-
-		} else {
-			input.removeAttribute('inputmode');
-		}
-
-	}
-
-	/*
-	 * Au bureau, les cases se posent sous la ligne de l'article en cours, dans sa famille de la liste. La liste se vide à
-	 * chaque rendu (`UtilOmnibox.render()`, `omniboxrender`) : les cases y reviennent, et la case où l'on écrivait
-	 * retrouve le focus sans que sa valeur se sélectionne (`MainKeypad.restoring`, main/main/static/js/keypad.js).
-	 */
-	static placePad(box) {
-
-		const keypad = box.entryPadKeypad ?? null;
-
-		if(keypad === null || box.closest('.util-omnibox-wrapper-bottom') !== null) {
-			return;
-		}
-
-		const anchor = box.qs('.util-omnibox-list .util-omnibox-item:is([data-value="validate"], [data-value="awaiting"])');
-
-		if(anchor === null) {
-			keypad.remove();
-			return;
-		}
-
-		if(anchor.nextElementSibling !== keypad) {
-			anchor.after(keypad);
-		}
-
-		// La famille qui porte le pavé ne suit pas l'attente de la lecture (entry.css)
-		anchor.parentElement.classList.add('entry-pad-family');
-
-		// Au doigt, OK du pavé valide l'article : le bouton de la ligne ferait double emploi
-		anchor.qs('.util-omnibox-item-action')?.classList.toggle('hide', document.body.dataset.touch === 'yes');
-
-		const field = SellingEntryKeypad.keyField;
-
-		// Le focus rendu ne sélectionne rien : ni la sélection du pavé (`restoring`), ni celle que le champ porte en
-		// attribut (`onfocus`, ItemUi), sans quoi la frappe suivante remplacerait ce qui est déjà tapé.
-		if(box.entryPadFocused === true && field !== null && keypad.contains(field) && document.activeElement !== field) {
-
-			const onfocus = field.onfocus;
-
-			SellingEntryKeypad.restoring = true;
-			field.onfocus = null;
-			field.focus({preventScroll: true});
-			field.onfocus = onfocus;
-			SellingEntryKeypad.restoring = false;
-
-		}
-
-	}
-
-	/*
-	 * Les cases que la personne a changées, sans Vendu, que la phrase dit, ni la case que le cadenas fait calculer :
-	 * Vendu changé la recalcule, ce qui ne change rien à ce que la personne a dit.
-	 */
-	static getPadValues(keypad) {
-
-		const values = {};
-
-		keypad.qsa('input[name]', field => values[field.name.replace(/\[[0-9]*\]$/, '')] = field.value);
-
-		delete values.number;
-
-		return values;
-
-	}
-
-	static isPadChanged(values, original) {
-
-		const locked = {'price': 'price', 'unit-price': 'unitPrice'}[values.locked] ?? null;
-		const compared = object => JSON.stringify({...object, [locked]: null});
-
-		return compared(values) !== compared(original);
-
-	}
-
-	/*
-	 * Une case du pavé a changé. Vendu se réécrit dans la phrase, après le produit, avec son mot : « colis » quand la
-	 * case Colisage est là, l'unité du produit sinon, et une espace qui clôt le nombre (`pick()`, `awaiting`). Un produit
-	 * dont l'unité s'appelle « colis » n'a pas de mot du colis (`data-entry-pad-packaging` vide) : le mot y dirait
-	 * l'unité, et ses colis s'écrivent multipliés par le colisage, dans l'unité (`SaleIntentionUi::getLineLabel()`). Les autres
-	 * cases, dès que l'une a changé, partent avec la phrase sur la position de la ligne (`refresh()`), et la lecture qui
-	 * suit dit leurs refus.
-	 */
-	static changePad(box) {
-
-		const pad = box.entryPadNode;
-		const keypad = box.entryPadKeypad;
-
-		if(keypad === null || keypad === undefined) {
-			return;
-		}
-
-		const input = box.qs('.util-omnibox-input');
-
-		const head = EntryField.getPadPrefix(box);
-		const packaged = (keypad.qs('.item-write-packaging-field:not(.hide)') !== null);
-		const packagingSaid = (packaged && pad.dataset.entryPadPackaging !== '');
-		const word = packagingSaid ? pad.dataset.entryPadPackaging : pad.dataset.entryPadUnit;
-
-		let number = keypad.qs('input[name^="number["]').value;
-
-		if(packaged && packagingSaid === false && number !== '') {
-			number = String(Math.round(Number(number) * Number(keypad.qs('input[name^="packaging["]').value) * 10000) / 10000);
-		}
-
-		const sentence = head + ((number === '') ? '' : [number.replace('.', ','), word].filter(part => part !== '').join(' ') +' ');
-
-		const values = EntryField.getPadValues(keypad);
-		const current = ((box.entryPadCurrent ?? null) !== null || EntryField.isPadChanged(values, box.entryPadOriginal)) ? {product: pad.dataset.entryPadLine, values: values} : null;
-
-		if(sentence === input.value && JSON.stringify(current) === JSON.stringify(box.entryPadCurrent ?? null)) {
-			return;
-		}
-
-		input.value = sentence;
-		box.entryPadCurrent = current;
-
-		EntryField.refresh(box);
-
-	}
-
-	/*
-	 * Ce qui précède la quantité dans le champ, le produit tapé : la phrase sans la quantité que la lecture y a lue
-	 * (`quantity`), ni son mot. Il reste le même tant que le pavé l'est : seul Vendu réécrit ce qui le suit.
-	 */
-	static getPadPrefix(box) {
-
-		if(box.entryPadHead === undefined) {
-
-			const input = box.qs('.util-omnibox-input');
-			const head = (box.entryPadNode.dataset.entryPad === 'quantity') ? input.value.replace(/-?[0-9]+(?:[.,][0-9]*)?(?:\s+[^\s0-9]+)?\s*$/, '') : input.value;
-
-			box.entryPadHead = (head.trim() === '') ? '' : head.trimEnd() +' ';
-
-		}
-
-		return box.entryPadHead;
-
-	}
-
-	/*
-	 * OK et Entrée dans une case valident l'article comme sa ligne de la liste, sur la lecture des cases telles qu'elles
-	 * sont : une lecture en route s'attend (`UtilOmnibox.afterRead()`), et un article refusé ne se valide pas.
-	 */
-	static validatePad(box) {
-
-		UtilOmnibox.afterRead(box, () => {
-
-			if(UtilOmnibox.getSuggestions(box).some(one => one.value === 'validate') === false) {
-				return;
-			}
-
-			// Le pavé part avec son article : une case qu'il laisse encore à l'écran récrirait la phrase validée
-			// (`changePad()`), et le focus revient au champ pour l'article suivant.
-			EntryField.removePad(box);
-			box.entryPad = false;
-			EntryField.showPad(box);
-
-			if(box.closest('.util-omnibox-wrapper-bottom') === null) {
-				box.qs('.util-omnibox-input').focus();
-			}
-
-			EntryField.validateLine(box);
-
-		});
-
-	}
-
-	// Le produit touché rend le clavier du système, pour retaper la phrase : le pavé se ferme jusqu'au produit suivant,
-	// que dit une autre phrase sans quantité. Celle-ci, retrouvée en effaçant la quantité au clavier, ne le rouvre pas.
-	static closePad(box) {
-
-		const input = box.qs('.util-omnibox-input');
-
-		box.entryPad = false;
-		box.entryPadClosed = EntryField.getPadPrefix(box).trim();
-
-		EntryField.showPad(box);
-
-		input.focus();
 
 	}
 
@@ -2442,81 +1516,6 @@ class EntryField {
 		return 'calc('+ room +'px - var(--space-md) - var(--util-omnibox-action-room, 0px))';
 	}
 
-	/*
-	 * Les cases changées de chaque ligne, par position : celles d'un article validé sur son jeton (`setTokens()`),
-	 * celles d'une ligne que la frappe de la suivante a validée à la position où le pavé les a laissées (`setPad()`), et
-	 * celles de l'article en cours à la position que son pavé porte (`SaleIntentionUi::getPad()`). Le jeton d'un
-	 * produit choisi dans la liste n'est pas validé : il n'a pas de cases et ne compte pas.
-	 */
-	static getLineKeypads(box) {
-
-		const keypads = [...box.querySelectorAll('.util-omnibox-token.is-done[data-group="line"]')].map(token => (token.dataset.entryKeypad === undefined) ? null : JSON.parse(token.dataset.entryKeypad));
-
-		Object.entries(box.entryPadKept ?? {}).forEach(([position, keypad]) => keypads[Number(position)] = keypad);
-
-		if((box.entryPadCurrent ?? null) !== null) {
-			const position = box.entryPadNode?.dataset.entryPadPosition;
-			keypads[(position === undefined) ? keypads.length : Number(position)] = box.entryPadCurrent;
-		}
-
-		return keypads;
-
-	}
-
-	/*
-	 * Les jetons d'une intention qui lit des lignes (`EntryUi::getEntry()`) remplacent ceux du champ de leurs
-	 * groupes, et la frappe des lignes complètes avec eux. Le jour se remplace toujours : la réponse ne le
-	 * porte que s'il n'est pas aujourd'hui, si bien qu'un jour absent de la réponse est un « aujourd'hui »
-	 * tapé contre le jour que `reset()` a reposé.
-	 */
-	static setTokens(box) {
-
-		// La ligne rouverte vient d'être relue et redevient un jeton, avec sa correction : la croix n'a plus rien à
-		// rendre, et la ligne qu'on tapait avant de la rouvrir revient au champ, que l'appelant y remet.
-		const typing = box.entryRetyped?.typing ?? '';
-		const held = box.entryRetyped?.held ?? [];
-
-		box.entryRetyped = undefined;
-
-		// Les cases de chaque ligne passent sur son jeton, aux positions que `refresh()` poste (`getLineKeypads()`).
-		const lineKeypads = EntryField.getLineKeypads(box);
-		const keypads = Array.from({length: lineKeypads.length}, (value, position) => (lineKeypads[position] ?? null) === null ? null : JSON.stringify(lineKeypads[position]));
-
-		box.entryPadCurrent = null;
-		box.entryPadKept = {};
-
-		const groups = [...box.entry.tokens.map(token => token.group), 'date'];
-
-		box.qsa('.util-omnibox-token', token => {
-			if(groups.includes(token.dataset.group)) {
-				token.remove();
-			}
-		});
-
-		// Une ligne que le serveur rend en jeton est entière : elle est validée (`done`, `EntryLib::read()`).
-		box.entry.tokens.forEach(token => {
-
-			const node = UtilOmnibox.addToken(box, token.group, String(token.value), token.label, token.icon ?? undefined);
-
-			if(token.group === 'line') {
-
-				node.classList.add('is-done');
-
-				const keypad = keypads.shift() ?? null;
-
-				if(keypad !== null) {
-					node.dataset.entryKeypad = keypad;
-				}
-
-			}
-
-		});
-
-		EntryField.restoreOpenLines(box, held);
-
-		return typing;
-
-	}
 
 }
 
@@ -3025,16 +2024,6 @@ window.addEventListener('keydown', e => {
 		return;
 	}
 
-	// La feuille du panier ouverte se ferme d'abord, sans rien dire de la saisie.
-	const receipt = EntryField.getReceipt(box, false);
-
-	if(receipt !== null && EntryField.isReceiptOpen(receipt)) {
-		e.preventDefault();
-		e.stopImmediatePropagation();
-		EntryField.closeReceipt(receipt);
-		return;
-	}
-
 	if(UtilOmnibox.getSaid(box) === box.entrySay.escape) {
 
 		if(box.omniboxPlaceholder !== undefined) {
@@ -3089,7 +2078,7 @@ window.addEventListener('click', e => {
 
 // Un rechargement ou un onglet fermé jetterait ce que le champ porte (`hasDraft()`) : le navigateur demande
 // confirmation, seul avertissement qu'une page peut donner à ce moment-là. Rien n'est gardé pour la réouverture, une
-// vente qui se rejouerait seule surprendrait (décidé le 2026-11-04). Seul compte un champ à l'écran : celui du « + »
+// saisie qui se rejouerait seule surprendrait (décidé le 2026-11-04). Seul compte un champ à l'écran : celui du « + »
 // refermé garde sa phrase, que sa réouverture efface (`EntryCreate.choose()`). Une navigation ajax ne passe pas par
 // ici : `navigationStart` n'est pas annulable.
 window.addEventListener('beforeunload', e => {
@@ -3117,119 +2106,30 @@ document.delegateEventListener('omniboxunfold', '.entry-field', function(e) {
 });
 
 // Le ticket accompagne la liste : l'appui n'ôte pas le focus au champ, et le clic s'arrête en capture, avant le
-// délégué du document de `omnibox.js` qui refermerait la liste. Une ligne rend son article au champ,
-// comme dans « Cette vente » quand le ticket ne la reprend pas, sous la même garde : la liste qui répond à la phrase
-// du champ (`omniboxpick`).
+// délégué du document de `omnibox.js` qui refermerait la liste.
 document.delegateEventListener('mousedown', '.entry-receipt', function(e) {
 	e.preventDefault();
 });
 
 // Dans le panneau du « + », la liste et ce qui l'accompagne sont des étapes de la phrase : l'appui sur un choix, une
 // puce, un titre ou le bouton qui écrit n'ôte pas le focus au champ, et la frappe continue sans y revenir. Le champ
-// quitté resserrerait aussi sa queue (component.css, `.util-omnibox-tail:not(:focus-within)`), et sa hauteur changerait
-// sous le pointeur. Seules les cases du pavé de l'article en cours prennent la frappe (`setPad()`) : l'appui sur l'une
-// d'elles lui donne le focus. Le plein écran en est exclu : c'est l'écran du doigt, où quitter le champ baisse le
-// clavier qui cachait la liste. La case d'une grille aussi, dont le champ n'a pas de queue qui se resserre.
+// quitté resserrerait aussi sa queue (component.css, `.util-omnibox-tail:not(:has(> .util-omnibox-input:focus))`), et sa hauteur changerait
+// sous le pointeur. Le plein écran en est exclu : c'est l'écran du doigt, où quitter le champ baisse le clavier qui
+// cachait la liste. La case d'une grille aussi, dont le champ n'a pas de queue qui se resserre.
 document.delegateEventListener('mousedown', '#entry-omnibox:not(.is-fullscreen) > :is(.util-omnibox-list, .util-omnibox-aside)', function(e) {
-
-	if(e.target.matches('.util-keypad-fields input')) {
-		return;
-	}
-
 	e.preventDefault();
-
 });
 
 window.addEventListener('click', e => {
 
-	if((e.target instanceof Element) === false) {
-		return;
-	}
-
-	const receipt = e.target.closest('.entry-receipt');
-
-	if(receipt === null) {
+	if((e.target instanceof Element) === false || e.target.closest('.entry-receipt') === null) {
 		return;
 	}
 
 	e.preventDefault();
 	e.stopImmediatePropagation();
 
-	if(e.target.closest('.entry-receipt-opener') !== null) {
-
-		if(EntryField.isReceiptOpen(receipt)) {
-			EntryField.closeReceipt(receipt);
-		} else {
-			EntryField.openReceipt(receipt);
-		}
-
-		return;
-
-	}
-
-	if(e.target.closest('.util-sheet-scrim, .util-sheet-close') !== null) {
-		EntryField.closeReceipt(receipt);
-		return;
-	}
-
-	const line = e.target.closest('[data-entry-line]');
-	const box = qs('#entry-omnibox');
-
-	if(line === null || (UtilOmnibox.isIdle(box) === false && box.omniboxLoaded !== box.qs('.util-omnibox-input').value)) {
-		return;
-	}
-
-	// L'article rendu au champ se corrige sous la liste : la feuille du panier qui le montrait se referme.
-	EntryField.closeReceipt(receipt);
-
-	box.qs('.util-omnibox-input').focus();
-
-	EntryField.pick(box, {dataset: {value: 'line:'+ line.dataset.entryLine, label: ''}});
-
 }, true);
-
-// Un article validé se rouvre par sa puce comme par sa ligne du ticket, quantité sélectionnée, pour qu'un chiffre
-// tapé la remplace (`omniboxretype`, `retype()`). La position est celle de son jeton parmi les articles.
-// Comme pour le ticket, la puce attend que la phrase tapée soit relue : la rouvrir valide cette phrase, ce qui
-// demande une phrase que la lecture a pu redire en jetons. Une vente sans client n'en a pas (`EntryUi`), et
-// seules la croix et Suppr y retirent un article.
-document.delegateEventListener('omniboxretype', '.entry-field', function(e) {
-
-	const input = this.qs('.util-omnibox-input');
-
-	if(
-		(UtilOmnibox.isIdle(this) === false && this.omniboxLoaded !== input.value) ||
-		(this.entry?.tokens ?? null) === null
-	) {
-		return;
-	}
-
-	const position = [...this.qsa('.util-omnibox-token[data-group="line"]')].indexOf(e.detail.token);
-
-	input.focus();
-
-	EntryField.pick(this, {dataset: {value: 'line:'+ position, label: ''}});
-
-});
-
-// Le produit en tête du pavé, au téléphone, rend le clavier du système (`closePad()`) : son appui ne prend pas le focus
-// aux cases.
-document.delegateEventListener('mousedown', '.entry-pad-wrapper [data-entry-pad-keyboard]', function(e) {
-	e.preventDefault();
-});
-
-document.delegateEventListener('click', '.entry-pad-wrapper [data-entry-pad-keyboard]', function(e) {
-
-	e.preventDefault();
-
-	EntryField.closePad(qs('#entry-omnibox'));
-
-});
-
-// La liste rendue a perdu les cases du pavé, qui y reviennent (`placePad()`).
-document.delegateEventListener('omniboxrender', '.entry-field', function() {
-	EntryField.placePad(this);
-});
 
 // Retirer un jeton est une étape de la saisie, comme choisir une puce : on reste dans le champ, curseur au bout
 // du texte, pour retaper aussitôt. L'appui sur un jeton ne retire donc pas le focus au champ, et le clic le rend
@@ -3296,11 +2196,6 @@ window.addEventListener('focusin', e => {
 
 });
 
-// Le clavier qui se lève ou se baisse déplace la rangée sous la feuille du panier ouverte (`EntryField.followReceipt()`).
-window.visualViewport.addEventListener('resize', () => {
-	document.qsa('.entry-receipt', receipt => EntryField.followReceipt(receipt));
-});
-
 // Le clavier d'une tablette réduit la place que l'écran laisse à une liste déjà ouverte.
 window.visualViewport.addEventListener('resize', () => {
 
@@ -3315,13 +2210,6 @@ window.visualViewport.addEventListener('resize', () => {
 document.delegateEventListener('input', '.entry-field .util-omnibox-input', function() {
 
 	const box = EntryField.getBox(this);
-
-	// La liste qui répond à la frappe passe sous la feuille du panier : la frappe la referme, comme une ligne touchée.
-	const receipt = EntryField.getReceipt(box, false);
-
-	if(receipt !== null) {
-		EntryField.closeReceipt(receipt);
-	}
 
 	if(UtilOmnibox.isIdle(box)) {
 		EntryField.restorePlaceholder(box);

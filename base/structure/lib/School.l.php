@@ -27,13 +27,8 @@ namespace structure;
  * Une seule colonne mal classée ferait pointer la ferme école sur les données d'une autre ferme,
  * **sans la moindre erreur SQL**. D'où la dérivation, et d'où `check()`.
  *
- * **Deux appelants, une mécanique.** La ferme école (`configure/school.p.php`) et la duplication
- * d'une ferme par l'équipe d'un réseau (`DuplicateLib`) copient par les mêmes méthodes : elles
- * écartent les mêmes modules, vident les mêmes colonnes, décalent les mêmes ids rangés en json et
- * alignent la même configuration. Ce qui les distingue passe en argument : les packages copiés, les
- * saisons, les conditions qui bornent une table, la date qui borne les ventes. Une copie qui
- * garderait ses propres règles de décalage ou de clés aurait ses propres angles morts, et `check()`
- * ne les verrait pas.
+ * La copie se lance par `configure/school.p.php`. Ce qui la borne passe en argument : les packages
+ * copiés, les saisons, la date qui borne les ventes.
  */
 class SchoolLib {
 
@@ -49,8 +44,11 @@ class SchoolLib {
 	 * `aid` fait exception : le rôle `student` n'y donne rien, le catalogue des aides se lisant par
 	 * toute personne connectée. Il figure ici parce que tout package de la production doit y figurer
 	 * (`DuplicateSentinel`), et ses tables sont toutes hors copie (`getModulesExclude()`).
+	 *
+	 * `trial` aussi, pour la même raison : un essai appartient à un groupe et non à une ferme, et ses
+	 * tables sont toutes hors copie.
 	 */
-	const PACKAGES = ['map', 'plant', 'sequence', 'series', 'work', 'gallery', 'analyze', 'product', 'hr', 'toolbox', 'planning', 'aid'];
+	const PACKAGES = ['map', 'plant', 'sequence', 'series', 'work', 'gallery', 'analyze', 'product', 'hr', 'toolbox', 'planning', 'aid', 'animal', 'trial'];
 
 	/**
 	 * On ne copie pas ce qu'on ne sait pas anonymiser, ni ce qui pointerait hors de la copie.
@@ -80,18 +78,15 @@ class SchoolLib {
 	];
 
 	/**
-	 * Ce qui se vide, et par quoi, dans la ferme école comme dans une ferme dupliquée.
-	 *
-	 * Une seule liste pour les deux copies, voulu le 15/09/2026 : une ferme dupliquée
-	 * perd les mêmes textes que la ferme école.
+	 * Ce qui se vide, et par quoi, dans la ferme école.
 	 *
 	 * Chaque propriété dit la valeur vide que **sa** colonne accepte : un `json` et un enum non
 	 * nullables refusent NULL.
 	 *
 	 * **Aucune image ni aucun média de la source**, règle du 15/09/2026. Une vignette porte
-	 * le hash d'un fichier : sur une ferme école, elle montrerait les images de la source ; sur une
-	 * ferme dupliquée, qui se modifie, `MediaLib::delete()` passe le média en `DELETED` par ce hash,
-	 * et retirer la vignette de la copie effacerait l'image de la source. Une colonne `editor` se vide
+	 * le hash d'un fichier : la copie montrerait les images de la source, et `MediaLib::delete()`
+	 * passant le média en `DELETED` par ce hash, retirer une vignette de la copie effacerait
+	 * l'image de la source. Une colonne `editor` se vide
 	 * pour la même raison, en plus de son texte libre : c'est là qu'un média se range dès que la
 	 * saisie accepte une figure, et la vider ne dépend pas de ce que la saisie accepte aujourd'hui.
 	 *
@@ -106,10 +101,10 @@ class SchoolLib {
 	 * qui le conduit.
 	 *
 	 * ⚠️ Elle a **six porteurs** et non deux : la table `plant\VarietyRating`, exclue de la copie,
-	 * `plant.criteria`, et quatre colonnes de `plant\Variety` — `tags`, choisis en notant
-	 * (`varietyRating.p.php:108` les écrit avec la note), `ratingOverall`, `ratingStatus` et `ratedAt`. Les
-	 * nommer toutes est le seul moyen d'éviter que l'appréciation ne transparaisse par la porte
-	 * d'à côté.
+	 * `plant.criteria`, et quatre colonnes de `plant\Variety` — `tags`, choisis en notant ou lus
+	 * dans le nom (`placeTags()` repose ces derniers après la copie), `ratingOverall`,
+	 * `ratingStatus` et `ratedAt`. Les nommer toutes est le seul moyen d'éviter que l'appréciation
+	 * ne transparaisse par la porte d'à côté.
 	 *
 	 * `plant.tagsAccepted` n'y est pas, et c'est mesuré : `reference\PlantTagLib::getByPlant()` le lit sur
 	 * **`reference\Plant`**, jamais sur la copie d'une ferme.
@@ -187,15 +182,17 @@ class SchoolLib {
 	 * 1 727 références, aucune hors des outils de la ferme de la répétition. `map\Configuration.rotationExclude`,
 	 * ajouté le 22/10/2026, vise les espèces de la structure : 739 références au parc, aucune au référentiel.
 	 *
+	 * `toolsQuantity` n'est pas une liste : ses identifiants sont les clés d'un objet, `{id: nombre}`.
+	 *
 	 * `plant\Plant.criteria` et `plant\Variety.tags` n'y sont pas, et c'est voulu : elles visent
 	 * `reference\PlantCriterion` et `reference\PlantTag`, du référentiel partagé qui n'est pas copié. Les décaler
 	 * les ferait pointer dans le vide.
 	 */
 	const PROPERTIES_JSON = [
 		'map\Configuration' => ['rotationExclude' => 'plant\Plant'],
-		'sequence\Flow' => ['methods' => 'work\Method', 'tools' => 'work\Tool', 'products' => 'work\Tool'],
-		'series\Repeat' => ['methods' => 'work\Method', 'tools' => 'work\Tool', 'products' => 'work\Tool'],
-		'series\Task' => ['methods' => 'work\Method', 'tools' => 'work\Tool', 'products' => 'work\Tool'],
+		'sequence\Flow' => ['methods' => 'work\Method', 'tools' => 'work\Tool', 'toolsQuantity' => 'work\Tool', 'toolsRemoved' => 'work\Tool', 'products' => 'work\Tool'],
+		'series\Repeat' => ['methods' => 'work\Method', 'tools' => 'work\Tool', 'toolsQuantity' => 'work\Tool', 'toolsRemoved' => 'work\Tool', 'products' => 'work\Tool'],
+		'series\Task' => ['methods' => 'work\Method', 'tools' => 'work\Tool', 'toolsQuantity' => 'work\Tool', 'toolsRemoved' => 'work\Tool', 'products' => 'work\Tool'],
 		'work\Action' => ['categories' => 'work\Category'],
 	];
 
@@ -237,8 +234,7 @@ class SchoolLib {
 	 * la ferme école en a besoin, et l'écran des rapports restait vide sans qu'aucune erreur ne le
 	 * dise. La démo répond « que montre-t-on à un visiteur », l'école « qu'étudie-t-on ».
 	 *
-	 * `$packages` est la liste blanche de l'appelant : `PACKAGES` pour l'école, la famille choisie
-	 * pour la duplication.
+	 * `$packages` est la liste blanche de l'appelant, `PACKAGES` pour l'école.
 	 */
 	public static function getModules(array $packages): array {
 
@@ -422,10 +418,19 @@ class SchoolLib {
 				// à ligne ce qui appartient à la ferme. La cible n'a donc que des lignes de ferme, ou
 				// le code interdit à une ferme d'y viser le référentiel. `DuplicateSentinel` tient la
 				// liste de ces cibles mixtes.
-				$select[$property] = 'JSON_MERGE_PRESERVE("[]", COALESCE(('
-					.'SELECT JSON_ARRAYAGG(j.v + '.$offset.')'
-					.' FROM JSON_TABLE(m1.'.$field.', "$[*]" COLUMNS (v INT PATH "$")) j'
-					.'), JSON_ARRAY()))';
+				//
+				// Une valeur rangée par id (`toolsQuantity`) se décale clé par clé, et une colonne vide le reste.
+				$select[$property] = 'CASE'
+					.' WHEN m1.'.$field.' IS NULL THEN NULL'
+					.' WHEN JSON_TYPE(m1.'.$field.') = "OBJECT" THEN ('
+						.'SELECT JSON_OBJECTAGG(k.v + '.$offset.', JSON_EXTRACT(m1.'.$field.', CONCAT(\'$."\', k.v, \'"\')))'
+						.' FROM JSON_TABLE(JSON_KEYS(m1.'.$field.'), "$[*]" COLUMNS (v INT PATH "$")) k'
+					.')'
+					.' ELSE JSON_MERGE_PRESERVE("[]", COALESCE(('
+						.'SELECT JSON_ARRAYAGG(j.v + '.$offset.')'
+						.' FROM JSON_TABLE(m1.'.$field.', "$[*]" COLUMNS (v INT PATH "$")) j'
+					.'), JSON_ARRAY()))'
+					.' END';
 
 				continue;
 
@@ -556,7 +561,7 @@ class SchoolLib {
 	 *
 	 * ⚠️ **Pas MAX + 1 tout court**, qui a longtemps suffi à la ferme école : copier une ferme
 	 * ancienne et active porte alors ses ids jusqu'à deux fois le plus grand de la table (la ferme 7
-	 * va de 267 à 4 521 225 sur `seriesTask`, dont le MAX est 4 521 774), et chaque duplication
+	 * va de 267 à 4 521 225 sur `seriesTask`, dont le MAX est 4 521 774), et chaque copie
 	 * doublerait le plafond. Ici, une copie coûte l'étendue de sa source.
 	 */
 	public static function getOffset(array $modules, int $structureSource, int $structureSchool): int {
@@ -804,8 +809,7 @@ class SchoolLib {
 	private static function getUserCase(string $column, array $users): string {
 
 		// Une carte vide dit qu'aucune ligne copiée ne désigne personne : `getUsers()` la dérive des
-		// mêmes colonnes. Un CASE sans WHEN n'est pas du SQL, et une ferme dupliquée sans aucune
-		// saisie en est le cas courant, pas une erreur.
+		// mêmes colonnes. Un CASE sans WHEN n'est pas du SQL.
 		if($users === []) {
 			return 'NULL';
 		}
@@ -841,14 +845,9 @@ class SchoolLib {
 	/**
 	 * Recopie les modules de la ferme source dans la ferme cible.
 	 *
-	 * `$seasons` borne les tables à saison, `NULL` les copie toutes : la ferme école copie un
-	 * intervalle, la duplication toute l'histoire de la ferme.
-	 *
-	 * `$conditions` borne un module au-delà de sa saison, par un fragment SQL qui commence par
-	 * ` AND ` et lit la ligne sous l'alias `m1` : la duplication de la seule commercialisation n'y
-	 * prend que les espèces que ses produits et ses rapports nomment.
+	 * `$seasons` borne les tables à saison, `NULL` les copie toutes.
 	 */
-	public static function copy(array $modules, int $structureSource, int $structureSchool, array $users, int $offset, ?array $seasons, array $conditions): int {
+	public static function copy(array $modules, int $structureSource, int $structureSchool, array $users, int $offset, ?array $seasons): int {
 
 		$copied = 0;
 
@@ -868,8 +867,7 @@ class SchoolLib {
 				.' SELECT '.implode(', ', $select)
 				.' FROM '.self::getTable($m, $structureSource).' m1 '.implode(' ', $joins)
 				.' WHERE m1.'.$pdo->api->field('structure').' = '.$structureSource
-				.self::getSeasonCondition($m, $seasons, $modules, $structureSource)
-				.($conditions[$module] ?? '');
+				.self::getSeasonCondition($m, $seasons, $modules, $structureSource);
 
 			$copied += $pdo->exec($sql);
 
@@ -994,8 +992,7 @@ class SchoolLib {
 	 * `MySQLApi.php`). `place()` calcule en (longitude, latitude), comme le GeoJSON que la carte poste :
 	 * un couple lu sans être retourné déplacerait sa forme de 50 km.
 	 *
-	 * `place()` ne sait déplacer que ces deux types, et seule la ferme école l'appelle : la ferme
-	 * dupliquée garde ses positions, la duplication étant consentie. Une colonne de géométrie absente
+	 * `place()` ne sait déplacer que ces deux types. Une colonne de géométrie absente
 	 * de cette liste garderait dans la ferme école la position réelle de sa source :
 	 * `DuplicateSentinel` exige que toute colonne `point` ou `polygon` d'un module copié y figure.
 	 */
@@ -1122,6 +1119,7 @@ class SchoolLib {
 	const FEATURE_ON = [
 		'production',
 		'time',
+		'sequence',
 		'hasCultivations',
 		'hasSales',
 	];
@@ -1207,6 +1205,20 @@ class SchoolLib {
 	}
 
 	/**
+	 * Repose les mots que dit le nom des variétés copiées, et rend le nombre de variétés écrites. La copie vide tous les
+	 * mots (`PROPERTIES_BLANK`), ceux que la source a choisis en notant n'ayant pas à la suivre.
+	 */
+	public static function placeTags(int $structureSchool): int {
+
+		return self::inBase(
+			\plant\Variety::model(),
+			$structureSchool,
+			fn() => \plant\VarietyTagLib::fillByStructure(new Structure(['id' => $structureSchool]))
+		);
+
+	}
+
+	/**
 	 * Aligne les saisons déclarées de la ferme école sur celles de sa source.
 	 *
 	 * ⚠️ Sans cela l'assolement s'ouvre sur une saison **vide** : la configuration d'une ferme
@@ -1262,7 +1274,7 @@ class SchoolLib {
 	/**
 	 * Les réglages des produits, puis ceux des ventes, alignés sur la source chacun par son package,
 	 * les ventes étant absentes de la version publique. Rend les valeurs changées, comme
-	 * `placeConfiguration()`. Partagée avec la duplication d'une ferme (`DuplicateLib::placeConfiguration()`).
+	 * `placeConfiguration()`.
 	 */
 	public static function alignConfiguration(int $structureSource, int $structure): array {
 
@@ -1831,6 +1843,9 @@ class SchoolLib {
 		}
 
 		unset($fields['id']);
+
+		// La description d'un atelier est du texte libre, comme celle de la structure : elle n'est pas copiée
+		$fields['description'] = 'NULL';
 
 		$pdo->exec(
 			'INSERT INTO '.self::getTable($mProduction, $structureSchool).' ('.implode(', ', array_map(fn($p) => $pdo->api->field($p), array_keys($fields))).')'

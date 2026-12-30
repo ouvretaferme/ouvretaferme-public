@@ -81,8 +81,8 @@ class DistributionCreateTest extends DistributionFixtureTest {
 
 		$this->assertTrue($collection !== NULL and $collection['calendar']['dates'] !== [], 'aucune date posée et rien qui manque : l\'étape ne propose pas de dates');
 		$this->assertEquals(
-			[$data->calendar, $data->weekday, $data->ePointDefault['name'], $data->eConfiguration['orderEndWeekday'], $data->eConfiguration['orderEndDays'], $data->eConfiguration['orderEndTime'], $data->producers],
-			[$collection['calendar'], $collection['weekday'], $collection['point'], $collection['orderEndWeekday'], $collection['orderEndDays'], $collection['orderEndTime'], $collection['producers']],
+			[$data->calendar, $data->weekdays, $data->ePointDefault['name'], $data->eConfiguration['orderEndWeekdays'], $data->eConfiguration['orderEndDays'], $data->eConfiguration['orderEndTime'], $data->producers],
+			[$collection['calendar'], $collection['weekdays'], $collection['point'], $collection['orderEndWeekdays'], $collection['orderEndDays'], $collection['orderEndTime'], $collection['producers']],
 			'l\'étape ne propose pas ce que le panneau propose'
 		);
 

@@ -114,7 +114,7 @@ class MaintenanceDone extends MaintenanceDoneElement {
 		// Le libellé est celui de l'entretien quand il y en a un : seule une intervention porte le sien.
 		// Un entretien refusé porte déjà l'erreur, et ne dit pas si un libellé est attendu.
 		$l->property('name')
-			->addBeforeCast('maintenance', function(mixed &$value, \PropertyList $l): bool {
+			->addAfterCast('maintenance', function(?string &$name, \PropertyList $l): bool {
 
 				if($l->isInvalid('maintenance')) {
 					return TRUE;
@@ -123,13 +123,14 @@ class MaintenanceDone extends MaintenanceDoneElement {
 				$this->expects(['maintenance']);
 
 				if($this['maintenance']->notEmpty()) {
-					$value = NULL;
+					$name = NULL;
 				}
 
 				return TRUE;
 
 			})
-			->addAfterCheck('required', fn(?string $name, \PropertyList $l): bool => ($l->isInvalid('maintenance') or $this['maintenance']->notEmpty() or $name !== NULL));
+			->addAfterCheck('required', fn(?string $name, \PropertyList $l): bool => ($l->isInvalid('maintenance') or $this['maintenance']->notEmpty() or $name !== NULL))
+			->refuseReplaced();
 
 		$l->property('date')
 			->addAfterCheck('future', fn(string $date): bool => $date <= \Clock::date());

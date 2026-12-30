@@ -5,8 +5,9 @@ namespace selling;
  * Trois gardes du lot L2c de caisse autour de la vie d'un marché.
  *
  * L'annulation d'un marché qui vend se juge comme sa clôture, sous les mêmes verrous : ses ventes en cours sans
- * montant s'annulent avec lui, et un montant au TPE, un règlement encaissé, une vente en cours qui compte, une vente
- * encaissée pendant l'attente ou un service d'appareil ouvert la refusent.
+ * montant s'annulent avec lui, et un règlement encaissé, une vente en cours qui compte, une vente encaissée pendant
+ * l'attente ou un service d'appareil ouvert la refusent. Le montant au TPE, qui la refuse aussi, se joue dans
+ * `MarketDeviceCharge`, dont le décor tient SumUp.
  *
  * Un marché qui a reçu un appareil ne se supprime pas : les services et mises de côté sont signés sous lui.
  *
@@ -63,6 +64,20 @@ class MarketCancelTest extends MarketDeviceFixtureTest {
 		$canceled = SaleLib::updatePreparationStatus(SaleLib::getById($eSaleMarket['id']), Sale::CANCELED);
 
 		return [$canceled, $fw];
+
+	}
+
+	/** Un règlement de la vente en cours, encaissé au TPE. */
+	protected function createPaymentCollected(Sale $eSale): void {
+
+		$payment = $this->callApi('PATCH', 'marketSale/{id}/payment', body: ['method' => $this->getMethod()['id']], get: ['id' => $eSale['id']]);
+
+		$this->assertEquals(200, $payment['status'], json_encode($payment['body']));
+
+		// Sans le Lib : un règlement encaissé au TPE ne se modifie plus, état que seul le retour de SumUp pose
+		\payment\Payment::model()
+			->whereSale($eSale)
+			->update(['updatable' => FALSE]);
 
 	}
 
@@ -128,11 +143,30 @@ class MarketCancelTest extends MarketDeviceFixtureTest {
 
 	}
 
+	/** Une vente en cours sans montant s'annule avec le marché, sauf si un règlement y est encaissé. */
+	public function testCancelIsRefusedOnceAPaymentIsCollected(): void {
+
+		$eSaleMarket = $this->openMarket();
+		$eSaleDraft = $this->createSaleDraft($eSaleMarket);
+
+		$this->createPaymentCollected($eSaleDraft);
+
+		[$canceled, $fw] = $this->cancel($eSaleMarket);
+
+		$this->assertTrue($canceled === FALSE and $fw->has('Market::paymentCollected'), json_encode($fw->get()));
+		$this->assertEquals(Sale::SELLING, $this->getStatus($eSaleMarket));
+		$this->assertEquals(Sale::DRAFT, $this->getStatus($eSaleDraft), 'la vente encaissée ne s\'annule pas');
+
+	}
+
 	/** La page ne propose plus l'annulation dès qu'une vente est encaissée, et le Lib le rejuge sous verrou. */
 	public function testCancelIsRefusedOnceASaleIsDelivered(): void {
 
 		$eSaleMarket = $this->openMarket();
 		$eMarketDevice = $this->takeService($eSaleMarket, self::KEY);
+
+		// Le marché tel que la page l'a lu, avant que la vente n'arrive
+		$eSaleMarketSeen = SaleLib::getById($eSaleMarket['id']);
 
 		$eSale = $this->sendFromDevice($eSaleMarket, [
 			'key' => self::KEY,
@@ -146,10 +180,13 @@ class MarketCancelTest extends MarketDeviceFixtureTest {
 
 		$this->returnService($eMarketDevice, 1);
 
-		[$canceled, $fw] = $this->cancel($eSaleMarket);
+		$fw = new \FailWatch();
 
-		$this->assertTrue($canceled === FALSE and $fw->has('Market::saleSold'), json_encode($fw->get()));
+		$canceled = SaleLib::updatePreparationStatus($eSaleMarketSeen, Sale::CANCELED);
+
+		$this->assertTrue($canceled === FALSE and $fw->has('Market::saleSold'), 'la vente reçue après l\'affichage : '.json_encode($fw->get()));
 		$this->assertEquals(Sale::SELLING, $this->getStatus($eSaleMarket));
+		$this->assertEquals(Sale::DELIVERED, $this->getStatus($eSale));
 
 	}
 

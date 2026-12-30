@@ -70,6 +70,74 @@ abstract class AssetFixtureTest extends \account\AccountingTest {
 	 */
 	public static function asset(\financialYear\FinancialYear $eFinancialYear, array $input = [], Asset $eAssetInProgress = new Asset(), bool $enteredBeforeResumeRule = FALSE): Asset {
 
+		$eFinancialYearStart = $enteredBeforeResumeRule ? \financialYear\FinancialYearLib::getByDate($input['startDate'] ?? $eFinancialYear['startDate']) : new \financialYear\FinancialYear();
+
+		$eAsset = new Asset();
+
+		self::beforeClosing($eFinancialYearStart, function() use($eFinancialYear, $input, $eAssetInProgress, &$eAsset) {
+
+			$eAsset = self::buildAssetForm($eFinancialYear, $input);
+			$eAsset['eAssetInProgress'] = $eAssetInProgress;
+
+			AssetLib::create($eAsset);
+
+		});
+
+		return AssetLib::getById($eAsset['id']);
+
+	}
+
+	/**
+	 * Ce que `$write` enregistre dans un exercice clos du décor l'a été avant sa clôture : les Lib refusent d'y écrire une
+	 * fiche ou une dépréciation. L'exercice n'est rouvert que le temps de `$write`, même si `$write` lève. Ouvert ou vide,
+	 * il ne change pas.
+	 *
+	 * Un exercice resté ouvert, en base ou dans une mémoire, ferait passer un cas sur un exercice qui n'est plus clos : la
+	 * méthode lève s'il n'est pas rendu à l'identique.
+	 */
+	public static function beforeClosing(\financialYear\FinancialYear $eFinancialYear, \Closure $write): void {
+
+		if($eFinancialYear->empty() or $eFinancialYear['status'] !== \financialYear\FinancialYear::CLOSE) {
+			$write();
+			return;
+		}
+
+		$eStructure = \structure\Structure::getConnected();
+		$read = fn(): array => \financialYear\FinancialYear::model()
+			->select(\financialYear\FinancialYear::model()->getProperties())
+			->whereId($eFinancialYear['id'])
+			->get()
+			->getArrayCopy();
+
+		$rowBefore = $read();
+
+		self::setFinancialYearStatus($eStructure, $eFinancialYear, \financialYear\FinancialYear::OPEN);
+
+		try {
+			$write();
+		} finally {
+			self::setFinancialYearStatus($eStructure, $eFinancialYear, \financialYear\FinancialYear::CLOSE);
+		}
+
+		if(
+			$read() != $rowBefore or
+			$eFinancialYear['status'] !== \financialYear\FinancialYear::CLOSE or
+			\financialYear\FinancialYearLib::getAll()->find(fn($e) => $e->is($eFinancialYear), limit: 1)['status'] !== \financialYear\FinancialYear::CLOSE or
+			\financialYear\FinancialYearLib::getOpenFinancialYears()->contains(fn($e) => $e->is($eFinancialYear))
+		) {
+			throw new \Exception('décor : l\'exercice '.$eFinancialYear['id'].' n\'est pas rendu clos à l\'identique');
+		}
+
+	}
+
+	/** Une dépréciation ou une reprise du décor, enregistrée avant la clôture de son exercice s'il est clos. */
+	protected static function depreciateBeforeClosing(Depreciation $eDepreciation): void {
+		self::beforeClosing($eDepreciation['financialYear'], fn() => DepreciationLib::create($eDepreciation));
+	}
+
+	/** La fiche d'`asset()` telle que le formulaire la poste, avant son enregistrement. */
+	protected static function buildAssetForm(\financialYear\FinancialYear $eFinancialYear, array $input = []): Asset {
+
 		// Les exercices du décor ont des dates fixes : l'exercice ouvert « courant » disparaît quand
 		// l'année réelle les dépasse, et la saisie échouerait alors sur un contrôle sans rapport.
 		$eStructure = \structure\Structure::getConnected();
@@ -88,14 +156,6 @@ abstract class AssetFixtureTest extends \account\AccountingTest {
 		$eStructure['eFinancialYear'] = $eFinancialYear;
 
 		$eAsset = new Asset();
-
-		$eFinancialYearClosed = $enteredBeforeResumeRule ? \financialYear\FinancialYearLib::getByDate($input['startDate'] ?? $eFinancialYear['startDate']) : new \financialYear\FinancialYear();
-
-		if($eFinancialYearClosed->empty() or $eFinancialYearClosed['status'] !== \financialYear\FinancialYear::CLOSE) {
-			$eFinancialYearClosed = new \financialYear\FinancialYear();
-		} else {
-			self::setFinancialYearStatus($eStructure, $eFinancialYearClosed, \financialYear\FinancialYear::OPEN);
-		}
 
 		$fw = new \FailWatch();
 
@@ -118,25 +178,17 @@ abstract class AssetFixtureTest extends \account\AccountingTest {
 			'economicAmortization' => 0.0,
 		]);
 
-		if($eFinancialYearClosed->notEmpty()) {
-			self::setFinancialYearStatus($eStructure, $eFinancialYearClosed, \financialYear\FinancialYear::CLOSE);
-		}
-
 		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \Exception('fiche du décor refusée : '.json_encode($fw->get())));
 
 		$eAsset['createdBy'] = $eUser;
-		$eAsset['eAssetInProgress'] = $eAssetInProgress;
 
-		AssetLib::create($eAsset);
-
-		return AssetLib::getById($eAsset['id']);
+		return $eAsset;
 
 	}
 
 	/**
-	 * L'exercice clos ne se rouvre que pendant la saisie : la création qui suit le trouve clos, comme la fiche d'origine.
-	 * Sans build() : l'écran de l'exercice ne rouvre pas un exercice clos, et le décor ne fait que retirer la règle
-	 * que la fiche ignorait à sa saisie. FinancialYearLib mémoïse les exercices, d'où la purge.
+	 * Sans build() : l'écran de l'exercice ne rouvre pas un exercice clos. FinancialYearLib mémoïse les exercices, d'où la
+	 * purge.
 	 */
 	private static function setFinancialYearStatus(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, string $status): void {
 

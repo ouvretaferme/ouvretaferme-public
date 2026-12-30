@@ -20,6 +20,27 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
+	 * Le PDF d'un bon rend une page vide (`\main\PdfLib::setBlank()`) : son rendu passe par une adresse de www.dev, qui
+	 * ne voit pas la vente restée dans la transaction de la méthode, et pdf.js refuse d'imprimer la page d'erreur
+	 * qu'elle rend. Le téléchargement et l'envoi lisent ce PDF tel que la génération l'a produit.
+	 */
+	public function setUp(): void {
+
+		parent::setUp();
+
+		\main\PdfLib::setBlank(TRUE);
+
+	}
+
+	public function tearDown(): void {
+
+		\main\PdfLib::setBlank(FALSE);
+
+		parent::tearDown();
+
+	}
+
+	/**
 	 * Une vente ordinaire à deux lignes, créée par l'API. `sale/{id}` (Sale_0_1beta.a.php:305) ne rend
 	 * le détail complet (dont `items` et `events`) que pour une vente `profile === Sale::SALE` : la
 	 * caisse et les commandes de boutique partagée ont leurs propres ressources.
@@ -373,6 +394,10 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 		$this->assertTrue($nIngredient > 0);
 		$this->assertEquals($nIngredient, count($lines[0]['ingredients'] ?? []));
 
+		// L'ingrédient tient sa colonne du panier, et ne se modifie pas : il ne dit pas quelle valeur se calcule
+		$this->assertTrue(array_key_exists('locked', $lines[0]), 'la ligne du panier rend locked');
+		$this->assertEquals([], array_column($lines[0]['ingredients'], 'locked'), 'ses ingrédients non');
+
 		// Le compteur de lignes ignore les ingrédients, comme la liste elle-même
 		$this->assertEquals(count($response['body']['items']), $response['body']['itemsCount']);
 
@@ -479,18 +504,23 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 	 * Un client fabriqué par l'API, pour les cas où sa catégorie ou sa remise commande le résultat.
 	 * La remise n'est pas une propriété de création (CustomerLib::getPropertiesDefault()) : elle se pose
 	 * ensuite, comme dans le formulaire web où elle n'apparaît qu'à la modification. Les champs propres
-	 * à une catégorie sont toujours envoyés, convertProperties() ignorant ce qui n'est pas construit.
+	 * à une catégorie sont toujours envoyés, convertProperties() ignorant ce qui n'est pas construit, et
+	 * seuls les noms de la catégorie sont remplis, un autre étant refusé (`CustomerReplacedApi`).
 	 */
 	private function createCustomer(string $category = Customer::PRIVATE, int $discount = 0, array $override = []): int {
 
 		$country = $this->eStructure['legalCountry']['id'];
 
-		$create = $this->callApi('POST', 'customer', body: $override + [
+		$create = $this->callApi('POST', 'customer', body: $override + match($category) {
+			Customer::PRIVATE => ['firstName' => 'TEST API', 'lastName' => 'Vente '.uniqid()],
+			Customer::PRO => ['commercialName' => 'TEST API société '.uniqid()],
+			Customer::COLLECTIVE => ['name' => 'TEST API point de vente '.uniqid()],
+		} + [
 			'category' => $category,
-			'firstName' => 'TEST API',
-			'lastName' => 'Vente '.uniqid(),
-			'commercialName' => 'TEST API société '.uniqid(),
-			'name' => 'TEST API point de vente '.uniqid(),
+			'firstName' => NULL,
+			'lastName' => NULL,
+			'commercialName' => NULL,
+			'name' => NULL,
 			'legalName' => NULL,
 			'contactName' => NULL,
 			'deliveryCountry' => $country,
@@ -743,6 +773,82 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/**
+	 * Un article sans la clé `product`, ou qui n'est pas un objet, disparaissait derrière un 201 ou un 200, les autres étant
+	 * écrits (relevé le 2026-12-25). Il refuse tout l'envoi et se nomme par sa position. `product` à null reste un article
+	 * sans produit.
+	 */
+	public function testProductsListRefusesAnUnreadableItem(): void {
+
+		$item = $this->getItem();
+		$unnamed = array_diff_key($item, ['product' => TRUE]);
+
+		$eCustomer = $this->getCustomerPlain();
+		$count = fn(): int => Sale::model()->whereCustomer($eCustomer)->count();
+
+		$created = $this->createSaleByApi(['customer' => $eCustomer['id'], 'productsList' => [$item]]);
+
+		$this->assertEquals([201, 1], [$created['status'], $created['body']['itemsCount'] ?? NULL], json_encode($created['body']));
+
+		$sale = $created['body']['id'];
+		$sales = $count();
+
+		$create = fn(array $productsList): array => $this->createSaleByApi(['customer' => $eCustomer['id'], 'productsList' => $productsList]);
+		$add = fn(array $productsList): array => $this->callApi('PATCH', 'sale/{id}/addProducts', body: ['productsList' => $productsList], get: ['id' => $sale]);
+
+		foreach([
+			'un texte' => [['x'], 'Sale::productsList.object', 'productsList[0]'],
+			'null, après un article juste' => [[$item, NULL], 'Sale::productsList.object', 'productsList[1]'],
+			'un article sans product' => [[$unnamed], 'Sale::productsList.product', 'productsList[0].product'],
+			'un article sans product, entre deux justes' => [[$item, $unnamed, $item], 'Sale::productsList.product', 'productsList[1].product'],
+			'un objet vide' => [[[]], 'Sale::productsList.product', 'productsList[0].product'],
+			'product mal écrit' => [[['Product' => NULL] + $unnamed], 'Sale::productsList.product', 'productsList[0].product'],
+			'un objet au lieu d\'une liste' => [['a' => $item, 'b' => $unnamed], 'Sale::productsList.product', 'productsList[b].product'],
+		] as $case => [$productsList, $code, $name]) {
+
+			$response = $create($productsList);
+
+			$this->assertEquals([400, [$code, 'Item::createCollectionError']], [$response['status'], array_column($response['body'], 'code')], 'création, '.$case.' : '.json_encode($response['body']));
+			$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', $name.' '), 'création, '.$case.' : le message nomme '.$name.', « '.($response['body'][0]['message'] ?? '').' »');
+
+			$response = $add($productsList);
+
+			$this->assertEquals([400, [$code]], [$response['status'], array_column($response['body'], 'code')], 'ajout, '.$case.' : '.json_encode($response['body']));
+			$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', $name.' '), 'ajout, '.$case.' : le message nomme '.$name);
+
+		}
+
+		$this->assertEquals([$sales, 1], [$count(), Item::model()->whereSale($sale)->count()], 'aucun refus n\'écrit de vente ni d\'article');
+
+		$response = $create([$item, $item, $item]);
+
+		$this->assertEquals([201, 3], [$response['status'], $response['body']['itemsCount'] ?? NULL], 'la même liste, product à null partout, crée ses trois articles');
+		$this->assertEquals([200, 2], [($response = $add([$item]))['status'], $response['body']['itemsCount'] ?? NULL], 'et l\'ajout en écrit un');
+
+	}
+
+	/** Une clé écrite par le client revient dans le refus : seul son début en sort. */
+	public function testProductsListExcerptsTheKeys(): void {
+
+		$key = str_repeat('a', 1000000);
+
+		foreach([
+			'Sale::productsList.object' => [$key => 'x'],
+			'Sale::productsList.product' => [$key => ['name' => 'Remise']],
+			'property_unknown' => [[$key => 1] + $this->getItem()],
+		] as $code => $productsList) {
+
+			$response = $this->createSaleByApi(['productsList' => $productsList]);
+
+			$size = strlen(\JsonView::formatArray($response['body']));
+
+			$this->assertEquals([400, $code], [$response['status'], $response['body'][0]['code'] ?? NULL]);
+			$this->assertTrue($size > 0 and $size < 1000, 'la réponse pèse '.$size.' octets');
+
+		}
+
+	}
+
 	/** addProducts ajoute un lot de lignes à une vente existante, en un seul recalcul. */
 	public function testAddProducts(): void {
 
@@ -770,6 +876,44 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 		// Le total est recalculé une fois pour tout le lot : 3 x 2 € + 1 x 10 €
 		$this->assertEquals(16.0, $add['body']['priceIncludingVat']);
+
+	}
+
+	/**
+	 * L'article que la référence publie dans productsList porte les champs que la route construit, et ses exemples forment un
+	 * article accepté. Il se publiait par le corps de POST saleItem, qui demande en plus la vente de l'article.
+	 */
+	public function testAddProductsAcceptsThePublishedItem(): void {
+
+		$productsList = \dev\ApiUi::getRoutes()['PATCH sale/{id}/addProducts']['body']['properties']['productsList'];
+		$properties = $productsList['items']['properties'];
+
+		$create = $this->createSaleByApi(['productsList' => []]);
+
+		$this->assertEquals(201, $create['status'], json_encode($create['body']));
+
+		$built = ItemLib::getPropertiesCreate('api')(new Item(['sale' => SaleLib::getById($create['body']['id'])]));
+
+		$this->assertEquals([], array_diff($built, array_keys($properties)), 'champs construits et non publiés');
+		$this->assertEquals([], array_diff(array_keys($properties), $built), 'champs publiés que la route ne construit pas');
+
+		$item = ['product' => $this->getProduct()['id'], 'unit' => NULL] + array_map(fn(array $property): mixed => $property['example'], $properties);
+
+		$add = $this->callApi('PATCH', 'sale/{id}/addProducts', body: ['productsList' => [$item, ['product' => NULL] + $item]], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals([200, 2], [$add['status'], $add['body']['itemsCount'] ?? NULL], json_encode($add['body']));
+
+		$errors = ['product' => 'Sale::productsList.product', 'locked' => 'Item::locked.check'];
+
+		$this->assertEquals(array_keys($errors), $productsList['items']['required'], 'champs publiés obligatoires');
+
+		foreach($errors as $property => $error) {
+
+			$response = $this->callApi('PATCH', 'sale/{id}/addProducts', body: ['productsList' => [array_diff_key($item, [$property => NULL])]], get: ['id' => $create['body']['id']]);
+
+			$this->assertEquals([400, $error], [$response['status'], $response['body'][0]['code'] ?? NULL], 'article sans '.$property);
+
+		}
 
 	}
 
@@ -922,15 +1066,20 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	/** Une prestation n'est jamais bio : Item::organic.service l'écarte sans refuser la ligne. */
-	public function testCreateIgnoresOrganicOnService(): void {
+	/** Une prestation n'est jamais bio : la vente entière est refusée plutôt que d'écarter la mention en silence. */
+	public function testCreateRefusesOrganicOnService(): void {
 
 		$create = $this->createSaleByApi(['productsList' => [
 			$this->getItem(['organic' => Item::YES])
 		]]);
 
-		$this->assertEquals(201, $create['status']);
-		$this->assertEquals(FALSE, $create['body']['organic'] ?? NULL);
+		$this->assertEquals([400, 'Item::organic.unavailable'], [$create['status'], $create['body'][0]['code'] ?? NULL], json_encode($create['body']));
+
+		$void = $this->createSaleByApi(['productsList' => [
+			$this->getItem(['organic' => Item::NO])
+		]]);
+
+		$this->assertEquals([201, FALSE], [$void['status'], $void['body']['organic'] ?? NULL], json_encode($void['body']));
 
 	}
 
@@ -969,15 +1118,15 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 	}
 
 	/**
-	 * locked désigne la valeur que le calcul doit préserver : les deux autres s'en déduisent
-	 * (ItemLib::preparePricing()). Une ligne peut donc se saisir par son total.
+	 * locked désigne la valeur qui se calcule d'après les deux autres (ItemLib::preparePricing()). Une ligne peut
+	 * donc se saisir par son total.
 	 */
 	public function testCreateWithLockedUnitPrice(): void {
 
 		$create = $this->createSaleByApi(['productsList' => [
 			$this->getItem([
 				'locked' => Item::UNIT_PRICE,
-				'unitPrice' => 0.0,
+				'unitPrice' => NULL,
 				'number' => 4,
 				'price' => 30.0
 			])
@@ -986,6 +1135,32 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 		$this->assertEquals(201, $create['status']);
 		$this->assertEquals(7.5, $create['body']['items'][0]['unitPrice'] ?? NULL);
 		$this->assertEquals(30.0, $create['body']['priceIncludingVat']);
+
+	}
+
+	/** Un prix nul se calcule sous le cadenas `unit-price` et se refuse sous un autre, à la création comme à l'ajout. */
+	public function testNullUnitPriceIsDeducedOrRefused(): void {
+
+		$deduced = $this->getItem(['locked' => Item::UNIT_PRICE, 'unitPrice' => NULL, 'number' => 4, 'price' => 10.0]);
+		$refused = $this->getItem(['unitPrice' => NULL]);
+
+		$createRefused = $this->createSaleByApi(['productsList' => [$refused]]);
+
+		$this->assertEquals([400, 'Item::unitPrice.locked'], [$createRefused['status'], $createRefused['body'][0]['code'] ?? NULL], 'création, prix nul sans calcul');
+
+		$create = $this->createSaleByApi(['productsList' => [$deduced]]);
+
+		$this->assertEquals(201, $create['status']);
+		$this->assertEquals([2.5], array_column($create['body']['items'], 'unitPrice'), 'création, le prix est le montant divisé par la quantité');
+
+		$addRefused = $this->callApi('PATCH', 'sale/{id}/addProducts', body: ['productsList' => [$refused]], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals([400, 'Item::unitPrice.locked'], [$addRefused['status'], $addRefused['body'][0]['code'] ?? NULL], 'ajout, prix nul sans calcul');
+
+		$add = $this->callApi('PATCH', 'sale/{id}/addProducts', body: ['productsList' => [$deduced]], get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals(200, $add['status']);
+		$this->assertEquals([2.5, 2.5], array_column($add['body']['items'], 'unitPrice'), 'ajout, le prix est le montant divisé par la quantité');
 
 	}
 
@@ -1385,6 +1560,7 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $add['status']);
 		$this->assertEquals('accept_create_items', $add['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH sale/{id}/addProducts']['precondition']['accept_create_items'], $add['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -1751,6 +1927,50 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_status', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH sale/{id}/prepare']['precondition']['accept_status'], $response['body'][0]['message'] ?? NULL);
+
+	}
+
+	/**
+	 * Une vente livrée ne se livre pas une seconde fois, un brouillon ne repasse pas en brouillon : chaque transition
+	 * refusée rend la raison que sa route déclare pour le même code.
+	 */
+	public function testStatusRefusalReason(): void {
+
+		$delivered = $this->createSaleByApi([
+			'preparationStatus' => Sale::DELIVERED,
+			'productsList' => $this->getProductsList()
+		]);
+
+		$response = $this->callApi('PATCH', 'sale/{id}/deliver', get: ['id' => $delivered['body']['id']]);
+
+		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('accept_status', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH sale/{id}/deliver']['precondition']['accept_status'], $response['body'][0]['message'] ?? NULL);
+
+		$draft = $this->createSaleByApi(['productsList' => $this->getProductsList()]);
+
+		$response = $this->callApi('PATCH', 'sale/{id}/draft', get: ['id' => $draft['body']['id']]);
+
+		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('accept_status', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH sale/{id}/draft']['precondition']['accept_status'], $response['body'][0]['message'] ?? NULL);
+
+	}
+
+	/** Une vente déjà confirmée ne se confirme pas une seconde fois. */
+	public function testConfirmRejectsConfirmed(): void {
+
+		$create = $this->createSaleByApi([
+			'preparationStatus' => Sale::CONFIRMED,
+			'productsList' => $this->getProductsList()
+		]);
+
+		$response = $this->callApi('PATCH', 'sale/{id}/confirm', get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('accept_status', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH sale/{id}/confirm']['precondition']['accept_status'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -1776,6 +1996,7 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $refused['status']);
 		$this->assertEquals('accept_status', $refused['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH sale/{id}/cancel']['precondition']['accept_status'], $refused['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -1820,6 +2041,508 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 	}
 
+	/**
+	 * `payments` est une liste de règlements, chacun désigné par son identifiant, nombre ou texte, ou neuf quand il n'en
+	 * porte pas. Une autre valeur se refuse et le règlement enregistré reste : elle levait, ou le remplaçait par un neuf.
+	 */
+	public function testUpdatePaymentsRefusesAnotherShape(): void {
+
+		$id = $this->createSaleByApi(['productsList' => $this->getProductsList()])['body']['id'];
+
+		$payment = [
+			'method' => \payment\MethodLib::getForManualPayment($this->eStructure, new Customer())->first()['id'],
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => 1.0,
+			'paidAt' => \Clock::date()
+		];
+
+		$update = fn(mixed $payments): array => $this->callApi('PATCH', 'sale/{id}/payments', body: ['payments' => $payments], get: ['id' => $id]);
+		$read = fn(): array => \payment\Payment::model()->whereSale($id)->getColumn('id');
+
+		$this->assertEquals(200, $update([$payment])['status']);
+
+		$ids = $read();
+		$this->assertEquals(1, count($ids), 'le décor porte un règlement');
+
+		$lists = [TRUE, FALSE, 0, 5, '', 'abc', [TRUE], ['abc'], [NULL], ['id' => $ids[0]] + $payment];
+
+		foreach([[$ids[0]], [], TRUE, FALSE, 'abc', $ids[0].'abc', $ids[0] + 0.9] as $value) {
+			$lists[] = [['id' => $value] + $payment];
+		}
+
+		foreach($lists as $list) {
+
+			$response = $update($list);
+
+			$this->assertEquals([400, ['Payment::payments.list']], [$response['status'], array_column($response['body'], 'code')], json_encode($list));
+			$this->assertEquals($ids, $read(), 'le règlement enregistré reste : '.json_encode($list));
+
+		}
+
+		$response = $update(NULL);
+
+		$this->assertEquals([400, ['Payment::payments.missing']], [$response['status'], array_column($response['body'], 'code')], 'une liste absente garde son refus');
+
+		foreach([$ids[0], (string)$ids[0]] as $value) {
+
+			$response = $update([['id' => $value, 'amountIncludingVat' => 2.0] + $payment]);
+
+			$this->assertEquals([200, $ids, 2.0], [$response['status'], $read(), $response['body']['payments'][0]['amountIncludingVat'] ?? NULL], 'le règlement désigné est modifié : '.json_encode($value));
+
+		}
+
+		foreach([NULL, ''] as $value) {
+
+			$before = $read();
+			$response = $update([['id' => $value] + $payment]);
+
+			$this->assertEquals([200, 1], [$response['status'], count($read())], 'un règlement sans identifiant : '.json_encode($value));
+			$this->assertDiffer($before, $read(), 'est un règlement neuf');
+
+		}
+
+	}
+
+	/** « 05 » désigne le règlement 5 : pris pour un neuf, il doublait un règlement verrouillé et remplaçait un règlement libre. */
+	public function testUpdatePaymentsReadsLeadingZero(): void {
+
+		$id = $this->createSaleByApi(['productsList' => $this->getProductsList()])['body']['id'];
+
+		$payment = [
+			'method' => \payment\MethodLib::getForManualPayment($this->eStructure, new Customer())->first()['id'],
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => 1.0,
+			'paidAt' => \Clock::date()
+		];
+
+		$update = fn(array $payment): array => $this->callApi('PATCH', 'sale/{id}/payments', body: ['payments' => [$payment]], get: ['id' => $id]);
+		$read = fn(): array => [\payment\Payment::model()->whereSale($id)->getColumn('id'), Sale::model()->whereId($id)->getValue('paymentAmount')];
+
+		$this->assertEquals(200, $update($payment)['status']);
+
+		$before = $read();
+		[$ids, $amount] = $before;
+
+		$this->assertEquals([1, 1.0], [count($ids), $amount], 'le décor porte un règlement');
+
+		$payment['id'] = '0'.$ids[0];
+
+		\payment\PaymentLib::lock(new \payment\Payment(['id' => $ids[0]]));
+
+		$response = $update($payment);
+
+		$this->assertEquals([400, ['Payment::notUpdatable']], [$response['status'], array_column($response['body'], 'code')], json_encode($response['body']));
+		$this->assertEquals($before, $read(), 'le règlement verrouillé reste seul');
+
+		\payment\PaymentLib::unlock(new \payment\Payment(['id' => $ids[0]]));
+
+		$this->assertEquals(200, $update($payment)['status']);
+		$this->assertEquals($before, $read(), 'le règlement libre reste le même');
+
+	}
+
+	/**
+	 * Une entrée désigne un règlement de la vente par son `id`, une seule fois. Un `id` inconnu et une clé mal écrite créaient
+	 * un second règlement derrière un 200, et un `id` répété répondait 500 (relevé le 2026-12-24). Les règlements tenus par la
+	 * banque, une caisse ou un prestataire se jouent dans `bank/test/PaymentHeldApi`.
+	 */
+	public function testUpdatePaymentsDesignatesItsOwn(): void {
+
+		$payment = [
+			'method' => \payment\MethodLib::getForManualPayment($this->eStructure, new Customer())->first()['id'],
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => 1.0,
+			'paidAt' => \Clock::date(),
+			'transaction' => NULL
+		];
+
+		$id = $this->createSaleByApi(['productsList' => $this->getProductsList()])['body']['id'];
+		$idOther = $this->createSaleByApi(['productsList' => $this->getProductsList()])['body']['id'];
+
+		$update = fn(int $id, array $payments): array => $this->callApi('PATCH', 'sale/{id}/payments', body: ['payments' => $payments], get: ['id' => $id]);
+
+		$read = fn(int $id): array => \payment\Payment::model()
+			->select(['id', 'amountIncludingVat', 'createdAt'])
+			->whereSale($id)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->makeArray(fn(\payment\Payment $e) => [$e['id'], $e['amountIncludingVat'], $e['createdAt']]);
+
+		$this->assertEquals([200, 200], [$update($id, [$payment, $payment])['status'], $update($idOther, [$payment])['status']]);
+
+		// Un règlement que la vente a porté, et qu'un autre appel a retiré
+		[[$idKept], [$idRemoved]] = $read($id);
+		$this->assertEquals(200, $update($id, [['id' => $idKept] + $payment])['status']);
+
+		$before = $read($id);
+		$beforeOther = $read($idOther);
+
+		$this->assertEquals([1, 1], [count($before), count($beforeOther)], 'le décor porte un règlement par vente');
+
+		$changed = ['amountIncludingVat' => 2.0] + $payment;
+
+		foreach([
+			'retiré' => [[['id' => $idRemoved] + $changed], 'Payment::payments.unknown', 'payments[0].id'],
+			'd\'une autre vente' => [[['id' => $beforeOther[0][0]] + $changed], 'Payment::payments.unknown', 'payments[0].id'],
+			'0' => [[['id' => 0] + $changed], 'Payment::payments.unknown', 'payments[0].id'],
+			'inconnu en texte' => [[['id' => (string)$idRemoved] + $changed], 'Payment::payments.unknown', 'payments[0].id'],
+			'inconnu après une entrée juste' => [[['id' => $idKept] + $changed, ['id' => $idRemoved] + $changed], 'Payment::payments.unknown', 'payments[1].id'],
+			'répété' => [[['id' => $idKept] + $changed, ['id' => $idKept] + $payment], 'Payment::payments.repeated', 'payments[1].id'],
+			'répété en texte, un zéro devant' => [[['id' => $idKept] + $changed, $payment, ['id' => '0'.$idKept] + $payment], 'Payment::payments.repeated', 'payments[2].id'],
+			'sous la clé ID' => [[['ID' => $idKept] + $changed], 'property_unknown', 'payments[0].ID'],
+			'juste, avec une clé inconnue' => [[['id' => $idKept, 'amount' => 3.0] + $changed], 'property_unknown', 'payments[0].amount'],
+		] as $case => [$payments, $code, $name]) {
+
+			$response = $update($id, $payments);
+
+			$this->assertEquals([400, [$code]], [$response['status'], array_column($response['body'], 'code')], 'id '.$case.' : '.json_encode($response['body']));
+			$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', $name), 'id '.$case.' : le message nomme '.$name.', « '.($response['body'][0]['message'] ?? '').' »');
+			$this->assertEquals([$before, $beforeOther], [$read($id), $read($idOther)], 'id '.$case.' : aucune des deux ventes ne change');
+
+		}
+
+		// Un zéro devant ne change pas le règlement désigné
+		$response = $update($id, [['id' => '0'.$idKept] + $changed, $payment]);
+
+		$this->assertEquals(200, $response['status'], json_encode($response['body']));
+		$this->assertEquals([[$idKept, 2.0], 1.0], [array_slice($read($id)[0], 0, 2), $read($id)[1][1] ?? NULL], 'la même liste sans la faute : le règlement désigné est modifié, l\'entrée sans id en ajoute un');
+
+	}
+
+	/**
+	 * Un règlement envoyé seul et sans statut passait non payé et perdait son montant et sa date, et une entrée sans `id` ni
+	 * montant supprimait celui de la vente, derrière un 200 (relevé le 2026-12-25). L'envoi se refuse, et le règlement reste.
+	 */
+	public function testUpdatePaymentsRefusesAnIncompleteEntry(): void {
+
+		$create = $this->createSaleByApi(['productsList' => $this->getProductsList()]);
+
+		$id = $create['body']['id'];
+		$total = $create['body']['priceIncludingVat'];
+
+		$payment = [
+			'method' => \payment\MethodLib::getForManualPayment($this->eStructure, new Customer())->first()['id'],
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => $total,
+			'paidAt' => \Clock::date()
+		];
+
+		$update = fn(array $payments): array => $this->callApi('PATCH', 'sale/{id}/payments', body: ['payments' => $payments], get: ['id' => $id]);
+		$refuse = function(array $payments) use($update): array {
+			$response = $update($payments);
+			return [$response['status'], ($response['status'] === 400) ? array_map(fn(array $error): array => [$error['code'], $error['message']], $response['body']) : []];
+		};
+		$without = fn(array $payment, string ...$properties): array => array_diff_key($payment, array_flip($properties));
+
+		$this->assertEquals(200, $update([$payment])['status']);
+
+		$before = $this->readPayments($id);
+		$kept = ['id' => $before['payments'][0]['id'] ?? NULL] + $payment;
+
+		$this->assertEquals([1, $total, Sale::PAID], [count($before['payments']), $before['payments'][0]['amountIncludingVat'], $before['paymentStatus']], 'le décor : une vente réglée en entier');
+
+		$notPaid = ['method' => $payment['method'], 'status' => \payment\Payment::NOT_PAID];
+
+		foreach([
+			'sans statut' => [[$without($kept, 'status')], 'Payment::status.missing', 'La propriété payments[0].status manque dans le corps de la requête'],
+			'statut à null' => [[['status' => NULL] + $kept], 'Payment::status.missing', 'La propriété payments[0].status manque dans le corps de la requête'],
+			'statut vide' => [[['status' => ''] + $kept], 'Payment::status.missing', 'La propriété payments[0].status manque dans le corps de la requête'],
+			'neuve, sans statut' => [[$without($payment, 'status')], 'Payment::status.missing', 'La propriété payments[0].status manque dans le corps de la requête'],
+			'neuve, sans statut, après une entrée juste' => [[$kept, $without($payment, 'status')], 'Payment::status.missing', 'La propriété payments[1].status manque dans le corps de la requête'],
+			'neuve, sans statut ni montant' => [[$without($payment, 'status', 'amountIncludingVat')], 'Payment::status.missing', 'La propriété payments[0].status manque dans le corps de la requête'],
+			'sans montant' => [[$without($kept, 'amountIncludingVat')], 'Payment::amountIncludingVat.empty', 'Veuillez saisir un montant'],
+			'neuve, sans montant' => [[$without($payment, 'amountIncludingVat')], 'Payment::amountIncludingVat.empty', 'Veuillez saisir un montant'],
+			'neuve, montant à null' => [[['amountIncludingVat' => NULL] + $payment], 'Payment::amountIncludingVat.empty', 'Veuillez saisir un montant'],
+			'neuve, montant fait d\'un blanc' => [[['amountIncludingVat' => ' '] + $payment], 'Payment::amountIncludingVat.empty', 'Veuillez saisir un montant'],
+			'neuve, sans montant, après une entrée juste' => [[$kept, $without($payment, 'amountIncludingVat')], 'Payment::amountIncludingVat.empty', 'Veuillez saisir un montant'],
+			'neuve, non payée, après une entrée juste qui la rend payée' => [[$kept, $notPaid], 'Payment::amountIncludingVat.empty', 'Veuillez saisir un montant'],
+		] as $case => [$payments, $code, $message]) {
+
+			$this->assertEquals([400, [[$code, $message]]], $refuse($payments), $case);
+			$this->assertEquals($before, $this->readPayments($id), $case.' : la vente garde son règlement, son montant et sa date');
+
+		}
+
+		// Dit non payé, seul, un règlement n'a ni montant ni date à porter
+		$response = $update([['id' => $kept['id']] + $notPaid]);
+
+		$this->assertEquals([200, [[$kept['id'], \payment\Payment::NOT_PAID, NULL, NULL]]], [$response['status'], array_map(fn(array $payment): array => [$payment['id'], $payment['status'], $payment['amountIncludingVat'], $payment['paidAt']], $response['body']['payments'] ?? [])], 'un règlement dit non payé n\'a pas besoin de montant');
+
+		// Un montant de 0 se dit : la vente perd le règlement que la liste ne porte plus, et l'entrée à 0 n'en ajoute pas
+		foreach([0, 0.0, '0'] as $zero) {
+
+			$this->assertEquals(200, $update([$payment])['status']);
+
+			$response = $update([['amountIncludingVat' => $zero] + $payment]);
+
+			$this->assertEquals([200, []], [$response['status'], $response['body']['payments'] ?? NULL], 'une entrée neuve à 0 : '.json_encode($zero));
+
+		}
+
+		// Un règlement enregistré payé à 0 (`PaymentTransactionLib::updatePaid()` sur une vente à 0 €) ne s'efface pas sur un
+		// montant oublié
+		$this->assertEquals(200, $update([$payment])['status']);
+
+		// Écrit hors du Lib : l'API n'enregistre pas un règlement envoyé à 0
+		\payment\Payment::model()->whereSale($id)->update(['amountIncludingVat' => 0.0]);
+		\payment\PaymentTransactionLib::recalculate(SaleLib::getById($id));
+
+		$before = $this->readPayments($id);
+		$kept = ['id' => $before['payments'][0]['id'] ?? NULL] + $payment;
+
+		$this->assertEquals([1, 0.0, \payment\Payment::PAID], [count($before['payments']), $before['payments'][0]['amountIncludingVat'], $before['payments'][0]['status']], 'le décor : un règlement payé à 0');
+
+		foreach([
+			'payé à 0, sans montant' => $without($kept, 'amountIncludingVat'),
+			'payé à 0, montant à null' => ['amountIncludingVat' => NULL] + $kept,
+			'payé à 0, montant fait d\'un blanc' => ['amountIncludingVat' => ' '] + $kept,
+		] as $case => $entry) {
+
+			$this->assertEquals([400, [['Payment::amountIncludingVat.empty', 'Veuillez saisir un montant']]], $refuse([$entry]), $case);
+			$this->assertEquals($before, $this->readPayments($id), $case.' : le règlement reste');
+
+		}
+
+	}
+
+	/**
+	 * La liste relue par `GET` se renvoie telle quelle, et rien ne change : vente soldée, réglée en partie ou en deux fois, non
+	 * payée, refusée. Un règlement payé à 0 était supprimé, un règlement non payé perdait son montant, et une vente dont le
+	 * statut ne suit plus ses règlements en changeait, derrière un 200. À côté d'un règlement payé, le règlement non payé
+	 * était refusé (relevé le 2026-12-26).
+	 */
+	public function testUpdatePaymentsAcceptsTheListItReads(): void {
+
+		$create = $this->createSaleByApi(['productsList' => $this->getProductsList()]);
+
+		$id = $create['body']['id'];
+		$total = $create['body']['priceIncludingVat'];
+
+		$payment = [
+			'method' => \payment\MethodLib::getForManualPayment($this->eStructure, new Customer())->first()['id'],
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => $total,
+			'paidAt' => \Clock::date()
+		];
+
+		$update = fn(array $payments): array => $this->callApi('PATCH', 'sale/{id}/payments', body: ['payments' => $payments], get: ['id' => $id]);
+
+		$twice = [['amountIncludingVat' => 1.0] + $payment, ['amountIncludingVat' => $total - 1.0] + $payment];
+		$notPaid = ['status' => \payment\Payment::NOT_PAID, 'paidAt' => NULL];
+
+		foreach([
+			'soldée' => [Sale::PAID, [$payment], []],
+			'réglée en partie' => [Sale::PARTIAL_PAID, [['amountIncludingVat' => 1.0] + $payment], []],
+			'soldée en deux fois' => [Sale::PAID, $twice, []],
+			'non payée' => [Sale::NOT_PAID, [['method' => $payment['method'], 'status' => \payment\Payment::NOT_PAID]], []],
+			'refusée' => [Sale::FAILED, [$payment], [['status' => \payment\Payment::FAILED, 'paidAt' => NULL]]],
+			'payée à 0' => [Sale::NOT_PAID, [$payment], [['amountIncludingVat' => 0.0]]],
+			'non payée, avec un montant' => [Sale::NOT_PAID, [$payment], [$notPaid]],
+			'non payée, avec un montant, après un règlement payé' => [Sale::PARTIAL_PAID, $twice, [[], $notPaid]],
+			'non payée, sans montant, avant un règlement payé' => [Sale::PARTIAL_PAID, $twice, [['amountIncludingVat' => NULL] + $notPaid]],
+			'soldée, le mode renommé depuis' => [Sale::PAID, [$payment], [['methodName' => 'Ancien nom']]],
+		] as $case => [$paymentStatus, $payments, $recorded]) {
+
+			$this->assertEquals([200, 200], [$update([])['status'], $update($payments)['status']], $case.' : le décor');
+
+			// Écrits hors du Lib : l'API n'enregistre pas ces règlements, que la vente tient d'ailleurs
+			foreach(\payment\Payment::model()->whereSale($id)->sort(['id' => SORT_ASC])->getColumn('id') as $position => $idPayment) {
+				if(($recorded[$position] ?? []) !== []) {
+					\payment\Payment::model()->whereId($idPayment)->update($recorded[$position]);
+				}
+			}
+
+			\payment\PaymentTransactionLib::recalculate(SaleLib::getById($id));
+
+			$before = $this->readPayments($id);
+			$read = $this->callApi('GET', 'sale/{id}', get: ['id' => $id])['body']['payments'];
+
+			$this->assertEquals([$paymentStatus, count($payments)], [$before['paymentStatus'], count($read)], $case.' : l\'état de la vente');
+
+			$response = $update($read);
+
+			$this->assertEquals([200, $read], [$response['status'], $response['body']['payments'] ?? NULL], $case.' : '.json_encode($response['body'][0] ?? NULL));
+			$this->assertEquals($before, $this->readPayments($id), $case.' : rien ne change');
+
+		}
+
+		// Le statut enregistré ne suit plus le règlement : le recalcul le dirait payé
+		$this->assertEquals([200, 200], [$update([])['status'], $update([$payment])['status']]);
+		Sale::model()->whereId($id)->update(['paymentStatus' => Sale::PARTIAL_PAID]);
+
+		$before = $this->readPayments($id);
+		$response = $update($this->callApi('GET', 'sale/{id}', get: ['id' => $id])['body']['payments']);
+
+		$this->assertEquals([200, Sale::PARTIAL_PAID, $before], [$response['status'], $response['body']['paymentStatus'] ?? NULL, $this->readPayments($id)], 'le statut enregistré ne change pas non plus');
+
+	}
+
+	/**
+	 * Un règlement verrouillé ne se renvoie pas : la liste des autres, telle que `GET` la rend, ne change rien non plus. Le
+	 * règlement non payé à côté de lui était refusé, faute de date.
+	 */
+	public function testUpdatePaymentsKeepsTheOthersBesideALockedPayment(): void {
+
+		$create = $this->createSaleByApi(['productsList' => $this->getProductsList()]);
+
+		$id = $create['body']['id'];
+
+		$payment = [
+			'method' => \payment\MethodLib::getForManualPayment($this->eStructure, new Customer())->first()['id'],
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => 1.0,
+			'paidAt' => \Clock::date()
+		];
+
+		$update = fn(array $payments): array => $this->callApi('PATCH', 'sale/{id}/payments', body: ['payments' => $payments], get: ['id' => $id]);
+		$list = fn(): array => $this->callApi('GET', 'sale/{id}', get: ['id' => $id])['body']['payments'];
+
+		$this->assertEquals(200, $update([$payment, ['amountIncludingVat' => 2.0] + $payment])['status']);
+
+		[$idLocked, $idKept] = \payment\Payment::model()->whereSale($id)->sort(['id' => SORT_ASC])->getColumn('id');
+
+		\payment\Payment::model()->whereId($idKept)->update(['status' => \payment\Payment::NOT_PAID, 'paidAt' => NULL]);
+		\payment\PaymentLib::lock(new \payment\Payment(['id' => $idLocked]));
+		\payment\PaymentTransactionLib::recalculate(SaleLib::getById($id));
+
+		$before = $this->readPayments($id);
+		$read = $list();
+
+		$this->assertEquals([[$idLocked, TRUE], [$idKept, FALSE]], array_map(fn(array $payment): array => [$payment['id'], $payment['locked']], $read), 'le décor : un règlement verrouillé, un règlement non payé');
+
+		$response = $update([$read[1]]);
+
+		$this->assertEquals([200, $read], [$response['status'], $response['body']['payments'] ?? NULL], json_encode($response['body'][0] ?? NULL));
+		$this->assertEquals($before, $this->readPayments($id), 'les deux règlements restent, le montant du second compris');
+
+		$response = $update($read);
+
+		$this->assertEquals([400, ['Payment::notUpdatable']], [$response['status'], array_column($response['body'], 'code')], 'renvoyé, le règlement verrouillé est refusé comme avant');
+		$this->assertEquals($before, $this->readPayments($id));
+
+	}
+
+	/** Un règlement payé à 0, renvoyé tel quel, reste quand la liste ajoute un règlement à côté de lui : il était supprimé. */
+	public function testUpdatePaymentsKeepsAZeroPaymentBesideANewOne(): void {
+
+		$id = $this->createSaleByApi(['productsList' => $this->getProductsList()])['body']['id'];
+
+		$payment = [
+			'method' => \payment\MethodLib::getForManualPayment($this->eStructure, new Customer())->first()['id'],
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => 1.0,
+			'paidAt' => \Clock::date()
+		];
+
+		$update = fn(array $payments): array => $this->callApi('PATCH', 'sale/{id}/payments', body: ['payments' => $payments], get: ['id' => $id]);
+
+		$this->assertEquals(200, $update([$payment])['status']);
+
+		// Écrit hors du Lib : l'API n'enregistre pas un règlement neuf envoyé à 0
+		\payment\Payment::model()->whereSale($id)->update(['amountIncludingVat' => 0.0]);
+
+		$read = $this->callApi('GET', 'sale/{id}', get: ['id' => $id])['body']['payments'];
+
+		$this->assertEquals([0.0], array_column($read, 'amountIncludingVat'), 'le décor : un règlement payé à 0');
+
+		$response = $update([...$read, $payment, ['amountIncludingVat' => 0] + $payment]);
+
+		$this->assertEquals([200, $read[0]], [$response['status'], $response['body']['payments'][0] ?? NULL], json_encode($response['body'][0] ?? NULL));
+		$this->assertEquals([0.0, 1.0], array_column($this->readPayments($id)['payments'], 'amountIncludingVat'), 'le règlement à 0 reste, le nouveau s\'ajoute, l\'entrée neuve à 0 non');
+
+	}
+
+	/** À côté d'un règlement neuf, un règlement à 0 qui change, ou qui n'est pas payé, se supprime sans faire refuser le neuf. */
+	public function testUpdatePaymentsDropsAnotherZeroPaymentBesideANewOne(): void {
+
+		$id = $this->createSaleByApi(['productsList' => $this->getProductsList()])['body']['id'];
+
+		[$method, $other] = array_values(\payment\MethodLib::getForManualPayment($this->eStructure, new Customer())->getIds());
+
+		$payment = [
+			'method' => $method,
+			'status' => \payment\Payment::PAID,
+			'amountIncludingVat' => 1.0,
+			'paidAt' => \Clock::date()
+		];
+
+		$update = fn(array $payments): array => $this->callApi('PATCH', 'sale/{id}/payments', body: ['payments' => $payments], get: ['id' => $id]);
+
+		foreach([
+			'payé, renvoyé sans date' => [[], ['paidAt' => NULL]],
+			'payé, renvoyé avec un autre mode' => [[], ['method' => $other]],
+			'non payé, renvoyé tel quel' => [['status' => \payment\Payment::NOT_PAID, 'paidAt' => NULL], []],
+		] as $case => [$recorded, $values]) {
+
+			$this->assertEquals([200, 200], [$update([])['status'], $update([$payment])['status']], $case.' : le décor');
+
+			// Écrit hors du Lib : l'API n'enregistre pas un règlement neuf envoyé à 0
+			\payment\Payment::model()->whereSale($id)->update($recorded + ['amountIncludingVat' => 0.0]);
+
+			$read = $this->callApi('GET', 'sale/{id}', get: ['id' => $id])['body']['payments'];
+
+			$this->assertEquals([0.0], array_column($read, 'amountIncludingVat'), $case.' : le décor');
+
+			$response = $update([$values + $read[0], $payment]);
+
+			$this->assertEquals([200, [1.0]], [$response['status'], array_column($this->readPayments($id)['payments'], 'amountIncludingVat')], $case.' : '.json_encode($response['body'][0] ?? NULL));
+
+		}
+
+	}
+
+	/** Les règlements d'une vente et ce qu'elle en dit, lus en base. */
+	private function readPayments(int $id): array {
+
+		$eSale = SaleLib::getById($id);
+
+		return [
+			'payments' => \payment\Payment::model()
+				->select(['id', 'methodName', 'status', 'amountIncludingVat', 'paidAt'])
+				->whereSale($id)
+				->sort(['id' => SORT_ASC])
+				->getCollection()
+				->makeArray(fn(\payment\Payment $e) => $e->getArrayCopy()),
+			'paymentStatus' => $eSale['paymentStatus'],
+			'paymentAmount' => $eSale['paymentAmount'],
+		];
+
+	}
+
+	/**
+	 * Le refus d'une entrée la nomme sans recopier en entier ce que le client a écrit : sa clé, et sa position quand
+	 * `payments` est un objet au lieu d'une liste (`dev/test/ApiErrorExcerpt`).
+	 */
+	public function testUpdatePaymentsExcerptsItsNames(): void {
+
+		$id = $this->createSaleByApi(['productsList' => $this->getProductsList()])['body']['id'];
+
+		$unknown = ['id' => (int)\Filter::MAX_INT32];
+
+		foreach(['sans accent' => str_repeat('a', 1000000), 'accentué' => str_repeat('é', 500000), 'accentué, décalé d\'un octet' => 'a'.str_repeat('é', 500000)] as $case => $name) {
+
+			foreach([
+				'clé' => [[[$name => 1]], 'property_unknown', 'payments[0].'],
+				'position, clé inconnue' => [[$name => ['ID' => 1]], 'property_unknown', 'payments['],
+				'position, id inconnu' => [[$name => $unknown], 'Payment::payments.unknown', 'payments['],
+				'position, id répété' => [['0' => $unknown, $name => $unknown], 'Payment::payments.repeated', 'payments['],
+			] as $place => [$payments, $code, $start]) {
+
+				$response = $this->callApi('PATCH', 'sale/{id}/payments', body: ['payments' => $payments], get: ['id' => $id]);
+
+				$label = $place.', '.$case;
+				$size = strlen(\JsonView::formatArray($response['body']));
+
+				$this->assertEquals([400, $code], [$response['status'], $response['body'][0]['code'] ?? NULL], $label);
+				$this->assertTrue($size > 0 and $size < 1000, $label.' : la réponse pèse '.$size.' octets');
+				$this->assertTrue(str_contains($response['body'][0]['message'] ?? '', $start.mb_substr($name, 0, 50)), $label.' : le début du nom se lit, « '.mb_substr($response['body'][0]['message'] ?? '', 0, 200).' »');
+
+			}
+
+		}
+
+	}
+
 	/** Un règlement daté du futur n'a pas eu lieu. */
 	public function testUpdatePaymentsRejectsFuturePaidAt(): void {
 
@@ -1853,8 +2576,7 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$create = $this->createSaleByApi(['productsList' => $this->getProductsList()]);
 
-		// Une vente neuve n'a pas de statut de règlement : il n'apparaît qu'au premier règlement posé
-		$this->assertEquals(NULL, $create['body']['paymentStatus']);
+		$this->assertEquals(Sale::NOT_PAID, $create['body']['paymentStatus'], 'une vente neuve, sans aucun règlement, se lit non payée');
 
 		$response = $this->callApi('PATCH', 'sale/{id}/neverPaid', body: [], get: ['id' => $create['body']['id']]);
 
@@ -1926,6 +2648,7 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('accept_never_paid', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH sale/{id}/neverPaid']['precondition']['accept_never_paid'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -1941,6 +2664,8 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 		$response = $this->callApi('PATCH', 'sale/{id}/neverPaid', body: [], get: ['id' => $id]);
 
 		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('accept_never_paid', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['PATCH sale/{id}/neverPaid']['precondition']['accept_never_paid'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -1973,6 +2698,41 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 			->get();
 
 		$this->assertEquals($id, $ePdf['sale']['id']);
+
+	}
+
+	/**
+	 * La référence publie `deliveryNoteDate` nullable : absente ou nulle, le bon prend la date de livraison, et une date
+	 * écrite reste celle du bon. Chaque cas suit une date écrite, pour qu'une date gardée se distingue de celle de la
+	 * livraison.
+	 */
+	public function testGenerateDeliveryNoteDateDefault(): void {
+
+		$create = $this->createSaleByApi([
+			'customer' => $this->createCustomer(Customer::PRO),
+			'preparationStatus' => Sale::CONFIRMED,
+			'productsList' => $this->getProductsList()
+		]);
+
+		$id = $create['body']['id'];
+
+		$deliveredAt = Sale::model()->whereId($id)->getValue('deliveredAt');
+
+		$this->assertDiffer('2026-01-15', $deliveredAt, 'la date écrite diffère de celle de la livraison');
+
+		foreach([
+			[['deliveryNoteDate' => '2026-01-15'], '2026-01-15', 'écrite'],
+			[['deliveryNoteDate' => NULL], $deliveredAt, 'nulle'],
+			[['deliveryNoteDate' => '2026-01-15'], '2026-01-15', 'écrite de nouveau'],
+			[[], $deliveredAt, 'absente']
+		] as [$body, $expected, $case]) {
+
+			$response = $this->callApi('PATCH', 'sale/{id}/deliveryNote', body: $body, get: ['id' => $id]);
+
+			$this->assertEquals(200, $response['status'], $case.' : '.json_encode($response['body']));
+			$this->assertEquals($expected, Sale::model()->whereId($id)->getValue('deliveryNoteDate'), $case);
+
+		}
 
 	}
 
@@ -2127,7 +2887,17 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$id = $create['body']['id'];
 
-		$this->callApi('PATCH', 'sale/{id}/orderForm', body: [], get: ['id' => $id]);
+		$first = $this->callApi('PATCH', 'sale/{id}/orderForm', body: [], get: ['id' => $id]);
+
+		$this->assertEquals(200, $first['status']);
+
+		// Les deux versions rendraient la même page vide : la première reçoit un autre contenu, qui les départage
+		Pdf::model()
+			->whereId($first['body']['id'])
+			->update([
+				'content' => PdfLib::generateDocument('%PDF-1.4 première version')
+			]);
+
 		$generate = $this->callApi('PATCH', 'sale/{id}/orderForm', body: [], get: ['id' => $id]);
 
 		$this->assertEquals(200, $generate['status']);
@@ -2152,6 +2922,24 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $response['status']);
 		$this->assertEquals('no_document', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['GET sale/{id}/deliveryNote']['precondition']['no_document'], $response['body'][0]['message'] ?? NULL);
+
+	}
+
+	/** Un bon de commande jamais généré ne se télécharge pas. */
+	public function testDownloadOrderFormRequiresDocument(): void {
+
+		$create = $this->createSaleByApi([
+			'customer' => $this->createCustomer(Customer::PRO),
+			'preparationStatus' => Sale::CONFIRMED,
+			'productsList' => $this->getProductsList()
+		]);
+
+		$response = $this->callApi('GET', 'sale/{id}/orderForm', get: ['id' => $create['body']['id']]);
+
+		$this->assertEquals(412, $response['status']);
+		$this->assertEquals('no_document', $response['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['GET sale/{id}/orderForm']['precondition']['no_document'], $response['body'][0]['message'] ?? NULL);
 
 	}
 
@@ -2256,6 +3044,7 @@ class SaleApiTest extends \catalog\CatalogFixtureTest {
 
 		$this->assertEquals(412, $delete['status']);
 		$this->assertEquals('accept_delete', $delete['body'][0]['code'] ?? NULL);
+		$this->assertEquals(DevObserverUi::apiRoutes()['DELETE sale/{id}']['precondition']['accept_delete'], $delete['body'][0]['message'] ?? NULL);
 
 		$reread = $this->callApi('GET', 'sale/{id}', get: ['id' => $id]);
 

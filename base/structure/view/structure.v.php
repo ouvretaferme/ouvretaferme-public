@@ -50,7 +50,7 @@ new AdaptativeView('updateProfile', function($data, DynamicTemplate $t) {
 		create: '<a href="'.\structure\StructureUi::urlStructureProfileEdit($data->e).'" class="btn btn-secondary">'.\Asset::icon('pencil-fill').' '.s("Modifier le profil").'</a>'
 	);
 
-	echo new \structure\StructureUi()->updateProfile($data->e, $data->eSystem, $data->cProduction, $data->properties);
+	echo new \structure\StructureUi()->updateProfile($data->e, $data->eSystem, $data->cProduction, $data->properties, $data->networks);
 
 });
 
@@ -92,7 +92,7 @@ new AdaptativeView('update', function($data, DynamicTemplate $t) {
 	if($data->e->isAmap() or $data->e->isCommunity()) {
 		$t->title = \structure\StructureUi::getSettingsGeneralName($data->e);
 	} else {
-		$t->title = s("Le paramétrage de {value}", $data->e['name']);
+		$t->title = s("Paramétrage · {value}", $data->e['name']);
 	}
 
 	// Le profil d'une AMAP s'ouvre depuis sa page Paramètres, et y ramène.

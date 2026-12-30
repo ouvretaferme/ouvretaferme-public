@@ -137,7 +137,7 @@ class SeriesLib extends SeriesCrud {
 							->whereSeries($e)
 							->delegateCollection('cultivation')
 					])
-					->sort(['startWeek' => SORT_ASC])
+					->sort(['startWeek' => SORT_ASC, 'id' => SORT_ASC])
 					->delegateCollection('series')
 			])
 			->get($e);
@@ -154,6 +154,7 @@ class SeriesLib extends SeriesCrud {
 
 		$e['cCultivation'] = CultivationLib::getBySeries($e);
 		$e['cTask'] = TaskLib::getBySeries($e);
+		\work\ToolLib::fillRemovals($eStructure, $e['cTask']);
 		$e['cPlace'] = PlaceLib::getByElement($e);
 
 		$formats = PlaceLib::getBedFormats($e, $e['cPlace']);
@@ -190,6 +191,10 @@ class SeriesLib extends SeriesCrud {
 		// Les variétés d'une culture mènent à leur fiche dans la bibliothèque, qui s'ouvre à qui gère une structure de
 		// légumes et ne décrit que les espèces de `\plant\CommunityLib::getPlantReference()`.
 		$cPlantLibrary = $eStructure->assertIntelligenceVegetable() ? \plant\CommunityLib::getPlantReference() : new \Collection();
+
+		// La série appartient à la structure de la page, que les appelants valident avant la fiche : la fiche la porte
+		// lue entière, et l'adresse de la bibliothèque y lit le type (`\plant\CommunityUi::urlLibrary()`).
+		$e['structure'] = $eStructure;
 
 		foreach($e['cCultivation'] as $eCultivation) {
 			$eCultivation['libraryOpened'] = (
@@ -327,6 +332,8 @@ class SeriesLib extends SeriesCrud {
 				}
 
 				$eCultivation['cTask'] = $cTask;
+
+				self::fillStart($eCultivation);
 
 			}
 		}
@@ -601,8 +608,10 @@ class SeriesLib extends SeriesCrud {
 	 * l'import et le bac à sable gardent la période, les mois et les semaines.
 	 * `$startRequired` refuse une production sans sa semaine de semis direct ou de plantation : le formulaire en déduit
 	 * la saison de la série. L'API, l'import et le bac à sable n'ont pas de frise, ils l'acceptent encore.
+	 * `$cultivationsOrigin` est l'origine des cultures et de la durée de vie : `api` refuse celles de leurs valeurs que la
+	 * série ne garde pas. Elle se passe à part de `$origin`, qui vaudrait aussi pour les largeurs que la route compose.
 	 */
-	public static function prepareCreate(array $input, \structure\Structure $eStructure = new \structure\Structure(), bool $harvestFromInput = FALSE, bool $harvestFromForm = FALSE, bool $startRequired = FALSE, ?string $origin = NULL): array {
+	public static function prepareCreate(array $input, \structure\Structure $eStructure = new \structure\Structure(), bool $harvestFromInput = FALSE, bool $harvestFromForm = FALSE, bool $startRequired = FALSE, ?string $origin = NULL, ?string $cultivationsOrigin = NULL): array {
 
 		if($eStructure->empty()) {
 			$eStructure = \structure\StructureLib::getById($input['structure'] ?? NULL)->validate('canManage');
@@ -681,9 +690,11 @@ class SeriesLib extends SeriesCrud {
 				$eCultivation['crop'] = new \sequence\Crop();
 			}
 
-			$eCultivation->buildIndex(['plant', 'varietiesUnit', 'varietiesTool', 'varieties'], $input, $index);
+			$eCultivation->buildIndex(['plant', 'varietiesUnit', 'varietiesTool', 'varieties'], $input, $index, new \PropertyList('create', $cultivationsOrigin));
 
-			$properties = ['distance', 'density', 'rows', 'plantSpacing', 'rowSpacing', 'stagger', 'seedling', 'seedlingSeeds', 'yieldExpected', 'mainUnit', 'actions', 'actionsTools'];
+			// Le poids d'une pièce et celui d'une botte ne viennent que de l'API : le formulaire ne les propose qu'après une
+			// récolte (CultivationUi::getYieldExpectedField())
+			$properties = ['distance', 'density', 'rows', 'plantSpacing', 'rowSpacing', 'stagger', 'seedling', 'seedlingSeeds', 'yieldExpected', 'mainUnit', 'unitWeight', 'bunchWeight', 'actions', 'actionsTools'];
 
 			$harvest = ($eSeries['sequence']->empty() or $harvestFromInput);
 
@@ -691,7 +702,7 @@ class SeriesLib extends SeriesCrud {
 				$properties = array_merge($properties, ['harvestPeriodExpected', 'harvestMonthsExpected', 'harvestWeeksExpected']);
 			}
 
-			$eCultivation->buildIndex($properties, $input, $index);
+			$eCultivation->buildIndex($properties, $input, $index, new \PropertyList('create', $cultivationsOrigin));
 
 			if($harvest and $harvestFromForm) {
 				self::buildHarvestFromForm($eCultivation, $input, $index);
@@ -705,8 +716,9 @@ class SeriesLib extends SeriesCrud {
 
 		$eSeries['plants'] = $cCultivation->count();
 
-		// Le cycle est connu, on vérifie la durée de vie de la culture si c'est une pérenne
-		$eSeries->build(['perennialLifetime'], $input);
+		// Le cycle est connu, on vérifie la durée de vie de la culture si c'est une pérenne. Quand un itinéraire fixe le
+		// cycle, l'appelant n'a pas choisi une série annuelle et sa durée de vie n'est pas jugée
+		$eSeries->build(['perennialLifetime'], $input, new \PropertyList('create', $eSeries['sequence']->empty() ? $cultivationsOrigin : NULL));
 
 		if($fw->ko()) {
 			return [];
@@ -1168,7 +1180,7 @@ class SeriesLib extends SeriesCrud {
 
 	}
 
-	private static function shiftWeeks(array $weeks, int $seasonInterval, int $taskInterval): array {
+	public static function shiftWeeks(array $weeks, int $seasonInterval, int $taskInterval): array {
 
 		return array_map(
 			fn(string $week) => toWeek(strtotime($week.' '.($seasonInterval < 0 ? '' : '+').$seasonInterval.' YEAR '.($taskInterval < 0 ? '' : '+').$taskInterval.' WEEK')),
@@ -1179,9 +1191,11 @@ class SeriesLib extends SeriesCrud {
 
 	/**
 	 * La récolte attendue d'une culture copiée `$seasonInterval` saisons et `$taskInterval` semaines plus loin, que
-	 * Dupliquer écrit (`duplicateOne()`) et que la reprise des séries annuelles montre (`fillImportAnnualCopy()`).
+	 * Dupliquer écrit (`duplicateOne()`), que la reprise des séries annuelles montre (`fillImportAnnualCopy()`), que
+	 * reçoit la saison suivante d'une pérenne sans itinéraire (`buildDuplicateCultivations()`), et qu'emporte la copie
+	 * d'un plan vers une autre ferme (`CsvLib::getExportCultivations()`).
 	 */
-	private static function shiftHarvestExpected(Cultivation $eCultivation, int $seasonInterval, int $taskInterval): void {
+	public static function shiftHarvestExpected(Cultivation $eCultivation, int $seasonInterval, int $taskInterval): void {
 
 		switch($eCultivation['harvestPeriodExpected']) {
 
@@ -1396,6 +1410,9 @@ class SeriesLib extends SeriesCrud {
 				$eCultivation['harvestMonthsExpected'] = $eCultivationNew['harvestMonthsExpected'];
 				$eCultivation['harvestWeeksExpected'] = $eCultivationNew['harvestWeeksExpected'];
 				$eCultivation['yieldExpected'] = $eCultivationNew['yieldExpected'];
+				// La suite d'une pérenne est déjà implantée
+				$eCultivation['seeds'] = NULL;
+				$eCultivation['youngPlants'] = NULL;
 				$eCultivation['harvestWeeks'] = NULL;
 				$eCultivation['harvestedByWeek'] = [];
 
@@ -1406,33 +1423,46 @@ class SeriesLib extends SeriesCrud {
 					($eTask['cultivation']->empty() or $eTask['cultivation']['plant']->is($eCultivationNew['plant']))
 				));
 
-				// L'implantation, que l'écriture recalcule ensuite sur ses interventions (`recalculate()`, puis
-				// `\sequence\SequenceLib::doRecalculate()`) : la première plantation ou le premier semis direct, en semaine
-				// de la saison, une semaine d'une autre année comptant cent de plus par année d'écart
-				$eCultivation['startWeek'] = NULL;
-				$eCultivation['startAction'] = NULL;
-
 				foreach($eCultivation['cTask'] as $eTask) {
-
 					$eTask['doneWeek'] = NULL;
-
-					if(in_array($eTask['action']['fqn'], [ACTION_PLANTATION, ACTION_SEMIS_DIRECT])) {
-
-						$week = (int)substr($eTask['plannedWeek'], 6, 2) + ((int)substr($eTask['plannedWeek'], 0, 4) - $eSeriesNew['season']) * 100;
-
-						if($eCultivation['startWeek'] === NULL or $week < $eCultivation['startWeek']) {
-							$eCultivation['startWeek'] = $week;
-							$eCultivation['startAction'] = match($eTask['action']['fqn']) {
-								ACTION_PLANTATION => Cultivation::PLANTING,
-								ACTION_SEMIS_DIRECT => Cultivation::SOWING
-							};
-						}
-
-					}
-
 				}
 
+				self::fillStart($eCultivation);
+
 			}
+		}
+
+	}
+
+	/**
+	 * L'implantation d'une culture montrée avant d'être écrite, que l'écriture recalcule sur ses interventions
+	 * (`recalculate()`, puis `\sequence\SequenceLib::doRecalculate()`) : la première plantation ou le premier semis
+	 * direct, en semaine de la saison, une semaine d'une autre année comptant cent de plus par année d'écart.
+	 */
+	private static function fillStart(Cultivation $eCultivation): void {
+
+		$eCultivation['startWeek'] = NULL;
+		$eCultivation['startAction'] = NULL;
+
+		foreach($eCultivation['cTask'] as $eTask) {
+
+			if(
+				$eTask['plannedWeek'] === NULL or
+				in_array($eTask['action']['fqn'], [ACTION_PLANTATION, ACTION_SEMIS_DIRECT], TRUE) === FALSE
+			) {
+				continue;
+			}
+
+			$week = week_number($eTask['plannedWeek']) + (week_year($eTask['plannedWeek']) - $eCultivation['season']) * 100;
+
+			if($eCultivation['startWeek'] === NULL or $week < $eCultivation['startWeek']) {
+				$eCultivation['startWeek'] = $week;
+				$eCultivation['startAction'] = match($eTask['action']['fqn']) {
+					ACTION_PLANTATION => Cultivation::PLANTING,
+					ACTION_SEMIS_DIRECT => Cultivation::SOWING
+				};
+			}
+
 		}
 
 	}
@@ -1576,6 +1606,8 @@ class SeriesLib extends SeriesCrud {
 
 		foreach($cCultivation as $eCultivation) {
 
+			$seasonInterval = $eSeriesNew['season'] - $eCultivation['season'];
+
 			$eCultivation['series'] = $eSeriesNew;
 			$eCultivation['season'] = $eSeriesNew['season'];
 
@@ -1595,6 +1627,8 @@ class SeriesLib extends SeriesCrud {
 					$eCultivation['harvestWeeksExpected'] = NULL;
 				}
 
+			} else {
+				self::shiftHarvestExpected($eCultivation, $seasonInterval, 0);
 			}
 
 		}
@@ -1622,6 +1656,8 @@ class SeriesLib extends SeriesCrud {
 			? \hr\PresenceLib::getBetween($eSeriesNew['structure'], '1970-01-01', NULL)
 			: new \Collection();
 
+		$cRepeat = self::duplicateRepeats($cTask, $eSeriesNew, $cCultivation, $seasonInterval, $taskInterval);
+
 		// Copie des tâches
 		foreach($cTask as $eTask) {
 
@@ -1633,6 +1669,10 @@ class SeriesLib extends SeriesCrud {
 				$eTask['cultivation'] = $cCultivation[$eTask['cultivation']['id']];
 			}
 
+			if($eTask['repeat']->notEmpty()) {
+				$eTask['repeat'] = $cRepeat[$eTask['repeat']['id']];
+			}
+
 			$eTask['time'] = NULL;
 			$eTask['timesheetStart'] = NULL;
 			$eTask['timesheetStop'] = NULL;
@@ -1642,22 +1682,22 @@ class SeriesLib extends SeriesCrud {
 				$taskInterval !== 0
 			) {
 
+				if($eTask['plannedDate'] !== NULL) {
+					$eTask['plannedDate'] = date('Y-m-d', strtotime($eTask['plannedDate'].' '.($seasonInterval < 0 ? '' : '+').$seasonInterval.' YEAR '.($taskInterval < 0 ? '' : '+').$taskInterval.' WEEK'));
+				}
+
 				if($eTask['plannedWeek'] !== NULL) {
 
-					$week = toWeek(strtotime($eTask['plannedWeek'].' '.($seasonInterval < 0 ? '' : '+').$seasonInterval.' YEAR '.($taskInterval < 0 ? '' : '+').$taskInterval.' WEEK'));
+					// Un dimanche tombe un lundi l'année d'après : la semaine suit la date, qui a changé de semaine
+					$week = ($eTask['plannedDate'] !== NULL)
+						? toWeek(strtotime($eTask['plannedDate']))
+						: self::shiftWeeks([$eTask['plannedWeek']], $seasonInterval, $taskInterval)[0];
 					$eTask['plannedWeek'] = $week;
 
 					$eTask['plannedUsers'] = array_values(array_filter(
 						$eTask['plannedUsers'],
 						fn(int $user) => ($ccPresence->offsetExists($user) and \hr\Presence::isWeekPresent($ccPresence[$user], $week)->notEmpty())
 					));
-
-				}
-
-				if($eTask['plannedDate'] !== NULL) {
-
-					$week = date('Y-m-d', strtotime($eTask['plannedDate'].' '.($seasonInterval < 0 ? '' : '+').$seasonInterval.' YEAR '.($taskInterval < 0 ? '' : '+').$taskInterval.' WEEK'));
-					$eTask['plannedDate'] = $week;
 
 				}
 
@@ -1677,12 +1717,81 @@ class SeriesLib extends SeriesCrud {
 
 	}
 
+	/**
+	 * Les répétitions des interventions copiées, refaites pour la copie et indexées par celles d'origine. Partagée, une
+	 * répétition supprimerait dans l'autre série « cette intervention et toutes les suivantes », et y afficherait sa fin.
+	 */
+	private static function duplicateRepeats(\Collection $cTask, Series $eSeriesNew, \Collection $cCultivation, int $seasonInterval, int $taskInterval): \Collection {
+
+		// La culture se lit sur l'intervention : la répétition d'une série elle-même copiée peut citer celle d'origine
+		$cultivations = [];
+
+		foreach($cTask as $eTask) {
+			if($eTask['repeat']->notEmpty()) {
+				$cultivations[$eTask['repeat']['id']] ??= $eTask['cultivation'];
+			}
+		}
+
+		if($cultivations === []) {
+			return new \Collection();
+		}
+
+		$cRepeat = Repeat::model()
+			->select(array_diff(Repeat::model()->getProperties(), ['createdAt', 'createdBy']))
+			->whereId('IN', array_keys($cultivations))
+			->getCollection(index: 'id');
+
+		$interval = ($seasonInterval < 0 ? '' : '+').$seasonInterval.' YEAR '.($taskInterval < 0 ? '' : '+').$taskInterval.' WEEK';
+
+		foreach($cRepeat as $repeatId => $eRepeat) {
+
+			$eCultivation = $cultivations[$repeatId];
+
+			$eRepeat['id'] = NULL;
+			$eRepeat['series'] = $eSeriesNew;
+			$eRepeat['season'] = $eSeriesNew['season'];
+			$eRepeat['cultivation'] = $eCultivation->notEmpty() ? $cCultivation[$eCultivation['id']] : new Cultivation();
+
+			// Une intervention copiée à une autre semaine repart à faire
+			if($seasonInterval !== 0 or $taskInterval !== 0) {
+				$eRepeat['status'] = Repeat::TODO;
+			}
+
+			foreach(['start', 'current'] as $property) {
+				if($eRepeat[$property] !== NULL) {
+					$eRepeat[$property] = date('Y-m-d', strtotime($eRepeat[$property].' '.$interval));
+				}
+			}
+
+			if($eRepeat['stop'] !== NULL) {
+				$eRepeat['stop'] = self::shiftWeeks([$eRepeat['stop']], $seasonInterval, $taskInterval)[0];
+			}
+
+			$eRepeat['discrete'] = self::shiftWeeks($eRepeat['discrete'], $seasonInterval, $taskInterval);
+
+			RepeatLib::create($eRepeat);
+
+		}
+
+		return $cRepeat;
+
+	}
+
 	private static function duplicatePlaces(Series $eSeries, Series $eSeriesNew): void {
 
-		$cPlace =  Place::model()
-			->select(['structure', 'season', 'zone', 'plot', 'bed', 'length', 'width', 'area'])
+		$cPlaceAll = Place::model()
+			->select(['structure', 'season', 'zone', 'plot', 'bed' => ['width', 'status'], 'length', 'width', 'area'])
 			->whereSeries($eSeries)
 			->getCollection();
+
+		// Une planche supprimée garde les emplacements de ses séries pour l'historique (`BedLib::delete()`), et aucun
+		// geste n'en pose de nouveau dessus : la copie ne la reprend pas, et sa surface se recalcule sans elle.
+		$cPlace = $cPlaceAll->find(fn(Place $ePlace) => $ePlace['bed']['status'] === \map\Bed::ACTIVE);
+
+		if($cPlace->count() < $cPlaceAll->count()) {
+			PlaceLib::recalculateMetadata($eSeriesNew, $cPlace);
+			PlaceLib::updateMetadata($eSeriesNew);
+		}
 
 		if($cPlace->empty()) {
 			return;
@@ -1902,7 +2011,7 @@ class SeriesLib extends SeriesCrud {
 
 		if(
 			$e['use'] === Series::BED and
-			array_intersect(['lengthTarget', 'areaTarget', 'bedWidth'], $properties) !== []
+			array_intersect(['lengthTarget', 'areaTarget', 'bedWidth', 'alleyWidth'], $properties) !== []
 		) {
 			if($e['lengthTarget'] !== NULL) {
 				$e['areaTarget'] = round($e['lengthTarget'] * ($e['bedWidth'] + $e['alleyWidth'] ?? 0) / 100);
@@ -2151,6 +2260,9 @@ class SeriesLib extends SeriesCrud {
 	 * d'une série (`getSheet()`). Les séries sont celles de la saison et celles des saisons voisines qui tiennent déjà ou
 	 * encore leur planche cette année-là (`getSceneSeriesModel()`). La place d'une série sur sa planche est celle de
 	 * `Series::getBedDates()`, sur sa propre saison.
+	 *
+	 * `cSlice` porte les variétés de ces séries avec leurs tags et leur variété de référence, hors du format de la scène, qui n'en porte
+	 * que le nom.
 	 */
 	public static function getForScene(\structure\Structure $eStructure, int $season, array $bedIds): array {
 
@@ -2162,9 +2274,13 @@ class SeriesLib extends SeriesCrud {
 			->whereBed('IN', $bedIds)
 			->getCollection();
 
+		$seriesIds = array_values(array_unique($cPlace->getColumnCollection('series')->getIds()));
+		$cSlice = self::getSlicesForScene($eStructure, $seriesIds);
+
 		return [
 			'places' => self::getPlacesForScene($cPlace),
-			'series' => self::getSeriesForScene($eStructure, array_values(array_unique($cPlace->getColumnCollection('series')->getIds())))
+			'series' => self::getSeriesForScene($eStructure, $seriesIds, $cSlice),
+			'cSlice' => $cSlice
 		];
 
 	}
@@ -2216,12 +2332,26 @@ class SeriesLib extends SeriesCrud {
 
 	}
 
+	private static function getSlicesForScene(\structure\Structure $eStructure, array $seriesIds): \Collection {
+
+		return Slice::model()
+			->select([
+				'cultivation',
+				'variety' => ['name', 'reference', 'tags']
+			])
+			->whereStructure($eStructure)
+			->whereSeries('IN', $seriesIds)
+			->getCollection();
+
+	}
+
 	/**
 	 * Les séries `$seriesIds` avec leurs cultures, au format de `getForScene()`. `weights` porte, par unité, le poids en kg
 	 * d'une botte ou d'une pièce d'une culture vendue au kg : c'est la conversion de `yieldByUnit` (`Cultivation.e.php`),
-	 * que le script applique aux récoltes du jour montré sans en reprendre la règle.
+	 * que le script applique aux récoltes du jour montré sans en reprendre la règle. `plantCycle` est le cycle de l'espèce, que
+	 * celui de la série ne dit pas : une laitue peut être associée à des fraisiers.
 	 */
-	private static function getSeriesForScene(\structure\Structure $eStructure, array $seriesIds): array {
+	private static function getSeriesForScene(\structure\Structure $eStructure, array $seriesIds, \Collection $cSlice): array {
 
 		$cSeries = Series::model()
 			->select(['id', 'name', 'season', 'area', 'cycle', 'status', 'bedStartCalculated', 'bedStopCalculated', 'perennialSeason', 'perennialLifetime'])
@@ -2233,20 +2363,13 @@ class SeriesLib extends SeriesCrud {
 			->select([
 				'id', 'series', 'startWeek', 'startAction', 'harvested', 'mainUnit', 'bunchWeight', 'unitWeight',
 				'harvestWeeks', 'harvestWeeksExpected',
-				'plant' => ['name', 'fqn', 'color']
+				'plant' => ['name', 'fqn', 'color', 'cycle']
 			])
 			->whereStructure($eStructure)
 			->whereSeries('IN', $seriesIds)
-			->sort(['startWeek' => SORT_ASC])
-			->getCollection();
-
-		$cSlice = Slice::model()
-			->select([
-				'cultivation',
-				'variety' => ['name']
-			])
-			->whereStructure($eStructure)
-			->whereSeries('IN', $seriesIds)
+			// La scène donne à la série la couleur et l'espèce de la première culture qu'elle sait dessiner : à semaine égale, l'identifiant
+			// fixe l'ordre
+			->sort(['startWeek' => SORT_ASC, 'id' => SORT_ASC])
 			->getCollection();
 
 		$varieties = [];
@@ -2278,6 +2401,7 @@ class SeriesLib extends SeriesCrud {
 				'fqn' => $eCultivation['plant']['fqn'],
 				'plant' => $eCultivation['plant']['name'],
 				'color' => $eCultivation['plant']['color'],
+				'plantCycle' => $eCultivation['plant']['cycle'],
 				'varieties' => array_values($varieties[$eCultivation['id']] ?? []),
 				'startAction' => $eCultivation['startAction'],
 				'harvested' => $eCultivation['harvested'],
@@ -2361,7 +2485,7 @@ class SeriesLib extends SeriesCrud {
 			'plots' => array_values($plots),
 			'beds' => $beds,
 			'places' => self::getPlacesForScene($cPlace),
-			'series' => self::getSeriesForScene($eStructure, [$eSeries['id']]),
+			'series' => self::getSeriesForScene($eStructure, [$eSeries['id']], self::getSlicesForScene($eStructure, [$eSeries['id']])),
 			'actions' => $tasks['actions'],
 			'columns' => [
 				'tasks' => TaskLib::COLUMNS_SCENE,
@@ -2386,6 +2510,8 @@ class SeriesLib extends SeriesCrud {
 		$e['cPlace'] = PlaceLib::getByElement($e);
 
 		$cTask = TaskLib::getImplantationBySeries($e, $e['cAction']);
+		TaskLib::fillToolsRemoved($e['structure'], $cTask);
+
 		$cToolTray = \work\ToolLib::getTraysByStructure($e['structure']);
 
 		foreach($e['cCultivation'] as $eCultivation) {
@@ -2416,12 +2542,15 @@ class SeriesLib extends SeriesCrud {
 		$eCultivation['actions'] = NULL;
 
 		$cTask = TaskLib::getImplantationBySeries($e, $e['cAction']);
+		TaskLib::fillToolsRemoved($e['structure'], $cTask);
+
 		$eCultivation['implanted'] = self::getTasksOfCultivation($eCultivation, $cTask)->notEmpty();
 
 		$eCultivation->buildIndex(self::getPropertiesCultivation($e, $harvestFromForm, installed: $eCultivation->isInstalled()), $input, $index, new \PropertyList('update'));
 
+		// La saison choisie dans le formulaire ne vient pas avec l'espèce : l'enregistrement jugera l'année de la récolte
 		if($harvestFromForm) {
-			self::buildHarvestFromForm($eCultivation, $input, $index);
+			self::buildHarvestFromForm($eCultivation, $input, $index, checkSeason: FALSE);
 		}
 
 		$actions = $eCultivation['actions'];
@@ -2451,6 +2580,7 @@ class SeriesLib extends SeriesCrud {
 
 		$actions = [];
 		$actionsTools = [];
+		$actionsToolsTaken = [];
 		$implantation = [];
 
 		foreach($e['cAction'] as $fqn => $eAction) {
@@ -2460,7 +2590,8 @@ class SeriesLib extends SeriesCrud {
 			if($cTaskAction->notEmpty()) {
 				$eTask = $cTaskAction->first();
 				$actions[$fqn] = $eTask['doneWeek'] ?? $eTask['plannedWeek'];
-				$actionsTools[$fqn] = $eTask['tools'];
+				$actionsTools[$fqn] = \work\ToolLib::getLaid($eTask);
+				$actionsToolsTaken[$fqn] = $eTask['toolsTaken'];
 			}
 
 			$implantation[$fqn] = [
@@ -2474,6 +2605,7 @@ class SeriesLib extends SeriesCrud {
 		$eCultivation['cTray'] = $cToolTray;
 		$eCultivation['actions'] = $actions;
 		$eCultivation['actionsTools'] = $actionsTools;
+		$eCultivation['actionsToolsTaken'] = $actionsToolsTaken;
 		$eCultivation['implantation'] = $implantation;
 		$eCultivation['implanted'] = $cTaskCultivation->notEmpty();
 		// Les deux appelants passent une production enregistrée, qui n'a ni assistant ni saisons au-dessus de sa frise
@@ -2493,7 +2625,11 @@ class SeriesLib extends SeriesCrud {
 
 		$properties = self::getPropertiesUpdate()($e);
 
-		$e->build($properties, $input, new \PropertyList('update'));
+		$l = new \PropertyList('update');
+		$e->build($properties, $input, $l);
+
+		// Une saison refusée laisse à la série la sienne : la récolte postée, qui suit la nouvelle, ne s'y juge pas
+		$checkSeason = ($l->isInvalid('season') === FALSE);
 
 		$plants = array_map(intval(...), var_filter($input['plant'] ?? [], 'array'));
 		$cultivations = array_map(intval(...), var_filter($input['cultivation'] ?? [], 'array'));
@@ -2549,6 +2685,9 @@ class SeriesLib extends SeriesCrud {
 				// ne change celui de la base (CultivationLib::writeTasks())
 				$eCultivation['isFirst'] = ($index === array_key_first($plants));
 
+				// Une semaine d'implantation refusée à l'écriture nomme sa tuile (CultivationLib::shiftTasks())
+				$eCultivation['index'] = $index;
+
 				// Le poids d'une botte ou d'une pièce ne se saisit que pour une unité déjà récoltée
 				// (CultivationUi::getYieldExpectedField()) : un poids absent du formulaire reste tel quel
 				$propertiesWeight = [];
@@ -2567,7 +2706,7 @@ class SeriesLib extends SeriesCrud {
 				$eCultivation->buildIndex([...$propertiesCultivationOne, ...$propertiesWeight], $input, $index, new \PropertyList('update'));
 
 				if($harvest) {
-					$propertiesUpdate = array_merge($propertiesUpdate, self::buildHarvestFromForm($eCultivation, $input, $index));
+					$propertiesUpdate = array_merge($propertiesUpdate, self::buildHarvestFromForm($eCultivation, $input, $index, $checkSeason));
 				}
 
 				$eCultivation['propertiesUpdate'] = $propertiesUpdate;
@@ -2593,7 +2732,7 @@ class SeriesLib extends SeriesCrud {
 				$eCultivation->buildIndex($propertiesCultivation, $input, $index);
 
 				if($harvest) {
-					self::buildHarvestFromForm($eCultivation, $input, $index);
+					self::buildHarvestFromForm($eCultivation, $input, $index, $checkSeason);
 				}
 
 				// Une production ajoutée depuis le formulaire demande son implantation, comme à la création de la série
@@ -2665,10 +2804,12 @@ class SeriesLib extends SeriesCrud {
 	 * (`harvestWeeksExpected[i][]`), trous compris, rien quand aucune semaine n'est retenue. Une production enregistrée
 	 * dont la liste postée vaut ce que sa frise montrait (Cultivation::getHarvestWeeksShown()) garde sa récolte telle
 	 * qu'en base, par mois comme par semaine : rien n'est construit ni écrit. Sinon la récolte passe à la semaine, ses
-	 * mois dérivés des semaines (Cultivation.e.php), sur deux ans au plus, comme le plan de culture
-	 * (CultivationLib::acceptHarvestSpan()). Rend les propriétés à écrire.
+	 * mois dérivés des semaines (Cultivation.e.php), à un an au plus de la saison de la série et sur deux ans au plus,
+	 * comme le plan de culture (CultivationLib::acceptHarvestSeason(), acceptHarvestSpan()). Rend les propriétés à écrire.
+	 *
+	 * `$checkSeason` à FALSE laisse l'année de côté, quand `$eCultivation` n'a pas la saison que montre le formulaire.
 	 */
-	private static function buildHarvestFromForm(Cultivation $eCultivation, array $input, int $index): array {
+	private static function buildHarvestFromForm(Cultivation $eCultivation, array $input, int $index, bool $checkSeason = TRUE): array {
 
 		// Une liste vide ne poste rien
 		$weeks = $input['harvestWeeksExpected'][$index] ?? [];
@@ -2688,15 +2829,24 @@ class SeriesLib extends SeriesCrud {
 
 		$input['harvestPeriodExpected'][$index] = Cultivation::WEEK;
 
-		$eCultivation->buildIndex(['harvestPeriodExpected', 'harvestWeeksExpected'], $input, $index, new \PropertyList($eCultivation->exists() ? 'update' : 'create'));
+		$l = new \PropertyList($eCultivation->exists() ? 'update' : 'create');
 
-		$built = $eCultivation['harvestWeeksExpected'] ?? NULL;
+		$eCultivation->buildIndex(['harvestPeriodExpected', 'harvestWeeksExpected'], $input, $index, $l);
 
-		if(
-			is_array($built) and $built !== [] and
-			CultivationLib::acceptHarvestSpan(min($built), max($built)) === FALSE
-		) {
-			Cultivation::fail('harvestWeeksExpected.span', wrapper: 'harvestWeeksExpected['.$index.']');
+		// Des semaines refusées laissent à la production sa récolte en base, qui ne se juge pas
+		$built = $l->isInvalid('harvestWeeksExpected') ? NULL : ($eCultivation['harvestWeeksExpected'] ?? NULL);
+
+		if($built !== NULL) {
+
+			if(
+				$checkSeason and
+				CultivationLib::acceptHarvestSeason($built, $eCultivation['series']['season']) === FALSE
+			) {
+				Cultivation::fail('harvestWeeksExpected.season', wrapper: 'harvestWeeksExpected['.$index.']');
+			} else if(CultivationLib::acceptHarvestSpan(min($built), max($built)) === FALSE) {
+				Cultivation::fail('harvestWeeksExpected.span', wrapper: 'harvestWeeksExpected['.$index.']');
+			}
+
 		}
 
 		return ['harvestPeriodExpected', 'harvestWeeksExpected', 'harvestMonthsExpected'];
@@ -2735,7 +2885,12 @@ class SeriesLib extends SeriesCrud {
 		}
 
 		foreach($cCultivationCreate as $eCultivation) {
+
 			CultivationLib::create($eCultivation);
+
+			// Une production refusée a annulé toute la transaction (Module::rollBack()) : la suivante s'écrirait hors d'elle
+			$fw->validate(onKo: fn() => Series::model()->rollBack());
+
 		}
 
 		foreach($cForecast as $eForecast) {
@@ -2857,10 +3012,12 @@ class SeriesLib extends SeriesCrud {
 					$eFlow['yearOnly'] = (int)substr($actions[$fqn], 0, 4);
 					$eFlow['weekOnly'] = (int)substr($actions[$fqn], 6, 2);
 
-					// La tuile montrait le matériel de l'intervention (CultivationLib::prepareFromSequence()) : celui qu'elle
-					// poste le remplace, contrôlé par le build comme pour une tuile sans itinéraire
+					// La tuile montrait le matériel que l'intervention pose (CultivationLib::prepareFromSequence()) : celui
+					// qu'elle poste le remplace, contrôlé par le build comme pour une tuile sans itinéraire. Ce que l'étape
+					// disait du matériel remplacé ne suit pas : `buildFromFlow()` recopie les trois colonnes.
 					if(array_key_exists($fqn, $eCultivation['actionsTools'] ?? [])) {
-						$eFlow['tools'] = $eCultivation['actionsTools'][$fqn];
+						$eFlow['tools'] = \work\ToolLib::replaceLaid($eFlow, $eCultivation['actionsTools'][$fqn]);
+						\work\ToolLib::applyUses($eFlow, \work\ToolLib::getUses($eFlow));
 					}
 
 					unset($actions[$fqn]);

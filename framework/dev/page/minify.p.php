@@ -6,20 +6,17 @@
 new Page()
 	->get('/minify/{version}/{filename}', function($data) {
 
-		$isCrawler = (\util\DeviceLib::get() === 'crawler');
+		// Sans la minification, aucune page n'écrit cette adresse (Asset::importHtml())
+		if(\dev\DevSetting::$minify === FALSE) {
+			throw new StatusAction(404);
+		}
 
 		$version = GET('version');
 		$filename = GET('filename');
 
+		// Aucune page n'écrit une adresse sans extension ou d'un autre type : le journal des erreurs n'a rien à en garder
 		if(str_contains($filename, '.') === FALSE) {
-
-			if($isCrawler === FALSE) { // Crawlers may have a weird behavior
-				throw new NotExpectedAction('Invalid filename');
-			} else {
-				throw new StatusAction(410);
-			}
-
-
+			throw new StatusAction(410);
 		}
 
 		[, $type] = explode('.', $filename, 2);
@@ -27,7 +24,7 @@ new Page()
 		$contentType = match($type) {
 			'css' => 'text/css',
 			'js' => 'application/javascript',
-			default => throw new NotExpectedAction('Wrong type asked')
+			default => throw new StatusAction(410)
 		};
 
 		$files = explode(',', GET('m'));
@@ -78,7 +75,7 @@ new Page()
 					$content .= file_get_contents($filepath)."\n";
 				} else {
 
-					if($isCrawler === FALSE) {
+					if(\util\DeviceLib::get() !== 'crawler') {
 						if(\user\ConnectionLib::isSuper()) {
 							throw new Exception('File \''.$file.'\' does not exist');
 						} else {
@@ -97,9 +94,11 @@ new Page()
 
 			// Une liste se compose librement dans l'adresse, et chacune écrirait son fichier : seule une liste
 			// dont tous les fichiers existent s'écrit, et dans la limite de MinifyLib::MAX_FILES et de
-			// MinifyLib::MAX_BYTES par version. Au-delà, le contenu est servi sans être gardé.
+			// MinifyLib::MAX_BYTES par version. Au-delà, le contenu est servi sans être gardé, et de même quand la
+			// version vient de la requête : chaque valeur ouvrirait un répertoire de plus, avec sa propre limite.
 			if(
 				$complete === FALSE or
+				\Asset::isVersionFixed() === FALSE or
 				\dev\MinifyLib::isFull($realDirectory)
 			) {
 				throw new DataAction($content, $contentType);

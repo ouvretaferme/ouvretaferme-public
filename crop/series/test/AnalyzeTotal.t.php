@@ -90,7 +90,7 @@ class AnalyzeTotalTest extends \Test {
 			$this->assertEquals(s("Total"), $widths['label']);
 			$this->assertEquals(2, $widths['rows'] - 1, $vue.' : les deux interventions, puis le total');
 			$this->assertClosed($html, $vue);
-			$this->assertEquals($isMonthly ? 0 : 1, substr_count($html, '<td class="hide-xs-down"></td>'), $vue.' : la cellule de la catégorie ne se pose que si la colonne existe');
+			$this->assertEquals($isMonthly ? 0 : 1, substr_count($html, '<td></td>'), $vue.' : la cellule de la catégorie ne se pose que si la colonne existe');
 
 		}
 
@@ -100,7 +100,7 @@ class AnalyzeTotalTest extends \Test {
 	public function testSeries(): void {
 
 		$cTimesheet = new \Collection([
-			new Timesheet(['series' => new Series(['id' => 1, 'name' => 'Carotte', 'structure' => $this->eStructure, 'mode' => Series::OPEN_FIELD]), 'timeTotal' => 10.0]),
+			new Timesheet(['series' => new Series(['id' => 1, 'name' => 'Carotte', 'structure' => $this->eStructure, 'mode' => Series::OPEN_FIELD, 'season' => 2026, 'area' => NULL, 'areaTarget' => NULL]), 'timeTotal' => 10.0]),
 			new Timesheet(['series' => new Series(), 'timeTotal' => 2.0]),
 		]);
 

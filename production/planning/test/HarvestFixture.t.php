@@ -537,8 +537,8 @@ abstract class HarvestFixtureTest extends \series\SeriesFixtureTest {
 
 	/**
 	 * Une catégorie de plus sur la structure, vide si la structure est à `WorkSetting::CATEGORIES_LIMIT`.
-	 * La place se vérifie avant la création : le refus `limitReached` de `CategoryLib::create()` fait un
-	 * `rollBack()`, qui viderait toute la pile des transactions, celle du test comprise.
+	 * La place se vérifie avant la création, pour que le décor manquant se dise par son message plutôt que par le
+	 * refus `limitReached` de `CategoryLib::create()`.
 	 */
 	protected function createCategory(): \work\Category {
 
@@ -1001,17 +1001,7 @@ abstract class HarvestFixtureTest extends \series\SeriesFixtureTest {
 	 */
 	protected function runNode(string $script): array {
 
-		$process = proc_open(['node', '-'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-
-		fwrite($pipes[0], $script);
-		fclose($pipes[0]);
-
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		proc_close($process);
+		['output' => $output, 'errors' => $errors] = $this->runProgram(['node', '-'], ['PATH' => getenv('PATH')], $script);
 
 		return [json_decode($output, TRUE), $output.$errors];
 

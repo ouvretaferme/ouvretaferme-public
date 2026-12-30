@@ -6,7 +6,7 @@ namespace pass;
  * lui donne (`PaymentLib::getCreditNotesRefund()`), celle que « Noter le remboursement » y note. Sans trop-perçu, il
  * est déduit de ce que doit la souscription (`PaymentLib::getCreditNotesDeducted()`) : la recherche « À rembourser »
  * de la liste des ventes l'écarte, Remboursé le retient, et la colonne Règlement le dit déduit (`\selling\Sale::DEDUCTED`,
- * `\selling\SaleLib::fillPaymentStatusShown()`), sur l'avoir comme sur sa facture, ou remboursé en partie, chiffré de ce
+ * `\selling\SaleLib::fillPaymentStatusShown()`), sur l'avoir comme sur sa facture, ou remboursé, chiffré de ce
  * qu'il a rendu, quand une part en est déjà rendue.
  *
  * L'offre : 30 € pour six livraisons à la demande, 5 € par livraison.
@@ -17,34 +17,58 @@ class CreditNoteToRefundTest extends PassFixtureTest {
 
 	/**
 	 * Réglé en une fois, deux livraisons faites, résilié : l'avoir des quatre autres rend 20 € que le client a réglés.
-	 * Il est à rembourser jusqu'à ce que le remboursement soit noté, puis remboursé.
+	 * Il est à rembourser jusqu'à ce que le remboursement soit noté, puis remboursé, avec ou sans facture d'avoir.
 	 */
 	public function testOverpaidCreditNoteIsToRefund(): void {
 
-		$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL] + $this->getPaid(\Clock::date()));
+		foreach(['facturé' => TRUE, 'sans facture' => FALSE] as $case => $invoiced) {
+
+			$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL] + $this->getPaid(\Clock::date()), invoiced: $invoiced);
+			$this->doneDeliveries($ePass, 2);
+
+			$this->assertTrue($this->cancel($ePass), $case.' : résilié');
+
+			$ePass = PassLib::getById($ePass['id']);
+			$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
+			$eSaleCredit = $this->getCreditNote($eSale);
+
+			if($this->assertDecorPresent(PaymentLib::getOverpaid($ePass, $eSale) > 0.0 and $eSaleCredit['invoice']->notEmpty() === $invoiced, $case.' : l\'abonnement a un trop-perçu') === FALSE) {
+				continue;
+			}
+
+			$this->assertTrue(PaymentLib::getCreditNotesDeducted(new \Collection([$eSaleCredit]))->empty(), $case.' : le trop-perçu rembourse l\'avoir');
+			$this->assertFalse(PaymentLib::getCreditNotesDeductedByStructure($this->eStructure)->offsetExists($eSaleCredit['id']), $case.' : la lecture par structure ne le déduit pas non plus');
+			$this->assertEquals([$eSaleCredit['id']], $this->searchIds($eSaleCredit, \selling\SaleLib::SEARCH_TO_REFUND), $case.' : À rembourser retient l\'avoir');
+			$this->assertEquals(\selling\Sale::NOT_PAID, $this->getPaymentStatusShown($eSaleCredit), $case.' : la colonne Règlement le dit à rembourser');
+
+			$this->assertTrue(PassLib::refundOverpaid($ePass, $this->getRefund()), $case.' : remboursé');
+
+			$this->assertEquals([], $this->searchIds($eSaleCredit, \selling\SaleLib::SEARCH_TO_REFUND), $case.' : remboursé, l\'avoir sort de À rembourser');
+			$this->assertEquals([$eSaleCredit['id']], $this->searchIds($eSaleCredit, \selling\SaleLib::SEARCH_REFUNDED), $case.' : et entre dans Remboursé');
+			$this->assertEquals(NULL, $this->getPaymentStatusShown($eSaleCredit), $case.' : la colonne Règlement dit son état, remboursé');
+
+		}
+
+	}
+
+	/** Le même sans facture, une seule échéance sur trois réglée : les 10 € dus sont réglés, et l'avoir est déduit. */
+	public function testDeductedWithoutInvoice(): void {
+
+		$ePass = $this->subscribe($this->createCountOffer(), ['startAt' => NULL, 'payments' => 3] + $this->getPaid(\Clock::date()), invoiced: FALSE);
 		$this->doneDeliveries($ePass, 2);
 
 		$this->assertTrue($this->cancel($ePass), 'résilié');
 
-		$ePass = PassLib::getById($ePass['id']);
 		$eSale = \selling\SaleLib::getById($ePass['sale']['id']);
 		$eSaleCredit = $this->getCreditNote($eSale);
 
-		if($this->assertDecorPresent(PaymentLib::getOverpaid($ePass, $eSale) > 0.0, 'l\'abonnement a un trop-perçu') === FALSE) {
+		if($this->assertDecorPresent($eSaleCredit['invoice']->empty() and PaymentLib::getOverpaid(PassLib::getById($ePass['id']), $eSale) === 0.0, 'un avoir sans facture, sans trop-perçu') === FALSE) {
 			return;
 		}
 
-		$this->assertTrue(PaymentLib::getCreditNotesDeducted(new \Collection([$eSaleCredit]))->empty(), 'le trop-perçu rembourse l\'avoir');
-		$this->assertFalse(PaymentLib::getCreditNotesDeductedByStructure($this->eStructure)->offsetExists($eSaleCredit['id']), 'la lecture par structure ne le déduit pas non plus');
-		$this->assertEquals([$eSaleCredit['id']], $this->searchIds($eSaleCredit, \selling\SaleLib::SEARCH_TO_REFUND), 'À rembourser retient l\'avoir');
-		$this->assertEquals(\selling\Sale::NOT_PAID, $this->getPaymentStatusShown($eSaleCredit), 'la colonne Règlement le dit à rembourser');
-
-		$ePass['overpaid'] = PaymentLib::getOverpaid($ePass, $eSale);
-		$this->assertTrue(PassLib::refundOverpaid($ePass, $this->getRefund()), 'remboursé');
-
-		$this->assertEquals([], $this->searchIds($eSaleCredit, \selling\SaleLib::SEARCH_TO_REFUND), 'remboursé, l\'avoir sort de À rembourser');
-		$this->assertEquals([$eSaleCredit['id']], $this->searchIds($eSaleCredit, \selling\SaleLib::SEARCH_REFUNDED), 'et entre dans Remboursé');
-		$this->assertEquals(NULL, $this->getPaymentStatusShown($eSaleCredit), 'la colonne Règlement dit son état, remboursé');
+		$this->assertTrue(PaymentLib::getCreditNotesDeductedByStructure($this->eStructure)->offsetExists($eSaleCredit['id']), 'l\'avoir est déduit');
+		$this->assertEquals([], $this->searchIds($eSaleCredit, \selling\SaleLib::SEARCH_TO_REFUND), 'À rembourser l\'écarte');
+		$this->assertEquals(\selling\Sale::DEDUCTED, $this->getPaymentStatusShown($eSaleCredit), 'la colonne Règlement le dit déduit');
 
 	}
 
@@ -108,7 +132,7 @@ class CreditNoteToRefundTest extends PassFixtureTest {
 
 	/**
 	 * Le même avoir déduit, dont 5 € ont déjà été rendus au client par un règlement noté sur sa facture : la colonne
-	 * Règlement le dit remboursé en partie, chiffré des 5 € rendus, sur l'avoir comme sur sa facture.
+	 * Règlement le dit remboursé, chiffré des 5 € rendus, sur l'avoir comme sur sa facture.
 	 */
 	public function testPartlyRefundedDeductedCreditNote(): void {
 

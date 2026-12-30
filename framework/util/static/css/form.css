@@ -98,7 +98,7 @@ div.input-group > .field-checkbox {
 }
 
 div.input-group > .input-group-addon.input-group-addon-for-input {
-	background-color: white;
+	background-color: var(--field-background, white);
 	border-left: 0;
 }
 
@@ -141,7 +141,8 @@ div.input-group:has(> .input-group-unit) {
 		border-bottom-left-radius: var(--radius);
 	}
 
-	div.input-group.input-group-wrap:has(> .form-control:first-child + .form-control) > :last-child {
+	div.input-group.input-group-wrap > .form-control:first-child + .form-control:last-child,
+	div.input-group.input-group-wrap > .form-control:first-child + .form-control ~ :last-child {
 		border-top-right-radius: 0 !important;
 	}
 
@@ -162,7 +163,7 @@ div.input-group > .input-group-unit {
 	font-size: var(--font-size-floor);
 	color: var(--muted);
 	white-space: nowrap;
-	background-color: var(--input-group-unit-background, white);
+	background-color: var(--input-group-unit-background, var(--field-background, white));
 	border: 1px solid var(--field-border-color, #0002);
 	border-left: 0;
 	cursor: text;
@@ -205,10 +206,12 @@ div.input-group > :is(.form-control, .input-group-unit):has(+ .form-calculation.
 	font-weight: normal;
 	line-height: 1.5;
 	color: var(--text);
-	background-color: #fff;
+	background-color: var(--field-background, #fff);
 	background-clip: padding-box;
 	/* Un état du champ que porte son package (prix valide, périmé) se pose par --field-border-color sur ce qui
-	   l'enveloppe : le champ et son unité le prennent ensemble, au repos comme au focus. */
+	   l'enveloppe : le champ et son unité le prennent ensemble, au repos comme au focus. Un gabarit règle à part le
+	   trait du champ focalisé par --field-focus-border-color, qui passe devant cet état, et par --field-background le
+	   fond du champ, de son unité et des cases qui prolongent son cadre. */
 	border: 1px solid var(--field-border-color, #0002);
 	appearance: none;
 	vertical-align: middle;
@@ -230,23 +233,28 @@ div.input-group > :is(.form-control, .input-group-unit):has(+ .form-calculation.
 
 .form-control:focus {
 	color: var(--text);
-	background-color: #fff;
+	background-color: var(--field-background, #fff);
 	outline: 0;
 }
 
-/* L'unité dans le champ prend le cadre du champ focalisé ; chaque halo est coupé du côté de la couture,
-   où il recouvrirait la boîte voisine */
+/* L'unité dans le champ prend le cadre du champ focalisé, comme le bouton d'une autocomplétion vide, qui en dessine le
+   bout ; chaque halo est coupé du côté de la couture, où il recouvrirait la boîte voisine */
 .form-control:focus,
-div.input-group > .form-control:focus + .input-group-unit {
-	border-color: var(--field-border-color, #0005);
+div.input-group > .form-control:focus + .input-group-unit,
+div.input-group > .form-control:placeholder-shown:focus + a.autocomplete-empty,
+div.input-group > .form-control:placeholder-shown:focus + .autocomplete-dropdown + a.autocomplete-empty {
+	border-color: var(--field-focus-border-color, var(--field-border-color, #0005));
 	box-shadow: var(--field-focus-shadow, 0 0 0.5rem rgba(0, 0, 0, 0.1));
 }
 
-div.input-group > .form-control:focus:has(+ .input-group-unit) {
+div.input-group > .form-control:focus:has(+ .input-group-unit),
+div.input-group > .form-control:placeholder-shown:focus:has(+ a.autocomplete-empty, + .autocomplete-dropdown + a.autocomplete-empty) {
 	clip-path: inset(-1rem 0 -1rem -1rem);
 }
 
-div.input-group > .form-control:focus + .input-group-unit {
+div.input-group > .form-control:focus + .input-group-unit,
+div.input-group > .form-control:placeholder-shown:focus + a.autocomplete-empty,
+div.input-group > .form-control:placeholder-shown:focus + .autocomplete-dropdown + a.autocomplete-empty {
 	clip-path: inset(-1rem -1rem -1rem 0);
 }
 
@@ -484,7 +492,7 @@ input[type="range"] {
 	padding: 0;
 	border: 1px solid var(--primary);
 	border-radius: 5px;
-	background: white;
+	background: var(--background-surface, white);
 	outline: none;
 	opacity: 0.8;
 	transition: opacity .5s;
@@ -528,7 +536,7 @@ input[type="checkbox"] {
 }
 
 [data-wrapper].form-error-wrapper select,
-[data-wrapper].form-error-wrapper input,
+[data-wrapper].form-error-wrapper :is(input, textarea),
 [data-wrapper].form-error-wrapper .input-group-unit {
 	color: var(--danger);
 	border-color: var(--danger);
@@ -558,12 +566,21 @@ input[type="checkbox"] {
 }
 
 /* Un champ imbriqué non refusé reprend son encre, sa case accolée aussi ; refusé, les deux repassent au rouge */
-[data-wrapper].form-error-wrapper [data-wrapper]  input,
+[data-wrapper].form-error-wrapper [data-wrapper] :is(input, select, textarea),
 [data-wrapper].form-error-wrapper [data-wrapper] div.input-group > .input-group-addon {
 	color: inherit;
 }
 
-[data-wrapper].form-error-wrapper [data-wrapper].form-error-wrapper input,
+/* Le refus d'une liste entière laisse à chacune de ses zones de texte et listes déroulantes non refusées son cadre : le message dit le refus une fois */
+[data-wrapper].form-error-wrapper [data-wrapper]:not(.form-error-wrapper) :is(select, textarea):not(.form-error-wrapper .form-error-wrapper *) {
+	border-color: var(--field-border-color, #0002);
+}
+
+[data-wrapper].form-error-wrapper [data-wrapper]:not(.form-error-wrapper) :is(select, textarea):not(.form-error-wrapper .form-error-wrapper *):focus {
+	border-color: var(--field-focus-border-color, var(--field-border-color, #0005));
+}
+
+[data-wrapper].form-error-wrapper [data-wrapper].form-error-wrapper :is(input, select, textarea),
 [data-wrapper].form-error-wrapper [data-wrapper].form-error-wrapper div.input-group > .input-group-addon {
 	color: var(--danger);
 }
@@ -573,11 +590,11 @@ input[type="checkbox"] {
    rangée code postal et ville que pose FormUi::address(). */
 .form-control-block:has(> .form-postcode-city) [data-wrapper]:not(.form-error-wrapper) :is(input, select) {
 	color: inherit;
-	border-color: #0002;
+	border-color: var(--field-border-color, #0002);
 }
 
 .form-control-block:has(> .form-postcode-city) [data-wrapper]:not(.form-error-wrapper) :is(input, select):focus {
-	border-color: #0005;
+	border-color: var(--field-focus-border-color, var(--field-border-color, #0005));
 }
 
 .form-columns [data-wrapper].form-error-wrapper > label.form-control-label {
@@ -634,7 +651,7 @@ div.input-group.form-error-field > .input-group-addon,
 	border-color: var(--danger) !important;
 }
 /* Le champ refusé prend l'encre rouge, comme sous form-error-wrapper */
-.form-error-field :is(input, select),
+.form-error-field :is(input, select, textarea),
 .form-error-field .input-group-unit {
 	color: var(--danger);
 }
@@ -644,7 +661,7 @@ div.input-group.form-error-field > .input-group-addon,
 .form-error-field input[type="email"],
 .form-error-field input[type="url"] {
 	background: linear-gradient(to right, color-mix(in srgb, var(--danger) 20%, transparent) 0, transparent 3rem);
-	background-color: white;
+	background-color: var(--field-background, white);
 }
 /* div.input-group > .input-group-addon pose l'encre du texte en (0,2,1) : l'addon d'un champ en erreur doit la battre */
 /* Les deux systèmes d'erreur, form-error-field et form-error-wrapper, encadrent et encrent la case accolée de la même façon */
@@ -708,7 +725,7 @@ div.input-group.form-error-field > :is(.input-group-addon, .input-group-unit),
 
 .util-quick-form .field-action a,
 .util-quick-form .form-info {
-	color: white;
+	color: var(--solid-ink, white);
 }
 
 .field-action.columns-2 {
@@ -766,7 +783,7 @@ div.form-postcode-city {
 }
 
 .form-dropdown-list {
-	background: white !important;
+	background: var(--background-surface, white) !important;
 	border: 1px solid #0002;
 	border-radius: var(--radius);
 }
@@ -785,7 +802,7 @@ div.form-postcode-city {
 
 .form-dropdown-list .dropdown-item:hover {
 	background-color: var(--secondary) !important;
-	color: white;
+	color: var(--solid-ink, white);
 	cursor: pointer;
 }
 
@@ -862,6 +879,13 @@ div.form-group {
 
 :where(.form-columns) div.form-group {
 	padding: var(--space-xs) 0;
+}
+
+/* La marge sépare une section du groupe d'au-dessus, que des champs cachés suivent parfois. En tête d'un bloc ou d'un
+   formulaire, le bord suffit ; en tête d'un conteneur sans bord, l'appelant pose la marge. Après un bloc d'information,
+   sa marge basse écarte déjà la section. */
+:where(div.form-group, div.form-group ~ input[type="hidden"]) + div.form-group-section {
+	margin-top: var(--space-md);
 }
 
 /* Le premier groupe d'une rubrique en form-columns est déjà écarté de son titre par son padding : l'écart sous le titre
@@ -949,6 +973,11 @@ div.form-group > label.form-control-label {
 	font-family: var(--font-text);
 }
 
+/* La gouttière entre le libellé et le champ, que reprend la colonne calculée d'une carte en form-columns-25. */
+.form-columns {
+	--form-columns-gap: var(--space-md);
+}
+
 /* Un libellé posé à côté de son champ se lit sur la ligne de texte du champ : la grille aligne la première ligne de base
    du libellé sur celle du champ, comme util-table-add-entry (component.css). Calé en haut, il resterait au-dessus du
    texte d'un champ d'une ligne, de la marge intérieure et de la bordure du champ ; centré, il descendrait au milieu d'un
@@ -956,7 +985,7 @@ div.form-group > label.form-control-label {
    d'autant. form-group-highlight, plus bas, centre les siens. */
 .form-columns div.form-group:not(.form-group-nested) {
 	display: grid;
-	grid-column-gap: 1rem;
+	grid-column-gap: var(--form-columns-gap);
 	align-items: first baseline;
 }
 
@@ -999,6 +1028,16 @@ div.form-group-highlight .form-control-label {
 
 .form-columns-25 div.form-group {
 	grid-template-columns: 1fr 3fr;
+}
+
+/* Une carte, ou une rubrique dans une carte, retranche son retrait de chaque côté de la largeur de ses groupes, et
+   1fr 3fr y décale le champ de la moitié de ce retrait par rapport à la tête du formulaire : la colonne du libellé en
+   retire cette moitié pour que le champ s'aligne sur celui de la tête. Contrairement à 1fr, cette colonne ne s'élargit
+   pas jusqu'au mot le plus long du libellé : une carte dont le libellé ne tient pas dedans ne porte pas
+   form-columns-25. */
+.util-card.form-columns-25 div.form-group:not(.form-group-nested),
+.util-card fieldset.form-rubric.form-columns-25 div.form-group:not(.form-group-nested) {
+	grid-template-columns: calc((100% - var(--form-columns-gap)) / 4 - (var(--card-padding, 1rem) + var(--border-width, 1px)) / 2) 1fr;
 }
 
 .form-columns-33 div.form-group {
@@ -1165,13 +1204,20 @@ div.form-group.form-group-nested > .form-control-label {
 	display: grid;
 	border: 1px solid #0002;
 	border-radius: var(--radius);
-	background-color: white;
+	background-color: var(--background-surface, white);
 	line-height: 1.4;
 	padding: 0.5rem;
 }
 
 .field-radio-group-2 {
 	grid-template-columns: repeat(2, 1fr);
+}
+
+/* Deux réponses courtes qui se lisent ensemble, un oui / non ou « Un seul / Plusieurs », se serrent sur leur libellé au lieu de se partager le champ en deux moitiés, et se resserrent quand la place manque. */
+.field-radio-group-pair {
+	grid-template-columns: repeat(2, auto);
+	justify-content: start;
+	column-gap: var(--space-md);
 }
 
 .field-radio-group-3 {
@@ -1291,7 +1337,7 @@ div.form-group.form-group-nested > .form-control-label {
 	height: calc(2rem + 2px);
 	width: 4rem;
 	min-width: max-content;
-	border: 1px solid white;
+	border: 1px solid var(--background-surface, white);
 	position: relative;
 	cursor: pointer;
 	overflow: hidden;
@@ -1385,7 +1431,7 @@ button.field-switch {
 	display: flex;
 	align-items: center;
 	line-height: 1;
-	color: white;
+	color: var(--solid-ink, white);
 }
 
 .field-switch.field-switch-sm .field-switch-text > * {
@@ -1400,7 +1446,7 @@ button.field-switch {
 	height: calc(1.2rem - 2px);
 	width: calc(1.2rem - 2px);
 	border-radius: 50%;
-	background-color: white;
+	background-color: var(--solid-ink, white);
 	position: absolute;
 	transition: left 0.25s;
 	margin: calc(0.4rem + 1px) 0;
@@ -1427,7 +1473,7 @@ button.field-switch {
 /* Weeks */
 div.input-group > .input-group-addon.field-week-preview {
 	border-left: 0;
-	background-color: white;
+	background-color: var(--field-background, white);
 	text-align: right;
 	min-width: 75px;
 	font-size: 0.9rem;
@@ -1798,7 +1844,7 @@ body[data-touch="yes"] .autocomplete-wrapper {
 	left: 0;
 	width: 100%;
 	height: 100%;
-	background-color: white;
+	background-color: var(--background-surface, white);
 	display: grid;
 	grid-template-columns: max(10vw, var(--touch-target)) 1fr max(10vw, var(--touch-target));
 	align-content: start;
@@ -1959,23 +2005,26 @@ a.autocomplete-empty {
 	width: 2.5rem;
 	background-color: rgba(0, 0, 0, 0.5);
 	color: white;
+	transition: border-color var(--duration-md), box-shadow var(--duration-md);
 }
 
 input[data-autocomplete-items] {
 	border-right: 0;
 }
 
+/* Tant que le champ est vide, la croix se fond dans ce bout de cadre : son encre est le fond du champ. */
 input[data-autocomplete-items]:placeholder-shown + a.autocomplete-empty:not(:focus),
 input[data-autocomplete-items]:placeholder-shown + .autocomplete-dropdown + a.autocomplete-empty:not(:focus) {
-	background-color: white;
-	border-top: 1px solid #0002;
-	border-right: 1px solid #0002;
-	border-bottom: 1px solid #0002;
+	background-color: var(--field-background, white);
+	color: var(--field-background, white);
+	border-top: 1px solid var(--field-border-color, #0002);
+	border-right: 1px solid var(--field-border-color, #0002);
+	border-bottom: 1px solid var(--field-border-color, #0002);
 	pointer-events: none;
 }
 
 input[data-autocomplete-items]:disabled {
-	border-right: 1px solid #0002;
+	border-right: 1px solid var(--field-border-color, #0002);
 	border-top-right-radius: var(--radius);
 	border-bottom-right-radius: var(--radius);
 }

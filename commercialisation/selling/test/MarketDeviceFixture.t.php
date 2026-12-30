@@ -1,6 +1,8 @@
 <?php
 namespace selling;
 
+require_once __DIR__.'/DecorLockFixture.php';
+
 /**
  * Le décor des tests de la caisse hors ligne : un appareil n'envoie que sous un service pris sur le marché
  * (chantier caisse, lot L2a), et depuis le lot L2b une vente finie, entière et scellée sous le secret du service.
@@ -13,11 +15,13 @@ namespace selling;
  */
 abstract class MarketDeviceFixtureTest extends \catalog\CatalogFixtureTest {
 
+	use DecorLockFixture;
+
 	/**
 	 * Le marché du décor et son article. Le marché s'écrit avant l'article, et son id passe à `$market` entre les
-	 * deux : un décor validé pour de bon (runOnDecor()) le retire ainsi même quand l'article ne s'écrit pas. Resté en
-	 * base, il garderait un numéro de document que la remise du compteur redonnerait à la vente suivante, refusée
-	 * alors comme doublon.
+	 * deux : un décor validé pour de bon (runOnDecor()) le retire ainsi même quand l'article ne s'écrit pas. Le numéro de
+	 * document que ce décor a tiré ne se rend pas : tous les tests de la structure partagent son compteur, et le ramener
+	 * en arrière redonnerait un numéro qu'un autre a pris entre-temps, refusé alors comme doublon.
 	 */
 	protected function createMarket(array $properties = [], ?int &$market = NULL): Sale {
 
@@ -52,7 +56,6 @@ abstract class MarketDeviceFixtureTest extends \catalog\CatalogFixtureTest {
 
 	}
 
-	/** Le journal des routes que les cas appellent, depuis `$apiLogLast` : la base est partagée avec les autres sessions. */
 	/**
 	 * Le marché relu avec le choix de sa caisse, comme le lisent les routes de la caisse (`MarketLib::applyDeviceChoice()`),
 	 * sous la structure qui le tient.

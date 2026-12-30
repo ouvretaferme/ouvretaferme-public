@@ -1,10 +1,23 @@
 class AmapWallet {
 
 	/**
+	 * Le solde que laisse un crédit, livraisons en attente (`unpaid`) réglées, ou `null` quand il ne les règle
+	 * pas toutes : il les prend une par une, et le serveur seul sait lesquelles.
+	 */
+	static getBalanceAfter({balance, unpaid}, value) {
+
+		// L'arrondi d'un reste infime rend -0, qui s'écrirait « -0,00 ».
+		const after = Math.round((parseFloat(balance) + value - parseFloat(unpaid)) * 100) / 100 || 0;
+
+		return (parseFloat(unpaid) > 0 && after < 0) ? null : after;
+
+	}
+
+	/**
 	 * « Créditer des cagnottes » (`WalletUi::creditCollection()`), relu à chaque saisie. Un rang compte dès
-	 * que son montant ou sa banque est rempli, comme le serveur le compte (`WalletLib::creditCollection()`) :
+	 * que son montant ou sa référence est rempli, comme le serveur le compte (`WalletLib::creditCollection()`) :
 	 * un montant positif que le champ accepte (au centime, sous ce qui reste au plafond de la cagnotte)
-	 * s'ajoute au total et donne le solde après crédit ; tout autre rang rempli, ou au montant illisible,
+	 * s'ajoute au total et donne le solde après crédit (`getBalanceAfter()`) ; tout autre rang rempli, ou au montant illisible,
 	 * est à corriger et son montant marqué. Le serveur garde le même refus (`Wallet::amount.bounds`).
 	 * Tant qu'un rang est à corriger ou qu'aucun n'est rempli, « Créditer » reste grisé.
 	 */
@@ -32,7 +45,10 @@ class AmapWallet {
 
 				count++;
 				total += value;
-				after.textContent = format(parseFloat(row.dataset.balance) + value);
+
+				const balance = AmapWallet.getBalanceAfter(row.dataset, value);
+
+				after.textContent = (balance === null) ? '' : format(balance);
 
 			} else {
 

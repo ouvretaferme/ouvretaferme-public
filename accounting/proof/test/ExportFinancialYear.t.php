@@ -14,6 +14,15 @@ namespace proof;
  */
 class ExportFinancialYearTest extends ProofFixtureTest {
 
+	/** L'exercice qui précède celui du jour est clos : 2025, quand le jour est dans 2026. */
+	public function setUp(): void {
+
+		parent::setUp();
+
+		$this->setClock('2026-12-20 10:00:00');
+
+	}
+
 	public function testDepositFollowsItsDate(): void {
 
 		if($this->requirePrevious() === FALSE) {

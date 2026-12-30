@@ -17,6 +17,7 @@ class AlertUi {
 			'Pdf::fileLocked' => s("Ce PDF est déjà en cours de création. Réessayez dans quelques secondes."),
 			'Invoicing::reason.notAllowed' => s("Veuillez choisir une raison dans la liste proposée"),
 			'Invoicing::processingRuleMismatch' => s("Ce destinataire n'est pas reconnu par {pdp} comme joignable par la facturation électronique. Vérifiez son adresse électronique sur sa fiche : il lui faut une adresse d'annuaire, et non un simple numéro SIREN ou SIRET.", ['pdp' => PlatformUi::name()]),
+			'Invoicing::pdfMissing' => s("La plateforme agréée n'a pas transmis le contenu de cette facture, son PDF n'est pas disponible."),
 			'Invoicing::unsendable' => s("La facture n'a pas pu être envoyée à cause d'un problème technique. L'équipe en a été informée. Veuillez réessayer ultérieurement."),
 			'Invoicing::receiverNotExistsPeppol' => s("L'adresse du destinataire n'a pas été retrouvée dans l'annuaire, la facture n'a pas pu être envoyée."),
 			'Invoicing::receiverNotAcceptingDocument' => s("Le destinataire n'est pas encore en mesure de recevoir cette facture électronique, la facture n'a pas pu être envoyée."),
@@ -28,10 +29,13 @@ class AlertUi {
 				'linkParam' => '<a class="btn btn-transparent" href="'.\structure\StructureUi::urlSettingsInvoicing(\structure\Structure::getConnected()).'">',
 			]),
 
-			'Event::expired' => s("Cette opération n'a pas pu aboutir car la connexion avec {pdp} a expiré. <link>Reconnectez-vous depuis vos paramètres de facturation électronique</link>", [
-				'pdp' => PlatformUi::name(),
-				'link' => '<a href="'.\structure\StructureUi::urlSettingsInvoicing(\structure\Structure::getConnected()).'">',
-			]),
+			// Seule une personne qui gère la structure peut se reconnecter
+			'Event::expired' => \structure\Structure::getConnected()->canManage() ?
+				s("Cette opération n'a pas pu aboutir car la connexion avec {pdp} a expiré. <link>Reconnectez-vous depuis vos paramètres de facturation électronique</link>", [
+					'pdp' => PlatformUi::name(),
+					'link' => '<a href="'.\structure\StructureUi::urlSettingsInvoicing(\structure\Structure::getConnected()).'">',
+				]) :
+				s("Cette opération n'a pas pu aboutir car la connexion avec {value} a expiré.", PlatformUi::name()),
 
 			'Event::expiredSend' => s("Aucune facture n'a été envoyée car la connexion avec {pdp} a expiré. <link>Reconnectez-vous depuis vos paramètres de facturation électronique</link>", [
 				'pdp' => PlatformUi::name(),
@@ -39,6 +43,7 @@ class AlertUi {
 			]),
 
 			'Event::attachmentInvalid' => s("Le fichier joint doit être au format PDF, JPEG ou PNG."),
+			'Event::attachmentSize' => s("Le fichier joint doit peser moins de {value} Mo.", \media\MediaSetting::MAX_IMAGE_SIZE),
 
 			default => null
 
@@ -55,6 +60,10 @@ class AlertUi {
 			'Invoicing::synchronized' => s("Vos factures ont bien été resynchronisées avec la plateforme agréée."),
 
 			'Invoicing::updatedPayment' => s("Le règlement a bien été mis à jour."),
+
+			'Event::cashedWaiting' => s("Le règlement est enregistré et sera envoyé sur {pdp} lorsque la connexion sera rétablie.", ['pdp' => PlatformUi::name()]),
+			// À la suite d'un compte de rapprochements, dont une partie seulement se déclare
+			'Event::cashedWaitingSeveral' => s("Les règlements des factures électroniques seront envoyés sur {pdp} lorsque la connexion sera rétablie.", ['pdp' => PlatformUi::name()]),
 
 			'Invoicing::status.queued' => s("Le statut est en attente d'envoi sur la plateforme agréé et sera envoyé dès que possible."),
 

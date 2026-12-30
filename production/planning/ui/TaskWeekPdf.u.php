@@ -205,7 +205,8 @@ class TaskWeekPdfUi {
 
 							foreach($eTask['cTool?']() as $eTool) {
 
-								if($eTool['routineValue']) {
+								// Seul un plateau porte un nombre de mottes : un autre matériel à routine (un pulvérisateur) reste sur l'intervention
+								if($eTool['routineName'] === 'tray' and $eTool['routineValue']) {
 
 									$body .= '<div>';
 										$body .= (ceil($eSlice['youngPlants'] / $eTool['routineValue']['value'] * 10) / 10);

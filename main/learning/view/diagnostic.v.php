@@ -8,7 +8,7 @@ function learningDiagnosticTemplate(BaseTemplate $t, \structure\Structure $eStru
 	$t->mainContainer = FALSE;
 	$t->header = '';
 	$t->template .= ' presentation learning-public';
-	$t->title = s("Diagnostic de positionnement de {value}", $eStructureCommunity['name']);
+	$t->title = s("Diagnostic de positionnement · {value}", $eStructureCommunity['name']);
 
 	return new \learning\DatePublicUi($eStructureCommunity, $eCommunity, FALSE);
 
@@ -56,6 +56,12 @@ new AdaptativeView('/reseau/{fqn}/diagnostic/resultat', function($data, BaseTemp
 new AdaptativeView('/reseau/{fqn}/diagnostic/echange', function($data, PanelTemplate $t) {
 
 	return new \learning\DiagnosticUi($data->eStructureCommunity, $data->eCommunity)->getCall($data->e, $data->eUser);
+
+});
+
+new AdaptativeView('get', function($data, PanelTemplate $t) {
+
+	return \learning\DiagnosticUi::get($data->e);
 
 });
 ?>

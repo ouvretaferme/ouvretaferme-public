@@ -258,9 +258,9 @@ class DistributionHolderTest extends DistributionFixtureTest {
 		$day = $calendar['months'][substr($eDistributionOff['shopDate']['deliveryDate'], 0, 7)][$eDistributionOff['id']];
 
 		$this->assertEquals(
-			[TRUE, TRUE, DistributionHolder::CANCELED, $cDistributionDesignable->count()],
-			[$day['isChecked'], $day['isLocked'], $day['lock'], $calendar['checked']],
-			'sans rythme, la période couvre les dates désignables, toutes tenues, et la livraison annulée reste cochée et verrouillée'
+			[FALSE, TRUE, TRUE, $cDistributionDesignable->count() - 1],
+			[$day['isChecked'], $day['isLocked'], $day['isSkipped'], $calendar['checked']],
+			'sans rythme, la période couvre les dates désignables, toutes tenues, et la livraison annulée ne compte plus sans se rendre à cocher'
 		);
 
 		$this->assertEquals(
@@ -898,7 +898,7 @@ class DistributionHolderTest extends DistributionFixtureTest {
 		$action = $this->executePageAction('ferme/'.$eProducer['producer']['id'].'/amap/'.$eProducer['id'], [], 'GET');
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
 
-		return new DistributionUi()->getHeld($data->eProducer, $data->eDistributionNext, $data->cDistributionCanceled, $data->months, $data->cDistributionDesignable, $data->cDistributionAdded);
+		return new DistributionUi()->getHeld($data->eProducer, $data->eDistributionNext, $data->cDistributionCanceled, $data->months, $data->cDistributionDesignable, $data->cDistributionAdded, $data->eDistributionLast, $data->past, $data->hasPast);
 
 	}
 

@@ -14,7 +14,7 @@ new Page(function($data) {
 	->get('/factures/particuliers', function($data) {
 
 		$data->ccCustomer = \selling\CustomerLib::getPrivateByUser($data->eUserOnline);
-		$data->cInvoice = \selling\InvoiceLib::getByCustomers($data->ccCustomer, withDraft: FALSE);
+		$data->cInvoice = \selling\InvoiceLib::getByCustomers($data->ccCustomer, numbered: TRUE);
 		$data->sellerTypes = array_unique($data->cInvoice->getColumnCollection('structure')->getColumn('type'));
 
 		throw new ViewAction($data);
@@ -29,7 +29,7 @@ new Page(function($data) {
 		\amap\MembershipLib::fillBySales($data->cSale);
 		\pass\PassLib::fillStatusBySales($data->cSale);
 		\payment\DateEnrollmentSaleLib::fillBySales($data->cSale);
-		$data->cInvoice = \selling\InvoiceLib::getByCustomer($data->eCustomer, withDraft: FALSE);
+		$data->cInvoice = \selling\InvoiceLib::getByCustomer($data->eCustomer, numbered: TRUE);
 
 		throw new ViewAction($data);
 
@@ -67,8 +67,8 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 		) {
 
 			// La structure et le client de l'abonnement sont ceux de la vente, que la page a déjà lus, le type de l'offre
-			// compte ses livraisons, son mode de règlement ouvre la carte et son nom fait l'objet de l'e-mail à la structure :
-			// les relire enverrait trois fois les mêmes requêtes
+			// compte ses livraisons, son mode de règlement ouvre la carte et son nom est celui de la commande
+			// (`\selling\OrderUi::getName()`) : les relire enverrait trois fois les mêmes requêtes
 			$properties = \pass\Pass::getSelection();
 			$properties['offer'] = ['type', 'paymentMode', 'name'];
 			unset($properties['structure'], $properties['customer']);
@@ -80,7 +80,10 @@ new \selling\SalePage(fn($data) => \structure\StructureLib::connectByIds(\sellin
 			\pass\PassLib::fillDeliveries($data->ePass, \pass\PaymentLib::getCreditNotes($data->ePass['sale']), rankCanceled: FALSE);
 			\pass\PassLib::fillNext(new \Collection([$data->ePass['id'] => $data->ePass]));
 			\pass\PassLib::fillCard($data->ePass);
-			\pass\PassLib::fillContact($data->ePass, $data->e);
+			\pass\PassLib::fillPaymentWay($data->ePass);
+
+			// Résilié, l'abonnement doit ce que dit la tête de sa fiche, après l'avoir des livraisons retirées
+			\pass\PaymentLib::fillSettledByPasses(new \Collection([$data->ePass['id'] => $data->ePass]));
 
 			if(
 				$data->ePass['offer']->isWallet() and

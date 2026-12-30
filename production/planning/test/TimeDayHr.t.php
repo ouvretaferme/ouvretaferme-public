@@ -16,18 +16,19 @@ class TimeDayHrTest extends HarvestFixtureTest {
 	private bool $timeBefore;
 
 	/**
-	 * Le suivi par intervention éteint et la RH allumée dans la transaction du test. Le rollback ne défait
-	 * pas la mémoïsation de `conf()` : elle s'oublie à l'entrée et à la sortie, comme la configuration se remet en place.
+	 * La RH s'allume dans la transaction du test, le suivi par intervention s'éteint sur la seule instance mémoïsée de
+	 * `conf()`, après `updateFeature()` qui l'oublie : posé avant, il serait perdu. Le rollback ne défait pas ce mémo,
+	 * qui s'oublie aussi à la sortie.
 	 */
 	public function setUp(): void {
 
 		parent::setUp();
 
-		$this->timeBefore = $this->getConfiguration()['time'];
-		$this->getConfiguration()['time'] = FALSE;
-
 		\structure\FeatureLib::updateFeature($this->eStructure, 'hasHr', TRUE);
 		\structure\FeatureLib::forget($this->eStructure);
+
+		$this->timeBefore = $this->getConfiguration()['time'];
+		$this->getConfiguration()['time'] = FALSE;
 
 	}
 
@@ -42,12 +43,12 @@ class TimeDayHrTest extends HarvestFixtureTest {
 	}
 
 	/**
-	 * La configuration que lit `Structure::hasTime()`, mémorisée par structure (`Structure::conf()`) : la page
+	 * Les fonctionnalités que lit `Structure::hasTime()`, mémorisées par structure (`Structure::conf()`) : la page
 	 * exécutée la relit par l'identifiant de la structure, et prend donc celle-ci.
 	 */
-	private function getConfiguration(): \structure\Configuration {
+	private function getConfiguration(): \structure\Feature {
 
-		return \structure\StructureLib::getById($this->eStructure['id'])->conf();
+		return \structure\StructureLib::getById($this->eStructure['id'])->conf(\structure\Feature::class);
 
 	}
 

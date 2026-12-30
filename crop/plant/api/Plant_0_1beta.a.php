@@ -36,10 +36,6 @@ class Plant_0_1betaApi extends \ModuleApi {
 		 */
 		$this->requestPut('plant/{id}/vignette', [], function(\ApiData $data) {
 
-			if($data->e->acceptUpdate() === FALSE) {
-				throw new \ApiException('Can not update', 'accept_update', 412, []);
-			}
-
 			$content = $data->body['content'] ?? NULL;
 
 			if(is_string($content) === FALSE or $content === '') {
@@ -53,10 +49,6 @@ class Plant_0_1betaApi extends \ModuleApi {
 		}, validate: ['canUpdate']);
 
 		$this->requestDelete('plant/{id}/vignette', [], function(\ApiData $data) {
-
-			if($data->e->acceptUpdate() === FALSE) {
-				throw new \ApiException('Can not update', 'accept_update', 412, []);
-			}
 
 			\media\ApiLib::delete('plant-vignette', $data->e);
 

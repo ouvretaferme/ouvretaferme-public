@@ -34,7 +34,7 @@ class SaleCreditNoteSettlementTest extends FecFixtureTest {
 			$vatRate = $hasVat ? 20.0 : 0.0;
 			$vatNet = $hasVat ? 10.00 : 0.0;
 
-			$this->setRegime($accountingMode);
+			$this->applyRegime($this->getFinancialYear(), $accountingMode, $hasVat);
 
 			$eInvoiceF = $this->createDatedInvoice(120.00, $vatRate);
 			$eInvoiceA = $this->createDatedInvoice(-60.00, $vatRate);
@@ -126,6 +126,10 @@ class SaleCreditNoteSettlementTest extends FecFixtureTest {
 				$this->assertEquals(0.0, $this->sumClass($everything, \account\AccountSetting::VAT_SELL_PENDING_CLASS), $label.' : plus de TVA en attente');
 				$this->assertEquals(-(60.00 - $vatNet), $this->sumClass($everything, self::ACCOUNT_SALE), $label.' : le produit de F moins A');
 
+				foreach(['A', 'F'] as $name) {
+					$this->assertSaleVatRule((string)$hashes[$name], $hasVat, $label.', '.$name);
+				}
+
 				$letterA = $this->getLetters([$hashes['A'], $hashes['règlement de A']]);
 				$letterF = $this->getLetters([$hashes['F'], $hashes['règlement de F']]);
 
@@ -145,6 +149,10 @@ class SaleCreditNoteSettlementTest extends FecFixtureTest {
 				$this->assertEquals(0.0, $this->sumClass($settlement, \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS), $label.' : pas de client');
 				$this->assertEquals(-(60.00 - $vatNet), $this->sumClass($settlement, \account\AccountSetting::PRODUCT_SOLD_ACCOUNT_CLASS), $label.' : le produit net du virement');
 				$this->assertEquals([], $this->getLetters($settlement), $label.' : rien à lettrer');
+
+				foreach(['règlement de A', 'règlement de F'] as $name) {
+					$this->assertSaleVatRule((string)$hashes[$name], $hasVat, $label.', '.$name);
+				}
 
 			}
 

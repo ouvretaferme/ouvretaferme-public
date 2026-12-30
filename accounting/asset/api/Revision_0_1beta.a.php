@@ -20,7 +20,7 @@ class Revision_0_1betaApi extends \ModuleApi {
 			'asset\Revision',
 			fn() => [
 				'id', 'financialYear', 'date', 'type',
-				'amortizableBase', 'durationOld', 'durationNew',
+				'amortizableBase', 'durationOld', 'fiscalDurationOld', 'durationNew',
 				'depreciation', 'reason'
 			]
 		);

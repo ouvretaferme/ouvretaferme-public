@@ -2,15 +2,15 @@
 namespace invoicing;
 
 /**
- * Qui donne chaque statut du référentiel, que la rangée « Facture électronique » écrit après « Par » et que les
- * étapes du suivi écrivent sous chaque badge (`EventUi::getStatusRole()`). Sans base : la facture est construite
+ * Qui donne chaque statut du référentiel, que la rangée « Facture électronique » écrit après « Par », que les
+ * étapes du suivi écrivent sous chaque badge et que l'historique écrit dans sa phrase (`EventUi::getStatusRole()`). Sans base : la facture est construite
  * à la main, sans tiers, et la structure connectée ne porte que son nom.
  * Lancement : dev/test package=invoicing file=StatusRole
  */
 class StatusRoleTest extends \Test {
 
 	/**
-	 * Le rôle que la norme XP Z12-014 (annexe A, V1.3) donne à chaque statut sur une facture ordinaire, recopié et
+	 * Le rôle que la norme XP Z12-014 (annexe A, V1.5) donne à chaque statut sur une facture ordinaire, recopié et
 	 * non lu dans `getStatusRole()` : deux statuts qui échangeraient leur rôle feraient échouer le test. NULL quand
 	 * la norme ne désigne pas un auteur unique.
 	 */
@@ -49,10 +49,24 @@ class StatusRoleTest extends \Test {
 		InvoicingSetting::STATUS_REJECTED_BY_PLATFORM => NULL,
 		// Posée par le vendeur ou par l'acheteur
 		InvoicingSetting::STATUS_CANCELED => NULL,
-		// Transmis par une plateforme, sans dire laquelle
+		// Posé par la plateforme de réception (§ 2.1.1) comme par celle d'émission (§ 2.1.2)
 		InvoicingSetting::STATUS_INADMISSIBLE => NULL,
 		// Posé par un mandataire que la facture ne nomme pas
 		InvoicingSetting::STATUS_REVIEWED => NULL,
+	];
+
+	/**
+	 * Les rôles qui changent sur une autofacture (§ 3.2.18.2) : le vendeur reçoit la facture et pose les statuts de
+	 * traitement, l'acheteur l'émet et la complète. Le règlement et l'affacturage gardent leur auteur.
+	 */
+	private const ROLES_SELF_BILLED = [
+		InvoicingSetting::STATUS_SUPPORTED => EventUi::SELLER,
+		InvoicingSetting::STATUS_APPROVED => EventUi::SELLER,
+		InvoicingSetting::STATUS_APPROVED_PARTIALLY => EventUi::SELLER,
+		InvoicingSetting::STATUS_DISPUTE => EventUi::SELLER,
+		InvoicingSetting::STATUS_SUSPENDED => EventUi::SELLER,
+		InvoicingSetting::STATUS_REFUSED => EventUi::SELLER,
+		InvoicingSetting::STATUS_COMPLETED => EventUi::BUYER,
 	];
 
 	/**
@@ -88,6 +102,10 @@ class StatusRoleTest extends \Test {
 
 		$this->assertEquals(NULL, new EventUi()->getStatusRole('fr:999'), 'un statut inconnu du produit n\'a pas d\'auteur');
 
+		foreach(self::ROLES as $status => $role) {
+			$this->assertEquals(self::ROLES_SELF_BILLED[$status] ?? $role, new EventUi()->getStatusRole($status, selfBilled: TRUE), 'autofacture : rôle du statut '.$status);
+		}
+
 	}
 
 	/**
@@ -119,27 +137,55 @@ class StatusRoleTest extends \Test {
 	}
 
 	/**
-	 * En autofacturation, la norme inverse les statuts de traitement et pas ceux du règlement : la rangée ne nomme
-	 * aucun auteur, refus compris. Les étapes gardent le leur.
+	 * Le traitement nomme celui qui reçoit la facture, la complétion celui qui l'émet : le client sur une facture
+	 * ordinaire, le fournisseur sur une autofacture, et l'inverse pour « Complétée ». Les noms se comparent à ceux
+	 * du règlement, qui ne s'inverse pas : « Règlement reçu » nomme toujours le vendeur, « Règlement émis » ou
+	 * « transmis » l'acheteur. Dans la rangée, dans les étapes et dans la phrase de l'historique, dans les deux sens.
 	 */
-	public function testSelfBilledHasNoAuthor(): void {
+	public function testProcessingNamesRecipient(): void {
 
 		$this->setStructure();
 
-		$type = InvoicingSetting::SELF_BILLED_TYPE_CODES[0];
+		$processing = [
+			InvoicingSetting::STATUS_SUPPORTED,
+			InvoicingSetting::STATUS_APPROVED,
+			InvoicingSetting::STATUS_APPROVED_PARTIALLY,
+			InvoicingSetting::STATUS_DISPUTE,
+			InvoicingSetting::STATUS_SUSPENDED,
+			InvoicingSetting::STATUS_REFUSED,
+		];
 
-		foreach([Invoicing::OUT, Invoicing::IN] as $direction) {
+		foreach([NULL, InvoicingSetting::SELF_BILLED_TYPE_CODES[0]] as $type) {
 
-			$eInvoicing = $this->getInvoicing($direction, $type);
+			foreach([Invoicing::OUT, Invoicing::IN] as $direction) {
 
-			$this->assertTrue($eInvoicing->isSelfBilled());
+				$eInvoicing = $this->getInvoicing($direction, $type);
+				$case = ($type === NULL ? 'facture' : 'autofacture').' '.$direction.' : ';
 
-			foreach(self::ROLES as $status => $role) {
+				$seller = new EventUi()->getStatusAuthor(InvoicingSetting::STATUS_CASHED, $eInvoicing);
+				$buyer = new EventUi()->getStatusAuthor(InvoicingSetting::STATUS_PAYMENT_SENT, $eInvoicing);
 
-				$this->assertEquals('', new EventUi()->getStatusAuthor($status, $eInvoicing), 'autofacture : auteur nommé pour '.$status);
+				$this->assertTrue($seller !== '' and $buyer !== '' and $seller !== $buyer, $case.'vendeur et acheteur indistincts');
 
-				if($role !== NULL) {
-					$this->assertTrue(new EventUi()->getStatusDetails($status, $eInvoicing, [])[1] !== '', 'autofacture : étape sans auteur pour '.$status);
+				[$recipient, $issuer] = ($type === NULL) ? [$buyer, $seller] : [$seller, $buyer];
+
+				foreach([...$processing, InvoicingSetting::STATUS_COMPLETED] as $status) {
+
+					[$expected, $other] = ($status === InvoicingSetting::STATUS_COMPLETED) ? [$issuer, $recipient] : [$recipient, $issuer];
+
+					$this->assertEquals($expected, new EventUi()->getStatusAuthor($status, $eInvoicing), $case.'rangée, auteur de '.$status);
+					$this->assertEquals($expected, new EventUi()->getStatusDetails($status, $eInvoicing, [])[1], $case.'étapes, auteur de '.$status);
+
+					$text = new EventUi()->getStatusText($status, $eInvoicing, []);
+					$this->assertTrue(str_contains($text, $expected), $case.'historique, auteur absent pour '.$status);
+					$this->assertFalse(str_contains($text, $other), $case.'historique, mauvais auteur pour '.$status);
+
+				}
+
+				// Irrecevable, Rejetée et Annulée ne nomment aucune partie, ni sa plateforme, dont le nom porte le sien
+				foreach([InvoicingSetting::STATUS_INADMISSIBLE, InvoicingSetting::STATUS_REJECTED_BY_PLATFORM, InvoicingSetting::STATUS_CANCELED] as $status) {
+					$text = new EventUi()->getStatusText($status, $eInvoicing, []);
+					$this->assertFalse(str_contains($text, $seller) or str_contains($text, $buyer), $case.'historique, '.$status.' nomme une partie');
 				}
 
 			}
@@ -219,6 +265,8 @@ class StatusRoleTest extends \Test {
 			'buyer' => new \thirdParty\ThirdParty(),
 			'seller' => new \thirdParty\ThirdParty(),
 			'pdpStatus' => NULL,
+			// Un refus ou un rejet lit son motif : ni l'un ni l'autre n'écarte ici un doublon
+			'duplicate?' => fn() => ['reason' => FALSE, 'eInvoicingFirst' => new Invoicing()],
 		]);
 
 	}

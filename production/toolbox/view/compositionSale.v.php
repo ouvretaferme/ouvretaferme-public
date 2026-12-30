@@ -1,10 +1,10 @@
 <?php
 new AdaptativeView('page', function($data, StructureTemplate $t) {
 
-	$t->nav = 'toolbox';
+	$t->nav = 'farm';
 	$t->subNav = \toolbox\ToolboxSetting::TOOL_BASKET;
 
-	$t->title = s("Composition de {product}", ['product' => $data->eProductComposition['name']]);
+	$t->title = s("Composition · {product}", ['product' => $data->eProductComposition['name']]);
 
 	echo new \toolbox\CompositionSaleUi()->getPage($data->eCompositionPlan, $data->eCompositionFormula, $data->eCompositionWeek, $data->eProductComposition, $data->type);
 

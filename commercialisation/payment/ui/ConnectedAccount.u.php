@@ -21,34 +21,7 @@ class ConnectedAccountUi {
 	 */
 	public static function getProvider(): ?string {
 
-		self::$connectedAccount ??= self::check(self::notify('getConnectedAccountUi'));
-
-		return (self::$connectedAccount === []) ? NULL : self::$connectedAccount[0];
-
-	}
-
-	/**
-	 * Les mêmes refus que `ConnectedAccountLib::check()`, sur le contrat de l'écran.
-	 *
-	 * @return array<class-string<ConnectedAccountProviderUi>> vide ou d'une seule classe
-	 */
-	public static function check(array $declarations): array {
-
-		if($declarations === []) {
-			return [];
-		}
-
-		if(count($declarations) > 1) {
-			throw new \Exception('Only one connected account screen can be declared, '.count($declarations).' are');
-		}
-
-		$class = first($declarations);
-
-		if(is_subclass_of($class, ConnectedAccountProviderUi::class) === FALSE) {
-			throw new \Exception('Connected account screen \''.$class.'\' does not extend ConnectedAccountProviderUi');
-		}
-
-		return [$class];
+		return array_first(self::$connectedAccount ??= self::notifyProvider('getConnectedAccountUi', ConnectedAccountProviderUi::class));
 
 	}
 

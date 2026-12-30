@@ -5,8 +5,7 @@ namespace entry;
  * Le temps seul sur une intervention de la semaine (lot 2b) : « fertilisation <espèce> 2 h ». Ce qu'il
  * propose, ce qu'il demande, ce qu'il écrit, et ce que l'annulation défait.
  *
- * Aucun refus éprouvé ici ne passe par un `rollBack()`, que la transaction du test emporterait
- * (`EntryAtomicity.t.php`).
+ * Aucun refus éprouvé ici ne passe par un `rollBack()` (`EntryAtomicity.t.php`).
  */
 class TimeIntentionTest extends EntryFixtureTest {
 

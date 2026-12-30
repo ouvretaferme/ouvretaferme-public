@@ -9,8 +9,9 @@ abstract class SharedCardProviderUi {
 
 	/**
 	 * Le formulaire de la carte autour de `$content`, qui porte le texte et le bouton de l'écran ouvert. `$form` donne
-	 * ses adresses (`setupUrl`, `chargeUrl`, `returnUrl`, `declinedUrl`) et les messages d'un refus (`declined`,
-	 * `failed`).
+	 * ses adresses (`setupUrl`, `chargeUrl`, `returnUrl`, `declinedUrl`), les messages d'un refus (`declined`,
+	 * `failed`), et ceux d'un envoi à `setupUrl` ou à `chargeUrl` resté sans réponse lisible (`setupFailed`,
+	 * `chargeFailed`), en HTML.
 	 */
 	abstract public static function getForm(array $form, string $content): string;
 

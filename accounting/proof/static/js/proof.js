@@ -18,6 +18,9 @@ class ProofDeposit {
 
 	static next = 0;
 
+	// Une page reçue compte encore quand son retrait est refusé, un envoi refusé ne compte pas.
+	static PAGES = '.util-previews-item:is([data-proof-file], :not(.form-error, .util-previews-add))';
+
 	static choose(input) {
 
 		const files = Array.from(input.files);
@@ -500,12 +503,12 @@ class ProofDeposit {
 
 	}
 
-	// À quinze pages reçues ou en envoi, « Ajouter une page » laisse place à la limite ; une page refusée ne compte pas.
+	// À quinze pages reçues ou en envoi, « Ajouter une page » laisse place à la limite.
 	static count(deposit) {
 
 		const current = deposit.querySelector('.proof-deposit-current');
 
-		const full = current.querySelectorAll('.util-previews-item:not(.form-error, .util-previews-add)').length >= parseInt(deposit.dataset.maxFiles);
+		const full = current.querySelectorAll(this.PAGES).length >= parseInt(deposit.dataset.maxFiles);
 
 		current.querySelector('.proof-deposit-next').classList.toggle('hide', full);
 		current.querySelector('.proof-deposit-full').classList.toggle('hide', full === false);
@@ -612,7 +615,7 @@ class ProofDeposit {
 		MainDrop.pile(zone, received, pending);
 
 		if(capturing) {
-			MainDrop.count(zone, current.querySelectorAll('.util-previews-item:not(.form-error, .util-previews-add)').length, 'pages');
+			MainDrop.count(zone, current.querySelectorAll(this.PAGES).length, 'pages');
 		} else {
 			MainDrop.count(zone, received);
 		}
@@ -642,7 +645,8 @@ class ProofDeposit {
 
 		await current.sending;
 
-		const body = {id: cross.dataset.id, origin: 'deposit', ...this.getShown()};
+		// Le justificatif part avec la page : déjà retirée, elle ne dit plus duquel elle était
+		const body = {id: cross.dataset.id, proof: current.dataset.proof, origin: 'deposit', ...this.getShown()};
 		const next = [...current.querySelectorAll('.util-previews-item[data-proof-file]')].find(node => node !== item);
 
 		if(
@@ -855,9 +859,25 @@ class ProofRead {
 }
 
 /**
+ * La fenêtre d'un document (`ProofUi::getPreviewPanel()`) ouverte au-dessus de la fiche du même justificatif, par
+ * un panneau de cette fiche, ne propose pas d'y aller. Celle d'un autre justificatif garde son bouton.
+ */
+class ProofPreview {
+
+	static here(button, proof) {
+
+		if(document.querySelector('#proof-read-header[data-proof="'+ proof +'"]') !== null) {
+			button.remove();
+		}
+
+	}
+
+}
+
+/**
  * Les pages d'un justificatif photo (`ProofUi::getPreview()`) : la vignette touchée passe en grand,
  * avec son lien de téléchargement, et « Ajouter des pages » envoie les photos choisies une à une, à
- * la suite, comme le dépôt. Une page refusée, doublon compris, garde sa place sans numéro, avec le
+ * la suite, comme le dépôt. Une page refusée, doublon compris, reste sans numéro sous les autres, avec le
  * message du serveur, et se retire par sa croix sans requête.
  */
 class ProofPages {
@@ -1101,19 +1121,8 @@ class ProofAttach {
 		summary.classList.toggle('hide', checked.length === 0);
 
 		// Seul le refus d'un envoi vide se retire : les refus de dépôt du même formulaire restent.
-		// hideErrors() ne voit que les descendants du champ, dont la marque se retire donc à part.
 		if(checked.length > 0) {
-
-			form.qs('[data-wrapper~="attach"]', wrapper => {
-				Lime.Alert.hideErrors(wrapper);
-				wrapper.classList.remove('form-error-wrapper');
-			});
-
-			// La marque du formulaire garde le bouton d'envoi en rouge tant qu'un refus reste affiché
-			if(form.qs('.form-error-wrapper') === null) {
-				form.classList.remove('form-error');
-			}
-
+			form.qs('[data-wrapper~="attach"]', wrapper => Lime.Alert.hideErrors(wrapper));
 		}
 
 		// Le panneau d'une ligne n'offre son bouton qu'avec une ligne à cocher (PA-5).
@@ -1279,7 +1288,7 @@ class ProofAttach {
 	 * recherche déjà dans son champ (`ProofUi::getTargets()`). Les recherches se rejouent, puis les lignes qu'on avait
 	 * cochées se recochent, parmi celles que les listes proposent encore, et la barre se remet à jour.
 	 */
-	static async restore(node) {
+	static restore(node) {
 
 		const checked = JSON.parse(node.dataset.restore);
 
@@ -1299,23 +1308,15 @@ class ProofAttach {
 
 		// Un onglet se relit dès qu'il a une recherche ou des lignes à recocher, que la liste par défaut ne porte pas
 		// toujours
-		for(const input of node.querySelectorAll('.tab-panel[data-tab] input[type="search"]')) {
+		node.querySelectorAll('.tab-panel[data-tab] input[type="search"]').forEach(input => {
 
-			const restored = checked[names[input.closest('.tab-panel').dataset.tab]] ?? [];
+			input.restored = checked[names[input.closest('.tab-panel').dataset.tab]] ?? [];
 
-			if(input.value !== '' || restored.length > 0) {
-				await this.find(input, restored);
+			if(input.value !== '' || input.restored.length > 0) {
+				this.find(input);
 			}
 
-		}
-
-		node.querySelectorAll('input[name="batch[]"]').forEach(field => {
-			if((checked[field.dataset.batchName] ?? []).includes(field.value)) {
-				field.checked = true;
-			}
 		});
-
-		this.changeSelection();
 
 	}
 
@@ -1386,8 +1387,9 @@ class ProofAttach {
 
 	}
 
-	// `restored`, les lignes qu'une recherche rejouée au retour sur la fiche doit garder (`restore()`)
-	static async find(input, restored = []) {
+	// `input.restored`, les lignes à garder et à recocher au retour sur la fiche (`restore()`), se redemandent jusqu'à la
+	// première réponse affichée : une frappe pendant la relecture en écarte la réponse
+	static async find(input) {
 
 		const table = input.closest('.input-group').nextElementSibling;
 		// Le premier ancêtre qui porte [data-expanded] en enfant direct, cherché sans :has(), que Firefox 115 ESR refuse
@@ -1401,17 +1403,30 @@ class ProofAttach {
 		// remplace entière, sans aperçu ; ses cartes cochées y reviennent par keepCards().
 		const tbody = (table.tagName === 'TABLE') ? table.tBodies[0] : null;
 
-		// Une ligne cochée, ou déjà rattachée même décochée, reste : la recherche ne remplace que les autres.
-		const kept = (tbody === null) ?
-			Array.from(table.querySelectorAll(':scope > .util-table-row')).filter(row => row.querySelector('input[name="batch[]"]:checked') !== null) :
-			Array.from(tbody.rows).filter(row => row.dataset.linked !== undefined || row.querySelector('input[type="checkbox"]:checked') !== null);
-		const values = kept.map(row => row.querySelector('input[type="checkbox"]').value);
+		// Prises avant la réponse, qui les retire de la page, et jugées après elle : une case cochée entre les deux compte
+		const rows = Array.from((tbody === null) ? table.querySelectorAll(':scope > .util-table-row') : tbody.rows);
+		const restored = input.restored ?? [];
 
-		// Sans contexte, la requête ne verrouille rien : une frappe pendant la réponse en relance une autre.
 		await new Ajax.Query()
+			.trigger(input)
+			.latest('proof-search-'+ input.dataset.url)
 			.method('get')
 			.url(input.dataset.url +'&search='+ encodeURIComponent(input.value) +'&expanded='+ expanded + restored.map(value => '&kept[]='+ encodeURIComponent(value)).join(''))
 			.fetch();
+
+		input.restored = [];
+
+		holder.querySelectorAll('input[name="batch[]"]').forEach(field => {
+			if(restored.includes(field.value)) {
+				field.checked = true;
+			}
+		});
+
+		// Une ligne cochée, ou déjà rattachée même décochée, reste : la recherche ne remplace que les autres.
+		const kept = (tbody === null) ?
+			rows.filter(row => row.querySelector('input[name="batch[]"]:checked') !== null) :
+			rows.filter(row => row.dataset.linked !== undefined || row.querySelector('input[type="checkbox"]:checked') !== null);
+		const values = kept.map(row => row.querySelector('input[type="checkbox"]').value);
 
 		if(tbody === null) {
 			this.keepCards(table, kept, values);
@@ -1706,6 +1721,19 @@ class ProofAttach {
 
 }
 
+class ProofStatement {
+
+	/** La phrase sur les prochains relevés ne vaut que pour le compte de l'IBAN du relevé. */
+	static changeAccount(select) {
+
+		const statement = select.firstParent('[data-proof-statement]');
+
+		statement.qs('[data-proof-statement-next]', node => node.classList.toggle('hide', select.value !== statement.dataset.proofStatement));
+
+	}
+
+}
+
 class ProofMissing {
 
 	static changeReason(group) {
@@ -1714,9 +1742,7 @@ class ProofMissing {
 		const form = group.firstParent('form');
 
 		// Le choix répond à « Choisissez un motif. » : les erreurs tombent avec lui, comme au prochain envoi, qui relèvera ce qui reste faux.
-		// hideErrors() ne voit que les descendants, et la marque du formulaire garde le bouton d'envoi en rouge.
 		Lime.Alert.hideErrors(form);
-		form.classList.remove('form-error');
 
 		// proofReason et proofReasonText sur une opération bancaire ou une ligne de caisse, reason et reasonText sur un groupe d'écritures
 		const wrapper = form.qs('[data-wrapper="'+ reason.name +'Text"]');
@@ -1915,6 +1941,10 @@ document.addEventListener('paste', event => ProofDeposit.paste(event));
 window.addEventListener('click', event => ProofRead.back(event), true);
 window.addEventListener('click', event => ProofAttach.tap(event), true);
 window.addEventListener('click', event => ProofAttach.follow(event), true);
+document.delegateEventListener('change', '[data-proof-statement] [name="bankAccount"]', function() {
+	ProofStatement.changeAccount(this);
+});
+
 document.delegateEventListener('click', '.proof-vat-add', function() {
 	ProofVat.addLine(this.firstParent('.proof-vat'));
 });

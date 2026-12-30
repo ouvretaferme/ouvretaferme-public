@@ -1,5 +1,99 @@
 class QuotationSuggestion {
 
+	/**
+	 * Le compte de la barre du bas, relu sur les champs à chaque prix tapé et à chaque ligne réécrite. Un prix y
+	 * compte comme périmé tant que son montant est celui que la page a mis dans le champ.
+	 */
+	static count() {
+
+		const bar = qs('#quotation-bar');
+
+		if(bar === null) {
+			return;
+		}
+
+		const numbers = {filled: 0, expired: 0};
+
+		qsa('#quotation-entry .quotation-price', cell => {
+
+			const input = cell.qs('input');
+
+			if(input.value === '') {
+				return;
+			}
+
+			numbers.filled++;
+
+			if(cell.classList.contains('is-expired') && parseFloat(input.value) === parseFloat(input.defaultValue)) {
+				numbers.expired++;
+			}
+
+		});
+
+		MainBasketBar.count(bar, numbers);
+
+		bar.qs('[data-count="expired"]').classList.toggle('hide', numbers.expired === 0);
+
+	}
+
+	/**
+	 * Garde les cotations dont le nom contient chaque mot tapé, et le nombre de chaque groupe suit.
+	 */
+	static search(field) {
+
+		const words = this.normalize(field.value).split(/\s+/);
+
+		let count = 0;
+
+		qsa('#quotation-entry .quotation-sector', group => {
+
+			let groupCount = 0;
+
+			group.qsa('.quotation-entry-row', row => {
+
+				const name = this.normalize(row.qs('.util-list-subject > span').textContent);
+				const match = words.every(word => name.includes(word));
+
+				row.classList.toggle('hide', match === false);
+
+				if(match) {
+					groupCount++;
+				}
+
+			});
+
+			group.classList.toggle('hide', groupCount === 0);
+			group.qs('.util-counter').textContent = groupCount;
+
+			count += groupCount;
+
+		});
+
+		qs('#quotation-none').classList.toggle('hide', count > 0);
+
+		// Le bureau n'a pas de recherche : sur un téléphone tourné, le champ y reste tant qu'il masque des lignes
+		qs('#quotation-finder').classList.toggle('hide-md-up', field.value === '');
+
+	}
+
+	static normalize(value) {
+		return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+	}
+
+	/**
+	 * À la confirmation, toutes les cotations reviennent : un prix refusé dont la ligne reste masquée ne se corrigerait pas.
+	 */
+	static clearSearch() {
+
+		const field = qs('#quotation-search');
+
+		if(field.value !== '') {
+			field.value = '';
+			this.search(field);
+		}
+
+	}
+
 	static updateTracking(input, structure, quotation, confirm) {
 
 		// À l'allumage, tant que la structure n'a pas coupé l'explication, c'est le
@@ -12,7 +106,7 @@ class QuotationSuggestion {
 			field.switchOff();
 			input.value = field.dataset.valueOff;
 
-			new Ajax.Query(input.firstParent('.quotation-entry-row'))
+			new Ajax.Query(field)
 				.url('/quotation/suggestion:confirmTracking?id='+ structure +'&quotation='+ quotation)
 				.method('get')
 				.fetch();
@@ -30,10 +124,12 @@ class QuotationSuggestion {
 		body.set('quotation', quotation);
 		body.set('tracked', input.value);
 
-		new Ajax.Query(input.firstParent('.quotation-entry-row'))
+		// L'interrupteur en contexte, et non la ligne : il est aussi dans la feuille de la cotation
+		new Ajax.Query(field)
 			.url('/quotation/suggestion:doUpdateTracking')
 			.method('post')
 			.body(body)
+			.showFailure()
 			.fetch();
 
 	}
@@ -61,6 +157,7 @@ class QuotationSuggestion {
 			.url('/quotation/suggestion:doAnswerSuggestion')
 			.method('post')
 			.body(body)
+			.showFailure()
 			.fetch();
 
 	}
@@ -81,6 +178,7 @@ class QuotationSuggestion {
 			.url('/quotation/suggestion:doUpdatePause')
 			.method('post')
 			.body(body)
+			.showFailure()
 			.fetch();
 
 	}
@@ -98,6 +196,7 @@ class QuotationSuggestion {
 			.url('/quotation/suggestion:doTrackAll')
 			.method('post')
 			.body(body)
+			.showFailure()
 			.fetch();
 
 	}

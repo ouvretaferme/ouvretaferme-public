@@ -163,10 +163,11 @@ class AccountUi {
 					$h .= '<li>'.s("comptes 20 à 24 pour les achats d'immobilisations").'</li>';
 					if($eStructure['eFinancialYear']->isIndividual()) {
 						$h .= '<li>'.s("compte {value} pour vos apports et vos retraits", AccountSetting::OWNER_S_ACCOUNT_CLASS).'</li>';
-					} else {
+					} else if(in_array($eStructure['eFinancialYear']['legalCategory'], \cash\CashSetting::SOCIETY_LEGAL_CATEGORIES, TRUE)) {
 						$h .= '<li>'.s("comptes {capital} et {associate} pour les apports et les retraits des associés", ['capital' => AccountSetting::CAPITAL_CLASS, 'associate' => AccountSetting::ASSOCIATE_ACCOUNT_CLASS]).'</li>';
 					}
-					$h .= '<li>'.s("comptes {loans}, {financial} et {deposits} pour les emprunts, les prêts, les cautions et les sommes reçues pour un tiers", ['loans' => AccountSetting::LOANS_CLASS, 'financial' => implode(', ', AccountSetting::FINANCIAL_ASSETS_CLASSES), 'deposits' => AccountSetting::OTHER_DEBTORS_CREDITORS_ACCOUNT_SUBCLASS]).'</li>';
+					$h .= '<li>'.s("comptes {loans}, {financial}, {debtors} et {creditors} pour les emprunts, les prêts, les cautions et les sommes encaissées ou payées pour un tiers", ['loans' => AccountSetting::LOANS_CLASS, 'financial' => implode(', ', AccountSetting::FINANCIAL_ASSETS_CLASSES), 'debtors' => AccountSetting::OTHER_DEBTORS_CREDITORS_ACCOUNT_SUBCLASS, 'creditors' => AccountSetting::OTHER_CREDITORS_ACCOUNT_SUBCLASS]).'</li>';
+					$h .= '<li>'.s("compte {debit} pour la TVA payée, {deposit} pour un acompte de TVA et {reimburse} pour un remboursement de crédit de TVA", ['debit' => AccountSetting::VAT_DEBIT_CLASS, 'deposit' => AccountSetting::VAT_DEPOSIT_CLASS, 'reimburse' => AccountSetting::VAT_REIMBURSE_CLASS]).'</li>';
 				$h .= '</ul>';
 				$h .= '<p>'.s("Les dotations, les reprises et les variations de stock ne sont pas reçues, parce qu'elles ne sont ni encaissées ni payées.").'</p>';
 			$h .= '</div>';
@@ -175,7 +176,9 @@ class AccountUi {
 
 		$h .= '<div class="util-overflow-frame" onrender="AccountSettings.keepScroll(this)">';
 
-			$h .= '<table id="account-list" class="tr-even tr-hover" data-batch="#batch-journal">';
+			$h .= '<table id="account-list" class="account-list tr-hover util-table-stack util-table-stack-bands util-list-cards" data-batch="#batch-journal">';
+
+				$financialYears = $displayOperationsCount ? array_slice($eStructure['cFinancialYear']->getKeys(), 0, 2) : [];
 
 				$h .= '<thead class="thead-sticky">';
 					$h .= '<tr>';
@@ -194,75 +197,71 @@ class AccountUi {
 							$h .= s("Journal");
 						$h .= '</th>';
 						if($displayThirdParty) {
-							$h .= '<th rowspan="2" class="hide-xs-down">'.s("Tiers").'</th>';
+							$h .= '<th rowspan="2">'.s("Tiers").'</th>';
 						}
-						$h .= '<th colspan="2" class="text-center hide-xs-down">';
+						$h .= '<th colspan="2" class="text-center">';
 							$h .= s("TVA");
 						$h .= '</th>';
 
 						if($displayOperationsCount) {
-							if($eStructure['cFinancialYear']->count() >= 2) {
-								$colspan = 2;
-							} else {
-								$colspan = 1;
-							}
-							$h .= '<th colspan="'.$colspan.'" class="text-center hide-xs-down">';
+							$h .= '<th colspan="'.count($financialYears).'" class="text-center">';
 								$h .= s("Opérations");
 							$h .= '</th>';
 						}
 
 						if($displayProductsCount) {
-							$h .= '<th colspan="2" class="text-center hide-xs-down">';
+							$h .= '<th colspan="2" class="text-center">';
 								$h .= s("Produits");
 							$h .= '</th>';
 						}
 
 						if($displayActive) {
-							$h .= '<th rowspan="2" class="hide-xs-down">'.s("Activé").'</th>';
+							$h .= '<th rowspan="2">'.s("Activé").'</th>';
 						}
 
 					$h .= '</tr>';
 
 					$h .= '<tr>';
-						$h .= '<th class="hide-xs-down">';
+						$h .= '<th>';
 							$h .= s("Compte");
 						$h .= '</th>';
-						$h .= '<th class="hide-xs-down">';
+						$h .= '<th>';
 							$h .= s("Taux");
 						$h .= '</th>';
-						$financialYears = [];
-						$nFinancialYear = 0;
-						if($displayOperationsCount) {
-							$nFinancialYear = 0;
-							foreach($eStructure['cFinancialYear'] as $eFinancialYear) {
-								if($nFinancialYear >= 2) {
-									break;
-								}
-								$class = ($eStructure['cFinancialYear']->count() >= 2) ? 'text-end' : 'text-center';
-								$class .= ' hide-xs-down';
-								$nFinancialYear++;
-								$financialYears[] = $eFinancialYear['id'];
-								$h .= '<th class="'.$class.'">'.$eFinancialYear->getLabel().'</th>';
-							}
+						foreach($financialYears as $financialYear) {
+							$h .= '<th class="'.(count($financialYears) === 2 ? 'text-end' : 'text-center').'">'.$eStructure['cFinancialYear']->offsetGet($financialYear)->getLabel().'</th>';
 						}
 						if($displayProductsCount) {
-							$h .= '<th class="text-center hide-xs-down">';
+							$h .= '<th class="text-center">';
 								$h .= s("Particulier");
 							$h .= '</th>';
-							$h .= '<th class="text-center hide-xs-down">';
+							$h .= '<th class="text-center">';
 								$h .= s("Pro");
 							$h .= '</th>';
 						}
 					$h .= '</tr>';
 				$h .= '</thead>';
 
-				$h .= '<tbody>';
+				$h .= '<tbody'.($writable ? ' '.\main\DesignUi::getListPress() : '').'>';
 
 				foreach($cAccount as $eAccount) {
 
-					$classNumber = strlen($eAccount['class']) - 2;
+					$depth = self::getDepth($eAccount);
+					$classes = [];
 
-					$h .= '<tr id="'.self::getLineId($eAccount).'" name="account-'.$eAccount['class'].'" class="'.($eAccount['visible'] ? '' : 'account_not-visible').' '.($eAccount['status'] !== Account::ACTIVE ? 'tr-disabled' : '').'">';
+					if($depth === 0) {
+						$classes[] = 'tr-title util-table-stack-title-inline util-table-stack-title-check';
+					} else {
+						$classes[] = 'account-list-row';
+					}
+					if($eAccount['visible'] === FALSE) {
+						$classes[] = 'tr-muted tr-struck';
+					}
+					if($eAccount['status'] !== Account::ACTIVE) {
+						$classes[] = 'tr-disabled';
+					}
+
+					$h .= '<tr id="'.self::getLineId($eAccount).'" name="account-'.$eAccount['class'].'" class="'.implode(' ', $classes).'" style="--account-depth: '.$depth.'">';
 
 						if($writable) {
 							$h .= '<td class="td-checkbox">';
@@ -272,74 +271,68 @@ class AccountUi {
 							$h .= '</td>';
 						}
 
-						$number = $classNumber === 0 ? '<b>'.encode($eAccount['class']).'</b>' : encode($eAccount['class']);
-
-						$h .= '<td>';
+						$h .= '<td class="'.($depth === 0 ? 'util-table-stack-lead-cell' : 'util-table-stack-ahead').'">';
 							if($writable) {
-								$h .= '<a href="'.\structure\StructureUi::urlConnected('/account/:update').'&id='.$eAccount['id'].'" class="btn btn-outline-number account-list-number" style="--account-depth: '.$classNumber.'">'.$number.'</a>';
+								$h .= '<a '.attr('href', \structure\StructureUi::urlConnected('/account/:update').'&id='.$eAccount['id']).' class="btn btn-badge btn-xs badge badge-reference account-list-number">'.encode($eAccount['class']).'</a>';
 							} else {
-								$h .= '<span class="account-list-number" style="--account-depth: '.$classNumber.'">'.$number.'</span>';
+								$h .= '<span class="badge badge-reference account-list-number">'.encode($eAccount['class']).'</span>';
 							}
 						$h .= '</td>';
 
+						$h .= '<td id="'.self::getCellId($eAccount, 'description').'" class="util-list-subject">';
+							$h .= $this->getDescription($eStructure, $eAccount);
+							if($depth === 0) {
+								$h .= $this->getTitleDetails($eStructure, $eAccount, $financialYears, $eFinancialYearSelected);
+							}
+						$h .= '</td>';
 
-						$h .= '<td id="'.self::getCellId($eAccount, 'description').'">'.$this->getDescription($eStructure, $eAccount).'</td>';
+						$h .= '<td id="'.self::getCellId($eAccount, 'journalCode').'" class="td-min-content text-center '.($this->hasJournalCode($eAccount) ? 'util-table-stack-action' : 'util-table-stack-table-only').'">'.$this->getJournalCode($eStructure, $eAccount).'</td>';
 
-						$h .= '<td id="'.self::getCellId($eAccount, 'journalCode').'" class="td-min-content text-center">'.$this->getJournalCode($eStructure, $eAccount).'</td>';
+						$cells = $this->getDetailCells($eAccount);
 
 						if($displayThirdParty) {
-							$h .= '<td class="text-center hide-xs-down">';
-								if($eAccount['thirdParty']->notEmpty()) {
-									$h .= '<a href="'.\structure\StructureUi::urlConnected('/thirdParty/:view').'&id='.urlencode($eAccount['thirdParty']['id']).'">'.encode($eAccount['thirdParty']['name']).'</a>';
-								}
+							$h .= '<td '.attrs($cells['thirdParty']).'>';
+								$h .= $this->getThirdPartyLink($eAccount);
 							$h .= '</td>';
 						}
 
-						$h .= '<td id="'.self::getCellId($eAccount, 'vatClass').'" class="t-highlight hide-xs-down">'.$this->getVatClass($eAccount).'</td>';
+						$h .= '<td '.attrs($cells['vatClass']).'>'.$this->getVatClass($eAccount).'</td>';
 
-						$h .= '<td id="'.self::getCellId($eAccount, 'vatRate').'" class="text-center td-min-content t-highlight hide-xs-down">'.$this->getVatRate($eStructure, $eAccount).'</td>';
+						$h .= '<td '.attrs($cells['vatRate']).'>'.$this->getVatRate($eStructure, $eAccount).'</td>';
 
-						if($displayOperationsCount) {
+						foreach($financialYears as $financialYear) {
 
-							$nFinancialYearCurrent = 0;
-							foreach($financialYears as $financialYear) {
+							$eFinancialYear = $eStructure['cFinancialYear']->offsetGet($financialYear);
+							$count = $eAccount['operationByFinancialYear'][$financialYear] ?? 0;
 
-								$eFinancialYear = $eStructure['cFinancialYear']->offsetGet($financialYear);
-
-								if($nFinancialYear === 1) {
-									$class = 't-highlight';
-								} else if($nFinancialYearCurrent === 0) {
-									$class = 't-highlight';
-								} else {
-									$class = 't-highlight';
+							$h .= '<td class="text-end t-highlight util-table-stack-table-only'.($depth === 0 ? ' font-xs' : '').'">';
+								if($count > 0) {
+									$h .= $this->getOperationsLink($eStructure, $eAccount, $eFinancialYear, $count);
 								}
-								$h .= '<td class="text-end hide-xs-down '.$class.'">';
+							$h .= '</td>';
 
-									if(($eAccount['operationByFinancialYear'][$financialYear] ?? 0) > 0) {
-										$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?accountLabel='.$eAccount['class'].'">'.($eAccount['operationByFinancialYear'][$financialYear] ?? 0).'</a>';
-									}
+						}
 
-								$h .= '</td>';
-
-								$nFinancialYearCurrent++;
-							}
-
+						if($depth > 0) {
+							$h .= $this->getOperationsCell(...$this->getOperations($eStructure, $eAccount, $financialYears, $eFinancialYearSelected));
 						}
 
 						if($displayProductsCount) {
-							$h .= '<td class="text-center t-highlight hide-xs-down"><a href="'.new \structure\StructureUi()->urlSellingProductsAll($eStructure).'?privateAccountNumber='.$eAccount['class'].'">'.(($eAccount['nProductPrivate'] ?? 0) > 0 ? $eAccount['nProductPrivate'] : '').'</a></td>';
-							$h .= '<td class="text-center t-highlight hide-xs-down"><a href="'.new \structure\StructureUi()->urlSellingProductsAll($eStructure).'?proAccountNumber='.$eAccount['class'].'">'.(($eAccount['nProductPro'] ?? 0) > 0 ? $eAccount['nProductPro'] : '').'</a></td>';
+							$h .= '<td '.attrs($cells['nProductPrivate']).'>'.$this->getProductsLink($eStructure, $eAccount, 'private').'</td>';
+							$h .= '<td '.attrs($cells['nProductPro']).'>'.$this->getProductsLink($eStructure, $eAccount, 'pro').'</td>';
 						}
 
 						if($displayActive) {
-							$h .= '<td id="'.self::getCellId($eAccount, 'status').'" class="hide-xs-down">'.$this->getStatus($eAccount).'</td>';
-						}
+							// Au téléphone, « Activé » ne se lit que sur un compte qu'on peut désactiver
+							$isFixed = ($eAccount['status'] === Account::ACTIVE and ($eAccount->acceptUpdateStatus() === FALSE or $this->isDisableLocked($eAccount)));
 
+							$h .= '<td id="'.self::getCellId($eAccount, 'status').'"'.($isFixed ? ' class="util-table-stack-table-only"' : '').'>'.$this->getStatus($eAccount).'</td>';
+						}
 
 					$h .= '</tr>';
 				}
 
-				$h .= '<tbody>';
+				$h .= '</tbody>';
 			$h .= '</table>';
 
 		$h .= '</div>';
@@ -352,6 +345,166 @@ class AccountUi {
 
 	}
 
+	/** La place d'un compte sous sa classe, qui a deux chiffres : un retrait par chiffre de plus. */
+	private static function getDepth(Account $eAccount): int {
+		return max(0, strlen($eAccount['class']) - 2);
+	}
+
+	/**
+	 * Les attributs des cellules que le téléphone range sous le nom d'un compte. Une valeur absente ne s'y lit pas, et un
+	 * point sépare chacune de la suivante : une valeur ajoutée ou retirée change donc aussi les cellules voisines. Une
+	 * classe porte les siennes sous son nom (`getTitleDetails()`), et ses cellules gardent à l'ordinateur le corps de leur
+	 * colonne, sous des titres plus grands.
+	 */
+	public function getDetailCells(Account $eAccount): array {
+
+		$columns = [
+			'thirdParty' => ['text-center', NULL],
+			'vatClass' => ['t-highlight', s("TVA")],
+			'vatRate' => ['text-center td-min-content t-highlight', $eAccount['vatClass'] === NULL ? s("TVA") : NULL],
+			'nProductPrivate' => ['text-center t-highlight', s("Produits pour particuliers")],
+			'nProductPro' => ['text-center t-highlight', s("Produits pour professionnels")],
+		];
+
+		$filled = (self::getDepth($eAccount) === 0) ? [] : array_keys(array_filter([
+			'thirdParty' => $eAccount['thirdParty']->notEmpty(),
+			'vatClass' => $eAccount['vatClass'] !== NULL,
+			'vatRate' => ($eAccount['vatRate'] !== NULL or $this->isVatRateInherited($eAccount)),
+			'nProductPrivate' => ($eAccount['nProductPrivate'] ?? 0) > 0,
+			'nProductPro' => ($eAccount['nProductPro'] ?? 0) > 0,
+		]));
+
+		$cells = [];
+
+		foreach($columns as $property => [$class, $label]) {
+
+			$isFilled = in_array($property, $filled);
+
+			if(self::getDepth($eAccount) === 0) {
+				$class .= ' font-xs';
+			}
+
+			if($isFilled === FALSE) {
+				$class .= ' util-table-stack-table-only';
+			} else {
+				$class .= ' util-table-stack-muted'.($property === last($filled) ? '' : ' util-table-stack-dot');
+			}
+
+			$cells[$property] = [
+				'id' => self::getCellId($eAccount, $property),
+				'class' => $class,
+				'data-label' => $isFilled ? $label : NULL,
+			];
+
+		}
+
+		return $cells;
+
+	}
+
+	/** Au téléphone, le titre d'une classe n'a pas de seconde rangée : ce que disent ses cellules s'écrit sous son nom. */
+	private function getTitleDetails(\structure\Structure $eStructure, Account $eAccount, array $financialYears, \financialYear\FinancialYear $eFinancialYearSelected): string {
+
+		$details = [];
+
+		if($eAccount['thirdParty']->notEmpty()) {
+			$details[] = $this->getThirdPartyLink($eAccount);
+		}
+		if($eAccount['vatClass'] !== NULL) {
+			$details[] = s("TVA {value}", $this->getVatClass($eAccount));
+		}
+		if(($eAccount['nProductPrivate'] ?? 0) > 0) {
+			$details[] = s("Produits pour particuliers {value}", $this->getProductsLink($eStructure, $eAccount, 'private'));
+		}
+		if(($eAccount['nProductPro'] ?? 0) > 0) {
+			$details[] = s("Produits pour professionnels {value}", $this->getProductsLink($eStructure, $eAccount, 'pro'));
+		}
+
+		[$open, $others] = $this->getOperations($eStructure, $eAccount, $financialYears, $eFinancialYearSelected);
+		$details = array_merge($details, $open);
+
+		if($details === [] and $others === []) {
+			return '';
+		}
+
+		return '<div class="util-annotation util-table-stack-card-only'.($details === [] ? ' hide-xs-down' : '').'">'.$this->joinDetails($details, $others).'</div>';
+
+	}
+
+	/** Les opérations de l'exercice dont l'onglet est ouvert, puis celles des autres exercices du tableau, avec leur année. */
+	private function getOperations(\structure\Structure $eStructure, Account $eAccount, array $financialYears, \financialYear\FinancialYear $eFinancialYearSelected): array {
+
+		$open = [];
+		$others = [];
+
+		foreach($financialYears as $financialYear) {
+
+			$eFinancialYear = $eStructure['cFinancialYear']->offsetGet($financialYear);
+			$count = $eAccount['operationByFinancialYear'][$financialYear] ?? 0;
+
+			if($count === 0) {
+				continue;
+			}
+
+			$link = $this->getOperationsLink($eStructure, $eAccount, $eFinancialYear, $count);
+
+			if($eFinancialYear->is($eFinancialYearSelected)) {
+				$open[] = p("{count} opération", "{count} opérations", $count, ['count' => $link]);
+			} else {
+				$others[] = p("{count} opération en {year}", "{count} opérations en {year}", $count, ['count' => $link, 'year' => $eFinancialYear->getLabel()]);
+			}
+
+		}
+
+		return [$open, $others];
+
+	}
+
+	private function getOperationsCell(array $open, array $others): string {
+
+		if($open === [] and $others === []) {
+			return '';
+		}
+
+		return '<td class="util-table-stack-card-only util-table-stack-second-end util-table-stack-muted'.($open === [] ? ' hide-xs-down' : '').'">'.$this->joinDetails($open, $others).'</td>';
+
+	}
+
+	/** Sous 576 px, la place manque pour les opérations des autres exercices, qui se lisent sous leur onglet. */
+	private function joinDetails(array $details, array $others): string {
+
+		$h = implode(' · ', $details);
+
+		if($others !== []) {
+			$h .= '<span class="hide-xs-down">'.($details === [] ? '' : ' · ').implode(' · ', $others).'</span>';
+		}
+
+		return $h;
+
+	}
+
+	private function getOperationsLink(\structure\Structure $eStructure, Account $eAccount, \financialYear\FinancialYear $eFinancialYear, int $count): string {
+		return '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal?accountLabel='.$eAccount['class'].'">'.$count.'</a>';
+	}
+
+	private function getProductsLink(\structure\Structure $eStructure, Account $eAccount, string $type): string {
+
+		$count = $eAccount[$type === 'pro' ? 'nProductPro' : 'nProductPrivate'] ?? 0;
+
+		return '<a href="'.new \structure\StructureUi()->urlSellingProductsAll($eStructure).'?'.$type.'AccountNumber='.$eAccount['class'].'">'.($count > 0 ? $count : '').'</a>';
+
+	}
+
+	private function getThirdPartyLink(Account $eAccount): string {
+
+		if($eAccount['thirdParty']->empty()) {
+			return '';
+		}
+
+		return '<a href="'.\structure\StructureUi::urlConnected('/thirdParty/:view').'&id='.urlencode($eAccount['thirdParty']['id']).'">'.encode($eAccount['thirdParty']['name']).'</a>';
+
+	}
+
 	public static function getCellId(Account $eAccount, string $property): string {
 
 		return match($property) {
@@ -359,6 +512,9 @@ class AccountUi {
 			'journalCode' => 'account-journal-code-',
 			'vatClass' => 'account-vat-class-',
 			'vatRate' => 'account-vat-rate-',
+			'thirdParty' => 'account-third-party-',
+			'nProductPrivate' => 'account-product-private-',
+			'nProductPro' => 'account-product-pro-',
 			'status' => 'account-status-',
 		}.$eAccount['id'];
 
@@ -399,18 +555,14 @@ class AccountUi {
 
 	public function getDescription(\structure\Structure $eStructure, Account $eAccount): string {
 
-		$classNumber = strlen($eAccount['class']) - 2;
-
-		$h = '<div class="ml-'.$classNumber.'">';
-			$h .= $classNumber === 0 ? '<b>' : '';
-				if($eAccount->acceptUpdateDescription()) {
-					$eAccount->setQuickAttribute('structure', $eStructure['id']);
-					$eAccount->setQuickAttribute('property', 'description');
-					$h .= $eAccount->quick('description', encode($eAccount['description']));
-				} else {
-					$h .= encode($eAccount['description']);
-				}
-			$h .= $classNumber === 0 ? '</b>' : '';
+		$h = '<div class="account-list-name">';
+			if($eAccount->acceptUpdateDescription()) {
+				$eAccount->setQuickAttribute('structure', $eStructure['id']);
+				$eAccount->setQuickAttribute('property', 'description');
+				$h .= $eAccount->quick('description', encode($eAccount['description']));
+			} else {
+				$h .= encode($eAccount['description']);
+			}
 			if($eAccount->isAncillary()) {
 				$h .= '<div class="account-income-category">'.$this->getIncomeCategory($eAccount).'</div>';
 			} else if($eAccount->isShared()) {
@@ -425,9 +577,13 @@ class AccountUi {
 
 	}
 
+	private function hasJournalCode(Account $eAccount): bool {
+		return ($eAccount['visible'] and mb_strlen($eAccount['class']) > 2);
+	}
+
 	public function getJournalCode(\structure\Structure $eStructure, Account $eAccount): string {
 
-		if($eAccount['visible'] === FALSE or mb_strlen($eAccount['class']) <= 2) {
+		if($this->hasJournalCode($eAccount) === FALSE) {
 			return '';
 		}
 
@@ -479,7 +635,7 @@ class AccountUi {
 			return '';
 		}
 
-		return '<a '.attr('onclick', 'AccountSettings.scrollTo('.$eAccount['vatClass'].');').'>'.encode($eAccount['vatClass']).'</a>';
+		return '<a '.attr('onclick', 'AccountSettings.scrollTo(this)').' '.attr('data-account', $eAccount['vatClass']).'>'.encode($eAccount['vatClass']).'</a>';
 
 	}
 
@@ -507,7 +663,13 @@ class AccountUi {
 
 	public function getBatch(\structure\Structure $eStructure, \Collection $cJournalCode): string {
 
-		$menu = '<a data-dropdown="top-start" class="batch-journal-code batch-item">';
+		// La barre ne coche que les comptes : la case de tête comptée avec eux fausserait leur nombre.
+		$menu = '<label class="batch-item hide-md-up">'; // au téléphone, la case de tête est cachée avec la tête du tableau, d'où le CSS ne la sort pas
+			$menu .= new \util\FormUi()->inputCheckbox(NULL, '1', ['class' => 'batch-all', 'oninput' => 'CheckboxField.all(document.qs(\'#account-list > tbody\'), this.checked, \'[name="batch[]"]:not(:disabled)\'); AccountSettings.changeSelection(this)']);
+			$menu .= '<span>'.s("Tout sélectionner").'</span>';
+		$menu .= '</label>';
+
+		$menu .= '<a data-dropdown="top-start" class="batch-journal-code batch-item">';
 			$menu .= \Asset::icon('journal-bookmark');
 			$menu .= '<span style="letter-spacing: -0.2px">'.s("Journal").'</span>';
 		$menu .= '</a>';
@@ -549,9 +711,12 @@ class AccountUi {
 
 		if($eAccount['class'] !== NULL) {
 
-			// La cession d'un bien immobilisé déjà utilisé est exonérée, sauf si le bien a ouvert droit à déduction à son
-			// achat (article 261 du CGI, 3, 1° a). Seule la structure sait lequel des deux : aucune règle n'est proposée,
-			// ni celle du 75 ou du 77, hors champ, ni une autre. Le 775 porte les cessions des exercices ouverts avant 2025.
+			// La cession d'un bien immobilisé déjà utilisé est exonérée, sauf si le bien a ouvert droit à déduction, même
+			// partielle, à son achat (article 261 du CGI, 3, 1° a). À partir du 1er janvier 2027, elle ne l'est plus que pour
+			// un bien utilisé exclusivement pour des opérations exonérées (CIBS, art. L213-79) ou dont la TVA d'achat a été
+			// payée puis exclue en entier du droit à déduction par la loi (CIBS, art. L213-80). Seule la structure sait dans
+			// quel cas est le bien : aucune règle n'est proposée, ni celle du 75 ou du 77, hors champ, ni une autre. Le 775
+			// porte les cessions des exercices ouverts avant 2025.
 			if(
 				str_starts_with($eAccount['class'], AccountSetting::PRODUCT_ASSET_VALUE_CLASS) or
 				str_starts_with($eAccount['class'], AccountSetting::PRODUCT_ASSET_VALUE_CLOSED_CLASS)
@@ -680,6 +845,23 @@ class AccountUi {
 			'itemHtml' => $text,
 			'itemText' => $text,
 			'journalCode' => NULL,
+		];
+
+	}
+
+	/**
+	 * Le compte tapé, absent du plan, que l'enregistrement du formulaire crée : `created` le signale à l'écran qui l'annonce.
+	 */
+	public static function getAutocompleteCreatable(string $class): array {
+
+		$item = \Asset::icon('plus-circle');
+		$item .= '<div>'.s("Créer le compte {value}", encode($class)).'</div>';
+
+		return [
+			'value' => $class,
+			'itemHtml' => $item,
+			'itemText' => $class,
+			'created' => TRUE,
 		];
 
 	}
@@ -900,7 +1082,7 @@ class AccountUi {
 			},
 			'thirdParty' => function(\PropertyDescriber $d) use($eAccount) {
 
-				$d->after = \util\FormUi::info(s("La modification du tiers <b>n'est pas</b> répercutée sur les écritures comptables déjà créées avec numéro de compte. Modifiez les écritures comptables manuellement."));
+				$d->after = \util\FormUi::info(s("Le tiers n'est pas modifié sur les écritures déjà passées sur ce numéro de compte. Modifiez-les si besoin."));
 
 			},
 			'status' => function(\PropertyDescriber $d) use($eAccount) {
@@ -993,7 +1175,7 @@ class AccountUi {
 		$h = '<div class="field-toggle-wrapper">';
 
 			$h .= $form->group(
-				s("Activité annexe").AncillaryUi::getBetaStamp().\util\FormUi::info(s("Une activité commerciale ou non commerciale exercée à côté de l'{value}, dont les recettes se suivent sur leurs propres numéros de compte", $main)),
+				s("Activité annexe").AncillaryUi::getBetaStamp().\util\FormUi::info(s("Une activité commerciale ou non commerciale exercée à côté de l'{value}, dont vous suivez les recettes sur leurs propres numéros de compte", $main)),
 				$field,
 				['data-wrapper' => 'ancillary', 'class' => $isHidden ? 'hide' : '']
 			);
@@ -1059,7 +1241,7 @@ class AccountUi {
 	/** La règle du § 440 de BOI-BA-CHAMP-10-40, sous la part d'un compte comme sous celle d'une immobilisation. */
 	public static function getPartRule(): string {
 
-		return s("Se calcule au temps d'utilisation, ou à la surface pour un bâtiment utilisé en même temps par les deux activités. Un usage ponctuel reste agricole.");
+		return s("Calculez-la au temps d'utilisation, ou à la surface pour un bâtiment utilisé en même temps par les deux activités. Un usage ponctuel reste agricole.");
 
 	}
 
@@ -1150,125 +1332,6 @@ class AccountUi {
 		];
 	}
 
-	public static function getLabelByAccount(int $account): string {
-
-		switch($account) {
-			case 109:
-				return s("Apporteurs, capital souscrit non appelé");
-			case 201:
-				return s("Frais d'établissement");
-			case 205:
-				return s("Cessions et droits");
-			case 206:
-				return s("Droit au bail");
-			case 207:
-				return s("Fonds commercial");
-			case 208:
-				return s("Autres immo incorporelles");
-			case 237:
-				return s("Avances et acomptes versés");
-			case 211:
-				return s("Terrains");
-			case 212:
-				return s("Agencements aménagements terrains");
-			case 213:
-				return s("Constructions");
-			case 214:
-				return s("Constructions sur sol d'autrui");
-			case 215:
-				return s("Installations techniques, matériel et outillage");
-			case 218:
-				return s("Autres");
-			case 231:
-				return s("Immobilisations corporelles en cours");
-			case 238: // PAS SURE
-				return s("Avances et acomptes");
-			case 241:
-				return s("Animaux reproducteurs (adultes)");
-			case 242:
-				return s("Animaux reproducteurs (jeunes de renouvel.)");
-			case 243:
-				return s("Animaux de service");
-			case 246:
-				return s("Plantations pérennes");
-			case 31:
-				return s("Animaux cycle long");
-			case 341:
-				return s("Avances aux cultures");
-			case 332:
-				return s("Pépinières (cycle long)");
-			case 338:
-				return s("Autres végétaux en terre (cycle long)");
-			case 32:
-				return s("Animaux cycle court");
-			case 348:
-				return s("Pépinières (cycle court)");
-			case 30:
-				return s("Stocks");
-			case 371:
-				return s("Stocks produits intermédiaires végétaux");
-			case 374:
-				return s("Stocks produits finis végétaux");
-			case 375:
-				return s("Stocks produits animaux");
-			case 376:
-				return s("Stocks produits finis transformés");
-			case 411:
-				return s("Créances (clients)");
-			case 46:
-				return s("Débiteurs créditeurs divers");
-			case 445:
-				return s("État (TVA et taxes assimilées)");
-			case 455:
-				return s("Associés - compte courant");
-			case 50:
-				return s("Placement");
-			case 512:
-				return s("Banque");
-			case 53:
-			case 531:
-				return s("Caisse");
-			case 486:
-				return s("Charges constatées d'avance");
-			case 1015:
-				return s("Capital social");
-			case 108:
-				return s("Compte de l'exploitant");
-			case 106:
-				return s("Réserves");
-			case 120:
-				return s("Résultat d'exercice (bénéfice)");
-			case 129:
-				return s("Résultat d'exercice (perte)");
-			case 131:
-				return s("Subvention d'investissement");
-			case 138:
-				return s("Autres types de subventions");
-			case 139:
-				return s("Amortissement de subventions d'investissements et autres");
-			case 145:
-				return s("Amortissements dérogatoires");
-			case 15:
-				return s("Provisions");
-			case 164:
-				return s("Emprunts");
-			case 419:
-				return s("Acomptes perçus");
-			case 401:
-				return s("Dettes (fournisseurs)");
-			case 408:
-				return s("Fournisseurs");
-			case 421:
-				return s("Personnel (rémunérations dues)");
-			case 487:
-				return s("Produit constaté d'avance");
-
-		}
-
-		return '';
-	}
-
-
 	/**
 	 * Le libellé seul d'une propriété. p() prépare aussi son champ de formulaire, jusqu'à l'URL
 	 * d'autocomplétion du compte de TVA : une phrase qui nomme la propriété n'a pas à en passer par là.
@@ -1346,7 +1409,7 @@ class AccountUi {
 				$d->after = function(\util\FormUi $form, Account $e) {
 
 					if($e->exists() === FALSE or $e->acceptUpdateVatRate()) {
-						return \util\FormUi::info((s("Taux de TVA en vigueur dans le pays configuré pour votre structure"))).'<p>'.\Asset::icon('info-circle').' '.s("Attention, la modification du taux de TVA pour ce numéro de compte n'est pas rétroactive et n'aura aucune incidence sur les écritures comptables précédemment créées.").'</p>';
+						return \util\FormUi::info((s("Taux de TVA en vigueur dans le pays configuré pour votre structure"))).'<p>'.\Asset::icon('info-circle').' '.s("Le taux choisi vaut pour les écritures à venir.").'</p>';
 					}
 
 					return NULL;
@@ -1357,7 +1420,7 @@ class AccountUi {
 			case 'class':
 				$d->attributes['minlength'] = 3;
 				$d->attributes['maxlength'] = 8 ;
-				$d->after = fn(\util\FormUi $form, Account $e) => $e->exists() ? \util\FormUi::info(s("Le numéro d'un compte ne se modifie pas. Pour en changer, créez un nouveau compte et utilisez-le à la place de celui-ci.")) : NULL;
+				$d->after = fn(\util\FormUi $form, Account $e) => $e->exists() ? \util\FormUi::info(s("Vous ne pouvez pas modifier le numéro d'un compte. Pour en changer, créez un nouveau compte et utilisez-le à la place de celui-ci.")) : NULL;
 				$d->attributes['oninput'] = 'Account.checkForThirdParty("'.AccountSetting::ASSOCIATE_ACCOUNT_CLASS.'");';
 				break;
 

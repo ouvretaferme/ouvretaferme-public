@@ -6,7 +6,8 @@ namespace learning;
  * structure : la date et les raccourcis en tête, puis les colonnes « À faire » et « À suivre », en
  * onglets au téléphone (`\dashboard\DashboardUi::getColumnsGrid()`). « À faire » reste affichée
  * vide, et dit qu'il n'y a rien à faire : c'est la colonne que l'équipe vient lire.
- * « À suivre » range les tuiles que l'accueil montrait avant, telles quelles.
+ * « À suivre » range les tuiles que l'accueil montrait avant, telles quelles, puis qui arrive et qui
+ * part (`getMoves()`).
  *
  * Le nœud `#dashboard` borne les sélecteurs de `dashboard.css`, chargée par `DashboardUi`.
  */
@@ -17,9 +18,11 @@ class NetworkHomeUi {
 	 * `$figures` est le rendu des deux chiffres de la bande, `$follow` les tuiles de « À suivre » et
 	 * `$below` la tuile des dernières inscriptions. Celle-ci est un tableau à quatre colonnes : dans
 	 * une colonne de la grille, ses cellules se chevaucheraient, elle passe donc en pleine largeur sous
-	 * la grille. `$courseCreate` est le droit de la route de création d'une formation.
+	 * la grille. `$creations` vient de `NetworkHomeLib::getCreations()`, `$onboarding` dit que l'appel à inviter est affiché
+	 * au-dessus.
+	 * Maquette « groupe-maquette-r9 ».
 	 */
-	public function get(\structure\Structure $eStructure, array $today, array $todo, string $figures, array $follow, string $below, bool $manage, bool $courseCreate): string {
+	public function get(\structure\Structure $eStructure, array $today, array $todo, string $figures, array $follow, string $below, array $creations, bool $onboarding): string {
 
 		$ui = new \dashboard\DashboardUi();
 
@@ -28,7 +31,7 @@ class NetworkHomeUi {
 			$h .= '<div class="dashboard-head-type">';
 				// Les deux chiffres à droite de la semaine, où la bande les portait à droite du titre.
 				$h .= \dashboard\DashboardUi::getHeadDate($today, $figures);
-				$h .= $this->getShortcuts($eStructure, $manage, $courseCreate);
+				$h .= $this->getShortcuts($eStructure, $creations, $onboarding);
 			$h .= '</div>';
 
 			// « Bilan » n'a rien sur un réseau : ses deux colonnes se partagent la largeur (`learning.css`).
@@ -110,31 +113,254 @@ class NetworkHomeUi {
 	}
 
 	/**
-	 * Les raccourcis de la maquette, chacun à qui la route qu'il ouvre l'accepte : « Nouvelle
-	 * formation » à qui peut créer une formation, « Inviter des membres » à l'administrateur.
+	 * L'accueil d'un producteur du réseau : la tête datée avec les deux chiffres de la bande, ce qui attend sa saisie à côté de
+	 * sa ferme, de `$courses`, la tuile de ses formations, et de la présentation du réseau. Sans rien à saisir, les tuiles se
+	 * partagent la largeur et la file ne parait pas : un producteur n'a pas à lire qu'il n'a rien à faire. `$member` vient de
+	 * `NetworkHomeLib::getMember()`.
+	 * Maquette « groupe-maquette-r3 ».
 	 */
-	private function getShortcuts(\structure\Structure $eStructure, bool $manage, bool $courseCreate): string {
+	public function getMember(\structure\Structure $eStructure, array $today, string $figures, array $member, string $courses): string {
 
-		$chip = fn(string $url, string $icon, string $label): string => \main\DesignUi::getChip('a', \Asset::icon($icon).' '.$label, states: ['link'], attributes: ['href' => $url]);
+		$todo = $this->getMemberTodo($eStructure, $member);
+		$farm = $this->getMemberFarm($eStructure, $member);
+
+		$getPresentation = function(string $class) use($eStructure): string {
+
+			if($eStructure['description'] === NULL) {
+				return '';
+			}
+
+			return '<div class="util-tile'.$class.'">'.$this->getTitle('info-circle', \structure\StructureUi::getText($eStructure, 'propertyPresentation')).new \editor\EditorUi()->value($eStructure['description']).'</div>';
+
+		};
+
+		$h = '<div id="dashboard">';
+
+			$h .= '<div class="dashboard-head-type">';
+				$h .= \dashboard\DashboardUi::getHeadDate($today, $figures);
+			$h .= '</div>';
+
+			if($todo !== '') {
+
+				$h .= '<div class="dashboard-board dashboard-columns learning-home-columns">';
+					$h .= new \dashboard\DashboardUi()->getColumnsGrid($eStructure, [
+						\dashboard\DashboardSetting::TODO => '<div class="util-tile dashboard-queue is-stacked">'.$todo.'</div>',
+						\dashboard\DashboardSetting::FOLLOW => $farm.$courses.$getPresentation(''),
+						\dashboard\DashboardSetting::REVIEW => ''
+					]);
+				$h .= '</div>';
+
+			} else {
+				$h .= \main\DesignUi::getTiles($farm.$courses.$getPresentation(' util-tile-wide'), ['2'], 'mt-2');
+			}
+
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/** Les relevés de prix à remplir, puis les essais à saisir, chacun en une ligne. Vide quand rien n'attend le producteur. */
+	private function getMemberTodo(\structure\Structure $eStructure, array $member): string {
+
+		$ui = new \dashboard\DashboardUi();
+
+		$h = '';
+
+		if($member['cCollect']->notEmpty()) {
+
+			$count = $member['cCollect']->count();
+			$eCollect = $member['cCollect']->first();
+
+			$arguments = ['collect' => encode($eCollect['name']), 'date' => \util\DateUi::textual($eCollect['endsAt'], \util\DateUi::DAY_MONTH)];
+
+			$h .= $ui->getQueueGroup($this->getTitle(\structure\StructureUi::getCommunityTabIcon('quotation'), s("Relevés de prix")), [
+				$this->getLine(
+					$count,
+					p("relevé à remplir", "relevés à remplir", $count),
+					($count === 1) ? s("{collect}, jusqu'au {date}", $arguments) : p("{collect}, jusqu'au {date}, et {value} autre", "{collect}, jusqu'au {date}, et {value} autres", $count - 1, $arguments),
+					($count === 1) ? \quotation\CollectUi::url($eStructure, $eCollect) : \quotation\CommunityUi::url($eStructure),
+					s("Saisir mes prix")
+				)
+			]);
+
+		}
+
+		if($member['cParticipant']->notEmpty()) {
+
+			$count = $member['cParticipant']->count();
+			$eParticipant = $member['cParticipant']->first();
+			$trial = encode($eParticipant['trial']['name']);
+
+			if($count > 1) {
+				$why = p("{trial} et {value} autre essai", "{trial} et {value} autres essais", $count - 1, ['trial' => $trial]);
+			} else {
+				$why = $eParticipant->isStarted() ? s("{value}, saisie commencée", $trial) : s("{value}, saisie pas encore commencée", $trial);
+			}
+
+			$h .= $ui->getQueueGroup($this->getTitle(\structure\StructureUi::getCommunityTabIcon('trial'), s("Essais variétaux")), [
+				$this->getLine(
+					$count,
+					p("saisie attendue", "saisies attendues", $count),
+					$why,
+					($count === 1) ? \trial\ParticipantUi::urlEntry($eParticipant['trial']) : \structure\StructureUi::urlCommunityTrial($eStructure),
+					($count === 1) ? \trial\ParticipantUi::getEntryLabel($eParticipant) : s("Voir mes essais")
+				)
+			]);
+
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * « Ma ferme » : celles que le producteur partage, ou le geste qui lui en donne une à partager. Vide pour qui vient au
+	 * réseau pour autre chose, à qui aucune ferme n'est demandée (`StructureCommunityLib::getState()`).
+	 */
+	private function getMemberFarm(\structure\Structure $eStructure, array $member): string {
+
+		$cStructureShared = $member['cStructureShared'];
+
+		if($cStructureShared->notEmpty()) {
+
+			$h = '';
+
+			foreach($cStructureShared as $eStructureShared) {
+
+				$h .= '<div'.($h === '' ? '' : ' class="mt-2"').'>';
+					$h .= \structure\StructureNetworkUi::getFarm($eStructureShared, \structure\StructureNetworkUi::getFarmVisibility($eStructureShared));
+					$h .= '<div class="flex-buttons mt-1"><a href="'.\structure\SystemUi::urlUpdateShare($eStructureShared['eSystem']).'" class="btn btn-sm btn-outline-primary">'.s("Décrire ma ferme").'</a></div>';
+				$h .= '</div>';
+
+			}
+
+			$h .= \structure\StructureCommunityUi::getDashboardMore(\structure\StructureUi::urlCommunityFarmsMine($eStructure), s("Mes fermes dans ce réseau"));
+
+			return '<div class="util-tile">'.$this->getTitle('house-door-fill', p("Ma ferme", "Mes fermes", $cStructureShared->count())).$h.'</div>';
+
+		}
+
+		if($member['state'] === \structure\StructureCommunityLib::SHARE) {
+			$h = '<p>'.s("Vous n'avez pas partagé de ferme avec ce réseau.").'</p>';
+			$h .= '<a href="'.\structure\StructureUi::urlCommunityFarmsMine($eStructure).'" class="btn btn-outline-primary">'.s("Partager une ferme").'</a>';
+		} else if($member['state'] === \structure\StructureCommunityLib::FARM) {
+			$h = '<p>'.s("Créez une ferme pour pouvoir la partager avec ce réseau.").($member['hasProducer'] ? ' '.s("Seul un administrateur d'une ferme peut la partager.") : '').'</p>';
+			$h .= '<a href="'.\structure\StructureNetworkUi::urlCreateProducer($eStructure).'" class="btn btn-outline-primary">'.s("Créer ma ferme").'</a>';
+		} else {
+			return '';
+		}
+
+		return '<div class="util-tile">'.$this->getTitle('house-door-fill', s("Ma ferme")).$h.'</div>';
+
+	}
+
+	/**
+	 * Les raccourcis, une création par fonctionnalité que le réseau a ouverte, chacune à qui la route qu'elle
+	 * ouvre l'accepte (`NetworkHomeLib::getCreations()`). Les listes se rejoignent par les tuiles. L'invitation se tait sous
+	 * l'appel à inviter, dont elle est déjà le bouton, et la croix qui le ferme la rend (`StructureCommunityUi::getOnboardingCreated()`).
+	 */
+	private function getShortcuts(\structure\Structure $eStructure, array $creations, bool $onboarding): string {
+
+		$chip = fn(string $url, string $icon, string $label, string $class = '', array $attributes = []): string => \main\DesignUi::getChip('a', \Asset::icon($icon).' '.$label, states: ['link'], class: $class, attributes: ['href' => $url] + $attributes);
 
 		$chips = '';
 
-		if($courseCreate) {
+		if($creations['course']) {
 			$chips .= $chip('/learning/course:create?community='.$eStructure['id'], 'plus-circle', s("Nouvelle formation"));
 		}
 
-		if($manage) {
-			$chips .= $chip('/structure/invite:createMember?structure='.$eStructure['id'], 'person-plus-fill', s("Inviter des membres"));
+		if($creations['collect']) {
+			$chips .= $chip('/quotation/community:openCollect?id='.$eStructure['id'], \structure\StructureUi::getCommunityTabIcon('quotation'), s("Ouvrir une collecte"));
 		}
 
-		$chips .= $chip(DateEnrollmentLastUi::url($eStructure), 'list-check', s("Inscriptions"));
-		$chips .= $chip(DateUpcomingUi::url($eStructure), 'calendar3', s("Toutes les dates"));
+		if($creations['trial']) {
+			$chips .= $chip('/trial/trial:create?community='.$eStructure['id'], \structure\StructureUi::getCommunityTabIcon('trial'), s("Créer un essai"));
+		}
+
+		if($creations['member']) {
+			$chips .= $chip('/structure/invite:createMember?structure='.$eStructure['id'], 'person-plus-fill', s("Inviter des membres"), $onboarding ? 'hide' : '', ['data-ref' => 'onboarding-invite']);
+		}
+
+		if($chips === '') {
+			return '';
+		}
 
 		$h = '<div class="dashboard-head-shortcuts">';
 			$h .= \main\DesignUi::getChips($chips, 'lg');
 		$h .= '</div>';
 
 		return $h;
+
+	}
+
+	/**
+	 * La tuile « Membres » : qui a rejoint et qui a quitté le réseau (`NetworkHomeLib::getMoves()`), les derniers en
+	 * liste. Sans mouvement, pas de tuile. Le nom mène à la page de l'adhésion ou, pour une personne partie, à sa fiche.
+	 */
+	public function getMoves(\structure\Structure $eStructure, array $moves): string {
+
+		if($moves['cElement']->empty()) {
+			return '';
+		}
+
+		$arrivals = p("arrivée en {days} jours", "arrivées en {days} jours", $moves['arrivals'], ['days' => $moves['days']]);
+
+		if($moves['departures'] === 0) {
+			$h = \structure\StructureCommunityUi::getDashboardFigure($moves['arrivals'], $arrivals);
+		} else {
+			$h = \main\DesignUi::getFiguresLine([
+				\main\DesignUi::getFiguresLineItem((string)$moves['arrivals'], $arrivals),
+				\main\DesignUi::getFiguresLineItem((string)$moves['departures'], p("départ", "départs", $moves['departures']))
+			]);
+		}
+
+		$rows = '';
+
+		foreach($moves['cElement'] as $eElement) {
+
+			[$url, $name, $details] = ($eElement instanceof \structure\Member) ? $this->getArrival($eElement) : $this->getDeparture($eElement);
+
+			$cells = '<div>';
+				$cells .= '<a href="'.$url.'"><b>'.$name.'</b></a>';
+				$cells .= '<div class="util-annotation">'.$details.'</div>';
+			$cells .= '</div>';
+			$cells .= '<span class="util-annotation">'.\util\DateUi::numeric($eElement['movedAt'], \util\DateUi::DAY_MONTH).'</span>';
+
+			$rows .= \main\DesignUi::getRow('div', $cells);
+
+		}
+
+		$h .= \main\DesignUi::getRows($rows, attributes: ['style' => '--util-row-wrap: nowrap']);
+		$h .= \structure\StructureCommunityUi::getDashboardMore(\structure\StructureUi::urlCommunityMembers($eStructure), s("Tous les membres"));
+
+		return \structure\StructureCommunityUi::getDashboardTile('members', s("Membres"), $h);
+
+	}
+
+	/** L'adresse, le nom et le détail d'une arrivée : ses fermes, à défaut son rôle, puis ses sous-groupes. */
+	private function getArrival(\structure\Member $eMember): array {
+
+		$details = $eMember['cStructure']->notEmpty() ? $eMember['cStructure']->getColumn('name') : [$eMember['role']['name']];
+
+		return [
+			'/structure/member:show?id='.$eMember['id'],
+			$eMember['user']->getName(),
+			encode(implode(' · ', [...$details, ...$eMember['cSection']->getColumn('name')]))
+		];
+
+	}
+
+	/** L'adresse, le nom et le détail d'un départ, suivi des fermes de la fiche, que le réseau peut suivre encore. */
+	private function getDeparture(\network\Person $ePerson): array {
+
+		return [
+			\network\PersonUi::url($ePerson),
+			encode(\network\PersonUi::getName($ePerson)),
+			$ePerson['cProducer']->notEmpty() ?
+				s("A quitté le réseau · {value}", encode(implode(' · ', $ePerson['cProducer']->getColumn('name')))) :
+				s("A quitté le réseau")
+		];
 
 	}
 
@@ -217,7 +443,7 @@ class NetworkHomeUi {
 		}
 
 		if($h === '') {
-			return '<div class="util-tile util-tile-wide">'.$this->getTitle('mortarboard-fill', s("Formations")).'<div class="util-empty"><p>'.s("Rien à faire aujourd'hui").'</p></div></div>';
+			return '<div class="util-tile util-tile-wide"><div class="util-empty"><p>'.s("Rien à faire aujourd'hui").'</p></div></div>';
 		}
 
 		return '<div class="util-tile util-tile-wide dashboard-queue is-stacked">'.$h.'</div>';
@@ -233,13 +459,17 @@ class NetworkHomeUi {
 		$items = [];
 
 		foreach($cDate as $eDate) {
+
+			$recipients = $eDate->countSurveyRecipients();
+
 			$items[] = $this->getLine(
-				$eDate['confirmed'],
-				p("stagiaire à qui envoyer le questionnaire", "stagiaires à qui envoyer le questionnaire", $eDate['confirmed']),
+				$recipients,
+				p("stagiaire à qui envoyer le questionnaire", "stagiaires à qui envoyer le questionnaire", $recipients),
 				$this->getDateCourse($eDate),
 				'/learning/date:sendSurvey?id='.$eDate['id'],
 				s("Envoyer le questionnaire")
 			);
+
 		}
 
 		return $items;
@@ -249,10 +479,10 @@ class NetworkHomeUi {
 	/**
 	 * Les dates VIVEA passées à clôturer (`NetworkHomeLib::getClosing()`) : une ligne par date à pointer,
 	 * qui mène à sa page, puis une ligne par date qui attend ses certificats, dont le geste ouvre le
-	 * panneau du mail de clôture, et qui nomme le dépôt du PDF de VIVEA tant qu'il manque, le premier
-	 * envoi l'attendant (`Date::acceptClosingSend()`). Groupées (`$certificateGrouped`), une seule ligne
-	 * les compte toutes et mène à leur liste. Elle les nomme date par date : deux dates d'une même
-	 * formation font deux entrées, comme dans le compte.
+	 * panneau du mail de clôture. Tant que le PDF de VIVEA manque, elle nomme son dépôt et compte les
+	 * présents qui l'attendent ; déposé, elle compte ceux qui restent à servir. Groupées
+	 * (`$certificateGrouped`), une seule ligne les compte toutes et mène à leur liste. Elle les nomme date
+	 * par date : deux dates d'une même formation font deux entrées, comme dans le compte.
 	 */
 	private function getClosingLines(\structure\Structure $eStructure, \Collection $cDateAttendance, \Collection $cDateCertificate, bool $certificateGrouped): array {
 
@@ -278,7 +508,7 @@ class NetworkHomeUi {
 
 			$items[] = $this->getLine(
 				$cDateCertificate->count(),
-				p("formation attend ses certificats VIVEA", "formations attendent leurs certificats VIVEA", $cDateCertificate->count()),
+				p("date dont les certificats VIVEA restent à envoyer", "dates dont les certificats VIVEA restent à envoyer", $cDateCertificate->count()),
 				$this->getCourses($cCourse),
 				DateUpcomingUi::url($eStructure).'?state='.DateLib::STATE_CLOSING,
 				s("Voir les dates")
@@ -296,8 +526,8 @@ class NetworkHomeUi {
 			]);
 
 			$items[] = ($eDate['certificateHash'] === NULL) ?
-				$this->getLine($eDate['attended'], p("stagiaire attend son certificat VIVEA", "stagiaires attendent leur certificat VIVEA", $eDate['attended']), $why, DateCertificateUi::urlPanel($eDate), s("Déposer le PDF de VIVEA")) :
-				$this->getLine($eDate['attended'], p("stagiaire à qui envoyer les documents de fin", "stagiaires à qui envoyer les documents de fin", $eDate['attended']), $why, DateCertificateUi::urlPanel($eDate), s("Envoyer les documents"));
+				$this->getLine($eDate['attendedVivea'], p("stagiaire attend son certificat VIVEA", "stagiaires attendent leur certificat VIVEA", $eDate['attendedVivea']), $why, DateCertificateUi::urlPanel($eDate), s("Déposer le PDF de VIVEA")) :
+				$this->getLine($eDate['closingToMail'], p("stagiaire à qui envoyer les documents de fin de formation", "stagiaires à qui envoyer les documents de fin de formation", $eDate['closingToMail']), $why, DateCertificateUi::urlPanel($eDate), s("Envoyer les documents"));
 
 		}
 
@@ -335,7 +565,7 @@ class NetworkHomeUi {
 
 		}
 
-		return new \dashboard\DashboardUi()->getQueueLine($invites['count'], p("invitation sans réponse", "invitations sans réponse", $invites['count']), $why, NULL).$button;
+		return new \dashboard\DashboardUi()->getQueueLine($invites['count'], p("invitation sans réponse depuis une semaine", "invitations sans réponse depuis une semaine", $invites['count']), $why, NULL).$button;
 
 	}
 

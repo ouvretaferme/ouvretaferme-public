@@ -44,7 +44,7 @@ class CsvUi {
 						$h .= '<h4>'.s("Taux de TVA invalides").'</h4>';
 						$h .= '<p>'.s("Les taux de TVA suivants ne sont pas reconnus par {siteName}, corrigez votre fichier CSV :", ['values' => '<a href="'.UnitUi::urlManage($eStructure).'" target="_blank">']).'</p>';
 						$h .= '<p style="font-style: italic">'.encode(implode(', ', $values)).'</p>';
-						$h .= '<p>'.s("Pour votre pays, {siteName} supporte les taux de TVA suivants : {value}", implode(', ', ProductUi::getVat($eStructure, short: TRUE))).'</p>';
+						$h .= '<p>'.s("Les taux de TVA admis pour votre pays sont {value}.", implode(', ', ProductUi::getVat($eStructure, short: TRUE))).'</p>';
 					$h .= '</div>';
 					break;
 
@@ -89,7 +89,7 @@ class CsvUi {
 				case 'references' :
 					$h .= '<div class="util-block-warning">';
 					$h .= '<h4>'.s("Références déjà connues").'</h4>';
-					$h .= '<p>'.s("Les références suivantes ont été reconnues. Les produits concernés ne seront pas ajoutés une deuxième fois mais seront modifiés avec les nouvelles valeurs. <b>Toutes les valeurs, à l'exception de l'unité de vente qui ne peut pas être modifiée par un import, seront mises à jour y compris celles qui sont vides ou ne sont pas présentes dans votre fichier CSV, soyez vigilant pour ne pas perdre des données !</b>").'</p>';
+					$h .= '<p>'.s("Les produits des références suivantes existent déjà, et seront modifiés au lieu d'être ajoutés une deuxième fois. <b>Toutes leurs valeurs, sauf l'unité de vente, seront remplacées par celles du fichier. Celles que le fichier ne donne pas seront perdues.</b>").'</p>';
 					$h .= '<p style="font-style: italic">'.encode(implode(', ', $values)).'</p>';
 					$h .= '</div>';
 					break;
@@ -156,7 +156,7 @@ class CsvUi {
 
 		$h .= $this->getAlerts($eStructure, $data);
 
-		$h .= '<div class="util-overflow-lg">';
+		$h .= '<div class="util-overflow-lg util-overflow-lg-content">';
 
 			$h .= '<table class="tr-even">';
 
@@ -193,7 +193,7 @@ class CsvUi {
 									if(isset(ProductUi::p('profile')->values[$product['profile']])) {
 										$h .= ProductUi::p('profile')->values[$product['profile']];
 									} else {
-										$h .= $product['profile'];
+										$h .= encode($product['profile']);
 									}
 								$h .= '</div>';
 							}
@@ -217,22 +217,27 @@ class CsvUi {
 							}
 						$h .= '</td>';
 						$h .= '<td class="t-highlight text-end">';
-							if($product['price_private'] !== NULL) {
+							if(is_string($product['price_private'])) {
+								$h .= '<span class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode($product['price_private']).'</span>';
+							} else if($product['price_private'] !== NULL) {
 								$h .= \util\TextUi::money($product['price_private']);
 								$h .= $eStructure->conf()['hasVat'] ? ' <span class="util-annotation">'.ProductUi::getTaxes('private').'</span>' : '';
 							}
 						$h .= '</td>';
 						$h .= '<td class="t-highlight text-end">';
-							if($product['price_pro'] !== NULL) {
+							if(is_string($product['price_pro'])) {
+								$h .= '<span class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode($product['price_pro']).'</span>';
+							} else if($product['price_pro'] !== NULL) {
 								$h .= \util\TextUi::money($product['price_pro']);
 								$h .= $eStructure->conf()['hasVat'] ? ' <span class="util-annotation">'.($eStructure->conf(Configuration::class)->isProPriceIncluding() ? s("TTC") : ProductUi::getTaxes('pro')).'</span>' : '';
 							}
 						$h .= '</td>';
 						$h .= '<td class="text-end">';
 							if($product['vat'] !== NULL) {
-								$h .= s("{value} %", $product['vat_rate']);
+								$h .= s("{value} %", \util\TextUi::number($product['vat_rate'], NULL));
 							} else {
-								$h .= '<span class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode(s("{value} %", $product['vat_rate'])).'</span>';
+								$vatRate = is_string($product['vat_rate']) ? $product['vat_rate'] : \util\TextUi::number($product['vat_rate'], NULL);
+								$h .= '<span class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode(s("{value} %", $vatRate)).'</span>';
 							}
 						$h .= '</td>';
 						$h .= '<td>';
@@ -241,10 +246,10 @@ class CsvUi {
 								if($product['reference']) {
 									$h .= '<dt>'.ProductUi::getPropertyLabel('reference', new Product(['variantOf' => new Product()])).'</dt>';
 									$h .= '<dd>';
-										if(in_array('referenceInvalid', $product['errors'])) {
+										if(in_array('referenceError', $product['errors'])) {
 											$h .= '<span class="color-danger">'.\Asset::icon('exclamation-triangle').' '.encode($product['reference']).'</span>';
 										} else {
-											$h .= $product['reference'];
+											$h .= encode($product['reference']);
 										}
 									$h .= '</dd>';
 								}
@@ -339,9 +344,10 @@ class CsvUi {
 
 						$messages = [
 							'unitInvalid' => s("L'unité n'est pas reconnue"),
+							'priceError' => s("Ce prix n'est pas valide, indiquez par exemple 12,50"),
 							'vatRateInvalid' => s("Le taux de TVA n'est pas reconnu"),
-							'profileMissing' => s("Il manque le profil du produit"),
-							'profileInvalid' => s("Le profil du produit est incorrect dans le fichier CSV ({value})", implode(', ', $profiles)),
+							'profileMissing' => s("Il manque le type de produit"),
+							'profileInvalid' => s("Ce type de produit n'est pas reconnu, choisissez parmi {value}", implode(', ', $profiles)),
 							'referenceError' => s("Une référence de produit ne peut contenir que des lettres, des chiffres ou des tirets"),
 							'nameMissing' => s("Il manque le nom du produit"),
 							'speciesInvalid' => s("Cette espèce n'existe pas sur votre ferme"),
@@ -429,7 +435,7 @@ class CsvUi {
 			[
 				s("Unité de vente"),
 				'unit',
-				s("L'unité de vente doit correspondre à <link>une des unités de vente de votre ferme</link>. Vous devez utiliser le nom de l'unité au singulier.", ['link' => $eStructure->empty() ? NULL : '<a href="/product/unit:manage?structure='.$eStructure['id'].'">']),
+				s("L'unité de vente doit correspondre à <link>une des unités de vente de votre structure</link>. Vous devez utiliser le nom de l'unité au singulier.", ['link' => $eStructure->empty() ? NULL : '<a href="/product/unit:manage?structure='.$eStructure['id'].'">']),
 				'kg'
 			],
 			[
@@ -447,7 +453,7 @@ class CsvUi {
 			[
 				s("Taux de TVA").' '.\util\FormUi::asterisk(),
 				'vat_rate',
-				s("Le taux de TVA du produit (peut être laissé à 0 si vous avez indiqué que votre ferme n'est pas redevable de la TVA)"),
+				s("Le taux de TVA du produit (peut être laissé à 0 si vous avez indiqué que votre structure n'est pas redevable de la TVA)"),
 				'5,5'
 			],
 			[

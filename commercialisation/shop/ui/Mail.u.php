@@ -289,9 +289,12 @@ class MailUi {
 
 			// Sur une boutique partagée, la commande est répartie entre plusieurs fermes :
 			// afficher un montant ici risquerait de ne montrer qu'une part. La date de
-			// livraison est ce qui identifie la commande pour le client.
+			// livraison est ce qui identifie la commande pour le client, ou la boutique
+			// quand elle vend en continu, sans date.
 			$items = [
-				[s("Livraison initialement prévue"), \util\DateUi::numeric($eSale['shopDate']['deliveryDate'])],
+				($eSale['shopDate']['deliveryDate'] === NULL) ?
+					[s("Boutique"), encode($eSale['shop']['name'])] :
+					[s("Livraison initialement prévue"), \util\DateUi::numeric($eSale['shopDate']['deliveryDate'])],
 			];
 
 			$after = s("À bientôt,")."\n".s("Vos producteurs");
@@ -334,40 +337,6 @@ class MailUi {
 
 		$rows = \main\MailStructureUi::getText(nl2br($before));
 		$rows .= \main\MailStructureUi::getItems($items);
-		$rows .= \main\MailStructureUi::getText(nl2br($after));
-
-		return \main\MailStructureUi::formatRows($eSale['structure'], $title, $text, $rows);
-
-	}
-
-	public static function getCardSaleFailed(\selling\Sale $eSale, bool $test = FALSE): array {
-
-		$title = s("Le paiement de la commande n°{id} a échoué", ['id' => $eSale['document']]);
-
-		if($test) {
-			$link = LIME_URL;
-		} else {
-			$link = \shop\ShopUi::paymentUrl($eSale['shop'], $eSale['shopDate'], $eSale);
-		}
-
-		$arguments = [
-			'id' => $eSale['document'],
-			'structure' => encode($eSale['structure']['name']),
-			'amount' => \util\TextUi::money($eSale['priceIncludingVat']),
-		];
-
-		$before = s("Bonjour,")."\n\n";
-		$before .= s("Votre paiement par carte bancaire d'un montant de {amount} pour la commande n°{id} a échoué.", $arguments)."\n";
-		$before .= s("Votre commande n'a donc pas été validée et votre compte n'a pas été débité.");
-
-		$after = s("Merci et à bientôt,")."\n".$arguments['structure'];
-
-		$text = \main\MailStructureUi::toText($before)."\n\n";
-		$text .= s("Vous pouvez tenter de payer à nouveau cette commande en cliquant sur ce lien :")."\n".$link."\n\n";
-		$text .= \main\MailStructureUi::toText($after);
-
-		$rows = \main\MailStructureUi::getText(nl2br($before));
-		$rows .= \main\MailStructureUi::getAction(s("Retenter un paiement"), $link);
 		$rows .= \main\MailStructureUi::getText(nl2br($after));
 
 		return \main\MailStructureUi::formatRows($eSale['structure'], $title, $text, $rows);
@@ -625,7 +594,7 @@ class MailUi {
 
 				// Le client lit qu'il contacte l'organisatrice pour la part restée ouverte de ce producteur (arbitrage 18 de L4-suites)
 				if($eStructure['sharedUnwound'] !== '') {
-					$lines[] = s("Nous avons demandé à <b>{customer}</b> de vous contacter si son relevé bancaire montre un débit de {amount}.", $customer + ['amount' => \util\TextUi::money($eStructure['sharedAmount'])]);
+					$lines[] = s("<b>{customer}</b> a reçu un e-mail lui demandant de vous contacter si son relevé bancaire montre un débit de {amount}.", $customer + ['amount' => \util\TextUi::money($eStructure['sharedAmount'])]);
 				}
 
 			}
@@ -685,16 +654,19 @@ class MailUi {
 	public static function getOrderEnd(Date $eDate, \structure\Structure $eStructure, array $sales, \Collection $cItem): array {
 
 		$arguments = [
-			'shop' => encode($eDate['shop']['name']),
+			'shop' => $eDate['shop']['name'],
 			'date' => \util\DateUi::numeric($eDate['deliveryDate']),
 		];
+
+		// Le sujet part en texte brut, le corps en HTML : le nom ne s'échappe que pour le second.
+		$argumentsContent = ['shop' => encode($arguments['shop'])] + $arguments;
 
 		$url = \Lime::getUrl().ShopUi::adminDateUrl($eStructure->empty() ? $eDate['structure'] : $eStructure, $eDate);
 
 		if($sales['number'] === 0) {
 
 			$content = '<p>'.s("Bonjour,").'</p>';
-			$content .= '<p>'.s("Vous n'avez pas reçu de commande pour la livraison du {date} sur votre boutique <b>{shop}</b>.", $arguments).'</p>';
+			$content .= '<p>'.s("Vous n'avez pas reçu de commande pour la livraison du {date} sur votre boutique <b>{shop}</b>.", $argumentsContent).'</p>';
 
 			return \main\MailSoftwareUi::format(
 				s("Pas de commande pour le {date} sur {shop}", $arguments),
@@ -717,7 +689,7 @@ class MailUi {
 			"Vous avez reçu <b>{value} commande</b> pour la livraison du {date} sur votre boutique <b>{shop}</b>.",
 			"Vous avez reçu <b>{value} commandes</b> pour la livraison du {date} sur votre boutique <b>{shop}</b>.",
 			$sales['number'],
-			$arguments
+			$argumentsContent
 		).'</p>';
 
 		$after = '<p><b>'.s("Vos clients ont commandé").'</b><br/>'.nl2br(\mail\CustomizeUi::getShopProducts($cItem)).'</p>';

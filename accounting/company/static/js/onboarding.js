@@ -191,7 +191,7 @@ class CompanyOnboarding extends MainOnboarding {
 
 	// La frappe ne dit rien tant que le numéro est incomplet : l'erreur n'a de sens qu'après une
 	// tentative. Le même numéro n'est interrogé qu'une fois, un chiffre effacé puis retapé ne
-	// relançant pas l'annuaire.
+	// relançant pas l'annuaire, sauf si la demande est restée sans réponse.
 	static changeSiret(element) {
 
 		const siret = element.value.replace(/\s/g, '');
@@ -221,6 +221,7 @@ class CompanyOnboarding extends MainOnboarding {
 		}
 
 		new Ajax.Query(block)
+			.latest('onboarding-siret')
 			.url('/main/place:siret?siret='+ siret)
 			.method('get')
 			.fetch()
@@ -233,7 +234,7 @@ class CompanyOnboarding extends MainOnboarding {
 
 				this.fillKnown(json.result);
 
-			});
+			}, () => this.queriedSiret = null);
 
 	}
 
@@ -283,6 +284,7 @@ class CompanyOnboarding extends MainOnboarding {
 		}
 
 		new Ajax.Query(input.closest('form'))
+			.latest('onboarding-siret')
 			.url('/main/place:siret?siret='+ siret)
 			.method('get')
 			.fetch()
@@ -340,7 +342,7 @@ class CompanyOnboarding extends MainOnboarding {
 			const endDate = section.qs('input[name="endDate"]').value;
 
 			if(startDate && endDate) {
-				h += line(texts.dates, startDate.split('-').reverse().join('/') +' → '+ endDate.split('-').reverse().join('/'));
+				h += line(texts.dates, startDate.split('-').reverse().join('/') +'\u00a0→\u00a0'+ endDate.split('-').reverse().join('/'));
 			}
 
 			const type = section.qs('select[name="accountingType"]');

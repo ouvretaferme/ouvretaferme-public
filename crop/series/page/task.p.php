@@ -6,8 +6,6 @@ new Page()
 
 		\structure\StructureLib::connectDatabase($eStructure, migrate: $eStructure->canRead());
 
-		$eAction = \work\ActionLib::getById(POST('action'))->validateProperty('structure', $eStructure);
-
 		// Le formulaire « Modifier » poste l'intervention : revenir à son action retrouve ce qu'elle porte
 		// en base, que les champs redessinés pour une autre action n'ont pas gardé.
 		$eTaskSaved = \series\TaskLib::getById(POST('id'));
@@ -18,28 +16,52 @@ new Page()
 				->validateProperty('structure', $eStructure);
 		}
 
+		// Une récolte ne change pas d'action, et son formulaire ne la poste pas
+		$eAction = \work\ActionLib::getById(($eTaskSaved->notEmpty() and POST('action') === '') ? $eTaskSaved['action'] : POST('action'))
+			->validateProperty('structure', $eStructure);
+
+		$uses = $eTaskSaved->empty() ? [] : \work\ToolLib::getUses($eTaskSaved);
+
 		if($eTaskSaved->notEmpty() and $eTaskSaved['action']->is($eAction)) {
-			$values = $eTaskSaved->extracts(['tools', 'products', 'methods']);
+			$values = $eTaskSaved->extracts(['products', 'methods']);
 		} else {
-			$values = [
-				'tools' => [],
-				'products' => [],
-				'methods' => []
-			];
+
+			$values = ['products' => [], 'methods' => []];
+
+			// Ce que l'intervention retire ne dépend pas de son action : le matériel à retirer reste coché
+			$uses = \work\ToolLib::filterUsesRemoved($uses);
+
 		}
+
+		$week = POST('week', fn(mixed $value): bool => Filter::check('week', $value));
 
 		$data->eTask = new \series\Task([
 			'structure' => $eStructure,
-			'action' => $eAction
+			'action' => $eAction,
+			'status' => $eTaskSaved->empty() ? POST('status', [\series\Task::TODO, \series\Task::DONE], \series\Task::TODO) : $eTaskSaved['status'],
+			'toolsUses' => $uses
 		] + $values);
+
+		\work\ToolLib::applyUses($data->eTask, $uses);
 
 		$data->eTask->validate('canWrite');
 
-		$data->eTask['hasTools'] = \work\ToolLib::getForWork($eStructure, $eAction, $values['tools']);
+		// Une intervention enregistrée garde sa série, et celle qui se crée prend la série de ses cultures
+		$fw = new \FailWatch();
+
+		$eSeries = $eTaskSaved->empty() ?
+			\planning\TaskCreateLib::getSeriesForChoices($eStructure, POST('cultivation', 'array')) :
+			$eTaskSaved['series'];
+
+		$fw->validate();
+
+		\series\TaskLib::fillRemovable($data->eTask, $eSeries, $week, $eTaskSaved);
+
+		$data->eTask['hasTools'] = \work\ToolLib::getForWork($eStructure, $eAction, \work\ToolLib::getLaid($data->eTask));
 		$data->eTask['hasProducts'] = \work\ToolLib::getProductsForWork($eStructure, $eAction, $values['products']);
 		$data->eTask['hasMethods'] = \work\MethodLib::getForWork($eStructure, $eAction);
 
-		$data->eTask['cTool?'] = fn() => \work\ToolLib::askCollection($values['tools'], $eStructure);
+		$data->eTask['cTool?'] = fn() => \work\ToolLib::askCollection($data->eTask['tools'], $eStructure);
 		$data->eTask['cProduct?'] = fn() => \work\ToolLib::askCollection($values['products'], $eStructure);
 		$data->eTask['cMethod?'] = fn() => \work\MethodLib::askCollection($values['methods'], $eStructure);
 
@@ -149,9 +171,10 @@ new \series\TaskPage(fn($data) => \structure\StructureLib::load($data))
 		}
 
 		$data->e['hasMethods'] = \work\MethodLib::getForWork($data->e['structure'], $data->e['action']);
-		$data->e['hasTools'] = \work\ToolLib::getForWork($data->e['structure'], $data->e['action'], $data->e['tools']);
+		$data->e['hasTools'] = \work\ToolLib::getForWork($data->e['structure'], $data->e['action'], \work\ToolLib::getLaid($data->e));
 		$data->e['hasProducts'] = \work\ToolLib::getProductsForWork($data->e['structure'], $data->e['action'], $data->e['products']);
 
+		\series\TaskLib::fillRemovable($data->e, $data->e['series'], $data->e['doneWeek'] ?? $data->e['plannedWeek'], $data->e);
 		\series\TaskLib::fillTreatmentFromProducts($data->e, $data->e['cProduct?']());
 
 		// « Intervention » et « Quand » de « Nouvelle intervention » : les actions fréquentes de la catégorie, une
@@ -172,6 +195,9 @@ new \series\TaskPage(fn($data) => \structure\StructureLib::load($data))
 		$data->when = $week ?? \Clock::week();
 		$data->weeks = \planning\TaskCreateLib::getWeeks($data->e['structure'], $data->e['status']);
 		$data->days = \planning\TaskCreateLib::getDays($data->when);
+		$data->cTaskImplantation = ($data->e['status'] === \series\Task::TODO and $data->e['series']->notEmpty()) ?
+			\series\TaskLib::getImplantations($data->e['series'], $data->e) :
+			new Collection();
 
 		throw new ViewAction($data);
 
@@ -284,9 +310,15 @@ new \series\TaskPage(fn($data) => \structure\StructureLib::load($data))
 		\series\TaskLib::fillDistribution($data->c);
 
 		$data->harvestDate = POST('harvestDate');
-		$data->harvestMore = POST('harvestMore', 'float', 0.0);
+		$data->harvestMore = round(POST('harvestMore', 'float', 0.0), \series\TaskLib::HARVEST_PRECISION);
 
 		$fw = new FailWatch();
+
+		$harvestRead = [];
+
+		foreach($data->c as $e) {
+			$harvestRead[$e['id']] = $e['harvest'];
+		}
 
 		\series\TaskLib::buildHarvests(
 			$data->c,
@@ -296,12 +328,8 @@ new \series\TaskPage(fn($data) => \structure\StructureLib::load($data))
 			POST('distribution', ['area', 'plant', 'fair'], 'fair')
 		);
 
-		$fw->validate();
-
-		foreach($data->c as $e) {
-			\series\TaskLib::update($e, ['harvest', 'harvestUnit']);
-		}
-
+		// Le stock choisi se juge avant la récolte, comme la saisie de la semaine : refusé après, il laissait la quantité
+		// écrite, et la même saisie reprise sans stock la comptait deux fois.
 		if(post_exists('stock')) {
 
 			$productStock = POST('stock', '?int');
@@ -316,29 +344,43 @@ new \series\TaskPage(fn($data) => \structure\StructureLib::load($data))
 				$eProductStock = new \product\Product();
 			}
 
-			$fw->validate();
+		}
 
-			// Mise à jour du stock
-			if($data->harvestMore !== 0.0) {
+		$fw->validate();
 
-				if($eProductStock->notEmpty()) {
+		// La récolte et le mouvement de stock s'enregistrent ensemble. Un refus annule toute la transaction : aucune
+		// intervention de la sélection ne garde sa part.
+		\series\Task::model()->beginTransaction();
 
-					\product\StockLib::increment($eProductStock, $data->harvestMore, new \product\Stock([
-						'comment' => $eAction['name']
-					]), zeroIfNegative: TRUE);
+			foreach($data->c as $e) {
+				\series\TaskLib::updateHarvest($e, $harvestRead[$e['id']]);
+			}
 
+			if(post_exists('stock')) {
+
+				// Mise à jour du stock
+				if($data->harvestMore !== 0.0) {
+
+					if($eProductStock->notEmpty()) {
+
+						\product\StockLib::increment($eProductStock, $data->harvestMore, new \product\Stock([
+							'comment' => $eAction['name']
+						]), zeroIfNegative: TRUE);
+
+					}
+
+				}
+
+				// Mise à jour du marquage ou non en favori du stock
+				if(POST('stockRemember', 'bool')) {
+					\product\StockLib::remember($data->c->first(), $eProductStock);
+				} else {
+					\product\StockLib::forget($data->c->first());
 				}
 
 			}
 
-			// Mise à jour du marquage ou non en favori du stock
-			if(POST('stockRemember', 'bool')) {
-				\product\StockLib::remember($data->c->first(), $eProductStock);
-			} else {
-				\product\StockLib::forget($data->c->first());
-			}
-
-		}
+		\series\Task::model()->commit();
 
 		throw new ViewAction($data);
 
@@ -357,7 +399,7 @@ new \series\TaskPage(fn($data) => \structure\StructureLib::load($data))
 		$data->c->validate('isTodo', 'canWrite');
 
 		// Le « Fait ! » d'une sélection ne poste pas toujours de semaine : c'est la semaine courante, comme pour `getDoneSql()`,
-		// qu'un traitement avec produit refuse, faute d'un jour choisi.
+		// qu'un traitement refuse, faute d'un jour choisi.
 		$doneWeek = \series\Task::POST('doneWeek', 'doneWeek', fn() => throw new NotExpectedAction('Invalid week'));
 
 		if($doneWeek === NULL) {
@@ -365,11 +407,30 @@ new \series\TaskPage(fn($data) => \structure\StructureLib::load($data))
 		}
 
 		$newDone = $doneWeek ?? \Clock::week();
+		$doneDate = \series\TaskLib::checkDoneDate(POST('doneDate'), $newDone);
+
+		\series\TaskLib::validateDoneSeason($data->c, $newDone, $doneDate);
+
+		// Un traitement incomplet se complète d'abord dans le panneau « Traitement fait », sans rien écrire ici : le panneau
+		// recoche l'intervention une fois enregistré (`toolbox/treatment:doComplete`). Plusieurs interventions cochées
+		// ensemble n'ont pas de panneau et se refusent.
+		if(\series\TaskLib::getDoneIncomplete($data->c)->notEmpty()) {
+
+			if($data->c->count() > 1) {
+				\series\TaskLib::validateDoneComplete($data->c);
+			}
+
+			\series\TaskLib::validateDoneWeekPast($newDone);
+
+			$data->eTask = $data->c->first();
+			$data->doneWeek = $newDone;
+
+			throw new ViewAction($data, ':doUpdateDoneComplete');
+
+		}
 
 		// Un traitement que la semaine laisserait sans jour demande d'abord son jour, sans rien écrire. Plusieurs
 		// interventions cochées ensemble n'ont pas de bulle et se refusent.
-		$doneDate = \series\TaskLib::checkDoneDate(POST('doneDate'), $newDone);
-
 		if(
 			$doneDate === NULL and
 			\series\TaskLib::getDoneDayMissing($data->c, $newDone)->notEmpty()
@@ -411,6 +472,10 @@ new \series\TaskPage(fn($data) => \structure\StructureLib::load($data))
 		$e->build(['plannedWeek'], $_POST);
 
 		$fw->validate();
+
+		if($e['plannedWeek'] !== NULL) {
+			\series\TaskLib::validatePlannedSeason($data->c, $e['plannedWeek']);
+		}
 
 		\series\TaskLib::updatePlannedCollection($data->c, $e['plannedWeek']);
 

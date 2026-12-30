@@ -174,13 +174,13 @@ class WidgetUi {
 			};
 
 			if($eConfiguration->hasMembershipPrice() === FALSE) {
-				$sentences[] = s("L'adhésion vaut {duration} et demande une cotisation.", ['duration' => $duration]);
+				$sentences[] = s("L'adhésion est valable {duration}, avec une cotisation à régler.", ['duration' => $duration]);
 			} else if($eConfiguration['membershipPriceTo'] === 0.0) {
-				$sentences[] = s("L'adhésion vaut {duration} et elle est gratuite.", ['duration' => $duration]);
+				$sentences[] = s("L'adhésion est valable {duration} et gratuite.", ['duration' => $duration]);
 			} else if($eConfiguration['cMembershipPrice']->count() === 1) {
-				$sentences[] = s("L'adhésion vaut {duration}, pour une cotisation de {amount}.", ['duration' => $duration, 'amount' => ConfigurationUi::getMembershipPricesByName($eConfiguration['cMembershipPrice'])]);
+				$sentences[] = s("L'adhésion est valable {duration}, pour une cotisation de {amount}.", ['duration' => $duration, 'amount' => ConfigurationUi::getMembershipPricesByName($eConfiguration['cMembershipPrice'])]);
 			} else {
-				$sentences[] = s("L'adhésion vaut {duration}, et vous réglez {prices}.", ['duration' => $duration, 'prices' => ConfigurationUi::getMembershipPricesByName($eConfiguration['cMembershipPrice'])]);
+				$sentences[] = s("L'adhésion est valable {duration}, et vous réglez {prices}.", ['duration' => $duration, 'prices' => ConfigurationUi::getMembershipPricesByName($eConfiguration['cMembershipPrice'])]);
 			}
 
 		}
@@ -196,6 +196,11 @@ class WidgetUi {
 
 		return $h;
 
+	}
+
+	/** Le bloc des distributions d'une AMAP fermée où plus rien n'est livré. */
+	public function getDistributionsClosed(): string {
+		return '<p>'.s("L'AMAP est fermée et n'a plus de distribution à venir.").'</p>';
 	}
 
 	protected function getMembershipClosed(): string {
@@ -224,7 +229,7 @@ class WidgetUi {
 		$h = '<div class="website-widget-header-date">';
 
 			$h .= '<div class="website-widget-header-block">';
-				$h .= '<h4>📅&nbsp;&nbsp;'.s("Prochaine distribution").'</h4>';
+				$h .= '<h4>📅 '.s("Prochaine distribution").'</h4>';
 				$h .= '<div class="website-widget-header-date-day">'.DistributionUi::getDistributionTitle($eDistribution).'</div>';
 
 				$slot = $this->getSlot($eDistribution);
@@ -239,7 +244,7 @@ class WidgetUi {
 			if($eDistribution['cPoint']->notEmpty()) {
 
 				$h .= '<div class="website-widget-header-block website-widget-header-period">';
-					$h .= '<h4>📍&nbsp;&nbsp;'.p("Point de retrait", "Points de retrait", $eDistribution['cPoint']->count()).'</h4>';
+					$h .= '<h4>📍 '.p("Point de retrait", "Points de retrait", $eDistribution['cPoint']->count()).'</h4>';
 					foreach(DistributionUi::getPointsLines($eDistribution) as $line) {
 						$h .= '<div>'.$line.'</div>';
 					}
@@ -368,15 +373,15 @@ class WidgetUi {
 
 	public function getProducersPanel(\Closure $widget): \Panel {
 
-		$h = '<p>'.s("Le site internet de votre AMAP peut afficher les producteurs qui la livrent, tels que vous les tenez dans votre espace. La liste suit vos changements sans que vous ayez à revenir sur la page.").'</p>';
+		$h = '<p>'.s("Le site internet de votre AMAP peut afficher la liste de ses producteurs, à jour de chacun de vos changements.").'</p>';
 
-		$h .= '<p>'.s("Pour réaliser l'intégration, il vous suffit d'ajouter le code ci-dessous sur n'importe quelle page de votre site").'</p>';
+		$h .= '<p>'.s("Ajoutez ce code sur n'importe quelle page de votre site.").'</p>';
 
 		$h .= '<code>@producers</code>';
 
 		$h .= '<br/>';
 
-		$h .= '<h3>'.s("Aperçu du rendu sur votre site internet").'</h3>';
+		$h .= '<h3>'.s("Aperçu").'</h3>';
 
 		$h .= '<div>'.$widget().'</div>';
 
@@ -390,15 +395,15 @@ class WidgetUi {
 
 	public function getDistributionsPanel(\Closure $widget): \Panel {
 
-		$h = '<p>'.s("Le site internet de votre AMAP peut afficher le calendrier des distributions à venir, avec le lieu et le créneau de la prochaine. Une distribution annulée reste au calendrier et porte sa marque.").'</p>';
+		$h = '<p>'.s("Le site internet de votre AMAP peut afficher le calendrier des distributions à venir, avec le lieu et le créneau de la prochaine. Une distribution annulée y reste, marquée annulée.").'</p>';
 
-		$h .= '<p>'.s("Pour réaliser l'intégration, il vous suffit d'ajouter le code ci-dessous sur n'importe quelle page de votre site").'</p>';
+		$h .= '<p>'.s("Ajoutez ce code sur n'importe quelle page de votre site.").'</p>';
 
 		$h .= '<code>@distributions</code>';
 
 		$h .= '<br/>';
 
-		$h .= '<h3>'.s("Aperçu du rendu sur votre site internet").'</h3>';
+		$h .= '<h3>'.s("Aperçu").'</h3>';
 
 		$h .= '<div>'.$widget().'</div>';
 
@@ -416,20 +421,20 @@ class WidgetUi {
 
 			$h = '<p>'.s("Le site internet de votre AMAP peut afficher un bouton qui mène au formulaire d'adhésion en ligne. Chaque demande envoyée arrive dans votre espace, où vous l'acceptez ou la refusez.").'</p>';
 
-			$h .= '<p>'.s("Pour réaliser l'intégration, il vous suffit d'ajouter le code ci-dessous sur n'importe quelle page de votre site").'</p>';
+			$h .= '<p>'.s("Ajoutez ce code sur n'importe quelle page de votre site.").'</p>';
 
 			$h .= '<code>@membership</code>';
 
 			$h .= '<br/>';
 
-			$h .= '<h3>'.s("Aperçu du rendu sur votre site internet").'</h3>';
+			$h .= '<h3>'.s("Aperçu").'</h3>';
 
 			$h .= '<div>'.$widget().'</div>';
 
 		} else {
 
 			$h = '<div class="util-block-info">';
-				$h .= '<p>'.s("Le formulaire d'adhésion en ligne de votre AMAP est fermé. Ouvrez-le dans les paramètres de l'AMAP pour pouvoir afficher sur votre site un bouton qui y mène.").'</p>';
+				$h .= '<p>'.s("Le formulaire d'adhésion en ligne de votre AMAP est fermé. Ouvrez-le pour pouvoir afficher sur votre site un bouton qui y mène.").'</p>';
 				$h .= '<a href="'.ConfigurationUi::urlFeatures($eStructure).'" class="btn btn-secondary">'.s("Ouvrir le formulaire d'adhésion").'</a>';
 			$h .= '</div>';
 

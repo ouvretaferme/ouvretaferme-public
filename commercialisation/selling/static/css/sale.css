@@ -62,6 +62,10 @@ td.sale-item-actions {
 	text-align: right;
 }
 
+.selling-label-list {
+	--util-table-stack-lead: 1.5rem;
+}
+
 td.selling-label-checkbox input {
 	width: 1.5rem;
 	height: 1.5rem;
@@ -407,11 +411,6 @@ div[data-wrapper~="discountType"]:not(:has(select[name="discountType"] option:ch
 
 div[data-wrapper~="discountType"]:not(:has(select[name="discountType"] option:checked[value="value"])) .hint-discount-value {
  display: none;
-}
-
-/* Une empreinte n'a aucun point de césure : sans cela, elle élargit le tableau des archives au-delà de l'écran. */
-span.sale-archive-sha256 {
-	overflow-wrap: anywhere;
 }
 
 /* Les deux caisses d'un marché sur la page de sa vente (SaleUi::getMarketStart()) */

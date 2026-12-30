@@ -11,6 +11,15 @@ new JsonView('doUpdateDoneDay', function($data, AjaxTemplate $t) {
 
 });
 
+// La coche d'un traitement incomplet (`doUpdateDoneCollection`) : rien n'est écrit, la bulle du jour ouverte se ferme et le
+// panneau « Traitement fait » s'ouvre, qui recoche l'intervention une fois enregistré.
+new JsonView('doUpdateDoneComplete', function($data, AjaxTemplate $t) {
+
+	$t->qs('#series-task-day-'.$data->eTask['id'])->remove();
+	$t->js()->ajax('get', \toolbox\TreatmentUi::urlComplete($data->eStructure, ['origin' => 'series', 'week' => $data->doneWeek, 'series' => $data->eSeries->empty() ? NULL : $data->eSeries['id']], $data->eTask));
+
+});
+
 new AdaptativeView('doCheck', function($data, AjaxTemplate $t) {
 
 	$t->qsa('.flow-timeline-description[data-task="'.$data->e['id'].'"]')->outerHtml(new \series\TaskUi()->getDescription($data->e));
@@ -24,6 +33,8 @@ new AdaptativeView('getFields', function($data, AjaxTemplate $t) {
 	} else {
 		$t->push('tools', new \util\FormUi()->dynamicGroup($data->eTask, 'tools'));
 	}
+
+	$t->push('toolsRemoved', \work\ToolUi::getRemovableGroup(new \util\FormUi(), $data->eTask));
 
 	$t->push('products', new \series\TaskUi()->getProductsField(new \util\FormUi(), $data->eTask));
 
@@ -57,7 +68,7 @@ new AdaptativeView('getVarietiesField', function($data, AjaxTemplate $t) {
 });
 
 new AdaptativeView('update', function($data, PanelTemplate $t) {
-	return new \series\TaskUi()->update($data->e, $data->cActionShortcut, $data->weeks, $data->when, $data->days, $data->date, $data->unplanned);
+	return new \series\TaskUi()->update($data->e, $data->cActionShortcut, $data->weeks, $data->when, $data->days, $data->date, $data->unplanned, $data->cTaskImplantation);
 });
 
 new AdaptativeView('updateHarvestCollection', function($data, PanelTemplate $t) {

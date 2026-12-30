@@ -3,6 +3,9 @@ namespace preaccounting;
 
 Class PreaccountingUi {
 
+	/** Les règlements sont dans une fenêtre de l'import, où chaque geste laisse la personne. */
+	private bool $isPanel = FALSE;
+
 	public function __construct() {
 
 		\Asset::css('preaccounting', 'preaccounting.css');
@@ -53,13 +56,13 @@ Class PreaccountingUi {
 
 	/**
 	 * Le titre de l'écran d'une source, sans geste : l'import de la source se fait en bas de sa liste,
-	 * celui du mois depuis sa page.
+	 * celui du mois depuis la synthèse.
 	 */
-	public function getMonthHeader(\structure\Structure $eStructure): string {
+	public function getMonthHeader(\structure\Structure $eStructure, string $from): string {
 
 		return \main\DesignUi::getPageHeader(
 			self::getImportTitle($eStructure),
-			back: \structure\StructureUi::urlBase($eStructure).'/import/ventes:synthese'
+			back: self::urlMonth($eStructure, mb_substr($from, 0, 7))
 		);
 
 	}
@@ -69,6 +72,9 @@ Class PreaccountingUi {
 	 * au-delà, c'est le paramétrage par catégorie qui fait le travail.
 	 */
 	const PRODUCTS_MAX_MANUAL = 10;
+
+	/** En dessous de ce nombre, le compte de chaque produit suffit : le paramétrage par catégorie ne se propose pas. */
+	const PRODUCTS_MIN_PROFILE = 5;
 
 	/**
 	 * L'écran quand rien n'a été paramétré : l'import n'a aucun compte à donner aux articles vendus.
@@ -84,25 +90,31 @@ Class PreaccountingUi {
 	 */
 	public function getMissingProfileAccounts(\structure\Structure $eStructure, int $productsActive, ?string $type = NULL, ?string $from = NULL): string {
 
-		$content = '<p>'.s("Vous pouvez paramétrer des numéros de comptes pour vos catégories de produits. Ainsi, tous vos articles et produits seront déjà configurés pour être importés dès que le rapprochement bancaire aura été fait !").'</p>';
+		if($productsActive < self::PRODUCTS_MIN_PROFILE) {
+			return '';
+		}
 
-		$buttons = '<a href="/company/configuration:updatePreaccounting?id='.$eStructure['id'].self::getOriginArguments($type, $from).'" class="btn btn-primary">'.s("Paramétrer maintenant").'</a>';
+		$content = '<p>'.s("Paramétrez un numéro de compte par catégorie de produits pour que vos ventes soient prêtes à être importées dès le rapprochement bancaire.").'</p>';
 
-		if($productsActive > 0 and $productsActive < self::PRODUCTS_MAX_MANUAL) {
+		$buttons = '<a href="/company/configuration:updatePreaccounting?id='.$eStructure['id'].self::getOriginArguments($type, $from).'" class="btn '.(($type === NULL) ? 'btn-outline-primary' : 'btn-primary').'">'.s("Paramétrer maintenant").'</a>';
 
-			$content .= '<p>'.p(
-				"Vous avez <b>{value}</b> produit : vous pouvez aussi lui donner son numéro de compte directement.",
-				"Vous avez <b>{value}</b> produits : vous pouvez aussi donner à chacun son numéro de compte directement.",
-				$productsActive,
-				['value' => $productsActive]
-			).'</p>';
+		if($productsActive < self::PRODUCTS_MAX_MANUAL and $eStructure->canSelling()) {
+
+			$content .= '<p>'.s("Vous avez <b>{value}</b> produits : vous pouvez aussi donner à chacun son numéro de compte directement.", $productsActive).'</p>';
 
 			$buttons .= '<a href="'.\structure\StructureUi::urlSellingProductsAll($eStructure).'" class="btn btn-outline-primary">'.s("Voir mes produits").'</a>';
 
 		}
 
+		$title = s("Les numéros de compte pour les catégories de vos produits ne sont pas paramétrés");
+
+		// Entre la frise et les mois, l'affiche entière repousserait ce qui est à faire
+		if($type === NULL) {
+			return '<div class="util-block-todo"><h4>'.$title.'</h4>'.$content.'<div class="flex-buttons">'.$buttons.'</div></div>';
+		}
+
 		return \main\DesignUi::getStartPoster(
-			title: s("Vos numéros de compte de vente ne sont pas paramétrés"),
+			title: $title,
 			content: $content,
 			buttons: $buttons
 		);
@@ -113,18 +125,53 @@ Class PreaccountingUi {
 	 * Ce qu'un écran de l'import ajoute à un lien sortant pour qu'on y revienne.
 	 *
 	 * La source de la liste et son mois voyagent avec l'origine : sans eux le retour se ferait sur la
-	 * synthèse, et l'utilisateur perdrait la liste qu'il était en train de traiter. La synthèse, elle,
-	 * n'a pas de mois et n'en pose pas.
+	 * synthèse, et l'utilisateur perdrait la liste qu'il était en train de traiter. Le mois seul ramène à la
+	 * grille, ce mois ouvert.
 	 */
 	public static function getOriginArguments(?string $type, ?string $from): string {
 
 		$arguments = '&origin=preaccounting';
 
 		if($type !== NULL and $from !== NULL) {
-			$arguments .= '&originType='.$type.'&originFrom='.$from;
+			$arguments .= '&originType='.$type;
+		}
+
+		if($from !== NULL) {
+			$arguments .= '&originFrom='.$from;
 		}
 
 		return $arguments;
+
+	}
+
+	/**
+	 * Les comptes que les opérations de cagnotte prennent dans les réglages de la structure.
+	 *
+	 * @param $isPanel depuis une fenêtre de l'import, qui se relit et montre ce qui reste
+	 * @param $propertiesProposed `SaleAccountLib::proposeWalletAccounts()`
+	 */
+	public function getWalletAccountsForm(\selling\Configuration $eConfiguration, bool $isPanel = FALSE, array $propertiesProposed = []): string {
+
+		if($eConfiguration->canWrite() === FALSE) {
+			return '<p>'.s("Seule une personne qui gère la structure peut choisir les numéros de compte des cagnottes.").'</p>';
+		}
+
+		$form = new \util\FormUi();
+
+		$h = $form->openAjax('/selling/configuration:doUpdateWalletAccounts', ['id' => 'configuration-update-wallet', 'autocomplete' => 'off'] + ($isPanel ? ['data-ajax-origin' => 'panel'] : []));
+
+			$h .= $form->hidden('id', $eConfiguration);
+			$h .= $form->hidden('walletHasAccounts', TRUE);
+			$h .= $form->dynamicGroups($eConfiguration, ['walletCustomerAccountNumber', 'walletGiftVoucherAccountNumber'], array_fill_keys($propertiesProposed, function(\PropertyDescriber $d) {
+				$d->after = '<span class="import-task-proposed badge badge-accounting">'.s("Proposé").'</span>';
+			}));
+			$h .= $form->group(
+				content: $form->submit(s("Enregistrer"))
+			);
+
+		$h .= $form->close();
+
+		return $h;
 
 	}
 
@@ -200,14 +247,10 @@ Class PreaccountingUi {
 		// voisin refuse un mois nul, absent du sommaire ou non échu, et le lien mènerait à une erreur.
 		if($emptyReason['pendingMonth'] !== NULL) {
 
-			$buttons .= '<a href="'.\structure\StructureUi::urlBase($eStructure).'/import/ventes:regulariser?month='.$emptyReason['pendingMonth'].'" class="btn btn-outline-primary">'.s("Voir les règlements sans trace").'</a>';
+			$buttons .= '<a href="'.\structure\StructureUi::urlBase($eStructure).'/import/ventes:regulariser?month='.$emptyReason['pendingMonth'].'" class="btn btn-outline-primary">'.s("Voir les règlements à traiter").'</a>';
 
 			$content = '<p>';
-				$content .= s("Avec {siteName}, vous pouvez rapprocher les règlements de vos ventes avec vos opérations bancaires ou importer ces règlements dans vos cahiers de caisse.");
-				$content .= '<br />';
-				$content .= s("Les <b>règlements sans trace</b> sont des règlements enregistrés sur vos ventes mais qui ne sont rattachés à aucun paiement effectif.");
-				$content .= '<br />';
-				$content .= s("Rendez-vous sur la liste de vos règlements sans trace pour effectuer ce rapprochement.");
+				$content .= s("Les <b>règlements à traiter</b> sont ceux de vos ventes qui ne sont ni rapprochés d'une opération bancaire ni importés dans un cahier de caisse.");
 				$content .= '<br />';
 				$content .= ($eStructure['eFinancialYear']->isCashReceipts() ? s("Une fois les règlements rapprochés avec vos opérations bancaires, vous pourrez importer vos ventes et les paiements directement dans le livre des recettes.") : s("Une fois les règlements rapprochés avec vos opérations bancaires, vous pourrez importer vos ventes et les paiements directement en comptabilité."));
 			$content .= '<p>';
@@ -215,8 +258,6 @@ Class PreaccountingUi {
 		} else {
 
 			$content = '<p>';
-				$content .= s("Avec {siteName}, vous pouvez rapprocher vos opérations bancaires avec vos ventes.");
-				$content .= '<br />';
 				$content .= ($eStructure['eFinancialYear']->isCashReceipts() ? s("Une fois les règlements rapprochés avec vos opérations bancaires, vous pourrez importer vos ventes et les paiements directement dans le livre des recettes.") : s("Une fois les règlements rapprochés avec vos opérations bancaires, vous pourrez importer vos ventes et les paiements directement en comptabilité."));
 			$content .= '<p>';
 
@@ -258,7 +299,7 @@ Class PreaccountingUi {
 		if($eBankAccount->empty()) {
 
 			$title = s("Ajoutez un compte bancaire ou un cahier de caisse");
-			$content = '<p>'.($eStructure['eFinancialYear']->isCashReceipts() ? s("Au livre des recettes, vos ventes entrent au moment de leur règlement. {siteName} retrouve ces règlements dans les opérations de votre compte bancaire ou dans vos cahiers de caisse.") : s("En comptabilité de trésorerie, vos ventes entrent en comptabilité au moment de leur règlement. {siteName} retrouve ces règlements dans les opérations de votre compte bancaire ou dans vos cahiers de caisse.")).'</p>';
+			$content = '<p>'.($eStructure['eFinancialYear']->isCashReceipts() ? s("Au livre des recettes, vos ventes entrent au moment de leur règlement, rapproché d'une opération bancaire ou importé dans un cahier de caisse.") : s("En comptabilité de trésorerie, vos ventes entrent en comptabilité au moment de leur règlement, rapproché d'une opération bancaire ou importé dans un cahier de caisse.")).'</p>';
 
 			if($eStructure['canCreateBankAccount']) {
 				$gestures[] = [\structure\StructureUi::urlBankOperations($eStructure), s("Ajouter un compte bancaire")];
@@ -274,7 +315,7 @@ Class PreaccountingUi {
 		} else {
 
 			$title = s("Il manque vos opérations bancaires");
-			$content = '<p>'.s("Votre compte bancaire n'a encore aucune opération, et sans elles aucun règlement ne se rapproche de vos ventes.").'</p>';
+			$content = '<p>'.s("Votre compte bancaire n'a encore aucune opération, vous ne pouvez donc rapprocher aucun règlement de vos ventes.").'</p>';
 
 			if($eBankAccount['canImport']) {
 				$gestures[] = [\structure\StructureUi::urlConnected('/banque/imports:import', $eStructure).'&id='.$eBankAccount['id'], s("Importer un relevé bancaire")];
@@ -313,11 +354,11 @@ Class PreaccountingUi {
 		// l'engagement.
 		if($emptyReason['accrual']) {
 
-			$content = s("Avec {siteName}, vous pouvez gérer votre commercialisation. En comptabilité à l'engagement, une facture entre dans votre livre-journal à sa date, puis est lettrée automatiquement avec le paiement au moment où il est détecté. Une vente sans facture y entre à sa date de livraison, une fois son mois terminé.");
+			$content = s("En comptabilité à l'engagement, une facture entre dans votre livre-journal à sa date, puis est lettrée automatiquement avec son paiement. Une vente sans facture y entre à sa date de livraison, une fois son mois terminé.");
 
 		} else {
 
-			$content = s("Avec {siteName}, vous pouvez gérer votre commercialisation puis rapprocher les encaissements avec <linkCashflow>vos opérations bancaires</linkCashflow> ou les importer dans <linkCash>vos cahiers de caisse</linkCash>.<br /><br />Une fois fait, vous pourrez importer vos ventes, factures, opérations de caisse en comptabilité facilement.", [
+			$content = s("Rapprochez les encaissements de vos ventes avec <linkCashflow>vos opérations bancaires</linkCashflow> ou importez-les dans <linkCash>vos cahiers de caisse</linkCash>, puis importez vos ventes, factures et opérations de caisse en comptabilité.", [
 				// Les aides et non le chemin à la main : `urlBase()` pose la barre de tête, et sans elle
 				// le lien est relatif, donc résolu contre la balise `<base>` du document et non contre
 				// la racine du site.
@@ -404,510 +445,6 @@ Class PreaccountingUi {
 	}
 
 	/**
-	 * @param $imported le mois que sa page vient d'importer, avec le nombre d'opérations entrées
-	 */
-	public function check(\structure\Structure $eStructure, array $summary, bool $canImport, array $imported = []): string {
-
-		if($eStructure['eFinancialYear']['status'] === \financialYear\FinancialYear::CLOSE) {
-
-			$h = \main\DesignUi::getCallout('info', ($eStructure['eFinancialYear']->isCashReceipts() ? s("L'année {value} est clôturée, aucune écriture ne peut y être ajoutée.", \financialYear\FinancialYearUi::getYear($eStructure['eFinancialYear'])) : s("L'exercice comptable {value} est clos, aucune écriture ne peut y être ajoutée.", \financialYear\FinancialYearUi::getYear($eStructure['eFinancialYear']))));
-
-			return $h;
-
-		}
-
-		// Les mois restent dans l'ordre du calendrier : leur état se lit sur chacun, pas dans un tri.
-		// Un mois qui n'a que des ventes en attente de son échéance, ou des règlements qui attendent
-		// leur document, n'a rien à importer mais quelque chose à dire.
-		$monthsActive = array_filter($summary['months'], fn($month) => $this->hasImportContent($month));
-		// Un mois à venir n'a rien, ce n'est pas la peine de le dire
-		$monthsNone = array_filter($summary['months'], fn($month) => $this->hasImportContent($month) === FALSE and $month['future'] === FALSE);
-
-		$h = $this->getImportResume($eStructure, $summary);
-
-		if($monthsActive !== []) {
-
-			$h .= '<div class="util-cards util-cards-3 util-cards-start mt-2">';
-				foreach($monthsActive as $month) {
-					$h .= $this->getImportMonth($eStructure, $month, $canImport, $imported[$month['date']] ?? NULL);
-				}
-			$h .= '</div>';
-
-		}
-
-		if($monthsNone !== []) {
-
-			$h .= '<h2 class="preaccounting-import-section">'.s("Rien à importer").'</h2>';
-			$h .= '<div class="preaccounting-import-none">';
-				$h .= s("Aucune opération sur {months}.", [
-					'months' => implode(', ', array_map(fn($month) => $this->getMonthName($month['date'], ucfirst: FALSE), $monthsNone)),
-				]);
-			$h .= '</div>';
-
-		}
-
-		return $h;
-
-	}
-
-	/**
-	 * Bandeau de tête : ce qui reste à importer sur l'exercice, la part déjà faite et la frise des mois.
-	 */
-	public function getImportResume(\structure\Structure $eStructure, array $summary): string {
-
-		$h = '<div id="preaccounting-import-resume" class="util-card preaccounting-import-resume">';
-
-			$h .= '<div class="preaccounting-import-resume-headline">';
-				// Ce que les boutons des mois importeraient, comme la tête de chaque carte : ce qui reste à
-				// compléter se dit dans la légende, sous la barre
-				if($summary['remaining'] === 0) {
-					$h .= s("Toutes vos opérations sont importées");
-				} else if($summary['ready'] === 0) {
-					$h .= s("Aucune opération n'est prête à être importée");
-				} else {
-					$h .= p(
-						"<b>{value}</b> opération attend d'être importée",
-						"<b>{value}</b> opérations attendent d'être importées",
-						$summary['ready'],
-						['value' => $summary['ready']]);
-				}
-			$h .= '</div>';
-
-			$h .= \main\DesignUi::getProgress([[$summary['imported'], 'success']], $summary['total'], attributes: ['class' => 'preaccounting-import-progress']);
-
-			$h .= '<div class="preaccounting-import-legend">';
-
-				$h .= '<span>'.p(
-					"<b>{value}</b> opération déjà importée",
-					"<b>{value}</b> opérations déjà importées",
-					$summary['imported'],
-					['value' => $summary['imported']],
-					).'</span>';
-
-				if($summary['incomplete'] > 0) {
-					$h .= '<span class="preaccounting-import-legend-incomplete">';
-						$h .= \Asset::icon('journal-text').' ';
-						$h .= p("{value} opération à compléter", "{value} opérations à compléter", $summary['incomplete']);
-					$h .= '</span>';
-				}
-
-				if($summary['blocked'] > 0) {
-					$h .= '<span class="preaccounting-import-legend-blocked">';
-						$h .= \Asset::icon('exclamation-triangle-fill').' ';
-						$h .= p("{value} opération bloquée par un cahier de caisse mal configuré", "{value} opérations bloquées par un cahier de caisse mal configuré", $summary['blocked']);
-					$h .= '</span>';
-				}
-
-				if($summary['pendingCount'] > 0) {
-					$h .= '<span class="preaccounting-import-legend-pending">';
-						$h .= \Asset::icon('exclamation-triangle-fill').' ';
-						$h .= p("{value} règlement à traiter", "{value} règlements à traiter", $summary['pendingCount']);
-					$h .= '</span>';
-				}
-
-			$h .= '</div>';
-
-			$h .= '<div class="util-timeline preaccounting-import-timeline">';
-
-				foreach($summary['months'] as $month) {
-
-					$class = match($month['state']) {
-						ResumeLib::MONTH_TODO => 'util-timeline-todo',
-						ResumeLib::MONTH_PENDING => 'preaccounting-import-timeline-pending',
-						ResumeLib::MONTH_DONE => 'util-timeline-done',
-						ResumeLib::MONTH_NONE => 'util-timeline-none',
-					};
-
-					$content = '<small>'.ucfirst(\util\DateUi::getMonthName((int)mb_substr($month['date'], 5, 2), 'short')).'</small>';
-					$content .= '<b>'.match($month['state']) {
-						ResumeLib::MONTH_TODO => $month['ready'],
-						ResumeLib::MONTH_PENDING => $month['pending']['count'],
-						ResumeLib::MONTH_DONE => \Asset::icon('check-lg'),
-						ResumeLib::MONTH_NONE => '–',
-					}.'</b>';
-
-					if($month['blocked'] > 0) {
-						$content .= '<span class="preaccounting-import-timeline-blocked">'.\Asset::icon('exclamation-triangle-fill').'</span>';
-					} else if($month['incomplete'] > 0 or $month['remaining'] > $month['todo']) {
-						// Ce qui reste hors du bouton se complète, une opération bancaire à attribuer comme un compte manquant
-						$content .= '<span class="preaccounting-import-timeline-blocked preaccounting-import-timeline-incomplete">'.\Asset::icon('journal-text').'</span>';
-					} else if($month['pending']['count'] > 0) {
-						$content .= '<span class="preaccounting-import-timeline-blocked preaccounting-import-timeline-pending-pin">'.\Asset::icon('exclamation-triangle-fill').'</span>';
-					}
-
-					if($this->hasImportContent($month) === FALSE) {
-						$h .= '<span class="util-timeline-month '.$class.'">'.$content.'</span>';
-					} else {
-						$h .= '<a '.attr('onclick', 'Preaccounting.goToImportMonth("'.$this->getMonthAnchor($month['date']).'")').' class="util-timeline-month '.$class.'">'.$content.'</a>';
-					}
-
-				}
-
-			$h .= '</div>';
-
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	/**
-	 * Un mois de l'exercice, sous forme de pile dépliable : ses sources d'un côté, ce qui reste et ce
-	 * qui est déjà passé en comptabilité de l'autre. Dépliée tant qu'il reste à faire.
-	 *
-	 * La tête sépare ce que le bouton importera de ce qui se complète sur l'écran de chaque source, et
-	 * le bouton vient seul en bas, après les sources qu'il emporte.
-	 *
-	 * Juste après son import, le mois porte le compte rendu `$imported`.
-	 */
-	public function getImportMonth(\structure\Structure $eStructure, array $month, bool $canImport, ?int $imported = NULL): string {
-
-		// Une opération bancaire désactivée demande un geste à l'écran de la banque : sa source se range avec ce
-		// qui reste à faire, même sans rien que le bouton importe. Une opération non proposée n'est pas dans la
-		// liste de la source, elle a sa rangée (getImportUnproposed())
-		$sourcesTodo = array_filter($month['sources'], fn($source) => $source['todo'] > 0 or $source['declined'] > 0);
-		// Une source sans rien à importer reste visible si elle a déjà passé quelque chose, attend son
-		// échéance ou porte des règlements qui attendent leur document
-		$sourcesDone = array_filter($month['sources'], fn($source) => $source['todo'] === 0 and $source['declined'] === 0 and ($source['imported'] > 0 or $source['later'] > 0 or $this->getSourceWaiting($source) > 0));
-
-		$isTodo = in_array($month['state'], [ResumeLib::MONTH_TODO, ResumeLib::MONTH_PENDING]);
-		$isSettled = ($isTodo === FALSE and $month['later'] === 0 and $month['waiting'] === 0);
-
-		// L'épaisseur de la pile annonce ce qu'elle contient : elle ne se voit qu'une fois repliée
-		$layers = min(count($sourcesTodo) + count($sourcesDone) - 1, 3);
-
-		// Le seul nombre en couleur de la carte est celui que le bouton importe
-		$classes = ['util-deck', 'preaccounting-import-month-sources-neutral'];
-		if($layers > 0) {
-			$classes[] = 'util-deck-'.$layers;
-		}
-		if($isSettled === FALSE) {
-			$classes[] = 'util-deck-open';
-		}
-		if($imported !== NULL) {
-			$classes[] = ($month['todo'] === 0) ? 'util-deck-accent-success' : 'util-deck-accent-todo';
-		}
-		// Le flash salue ce qui est entré : un import qui n'a rien pris n'a rien à saluer
-		if($imported > 0) {
-			$classes[] = 'util-flash util-flash-success';
-		}
-
-		// Une source bloquée n'a rien de prêt : ce qui manque à l'importable se complète
-		$incomplete = $month['todo'] - $month['ready'];
-
-		// Les opérations bancaires sans écriture n'ont que leur rangée : la tête ne les compte pas
-		$aside = '';
-
-		if($month['ready'] > 0) {
-			$aside .= '<div class="preaccounting-import-month-todo">'.s("{value} à importer", $month['ready']).'</div>';
-		}
-
-		if($incomplete > 0) {
-			$aside .= '<div class="preaccounting-import-month-incomplete">'.s("{value} à compléter", $incomplete).'</div>';
-		}
-
-		if($month['pending']['count'] > 0) {
-			$aside .= '<div class="preaccounting-import-month-pending">'.s("{value} à traiter", $month['pending']['count']).'</div>';
-		}
-
-		if($month['declined'] > 0) {
-			$aside .= '<div class="preaccounting-import-month-incomplete">'.s("{value} à attribuer", $month['declined']).'</div>';
-		}
-
-		$percent = ($month['total'] > 0) ? round($month['imported'] / $month['total'] * 100) : 0;
-
-		$h = '<div id="'.$this->getMonthAnchor($month['date']).'" class="'.implode(' ', $classes).'">';
-
-			$h .= \main\DesignUi::getDeckHeadVisual(
-				$isSettled ? '<span class="color-success">'.\Asset::icon('check-lg').'</span>' : '',
-				$this->getMonthName($month['date']).($month['current'] ? '<span class="badge badge-neutral">'.s("Mois en cours").'</span>' : ''),
-				aside: $aside,
-				after: '<span class="preaccounting-import-month-bar"><div style="width: '.$percent.'%"></div></span>',
-				attributes: ['class' => 'preaccounting-import-month'],
-				titleAttributes: ['class' => 'preaccounting-import-month-name'],
-				toggle: \main\DesignUi::getDeckToggle()
-			);
-
-			if($imported !== NULL) {
-
-				$h .= '<div class="util-deck-band util-deck-band-state">';
-					if($imported === 0) {
-						$h .= s("Aucune opération importée");
-					} else {
-						$h .= p("{value} opération importée", "{value} opérations importées", $imported);
-					}
-				$h .= '</div>';
-
-			}
-
-			$h .= '<div class="util-deck-fold">';
-
-				foreach($sourcesTodo as $source) {
-					$h .= $this->getImportSource($eStructure, $month, $source);
-				}
-
-				foreach($sourcesDone as $source) {
-					$h .= $this->getImportSource($eStructure, $month, $source);
-				}
-
-				if($month['unproposed'] > 0) {
-					$h .= $this->getImportUnproposed($eStructure, $month);
-				}
-
-				if($month['pending']['count'] > 0) {
-					$h .= $this->getImportPending($eStructure, $month);
-				}
-
-			$h .= '</div>';
-
-			if($canImport and $month['ready'] > 0) {
-
-				$h .= '<div class="util-deck-band util-deck-band-doors util-deck-band-doors-1">';
-					$h .= '<a href="'.ImportUi::url($eStructure, $month['date']).'" class="btn btn-sm btn-accounting-light">'.\Asset::icon('magic').' '.p("Importer l'opération", "Importer les {value} opérations", $month['ready']).'</a>';
-				$h .= '</div>';
-
-			}
-
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	/**
-	 * Une source d'un mois : cliquable vers son écran d'import tant qu'elle a quelque chose à importer ou
-	 * des règlements qui attendent leur document, que cet écran nomme.
-	 */
-	private function getImportSource(\structure\Structure $eStructure, array $month, array $source): string {
-
-		if($source['blocked'] !== NULL) {
-
-			[$reason, $url] = match($source['blocked']) {
-				ResumeLib::BLOCKED_ACCOUNT_NUMBER => [
-					s("Numéro de compte manquant, à configurer"),
-					\structure\StructureUi::urlConnected('/cash/register:update', $eStructure).'&id='.$source['eRegister']['id'].'&origin=preaccounting',
-				],
-				ResumeLib::BLOCKED_ACCOUNTS => [
-					s("Numéros de compte des opérations manquants, à configurer"),
-					\structure\StructureUi::urlConnected('/cash/register:update', $eStructure).'&id='.$source['eRegister']['id'].'&origin=preaccounting',
-				],
-				ResumeLib::BLOCKED_NOT_CLOSED => [
-					s("Cahier de caisse à valider"),
-					\structure\StructureUi::urlCash($source['eRegister']),
-				],
-			};
-
-			$h = '<a href="'.$url.'" class="util-deck-row preaccounting-import-source-lines preaccounting-import-source-blocked">';
-				$h .= '<span class="util-deck-row-name">';
-					$h .= $this->getSourceName($source);
-					$h .= '<span class="preaccounting-import-source-fix">'.\Asset::icon('exclamation-triangle-fill').' '.$reason.'</span>';
-				$h .= '</span>';
-				$h .= '<span class="preaccounting-import-source-todo">'.$source['todo'].'</span>';
-				$h .= '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span>';
-			$h .= '</a>';
-
-			return $h;
-
-		}
-
-		if($source['todo'] === 0 and $source['declined'] === 0 and $this->getSourceWaiting($source) === 0) {
-
-			// Ni lien ni compteur pour ce qui attend son échéance : rien à faire avant (D6)
-			$class = ($source['later'] > 0) ? 'preaccounting-import-source-later' : 'preaccounting-import-source-full';
-			$detail = $this->getImportSourceDetail($source, $month);
-
-			$h = '<div class="util-deck-row '.$class.($detail !== '' ? ' preaccounting-import-source-lines' : '').'">';
-				$h .= '<span class="util-deck-row-name">'.$this->getSourceName($source).$detail.'</span>';
-				if($source['imported'] > 0) {
-					$h .= '<span class="preaccounting-import-source-done">';
-						$h .= \Asset::icon('check-lg').' '.$source['imported'];
-					$h .= '</span>';
-				}
-				if($source['later'] > 0) {
-					$h .= '<span class="preaccounting-import-source-when">'.$this->getImportSourceWhen($month).'</span>';
-				}
-			$h .= '</div>';
-
-			return $h;
-
-		}
-
-		$url = self::urlSource($eStructure, $month['date'], $source);
-
-		$isIncomplete = ($source['incomplete']['operations'] > 0);
-		$detail = $this->getImportSourceDetail($source, $month);
-		$waiting = $this->getImportSourceWaiting($source);
-
-		$isToAllocate = ($source['declined'] > 0);
-
-		$h = '<a href="'.$url.'" class="util-deck-row'.(($isIncomplete or $isToAllocate or $detail !== '' or $waiting !== '') ? ' preaccounting-import-source-lines' : '').(($isIncomplete or $isToAllocate) ? ' preaccounting-import-source-incomplete' : '').'">';
-			$h .= '<span class="util-deck-row-name">';
-				$h .= $this->getSourceName($source).$detail;
-				if($isIncomplete) {
-					foreach($this->getImportSourceIncomplete($source) as $incomplete) {
-						$h .= '<span class="preaccounting-import-source-fix">'.\Asset::icon('journal-text').' '.$incomplete.'</span>';
-					}
-				}
-				if($source['declined'] > 0) {
-					$h .= '<span class="preaccounting-import-source-fix">'.\Asset::icon('journal-text').' '.p("{value} opération à attribuer", "{value} opérations à attribuer", $source['declined']).'</span>';
-				}
-				$h .= $waiting;
-			$h .= '</span>';
-			if($source['imported'] > 0) {
-				$h .= '<span class="preaccounting-import-source-done">'.\Asset::icon('check-lg').' '.$source['imported'].'</span>';
-			}
-			if($source['todo'] > 0) {
-				$h .= '<span class="preaccounting-import-source-todo">'.$source['todo'].'</span>';
-			} else if($source['later'] > 0) {
-				$h .= '<span class="preaccounting-import-source-when">'.$this->getImportSourceWhen($month).'</span>';
-			}
-			$h .= '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span>';
-		$h .= '</a>';
-
-		return $h;
-
-	}
-
-	/**
-	 * Ce qui manque se compte en documents, sauf sur les cagnottes et les cahiers, dont la source ne
-	 * compte que des règlements ou des opérations. Une cagnotte a les deux : ses règlements portent les
-	 * articles d'une vente, ses opérations le compte de ses réglages. Une vente prélevée s'écrit sur le
-	 * compte du client, et non sur ceux de ses articles.
-	 *
-	 * @return string[]
-	 */
-	private function getImportSourceIncomplete(array $source): array {
-
-		['documents' => $documents, 'operations' => $operations, 'payments' => $payments] = $source['incomplete'];
-
-		if($source['type'] === 'wallet') {
-			return array_filter([
-				($payments > 0) ? p("{value} règlement dont un article n'a pas de compte", "{value} règlements dont un article n'a pas de compte", $payments) : NULL,
-				($operations > $payments) ? p("{value} opération sans compte", "{value} opérations sans compte", $operations - $payments) : NULL,
-			]);
-		}
-
-		return [
-			match($source['type']) {
-				'invoice' => p("{value} facture dont un article n'a pas de compte", "{value} factures dont un article n'a pas de compte", $documents),
-				'sale' => p("{value} vente dont un article n'a pas de compte", "{value} ventes dont un article n'a pas de compte", $documents),
-				'cash' => p("{value} opération sans compte", "{value} opérations sans compte", $operations),
-				ResumeLib::SOURCE_PURCHASE => p("{value} facture sans compte", "{value} factures sans compte", $documents),
-			}
-		];
-
-	}
-
-	/**
-	 * Ce qu'une source à l'engagement compte sous son nom : documents et règlements à importer, ventes
-	 * qui attendent leur échéance. Rien en trésorerie, où le compteur
-	 * suffit.
-	 */
-	private function getImportSourceDetail(array $source, array $month): string {
-
-		if($source['documents'] === NULL) {
-			return '';
-		}
-
-		$parts = [];
-
-		if($source['documents']['todo'] > 0) {
-			$parts[] = match($source['type']) {
-				'invoice', ResumeLib::SOURCE_PURCHASE => p("{value} facture", "{value} factures", $source['documents']['todo']),
-				'sale' => p("{value} vente", "{value} ventes", $source['documents']['todo']),
-			};
-		}
-
-		if($source['payments']['todo'] > 0) {
-			$parts[] = p("{value} règlement", "{value} règlements", $source['payments']['todo']);
-		}
-
-		if($source['later'] > 0 and $source['todo'] > 0) {
-			$parts[] = s("ventes du mois {when}", ['when' => $this->getImportSourceWhen($month)]);
-		}
-
-		if($parts === []) {
-			return '';
-		}
-
-		return '<span class="preaccounting-import-source-detail">'.implode(' · ', $parts).'</span>';
-
-	}
-
-	// Un règlement retenu par son document se range avec ce qui manque, pas avec ce qui s'importe
-	private function getImportSourceWaiting(array $source): string {
-
-		$waiting = $this->getSourceWaiting($source);
-
-		if($waiting === 0) {
-			return '';
-		}
-
-		$months = array_map(fn($month) => SaleUi::getMonthOf($month), $source['payments']['waitingMonths']);
-		$last = array_pop($months);
-		$of = ($months === []) ? $last : s("{list} et {last}", ['list' => implode(', ', $months), 'last' => $last]);
-
-		$label = match($source['type']) {
-			'invoice', ResumeLib::SOURCE_PURCHASE => p("{value} règlement attend l'import des factures {month}", "{value} règlements attendent l'import des factures {month}", $waiting, ['month' => $of]),
-			'sale' => p("{value} règlement attend l'import des ventes {month}", "{value} règlements attendent l'import des ventes {month}", $waiting, ['month' => $of]),
-		};
-
-		return '<span class="preaccounting-import-source-detail">'.$label.'</span>';
-
-	}
-
-	// Les ventes sans facture d'un mois s'importent une fois le mois échu (D6)
-	private function getImportSourceWhen(array $month): string {
-
-		$next = date('Y-m', strtotime($month['date'].'-01 + 1 MONTH'));
-
-		return s("importables à partir du 1<sup>er</sup> {month}", ['month' => \util\DateUi::getMonthName((int)mb_substr($next, 5, 2))]);
-
-	}
-
-	private function getSourceWaiting(array $source): int {
-
-		return ($source['payments'] === NULL) ? 0 : $source['payments']['waiting'];
-
-	}
-
-	// Un mois se montre s'il a quelque chose à importer, déjà importé, à traiter, qui attend, ou des opérations
-	// bancaires sans écriture
-	private function hasImportContent(array $month): bool {
-
-		return ($month['state'] !== ResumeLib::MONTH_NONE or $month['later'] > 0 or $month['waiting'] > 0 or $month['unproposed'] > 0);
-
-	}
-
-	private function getImportUnproposed(\structure\Structure $eStructure, array $month): string {
-
-		// Une information, sans geste demandé : la rangée reste neutre
-		$h = '<a href="'.BankUi::urlUnproposed($eStructure, $month['date'], $month['unproposedIds']).'" class="util-deck-row preaccounting-import-unproposed">';
-			$h .= '<span class="util-deck-row-name color-muted">';
-				$h .= \Asset::icon('info-circle').' '.p("{value} opération bancaire sans écriture", "{value} opérations bancaires sans écritures", $month['unproposed']);
-			$h .= '</span>';
-			$h .= '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span>';
-		$h .= '</a>';
-
-		return $h;
-
-	}
-
-	// Une phrase par mois : le détail et les gestes sont sur l'écran des règlements sans trace
-	private function getImportPending(\structure\Structure $eStructure, array $month): string {
-
-		$h = '<a href="'.$this->getPendingUrl($eStructure, $month['date']).'" class="util-deck-row preaccounting-import-pending">';
-			$h .= '<span class="util-deck-row-name">';
-				$h .= p("{value} règlement à traiter", "{value} règlements à traiter", $month['pending']['count']);
-			$h .= '</span>';
-			$h .= '<span class="util-deck-arrow">'.\Asset::icon('chevron-right').'</span>';
-		$h .= '</a>';
-
-		return $h;
-
-	}
-
-	/**
 	 * L'adresse des règlements sans trace d'un mois.
 	 *
 	 * ⚠️ Le message de succès se passe ici et non en le concaténant : l'adresse porte déjà une requête,
@@ -917,15 +454,9 @@ Class PreaccountingUi {
 	 * ⚠️ La valeur est encodée : elle porte un antislash, que rien ne garantit de retrouver intact
 	 * après un en-tête `Location`. C'est la forme que `http_build_query()` produit partout ailleurs.
 	 */
-	public static function getPendingUrl(\structure\Structure $eStructure, string $month, ?string $success = NULL): string {
+	public static function getPendingUrl(\structure\Structure $eStructure, string $month): string {
 
-		$url = \structure\StructureUi::urlBase($eStructure).'/import/ventes:regulariser?month='.$month;
-
-		if($success !== NULL) {
-			$url .= '&success='.rawurlencode($success);
-		}
-
-		return $url;
+		return \structure\StructureUi::urlBase($eStructure).'/import/ventes:regulariser?month='.rawurlencode($month);
 
 	}
 
@@ -936,17 +467,8 @@ Class PreaccountingUi {
 	 */
 	public function pending(\structure\Structure $eStructure, array $summary, string $month, \Collection $cPayment, \Collection $cSale, \Collection $cRegister, \Collection $cPaymentBySale): string {
 
-		$registerByMethod = [];
-		foreach($cRegister as $eRegister) {
-			$registerByMethod[$eRegister['paymentMethod']['id']] = $eRegister;
-		}
-
 		$h = '<div class="util-block-info mb-2">';
-
-			$h .= $eStructure['eFinancialYear']->isCashReceipts() ?
-				s("Ces ventes et factures ont été livrées, mais aucun règlement n'entrera dans votre livre des recettes : soit elles n'ont pas de règlement, soit leur règlement n'apparaît ni dans un cahier de caisse ni sur un relevé bancaire importé. Pour chacune, renseignez ou retrouvez le règlement là où il devrait être, ou ignorez-la si elle a été traitée autrement en comptabilité.") :
-				s("Ces ventes et factures ont été livrées, mais aucun règlement n'entrera dans votre livre journal : soit elles n'ont pas de règlement, soit leur règlement n'apparaît ni dans un cahier de caisse ni sur un relevé bancaire importé. Pour chacune, renseignez ou retrouvez le règlement là où il devrait être, ou ignorez-la si elle a été traitée autrement en comptabilité.");
-
+			$h .= s("Ces ventes ou factures n'ont pas de règlement, ou leur règlement n'est ni dans un cahier de caisse ni rapproché d'une opération bancaire.");
 		$h .= '</div>';
 
 		$h .= '<div class="util-card preaccounting-timeline">';
@@ -989,43 +511,121 @@ Class PreaccountingUi {
 			return $h;
 		}
 
+		$h .= $this->getPendingTable($eStructure, $month, $cPayment, $cSale, $cRegister, $cPaymentBySale);
+
+		return $h;
+
+	}
+
+	/**
+	 * Une ligne par vente ou facture, avec le geste qui la règle, et celui qui les écarte toutes.
+	 *
+	 * @param $type la sorte des pièces quand la liste est celle d'une fenêtre de l'import, où chaque geste laisse la
+	 * personne ; NULL sur l'écran qui les montre toutes
+	 * @param $canIgnoreAll faux quand la fenêtre montre d'autres pièces de la même sorte, que « Tout ignorer » emporterait
+	 */
+	public function getPendingTable(\structure\Structure $eStructure, string $month, \Collection $cPayment, \Collection $cSale, \Collection $cRegister, \Collection $cPaymentBySale, ?string $type = NULL, bool $canIgnoreAll = TRUE): string {
+
+		$this->isPanel = ($type !== NULL);
+
+		$registerByMethod = [];
+		foreach($cRegister as $eRegister) {
+			$registerByMethod[$eRegister['paymentMethod']['id']] = $eRegister;
+		}
+
 		$rows = [];
 
 		foreach($cPayment as $ePayment) {
-			$rows[] = ['date' => $ePayment['paidAt'], 'html' => $this->getPendingPayment($eStructure, $ePayment, $registerByMethod, $month)];
+			$rows[] = ['date' => $ePayment['paidAt'], 'canIgnore' => $ePayment->canWrite(), 'html' => $this->getPendingPayment($eStructure, $ePayment, $registerByMethod, $month)];
 		}
 
 		foreach($cSale as $eSale) {
 			$ePayment = $cPaymentBySale->offsetExists($eSale['id']) ? $cPaymentBySale[$eSale['id']] : new \payment\Payment();
-			$rows[] = ['date' => $eSale['deliveredAt'], 'html' => $this->getPendingSale($eStructure, $eSale, $ePayment, $month)];
+			$rows[] = ['date' => $eSale['deliveredAt'], 'canIgnore' => $eSale->canWrite(), 'html' => $this->getPendingSale($eStructure, $eSale, $ePayment, $month)];
 		}
 
 		usort($rows, fn($a, $b) => strcmp($a['date'], $b['date']));
 
-		$h .= '<div class="preaccounting-pending-batch">';
-			$h .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/preaccounting/sale:doIgnoreAccountingAll', $eStructure).'" post-month="'.$month.'" data-confirm="'.p("La ligne affichée ne vous sera plus proposée. Continuer ?", "Les {value} lignes affichées ne vous seront plus proposées. Continuer ?", $cPayment->count() + $cSale->count()).'" class="btn btn-outline-primary">'.s("Tout ignorer").'</a>';
-		$h .= '</div>';
+		$h = '';
 
-		$h .= '<div class="util-overflow-md">';
-			$h .= '<table class="tr-even preaccounting-pending">';
-				$h .= '<thead><tr>';
-					$h .= '<th>'.s("Date").'</th>';
-					$h .= '<th>'.s("Vente / facture").'</th>';
-					$h .= '<th>'.s("Client").'</th>';
-					$h .= '<th>'.s("Réglé par").'</th>';
-					$h .= '<th class="text-end">'.s("Montant").'</th>';
-					$h .= '<th></th>';
-					$h .= '<th></th>';
-				$h .= '</tr></thead>';
-				$h .= '<tbody>';
-					foreach($rows as $row) {
-						$h .= $row['html'];
-					}
-				$h .= '</tbody>';
-			$h .= '</table>';
-		$h .= '</div>';
+		// Une seule ligne s'écarte par son menu, que n'a pas toujours une personne qui tient la comptabilité : le geste de
+		// la liste ne lui demande que ce droit
+		if($canIgnoreAll and $eStructure->canManageAccounting() and (count($rows) > 1 or array_any($rows, fn($row) => $row['canIgnore'] === FALSE))) {
+
+			if(count($rows) > 1) {
+				$label = s("Tout ignorer");
+			} else if($cSale->notEmpty()) {
+				$label = s("Ignorer cette vente");
+			} else {
+				$label = s("Ignorer ce règlement");
+			}
+
+			$h .= '<div class="preaccounting-pending-batch">';
+				$h .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/preaccounting/sale:doIgnoreAccountingAll', $eStructure).'"'.$this->getPendingOrigin().' post-month="'.$month.'"'.(($type !== NULL) ? ' post-type="'.$type.'"' : '').' data-confirm="'.p("La ligne affichée ne vous sera plus proposée. Continuer ?", "Les {value} lignes affichées ne vous seront plus proposées. Continuer ?", $cPayment->count() + $cSale->count()).'" class="btn btn-outline-primary">'.$label.'</a>';
+			$h .= '</div>';
+
+		}
+
+		// En cartes jusqu'à 991 px : les sept colonnes et leurs deux gestes ne tiennent pas sur une tablette
+		$h .= '<table class="preaccounting-pending util-table-stack util-table-stack-md-down util-table-stack-bands util-list-cards util-list-cards-spaced">';
+			$h .= '<thead><tr>';
+				$h .= '<th>'.s("Date").'</th>';
+				$h .= '<th>'.s("Vente / facture").'</th>';
+				$h .= '<th>'.s("Client").'</th>';
+				$h .= '<th>'.s("Réglé par").'</th>';
+				$h .= '<th class="text-end">'.s("Montant").'</th>';
+				$h .= '<th></th>';
+				$h .= '<th></th>';
+			$h .= '</tr></thead>';
+			$h .= '<tbody>';
+				foreach($rows as $row) {
+					$h .= $row['html'];
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
 
 		return $h;
+
+	}
+
+	private function getPendingOrigin(): string {
+
+		return $this->isPanel ? ' data-ajax-origin="panel"' : '';
+
+	}
+
+	/** @return array{0: string, 1: \selling\Customer, 2: ?string} le lien vers la pièce, son client et le nom de la pièce */
+	public function getPaymentReference(\structure\Structure $eStructure, \payment\Payment $ePayment): array {
+
+		return match($ePayment['source']) {
+
+			\payment\Payment::INVOICE => [
+				\selling\InvoiceUi::link($ePayment['invoice']),
+				$ePayment['invoice']['customer'],
+				s("Facture"),
+			],
+
+			\payment\Payment::SALE => [
+				$eStructure->canSelling() ? \selling\SaleUi::link($ePayment['sale']) : $ePayment['sale']['document'],
+				$ePayment['sale']->getAccountingCustomer(),
+				s("Vente"),
+			],
+
+			\payment\Payment::WALLET => [
+				$eStructure->canSelling() ?
+					'<a href="'.\selling\CustomerUi::url($ePayment['wallet']['customer']).'?tab=wallet" class="btn btn-sm btn-outline-number">'.s("Cagnotte").'</a>' :
+					s("Cagnotte"),
+				$ePayment['wallet']['customer'],
+				NULL,
+			],
+
+			\payment\Payment::INVOICING => [
+				\invoicing\InvoicingUi::link($ePayment['invoicing']),
+				new \selling\Customer(),
+				s("Facture"),
+			],
+
+		};
 
 	}
 
@@ -1037,41 +637,35 @@ Class PreaccountingUi {
 		// Les quatre sources de payment aboutissent ici : le filtre de getPendingPayments() n'en
 		// écarte aucune. Une cagnotte n'a ni vente ni facture, une facture électronique porte un
 		// tiers et non un client.
-		[$reference, $eCustomer] = match($ePayment['source']) {
-
-			\payment\Payment::INVOICE => [
-				\selling\InvoiceUi::link($ePayment['invoice']),
-				$ePayment['invoice']['customer'],
-			],
-
-			\payment\Payment::SALE => [
-				\selling\SaleUi::link($ePayment['sale']),
-				$ePayment['sale']->getAccountingCustomer(),
-			],
-
-			\payment\Payment::WALLET => [
-				'<a href="'.\selling\CustomerUi::url($ePayment['wallet']['customer']).'?tab=wallet" class="btn btn-sm btn-outline-number">'.s("Cagnotte").'</a>',
-				$ePayment['wallet']['customer'],
-			],
-
-			\payment\Payment::INVOICING => [
-				\invoicing\InvoicingUi::link($ePayment['invoicing']),
-				new \selling\Customer(),
-			],
-
-		};
+		// Une vente et une facture ne se distinguent que par leur numéro, que la carte du téléphone rend sans l'en-tête
+		// de sa colonne : elle le nomme.
+		[$reference, $eCustomer, $document] = $this->getPaymentReference($eStructure, $ePayment);
 
 		$isBankReconciliable = self::isBankReconciliable($eMethod);
 
-		$h = '<tr>';
-			$h .= '<td>'.\util\DateUi::numeric($ePayment['paidAt']).'</td>';
-			$h .= '<td>'.$reference.'</td>';
-			$h .= '<td>'.($eCustomer->notEmpty() ? encode($eCustomer->getName()) : '').'</td>';
+		// Espèces, chèque ou carte SumUp sans cahier ouvert pour ce moyen : cet encaissement ne paraîtra sur aucun relevé
+		// tant qu'il n'est pas déposé, seul un cahier de caisse peut le reprendre
+		$isRegisterMissing = (
+			$eRegister->empty() and
+			$isBankReconciliable === FALSE and
+			$eStructure['cPaymentMethod']->offsetExists($eMethod['id'])
+		);
+
+		$h = '<tr class="util-table-row-open">';
+			$h .= '<td class="util-table-stack-muted">'.\util\DateUi::numeric($ePayment['paidAt']).'</td>';
+			// Une facture électronique porte un tiers et non un client : dans la carte, son numéro nomme le rang
+			$h .= '<td'.($eCustomer->empty() ? ' class="util-list-subject"' : '').(($document !== NULL) ? ' data-label="'.$document.'"' : '').'>'.$reference.'</td>';
+			$h .= '<td'.($eCustomer->notEmpty() ? ' class="util-list-subject text-break">'.encode($eCustomer->getName()) : '>').'</td>';
 			// Le nom vient du règlement : voir la note de `CashflowUi::getPendingPaymentHeader()`, une
 			// méthode retirée de la structure rend un élément vide.
-			$h .= '<td>'.encode($ePayment['methodName']).'</td>';
-			$h .= '<td class="text-end">'.\util\TextUi::money($ePayment['amountIncludingVat']).'</td>';
-			$h .= '<td class="preaccounting-pending-actions">';
+			$h .= '<td class="util-table-stack-muted">';
+				$h .= encode($ePayment['methodName']);
+				if($isRegisterMissing) {
+					$h .= '<div class="util-annotation">'.s("Aucun cahier de caisse").'</div>';
+				}
+			$h .= '</td>';
+			$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($ePayment['amountIncludingVat']).'</td>';
+			$h .= '<td class="util-table-stack-below preaccounting-pending-actions">';
 
 				if($eRegister->notEmpty()) {
 
@@ -1084,7 +678,7 @@ Class PreaccountingUi {
 						$h .= '<a href="'.\structure\StructureUi::urlCash($eRegister, $eStructure).'" class="btn btn-sm btn-outline-primary">'.s("Saisir le solde initial").'</a>';
 					} else if($eRegister->isFedByPartner()) {
 						// Un cahier relié n'importe un règlement que par sa transaction, qui se rapproche depuis le cahier
-						$h .= '<a href="'.\structure\StructureUi::urlCash($eRegister, $eStructure).'" class="btn btn-xs btn-outline-primary">'.\cash\RegisterUi::getName($eRegister).'</a>';
+						$h .= '<a href="'.\structure\StructureUi::urlCash($eRegister, $eStructure).'" class="btn btn-xs btn-outline-primary btn-wrap">'.\cash\RegisterUi::getName($eRegister).'</a>';
 					} else if($isConfigured) {
 						// Le cahier reprend le règlement par son id, quelle que soit sa source : les cinq
 						// branches de SuggestionLib::getWaiting() partent toutes de payment\Payment.
@@ -1096,7 +690,7 @@ Class PreaccountingUi {
 						};
 
 						$h .= s("Importer dans");
-						$h .= ' <a data-ajax="'.\structure\StructureUi::urlConnected('/cash/suggestion:doImport', $eStructure).'" post-origin="pending" post-id="'.$eRegister['id'].'" post-source="'.$cashSource.'" post-reference="'.$ePayment['id'].'" data-confirm="'.s("Confirmez l'import de {value} dans ce cahier de caisse ?", \util\TextUi::money($ePayment['amountIncludingVat'])).'" class="btn btn-xs btn-outline-primary">'.\cash\RegisterUi::getName($eRegister).'</a>';
+						$h .= ' <a data-ajax="'.\structure\StructureUi::urlConnected('/cash/suggestion:doImport', $eStructure).'"'.($this->isPanel ? $this->getPendingOrigin() : ' post-origin="pending"').' post-id="'.$eRegister['id'].'" post-source="'.$cashSource.'" post-reference="'.$ePayment['id'].'" data-confirm="'.s("Confirmez l'import de {value} dans ce cahier de caisse ?", \util\TextUi::money($ePayment['amountIncludingVat'])).'" class="btn btn-xs btn-outline-primary btn-wrap">'.\cash\RegisterUi::getName($eRegister).'</a>';
 					} else {
 						$h .= '<a href="'.\structure\StructureUi::urlConnected('/cash/register:update', $eStructure).'&id='.$eRegister['id'].'&origin=preaccounting" class="btn btn-sm btn-outline-primary">'.s("Choisir le numéro de compte").'</a>';
 					}
@@ -1105,29 +699,23 @@ Class PreaccountingUi {
 
 					$h .= $this->getReconciliateLink($eStructure, $ePayment, $ePayment['amountIncludingVat'], $ePayment['paidAt'], $month);
 
-				} else if($eStructure['cPaymentMethod']->offsetExists($eMethod['id'])) {
+				} else if($isRegisterMissing) {
 
-					// Espèces, chèque ou carte SumUp sans cahier ouvert pour ce moyen : cet encaissement ne
-					// paraîtra sur aucun relevé tant qu'il n'est pas déposé, seul un cahier de
-					// caisse peut le reprendre. Le moyen part dans l'URL pour que le formulaire
-					// s'ouvre sur celui de la ligne.
+					// Le moyen part dans l'URL pour que le formulaire s'ouvre sur celui de la ligne
 					$h .= '<a href="'.\structure\StructureUi::urlConnected('/cash/register:create', $eStructure).'&paymentMethod='.$eMethod['id'].'" class="btn btn-sm btn-outline-primary">'.s("Créer un cahier de caisse").'</a>';
 
 				}
 
 			$h .= '</td>';
-			$h .= '<td class="text-end">';
-
-				$h .= $this->getIgnoreActions(
-					$eStructure,
-					'doIgnoreAccounting',
-					$ePayment['id'],
-					s("Ignorer ce règlement"),
-					s("Ce règlement ne vous sera plus proposé. Continuer ?"),
-					$eCustomer
-				);
-
-			$h .= '</td>';
+			$h .= $this->getIgnoreActions(
+				$eStructure,
+				'doIgnoreAccounting',
+				$ePayment['id'],
+				s("Ignorer ce règlement"),
+				s("Ce règlement ne vous sera plus proposé. Continuer ?"),
+				$eCustomer,
+				canIgnore: $ePayment->canWrite()
+			);
 		$h .= '</tr>';
 
 		return $h;
@@ -1136,8 +724,8 @@ Class PreaccountingUi {
 
 
 	/**
-	 * Les deux façons d'écarter une ligne, réunies sous une roue : la ligne elle-même, ou son client
-	 * pour de bon.
+	 * Les deux façons d'écarter une ligne, réunies sous une roue, dans leurs cellules : la ligne elle-même,
+	 * ou son client pour de bon. Au téléphone, le rang ouvre ce menu et le glissé découvre la première.
 	 *
 	 * Certains clients ne passeront jamais par la comptabilité de {siteName} : une plateforme qui
 	 * reverse par relevé mensuel, un compte technique. Les ignorer ligne à ligne chaque mois n'a pas
@@ -1146,16 +734,24 @@ Class PreaccountingUi {
 	 * $selfConsumption s'ouvre là où la ligne a une destination. Une vente déclarée en autoconsommation
 	 * entre au relevé du point de clôture du même nom. Fermé par défaut : un appelant nouveau ne propose
 	 * pas ce geste tant qu'il n'a pas prouvé où sa ligne repart.
+	 *
+	 * Écarter une ligne demande le droit de l'écrire, que tenir la comptabilité ne donne pas : sans aucun geste
+	 * permis, il n'y a pas de roue.
 	 */
-	private function getIgnoreActions(\structure\Structure $eStructure, string $action, int $id, string $label, string $confirm, \selling\Customer $eCustomer, bool $selfConsumption = FALSE): string {
+	private function getIgnoreActions(\structure\Structure $eStructure, string $action, int $id, string $label, string $confirm, \selling\Customer $eCustomer, bool $canIgnore, bool $selfConsumption = FALSE): string {
 
 		$title = '';
+		$items = '';
 
-		$items = '<a data-ajax="'.\structure\StructureUi::urlConnected('/preaccounting/sale:'.$action, $eStructure).'" post-id="'.$id.'" data-confirm="'.$confirm.'" class="dropdown-item">'.$label.'</a>';
+		$ignore = 'data-ajax="'.\structure\StructureUi::urlConnected('/preaccounting/sale:'.$action, $eStructure).'"'.$this->getPendingOrigin().' post-id="'.$id.'" data-confirm="'.$confirm.'"';
 
-		if($eCustomer->notEmpty() and $eCustomer->acceptAccountingIgnore()) {
+		if($canIgnore) {
+			$items .= '<a '.$ignore.' class="dropdown-item">'.$label.'</a>';
+		}
 
-			$items .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/preaccounting/sale:doIgnoreCustomerAccounting', $eStructure).'" post-id="'.$eCustomer['id'].'" data-confirm="'.s("Plus aucune vente ni aucun règlement de {value} ne vous sera proposé, y compris à l'avenir. Continuer ?", encode($eCustomer->getName())).'" class="dropdown-item">'.s("Toujours ignorer ce client").'</a>';
+		if($eCustomer->notEmpty() and $eStructure->canWriteSelling() and $eCustomer->acceptAccountingIgnore()) {
+
+			$items .= '<a data-ajax="'.\structure\StructureUi::urlConnected('/preaccounting/sale:doIgnoreCustomerAccounting', $eStructure).'"'.$this->getPendingOrigin().' post-id="'.$eCustomer['id'].'" data-confirm="'.s("Plus aucune vente ni aucun règlement de {value} ne vous sera proposé, y compris à l'avenir. Continuer ?", encode($eCustomer->getName())).'" class="dropdown-item">'.s("Toujours ignorer ce client").'</a>';
 
 			if($selfConsumption) {
 
@@ -1183,7 +779,15 @@ Class PreaccountingUi {
 
 		}
 
-		return \main\DesignUi::getGear($items, $title, 'btn-sm');
+		if($items === '') {
+			return '<td></td>';
+		}
+
+		// Le plateau précède la dernière cellule du bureau, qui garde le retrait du bord
+		$h = $canIgnore ? \main\DesignUi::getListSwipe(\main\DesignUi::getListSwipeAction('x-lg', s("Ignorer"), 'primary', $ignore)) : '';
+		$h .= '<td class="text-end util-table-stack-action">'.\main\DesignUi::getGear($items, $title, 'btn-sm', rowMenu: TRUE).'</td>';
+
+		return $h;
 
 	}
 
@@ -1221,7 +825,7 @@ Class PreaccountingUi {
 		// depuis lui en coche plusieurs, là où la liste des opérations n'en rapproche qu'une. Il exige le
 		// droit d'écrire le règlement, qu'un rôle de comptabilité sans administration n'a pas.
 		if($ePayment->canWrite() and $ePayment->acceptReconciliateSplit()) {
-			return '<a href="'.\structure\StructureUi::urlConnected('/bank/reconciliation:createForPayment', $eStructure).'&payment='.$ePayment['id'].'&origin=pending&month='.$month.'" class="btn btn-sm btn-outline-primary">'.s("Rapprocher le paiement").'</a>';
+			return '<a href="'.\structure\StructureUi::urlConnected('/bank/reconciliation:createForPayment', $eStructure).'&payment='.$ePayment['id'].'&origin='.($this->isPanel ? 'import' : 'pending').'&month='.$month.'" class="btn btn-sm btn-outline-primary">'.s("Rapprocher le paiement").'</a>';
 		}
 
 		$url = \structure\StructureUi::urlBankOperations($eStructure)
@@ -1243,11 +847,11 @@ Class PreaccountingUi {
 	 */
 	private function getPendingSale(\structure\Structure $eStructure, \selling\Sale $eSale, \payment\Payment $ePayment, string $month): string {
 
-		$h = '<tr>';
-			$h .= '<td>'.\util\DateUi::numeric($eSale['deliveredAt']).'</td>';
-			$h .= '<td>'.\selling\SaleUi::link($eSale).'</td>';
-			$h .= '<td>'.encode($eSale['customer']->getName()).'</td>';
-			$h .= '<td>';
+		$h = '<tr class="util-table-row-open">';
+			$h .= '<td class="util-table-stack-muted">'.\util\DateUi::numeric($eSale['deliveredAt']).'</td>';
+			$h .= '<td data-label="'.s("Vente").'">'.($eStructure->canSelling() ? \selling\SaleUi::link($eSale) : $eSale['document']).'</td>';
+			$h .= '<td class="util-list-subject text-break">'.encode($eSale['customer']->getName()).'</td>';
+			$h .= '<td class="util-table-stack-muted">';
 				// Sur le règlement et non sur sa méthode : celle-ci est vide dès qu'elle a été retirée de
 				// la structure, et la ligne annoncerait « aucun règlement » là où il y en a un.
 				if($ePayment->notEmpty()) {
@@ -1256,27 +860,33 @@ Class PreaccountingUi {
 					$h .= '<span class="color-muted">'.s("Aucun règlement").'</span>';
 				}
 			$h .= '</td>';
-			$h .= '<td class="text-end">'.\util\TextUi::money($eSale['priceIncludingVat']).'</td>';
-			$h .= '<td class="preaccounting-pending-actions">';
+			$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::money($eSale['priceIncludingVat']).'</td>';
+			$h .= '<td class="util-table-stack-below preaccounting-pending-actions">';
 
 				if($ePayment->notEmpty() and self::isBankReconciliable($ePayment['method'])) {
 					$h .= $this->getReconciliateLink($eStructure, $ePayment, $eSale['priceIncludingVat'], $eSale['deliveredAt'], $month);
-				} else {
-					$h .= '<a href="'.\selling\SaleUi::url($eSale).'" class="btn btn-sm btn-outline-primary">'.s("Renseigner le règlement").'</a>';
+				} else if($eStructure->canSelling()) {
+
+					// La fiche de la vente dit pourquoi son règlement ne se change pas, ou à qui le demander
+					$url = ($this->isPanel and $eSale->canWrite() and $eSale->acceptUpdatePayment()) ?
+						'/selling/sale:updatePayment?id='.$eSale['id'].'&origin=import' :
+						\selling\SaleUi::url($eSale);
+
+					$h .= '<a href="'.$url.'" class="btn btn-sm btn-outline-primary">'.s("Renseigner le règlement").'</a>';
+
 				}
 
 			$h .= '</td>';
-			$h .= '<td class="text-end">';
-				$h .= $this->getIgnoreActions(
-					$eStructure,
-					'doIgnoreSaleAccounting',
-					$eSale['id'],
-					s("Ignorer cette vente"),
-					s("Cette vente ne vous sera plus proposée. Continuer ?"),
-					$eSale['customer'],
-					selfConsumption: TRUE
-				);
-			$h .= '</td>';
+			$h .= $this->getIgnoreActions(
+				$eStructure,
+				'doIgnoreSaleAccounting',
+				$eSale['id'],
+				s("Ignorer cette vente"),
+				s("Ignorer cette vente ? Elle ne vous sera plus proposée."),
+				$eSale['customer'],
+				canIgnore: $eSale->canWrite(),
+				selfConsumption: TRUE
+			);
 		$h .= '</tr>';
 
 		return $h;
@@ -1287,16 +897,17 @@ Class PreaccountingUi {
 	 * L'écran d'import d'une source pour un mois.
 	 *
 	 * @param string $month AAAA-MM
+	 * @param \financialYear\FinancialYear $eFinancialYear L'exercice du mois, sans quoi l'écran s'ouvre dans l'exercice consulté
 	 */
-	public static function urlSource(\structure\Structure $eStructure, string $month, array $source): string {
+	public static function urlSource(\structure\Structure $eStructure, string $month, array $source, \financialYear\FinancialYear $eFinancialYear = new \financialYear\FinancialYear()): string {
 
 		// Les factures reçues ont leur propre écran : leurs lignes demandent un compte que rien ne tient d'avance
 		if($source['type'] === ResumeLib::SOURCE_PURCHASE) {
-			$url = \structure\StructureUi::urlBase($eStructure).'/import/achats?from='.$month.'-01';
+			$url = \structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/import/achats?from='.$month.'-01';
 		} else if($source['type'] === 'bank') {
-			$url = BankUi::url($eStructure, $month);
+			$url = BankUi::url($eStructure, $month, $eFinancialYear);
 		} else {
-			$url = \structure\StructureUi::urlBase($eStructure).'/import/ventes?type='.$source['type'].'&from='.$month.'-01';
+			$url = \structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure).'/import/ventes?type='.$source['type'].'&from='.$month.'-01';
 		}
 
 		if($source['eRegister']->notEmpty()) {
@@ -1334,8 +945,28 @@ Class PreaccountingUi {
 
 	}
 
-	public function getMonthAnchor(string $date): string {
-		return 'import-'.$date;
+	/**
+	 * La synthèse de l'import, un mois ouvert. Elle ne montre que les mois d'un exercice : `$eFinancialYear` quand ce mois
+	 * peut être dans un autre que celui affiché.
+	 */
+	public static function urlMonth(\structure\Structure $eStructure, string $month, \financialYear\FinancialYear $eFinancialYear = new \financialYear\FinancialYear(), ?string $success = NULL): string {
+
+		$url = $eFinancialYear->empty() ? \structure\StructureUi::urlBase($eStructure) : \structure\StructureUi::urlFinancialYear($eFinancialYear, $eStructure);
+
+		$url .= '/import/ventes:synthese?month='.rawurlencode($month);
+
+		if($success !== NULL) {
+			$url .= '&success='.rawurlencode($success);
+		}
+
+		return $url;
+
+	}
+
+	public static function urlSummary(\structure\Structure $eStructure): string {
+
+		return \structure\StructureUi::urlBase($eStructure).'/import/ventes:synthese';
+
 	}
 	
 	public function getCheckSteps(\financialYear\FinancialYear $eFinancialYear, int $nAccountToCheck, int $nPaymentToCheck, int $nMissingRegisterAndWallet, string $tab, string $checkType, string $url, \Search $search, bool $hasPaymentCheck): string {
@@ -1412,7 +1043,7 @@ Class PreaccountingUi {
 
 			}
 
-			$h .= '<a class="step '.($tab === 'export' ? 'selected' : '').'" href="'.$url.'&tab=export&from='.$search->get('from').'&to='.$search->get('to').(get_exists('importType') ? '&importType='.GET('importType') : '').'">';
+			$h .= '<a class="step '.($tab === 'export' ? 'selected' : '').'" href="'.$url.'&tab=export&from='.$search->get('from').'&to='.$search->get('to').(get_exists('importType') ? '&importType='.encode(GET('importType')) : '').'">';
 				$h .= '<div class="step-header">';
 					$h .= '<span class="step-number">'.(count($steps) + 1).'</span>';
 					$h .= '<div class="step-main">';
@@ -1422,7 +1053,7 @@ Class PreaccountingUi {
 				$h .= '</div>';
 				$h .= '<p class="step-desc">';
 					if($checkType === 'import') {
-						$h .= s("Générez les écritures dans votre livre journal");
+						$h .= s("Générez les écritures dans votre livre-journal");
 					} else {
 						$h .= s("Téléchargez votre fichier FEC");
 					}
@@ -1519,7 +1150,7 @@ Class PreaccountingUi {
 							'value' => \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS,
 						],
 					];
-					$h .= $form->searchField($form->select('counterpart', $values, $search->get('counterpart'), ['required' => TRUE]).\util\FormUi::info(s("S'il n'y a pas déjà une contrepartie, {siteName} utilisera la contrepartie sélectionnée pour les ventes et factures non intégrées en cahier de caisse.")), s("Contrepartie"));
+					$h .= $form->searchField($form->select('counterpart', $values, $search->get('counterpart'), ['required' => TRUE]).\util\FormUi::info(s("Contrepartie retenue pour les ventes et factures hors cahier de caisse qui n'en ont pas déjà une.")), s("Contrepartie"));
 
 				}
 
@@ -1868,7 +1499,7 @@ Class PreaccountingUi {
 
 		// L'ancre ne s'ouvre que si l'objet se lit : un document masqué mènerait à un 404 sans un mot.
 		return $eElement->assertRead()
-			? '<a href="'.$url.'" class="btn btn-outline-primary btn-xs">'.$name.'</a>'
+			? '<a href="'.$url.'" class="btn btn-sm btn-outline-number">'.$name.'</a>'
 			: '<span>'.$name.'</span>';
 
 	}
@@ -1956,7 +1587,7 @@ Class PreaccountingUi {
 
 		if($tab === 'items') {
 
-			$h .= $this->items($eStructure, $itemData['cItem'], GET('productTab'));
+			$h .= '<div class="stick-md util-overflow-md">'.$this->items($eStructure, $itemData['cItem'], GET('productTab')).'</div>';
 
 		} else {
 
@@ -1969,14 +1600,21 @@ Class PreaccountingUi {
 
 			$h .= '<div class="mb-2">';
 				$h .= $form->openUrl($url, ['id' => 'preaccounting-payment-product', 'method' => 'get']);
-					$h .= '<div style="display: flex; column-gap: 0.5rem;">';
-						$h .= $form->select('profile', \product\ProductUi::p('profile')->values, $search->get('profile'), ['placeholder' => s("Type")]);
-						$h .= $form->text('name', $search->get('name'), ['placeholder' => s("Nom du produit")]);
-						$h .= $form->text('plant', $search->get('plant'), ['placeholder' => s("Espèce")]);
-						$h .= $form->submit(s("Chercher"));
+					$h .= '<div class="preaccounting-products-search">';
+
+						foreach([
+							['preaccounting-products-profile', s("Type"), $form->select('profile', \product\ProductUi::p('profile')->values, $search->get('profile'), ['id' => 'preaccounting-products-profile', 'placeholder' => s("Type")])],
+							['preaccounting-products-name', s("Nom du produit"), $form->text('name', $search->get('name'), ['id' => 'preaccounting-products-name', 'placeholder' => s("Nom du produit")])],
+							['preaccounting-products-plant', s("Espèce"), $form->text('plant', $search->get('plant'), ['id' => 'preaccounting-products-plant', 'placeholder' => s("Espèce")])],
+						] as [$id, $label, $field]) {
+							// Au bureau, le champ se nomme par son texte de substitution, que le CSS ne sait pas sortir du champ
+							$h .= '<label for="'.$id.'" class="form-control-label hide-md-up">'.$label.'</label>'.$field;
+						}
+
+						$h .= $form->submit(s("Chercher"), ['class' => 'btn btn-primary preaccounting-products-submit']);
 
 						if($search->notEmpty(['from', 'to'])) {
-							$h .= '<a href="'.$url.'" class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('x-lg').'</a>';
+							$h .= '<a '.attr('href', $url).' class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('x-lg').'</a>';
 						}
 
 					$h .= '</div>';
@@ -1992,7 +1630,8 @@ Class PreaccountingUi {
 				return $h;
 			}
 
-			$h .= '<table class="tr-even" data-batch="#batch-accounting-product">';
+			$h .= '<div class="stick-md">';
+			$h .= '<table class="util-table-stack util-table-stack-bands util-list-cards" style="--util-table-stack-lead: 4rem" data-batch="#batch-accounting-product">';
 				$h .= '<thead>';
 					$h .= '<tr>';
 						$h .= '<th class="text-center">';
@@ -2004,18 +1643,18 @@ Class PreaccountingUi {
 					$h .= '</tr>';
 				$h .= '</thead>';
 
-				$h .= '<tbody>';
+				$h .= '<tbody '.\main\DesignUi::getListPress().'>';
 
 					foreach($cProduct as $eProduct) {
 
-						$h .= '<tr>';
+						$h .= '<tr class="util-table-stack-lead">';
 							$h .= '<td class="td-checkbox">';
 								$h .= '<label>';
 									$h .= '<input type="checkbox" name="batch[]" value="'.$eProduct['id'].'" batch-type="product" oninput="Preaccounting.changeSelection(this)"/>';
 								$h .= '</label>';
 							$h .= '</td>';
 
-							$h .= '<td class="td-vignette">';
+							$h .= '<td class="td-vignette util-table-stack-lead-cell">';
 								$h .= new \media\ProductVignetteUi()->getCamera($eProduct, size: '4rem');
 							$h .= '</td>';
 
@@ -2023,7 +1662,7 @@ Class PreaccountingUi {
 								$h .= \product\ProductUi::getInfos($eProduct);
 							$h .= '</td>';
 
-							$h .= '<td class="text-center">';
+							$h .= '<td class="text-center util-table-stack-action util-table-stack-action-text">';
 
 								if($eProduct['privateAccountNumber']) {
 
@@ -2046,6 +1685,7 @@ Class PreaccountingUi {
 				$h .= '</tbody>';
 
 			$h .= '</table>';
+			$h .= '</div>';
 
 			$h .= $this->getBatch($eStructure, 'product');
 
@@ -2070,7 +1710,17 @@ Class PreaccountingUi {
 			'cash-item' => s("Pour les articles sélectionnés"),
 		};
 
-		$menu = '<a data-ajax-submit="'.$url.'" data-ajax-method="get" class="batch-item">'.\Asset::icon('journal-text').'<span>'.s("Numéro de compte").'</span></a>';
+		$menu = '';
+
+		if($type === 'product') {
+			// Au téléphone, la carte cache les cases et la tête du tableau : la case de tête passe dans la barre
+			$menu .= '<label class="batch-item hide-md-up">'; // au bureau, la tête du tableau porte la sienne
+				$menu .= new \util\FormUi()->inputCheckbox(NULL, '1', ['class' => 'batch-all', 'batch-type' => 'product', 'oninput' => 'CheckboxField.all(document.qs(\'[data-batch="#batch-accounting-product"]\'), this.checked, \'[name="batch[]"]\'); Preaccounting.changeSelection(this)']);
+				$menu .= '<span>'.s("Tout sélectionner").'</span>';
+			$menu .= '</label>';
+		}
+
+		$menu .= '<a data-ajax-submit="'.$url.'" data-ajax-method="get" class="batch-item">'.\Asset::icon('journal-text').'<span>'.s("Numéro de compte").'</span></a>';
 
 		return \util\BatchUi::group('batch-accounting-'.$type, $menu, title: $title);
 
@@ -2126,10 +1776,10 @@ Class PreaccountingUi {
 					$year = (int)mb_substr(first($months)['date'], 0, 4);
 
 					$h .= '<div class="preaccounting-timeline-year">';
-						$h .= '<a href="'.$url.'&tab='.$tab.'&from='.($year - 1).'-01-01&to='.($year - 1).'-12-31" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('chevron-left').'</a>';
+						$h .= '<a href="'.$url.'&tab='.encode($tab).'&from='.($year - 1).'-01-01&to='.($year - 1).'-12-31" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('chevron-left').'</a>';
 						$h .= '<h4>'.s("Année {value}", $year).'</h4>';
 						if($year < \Clock::year()) {
-							$h .= '<a href="'.$url.'&tab='.$tab.'&from='.($year + 1).'-01-01&to='.($year + 1).'-12-31" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('chevron-right').'</a>';
+							$h .= '<a href="'.$url.'&tab='.encode($tab).'&from='.($year + 1).'-01-01&to='.($year + 1).'-12-31" class="btn btn-only-icon btn-sm btn-outline-primary">'.\Asset::icon('chevron-right').'</a>';
 						}
 					$h .= '</div>';
 
@@ -2138,7 +1788,7 @@ Class PreaccountingUi {
 				$isWholePeriod = ($search->get('from') === first($months)['from'] and $search->get('to') === last($months)['to']);
 
 				if($isWholePeriod === FALSE) {
-					$h .= '<a href="'.$url.'&tab='.$tab.'&from='.first($months)['from'].'&to='.last($months)['to'].'" class="btn btn-sm btn-outline-primary">'.($eFinancialYear->notEmpty() ? s("Tout l'exercice") : s("Toute l'année")).'</a>';
+					$h .= '<a href="'.$url.'&tab='.encode($tab).'&from='.first($months)['from'].'&to='.last($months)['to'].'" class="btn btn-sm btn-outline-primary">'.($eFinancialYear->notEmpty() ? s("Tout l'exercice") : s("Toute l'année")).'</a>';
 				}
 
 			$h .= '</div>';
@@ -2168,7 +1818,7 @@ Class PreaccountingUi {
 						if($month['state'] === ResumeLib::MONTH_NONE) {
 							$h .= '<span class="'.implode(' ', $classes).'">'.$content.'</span>';
 						} else {
-							$h .= '<a href="'.$url.'&tab='.$tab.'&from='.$month['from'].'&to='.$month['to'].'" class="'.implode(' ', $classes).'">'.$content.'</a>';
+							$h .= '<a href="'.$url.'&tab='.encode($tab).'&from='.$month['from'].'&to='.$month['to'].'" class="'.implode(' ', $classes).'">'.$content.'</a>';
 						}
 
 					}
@@ -2195,43 +1845,11 @@ Class PreaccountingUi {
 
 	}
 
-	public function getSearchPeriod(\Search $search): string {
-
-		$getArgs = $_GET;
-		unset($getArgs['origin']);
-		unset($getArgs['structure']);
-
-		$h = '<div class="util-block-search">';
-
-			$form = new \util\FormUi();
-
-			$h .= $form->openAjax(LIME_REQUEST_PATH.'?'.http_build_query($getArgs).'&type='.GET('type').'&importType='.GET('importType'), ['method' => 'get', 'class' => 'util-search']);
-
-				$h .= $form->hidden('structure', \structure\Structure::getConnected()['id']);
-
-				$h .= $form->searchField($form->inputGroup($form->addon(s("Du")).
-					$form->date('from', $search->get('from')).
-					$form->addon(s("au")).
-					$form->date('to', $search->get('to'))
-				), s("Période"));
-
-				$h .= '<div>';
-					$h .= $form->submit(s("Valider"));
-				$h .= '</div>';
-
-			$h .= $form->close();
-
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	public function export(\structure\Structure $eStructure, array $operations, int $nSale, int $nInvoice, int $nCash, \Collection $cInvoice, \Collection $cWallet, \Collection $cCashMissingAccount, \Search $search): string {
+	public function export(\structure\Structure $eStructure, array $operations, int $nSale, int $nInvoice, int $nCash, \Collection $cInvoice, \Collection $cWallet, \Collection $cCashExcluded, \Collection $cPaymentExcluded, \Search $search): string {
 
 		$h = $this->getSearchFec($eStructure, $search);
 
-		$h .= $this->getCashMissingAccount($eStructure, $cCashMissingAccount);
+		$h .= $this->getExcluded($eStructure, $cCashExcluded, $cPaymentExcluded);
 
 		if(count($operations) > 0) {
 
@@ -2333,37 +1951,73 @@ Class PreaccountingUi {
 	}
 
 	/**
-	 * Les lignes de caisse que le fichier laisse de côté faute de compte (`FecLib::generateAll()`), avec la phrase et
-	 * le lien de l'onglet d'import, qui mènent à la ligne où elle reçoit son compte (`Cash::acceptAccountCompletion()`).
+	 * Les lignes de caisse et les règlements de ventes que le fichier laisse de côté (`FecLib::generateAll()`), chacun
+	 * avec la raison et le lien de l'onglet d'import, qui mènent là où il se corrige.
 	 */
-	public function getCashMissingAccount(\structure\Structure $eStructure, \Collection $cCash): string {
+	public function getExcluded(\structure\Structure $eStructure, \Collection $cCash, \Collection $cPayment): string {
 
-		if($cCash->empty()) {
+		if($cCash->empty() and $cPayment->empty()) {
 			return '';
 		}
 
-		$content = '<p>'.p(
-			"<b>Une opération de caisse</b> ne figure pas dans le fichier.",
-			"<b>{value} opérations de caisse</b> ne figurent pas dans le fichier.",
-			$cCash->count()
-		).'</p>';
+		$content = '';
 
-		$content .= '<ul class="mb-0">';
+		if($cCash->notEmpty()) {
 
-			foreach($cCash as $eCash) {
+			$content .= '<p>'.p(
+				"<b>Une opération de caisse</b> ne figure pas dans le fichier.",
+				"<b>{value} opérations de caisse</b> ne figurent pas dans le fichier.",
+				$cCash->count()
+			).'</p>';
 
-				$content .= '<li>';
-					$content .= s("{operation} du {date}, {amount}", [
-						'operation' => encode(\cash\CashUi::getName($eCash)),
-						'date' => \util\DateUi::numeric($eCash['date']),
-						'amount' => \util\TextUi::money($eCash['amountIncludingVat']),
-					]);
-					$content .= '<div class="util-annotation">'.new SaleUi()->getIgnoredReasonText(ImportLib::IGNORED_MISSING_CASH_ACCOUNT, $eCash, $eStructure).'</div>';
-				$content .= '</li>';
+			// La dernière liste de l'encart en touche le bas
+			$content .= '<ul'.($cPayment->empty() ? ' class="mb-0"' : '').'>';
 
-			}
+				foreach($cCash as $eCash) {
 
-		$content .= '</ul>';
+					$content .= '<li>';
+						$content .= s("{operation} du {date}, {amount}", [
+							'operation' => encode(\cash\CashUi::getName($eCash)),
+							'date' => \util\DateUi::numeric($eCash['date']),
+							'amount' => \util\TextUi::money($eCash['amountIncludingVat']),
+						]);
+						$content .= '<div class="util-annotation">'.new SaleUi()->getIgnoredReasonText($eCash['ignoredReason'], $eCash, $eStructure).'</div>';
+					$content .= '</li>';
+
+				}
+
+			$content .= '</ul>';
+
+		}
+
+		if($cPayment->notEmpty()) {
+
+			// Chaque règlement dit sa cause sous lui : autoconsommation sans contrepartie, ou vente à 0 €
+			$content .= '<p>'.p(
+				"<b>Un règlement de vente</b> ne figure pas dans le fichier.",
+				"<b>{value} règlements de ventes</b> ne figurent pas dans le fichier.",
+				$cPayment->count()
+			).'</p>';
+
+			$content .= '<ul class="mb-0">';
+
+				foreach($cPayment as $ePayment) {
+
+					$content .= '<li>';
+						$content .= s("Règlement de {amount} reçu le {date} pour la <link>vente n°{document}</link>", [
+							'amount' => \util\TextUi::money($ePayment['amountIncludingVat']),
+							'date' => \util\DateUi::numeric($ePayment['paidAt'] ?? $ePayment['sale']['deliveredAt']),
+							'document' => encode($ePayment['sale']['document']),
+							'link' => '<a href="'.\selling\SaleUi::url($ePayment['sale']).'">',
+						]);
+						$content .= '<div class="util-annotation">'.new SaleUi()->getIgnoredReasonText($ePayment['ignoredReason'], $ePayment, $eStructure).'</div>';
+					$content .= '</li>';
+
+				}
+
+			$content .= '</ul>';
+
+		}
 
 		return \main\DesignUi::getCallout('warning', $content);
 
@@ -2444,7 +2098,7 @@ Class PreaccountingUi {
 							if($operation[FecLib::EXTRA_FEC_COLUMN_ORIGIN] === 'invoice' and $cInvoice->offsetExists($operation[FecLib::FEC_COLUMN_DOCUMENT])) {
 
 								$document = $operation[FecLib::FEC_COLUMN_DOCUMENT];
-								$url = \structure\StructureUi::urlSellingInvoices($eStructure).'?name='.$document;
+								$url = \structure\StructureUi::urlSellingInvoices($eStructure).'?name='.urlencode($document);
 
 							} else if($operation[FecLib::EXTRA_FEC_COLUMN_ORIGIN] === 'sale') {
 
@@ -2471,7 +2125,7 @@ Class PreaccountingUi {
 							if($url) {
 
 								$h .= '<a class="btn btn-outline-primary btn-xs" href="'.$url.'">';
-									$h .= $document;
+									$h .= encode($document);
 								$h .= '</a>';
 
 							} else {

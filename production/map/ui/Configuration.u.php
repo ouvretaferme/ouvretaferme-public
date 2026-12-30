@@ -119,7 +119,7 @@ class ConfigurationUi {
 				break;
 
 			case 'rotationExclude' :
-				$d->after = \util\FormUi::info(s("Vous pouvez exclure des espèces cultivées de la gestion des rotations, cela peut par exemple être utile pour les cultures très courtes."));
+				$d->after = \util\FormUi::info(s("Utile par exemple pour les cultures très courtes."));
 				$d->autocompleteDefault = fn(Configuration $e) => $e['cPlantRotationExclude'] ?? $e->expects(['cPlantRotationExclude']);
 				$d->autocompleteBody = function(\util\FormUi $form, Configuration $e) {
 					return [

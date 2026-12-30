@@ -47,21 +47,7 @@ new Page($start)
 
 		$data->cClientRequest = \api\ClientRequestLib::getByUser($data->eUserOnline);
 
-		// L'onglet ouvert est la demande que l'adresse nomme, sinon la plus récente qui a un message non lu, sinon la
-		// plus récente. Seule une demande du compte s'ouvre : `request` vient de l'adresse.
-		$requested = GET('request', 'int');
-
-		$cClientRequestUnread = $data->cClientRequest->find(fn(\api\ClientRequest $eClientRequest) => $eClientRequest['unread'] > 0);
-
-		if($data->cClientRequest->offsetExists($requested)) {
-			$data->eClientRequestSelected = $data->cClientRequest[$requested];
-		} else if($cClientRequestUnread->notEmpty()) {
-			$data->eClientRequestSelected = $cClientRequestUnread->first();
-		} else if($data->cClientRequest->notEmpty()) {
-			$data->eClientRequestSelected = $data->cClientRequest->first();
-		} else {
-			$data->eClientRequestSelected = new \api\ClientRequest();
-		}
+		$data->eClientRequestSelected = \api\ClientRequestLib::getOpen($data->cClientRequest, GET('request', '?int'));
 
 		// Le fil est lu avec son non-lu avant que la page ne date sa lecture : un message compte comme lu dès qu'il
 		// s'affiche, et seul le fil de l'onglet ouvert s'affiche.
@@ -80,7 +66,7 @@ new \api\ClientRequestPage($start)
 	]))
 	->doCreate(function($data) {
 
-		throw new RedirectAction(\api\ClientRequestUi::url($data->e).'&success=api\\ClientRequest::created');
+		throw new RedirectAction(\api\ClientRequestUi::url($data->e, \api\ClientRequestLib::getRequestPage(POST('origin', '?string'))).'&success=api\\ClientRequest::created');
 
 	});
 

@@ -39,7 +39,7 @@ class ThirdParty_0_1betaApi extends \ModuleApi {
 		return $this->getNewModel($data)
 			->whereName('LIKE', fn() => '%'.$data->get('name').'%', if: $data->exists('name'))
 			->whereSiret(fn() => ThirdParty::normalizeSiret($data->get('siret')), if: $data->exists('siret'))
-			->whereSiren(fn() => $data->get('siren'), if: $data->exists('siren'));
+			->whereSiren(fn() => ThirdParty::normalizeSiret($data->get('siren')), if: $data->exists('siren'));
 
 	}
 

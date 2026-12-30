@@ -97,13 +97,13 @@ class CompositionStartUi {
 
 		if($eCompositionPlan['restart'] === FALSE) {
 
-			return \main\DesignUi::getWelcome('', '<p>'.s("Cet outil vous aide à décider, il ne remplace pas une étude de terrain. Il est recommandé quand vous vous installez ou que vous débutez votre activité.").'</p>', '', class: 'mb-0');
+			return \main\DesignUi::getWelcome('', '<p>'.s("Cet outil vous aide à décider, il ne remplace pas une étude de terrain. Il sert surtout quand vous vous installez ou que vous débutez votre activité.").'</p>', '', class: 'mb-0');
 
 		}
 
 		$text = $eCompositionPlan['followed'] ?
-			s("Vos réponses sont déjà posées. Vos paniers ne changent qu'au moment où vous les composez.") :
-			s("Vos paniers suivront le plan de culture {season}, avec vos réponses déjà posées. Ils ne changent qu'au moment où vous les composez.", ['season' => $eCompositionPlan['season']]);
+			s("Vos réponses précédentes sont reprises. Vos paniers ne changent qu'au moment où vous les composez.") :
+			s("Vos paniers suivront le plan de culture {season}, avec vos réponses précédentes. Ils ne changent qu'au moment où vous les composez.", ['season' => $eCompositionPlan['season']]);
 
 		$h = '<div class="onboarding-header">';
 			$h .= '<p class="onboarding-header-text">'.$text.'</p>';
@@ -164,7 +164,7 @@ class CompositionStartUi {
 
 			$h .= '<a class="btn btn-outline-primary toolbox-composition-start-add" data-action="toolbox-composition-start-add">'.\Asset::icon('plus-lg').' '.s("Ajouter un panier").'</a>';
 
-			$h .= $this->getFooter($form, next: TRUE);
+			$h .= $this->getFooter($form, next: s("Vos semaines"));
 		$h .= '</section>';
 
 		return $h;
@@ -229,7 +229,7 @@ class CompositionStartUi {
 			$h .= '<h2>'.s("Quelles semaines livrez-vous ?").'</h2>';
 			$h .= '<p class="onboarding-help" id="toolbox-composition-start-weeks"></p>';
 			$h .= $form->group(content: CompositionUi::getWeeksDates($form, $eCompositionPlan['season'], $eCompositionPlan['seasonMonths'], $eCompositionPlan['weeks']), attributes: ['data-wrapper' => 'weeks']);
-			$h .= $this->getFooter($form, next: TRUE);
+			$h .= $this->getFooter($form, next: s("Vos cultures"));
 		$h .= '</section>';
 
 		return $h;
@@ -307,7 +307,7 @@ class CompositionStartUi {
 
 			$h .= '</div>';
 
-			$h .= $this->getFooter($form, next: FALSE);
+			$h .= $this->getFooter($form, next: NULL);
 		$h .= '</section>';
 
 		return $h;
@@ -508,12 +508,15 @@ class CompositionStartUi {
 
 	}
 
-	protected function getFooter(\util\FormUi $form, bool $next): string {
+	/**
+	 * Le bouton d'une étape nomme l'étape qui suit (`$next`), la dernière envoie le formulaire.
+	 */
+	protected function getFooter(\util\FormUi $form, ?string $next): string {
 
 		$h = '<div class="onboarding-footer">';
 			$h .= '<div class="onboarding-footer-main">';
-				if($next) {
-					$h .= '<a class="btn btn-primary" data-onboarding-next>'.s("Continuer").' '.\Asset::icon('arrow-right').'</a>';
+				if($next !== NULL) {
+					$h .= '<a class="btn btn-primary" data-onboarding-next>'.$next.' '.\Asset::icon('arrow-right').'</a>';
 				} else {
 					$h .= $form->submit(s("Composer mes paniers"), ['class' => 'btn btn-primary', 'data-waiter' => s("Composition en cours")]);
 				}
@@ -541,7 +544,7 @@ class CompositionStartUi {
 			'weeks' => [s("{value} semaine", ['value' => '__value__']), s("{value} semaines", ['value' => '__value__'])],
 			'period' => s("{weeks}, du {from} au {to}", ['weeks' => '__weeks__', 'from' => '__from__', 'to' => '__to__']),
 			'noWeek' => s("Aucune semaine livrée"),
-			'grown' => s("{value} espèces sur {total}", ['value' => '__value__', 'total' => '__total__']),
+			'grown' => [s("{value} espèce sur {total}", ['value' => '__value__', 'total' => '__total__']), s("{value} espèces sur {total}", ['value' => '__value__', 'total' => '__total__'])],
 			'days' => $this->getDays($eCompositionPlan['season'], $seasonWeeks),
 		];
 
@@ -566,7 +569,7 @@ class CompositionStartUi {
 				$h .= '</div>';
 
 				$h .= '<div class="util-card" id="toolbox-composition-start-preview-grown-card" data-preview-step="3">';
-					$h .= '<div class="util-label">'.s("Ce que je cultive").'</div>';
+					$h .= '<div class="util-label">'.s("Vos cultures").'</div>';
 					$h .= '<p class="util-annotation" id="toolbox-composition-start-preview-grown"></p>';
 				$h .= '</div>';
 

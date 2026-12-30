@@ -727,7 +727,7 @@ class MarketWalletCreditNoteTest extends MarketDeviceFixtureTest {
 
 		$fw = new \FailWatch();
 		\payment\PaymentMarketLib::updateMethod(SaleLib::getById($eSaleCreditNote['id']), $ePaymentCredit, $eMethodCash);
-		$this->assertTrue($fw->has('Payment::method.replaceWallet'), 'le recrédit ne devient pas des espèces : '.$fw);
+		$this->assertTrue($fw->has('Payment::method.replaceWalletCredit'), 'le recrédit ne devient pas des espèces : '.$fw);
 
 		// Hors build() : une ligne d'espèces de -1 € sur l'avoir de -4 €, pour que l'ajout de la cagnotte ait un montant
 		// à réécrire, que ni l'écran ni build() ne posent sur une ligne déjà juste

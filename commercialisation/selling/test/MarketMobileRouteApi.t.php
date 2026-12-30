@@ -3,14 +3,16 @@ namespace selling;
 
 /**
  * Toutes les routes que le jeton de la caisse mobile ouvre hors du marché (`ApiData::OFFICIAL_SCOPE_PREFIXES`,
- * main/Lime.s.php), avec le droit de la page que chacune reprend : SELLING pour qui vend, MANAGE pour qui gère la
- * structure (`ApiData::validateManage()`). L'inventaire est lu sur les routes déclarées, pour qu'une route ajoutée à
+ * main/Lime.s.php), avec le droit de la page que chacune reprend : SELLING pour qui vend, ANALYZE pour qui analyse les
+ * ventes (`Structure::canAnalyzeCommercialisation()`), un droit du rôle que la vente ne donne pas, MANAGE pour qui gère
+ * la structure (`ApiData::validateManage()`). L'inventaire est lu sur les routes déclarées, pour qu'une route ajoutée à
  * l'un de ces usages se voie ici avant d'être ouverte au vendeur sans que personne ait pesé son droit.
  *
  * Le parcours appelle chaque route deux fois, sous le jeton du vendeur puis sous celui de l'administrateur, avec un
- * corps vide. `ModuleApi` lit l'élément d'une route à identifiant avant d'en juger le geste (« 404 avant 403 », décidé
- * le 2026-12-09) : le vendeur appelle donc une route que la page réserve à qui gère sur un élément de F1, que la
- * liste de sa ressource rend à l'administrateur, ou sur une vente du décor pour les deux routes du bon de commande,
+ * corps vide et les seuls arguments sans lesquels elle répond 400 avant de juger le droit (ARGUMENTS).
+ * `ModuleApi` lit l'élément d'une route à identifiant avant d'en juger le geste (« 404 avant 403 », décidé
+ * le 2026-12-09) : le vendeur appelle donc une route que la page réserve à qui gère sur un élément de F1, posé dans
+ * la transaction (`getElementId()`), ou sur une vente du décor pour les deux routes du bon de commande,
  * et le refus tombe avant le callback, sans rien écrire. Toute autre route à identifiant s'appelle sur un id qui
  * n'existe pas, où rien ne s'écrit : le vendeur y reçoit 404, que ce parcours ne compte pas pour un refus, et son
  * admission se prouve sur de vrais éléments par `testSellerPassesOnElements()`.
@@ -20,12 +22,21 @@ namespace selling;
 class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 
 	const SELLING = 'selling';
+	const ANALYZE = 'analyze';
 	const MANAGE = 'manage';
 
 	/** Un id qu'aucun élément ne porte. */
 	const ID_UNKNOWN = 2000000000;
 
 	const ON_A_SALE = ['PATCH sale/{id}/orderForm', 'PATCH sale/{id}/sendOrderForm'];
+
+	/** Un mois sans vente : le parcours juge le droit, pas les chiffres. */
+	const PERIOD = ['dateFrom' => '2012-06-01', 'dateTo' => '2012-06-30'];
+
+	const ARGUMENTS = [
+		'GET saleItemStats' => self::PERIOD,
+		'GET saleItemSummary' => self::PERIOD,
+	];
 
 	const ROUTES = [
 		'commercialisation.customers' => [
@@ -92,6 +103,8 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 			'GET saleItem/{id}' => self::SELLING,
 			'PUT saleItem/{id}' => self::SELLING,
 			'DELETE saleItem/{id}' => self::SELLING,
+			'GET saleItemStats' => self::ANALYZE,
+			'GET saleItemSummary' => self::SELLING,
 			'GET sellingConfiguration' => self::MANAGE,
 			'PUT sellingConfiguration' => self::MANAGE,
 		],
@@ -136,6 +149,7 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 			'GET plant/{id}' => self::SELLING,
 			'PUT plant/{id}' => self::MANAGE,
 			'DELETE plant/{id}' => self::MANAGE,
+			'GET plant/{id}/community' => self::MANAGE,
 			'PUT plant/{id}/vignette' => self::MANAGE,
 			'DELETE plant/{id}/vignette' => self::MANAGE,
 			'GET plantFamilyList' => self::SELLING,
@@ -234,7 +248,7 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 
 				[$method, $route] = explode(' ', $call);
 
-				$get = str_contains($route, '{id}') ? ['id' => in_array($call, self::ON_A_SALE) ? $eSale['id'] : self::ID_UNKNOWN] : [];
+				$get = str_contains($route, '{id}') ? ['id' => in_array($call, self::ON_A_SALE) ? $eSale['id'] : self::ID_UNKNOWN] : (self::ARGUMENTS[$call] ?? []);
 
 				$getSeller = ($get !== [] and $right === self::MANAGE and in_array($call, self::ON_A_SALE) === FALSE) ?
 					['id' => $this->getElementId($eUserAdmin, $route)] :
@@ -243,7 +257,7 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 				$seller = $this->isRefusedToManage($this->callAs($eUserSeller, $method, $route, get: $getSeller));
 				$admin = $this->isRefusedToManage($this->callAs($eUserAdmin, $method, $route, get: $get));
 
-				if($seller !== ($right === self::MANAGE)) {
+				if($seller !== ($right !== self::SELLING)) {
 					$wrong[] = $call.' : vendeur '.($seller ? 'refusé' : 'admis').', attendu '.$right;
 				}
 
@@ -260,16 +274,43 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 	}
 
 	/**
-	 * Le vendeur passe chaque route d'écriture à identifiant que la page ouvre à qui vend, marché compris, sur un
+	 * Le vendeur lit ce qu'il reste à livrer, que la synthèse des ventes lui montre (`selling/item:summary`), et le cumul
+	 * des ventes seulement quand son rôle porte aussi l'analyse, comme la page des analyses. L'onglet Boutiques de
+	 * cette page reste à qui gère, d'où le refus de `shop` avant de dire si la boutique existe.
+	 */
+	public function testSellerReadsTotals(): void {
+
+		$eUserSeller = $this->getSeller(self::SELLER);
+
+		$this->assertEquals(200, $this->callAs($eUserSeller, 'GET', 'saleItemSummary', get: self::PERIOD)['status'], 'le vendeur lit ce qu\'il reste à livrer');
+		$this->assertRefused('user_not_allowed', 403, $this->callAs($eUserSeller, 'GET', 'saleItemStats', get: self::PERIOD), 'sans l\'analyse des ventes');
+
+		$eRole = \structure\MemberLib::getByUserAndStructure($eUserSeller, $this->eStructure)['role'];
+		$eRole['commercialisationAnalyze'] = TRUE;
+		\structure\RoleLib::update($eRole, ['commercialisationAnalyze']);
+		\structure\MemberLib::clearCache();
+
+		$this->assertEquals(200, $this->callAs($eUserSeller, 'GET', 'saleItemStats', get: self::PERIOD)['status'], 'avec l\'analyse des ventes');
+		$this->assertRefused('user_not_allowed', 403, $this->callAs($eUserSeller, 'GET', 'saleItemStats', get: self::PERIOD + ['shop' => self::ID_UNKNOWN]), 'une boutique sans gérer');
+
+		$eUserAdmin = $this->getDecorUser(self::ADMIN);
+
+		$this->assertEquals(200, $this->callAs($eUserAdmin, 'GET', 'saleItemStats', get: self::PERIOD)['status'], 'l\'administrateur lit le cumul des ventes');
+		$this->assertRefused('not_found', 404, $this->callAs($eUserAdmin, 'GET', 'saleItemStats', get: self::PERIOD + ['shop' => self::ID_UNKNOWN]), 'l\'administrateur passe le droit d\'une boutique');
+
+	}
+
+	/**
+	 * Le vendeur passe chaque route à identifiant que la page ouvre à qui vend, lectures et marché compris, sur un
 	 * élément de F1. La route se lit comme `ApiRoute::run()` avant le callback : `ModuleApi` y lit l'élément et y
-	 * juge le geste, et rien ne s'écrit. Les refus qu'un callback pose ensuite sur une personne nommée, rendre le
-	 * service d'un autre ou le déclarer perdu, ne se jugent pas ici.
+	 * juge le geste, et rien ne s'écrit. Les refus qu'un callback pose ensuite, une facture encore sans document ou
+	 * le service d'un autre à rendre ou à déclarer perdu, ne se jugent pas ici.
 	 */
 	public function testSellerPassesOnElements(): void {
 
 		$eUserSeller = $this->getSeller(self::SELLER);
 
-		$elements = $this->getElementsSelling();
+		$elements = $this->getElementsSelling($this->getDecorUser(self::ADMIN));
 
 		\ApiRoute::getDeclaredRoutes(\api\ApiSetting::getVersionLatest());
 		$routes = new \ReflectionProperty(\Api::class, 'routes')->getValue();
@@ -312,8 +353,8 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 	}
 
 	/**
-	 * Les routes d'écriture à identifiant ouvertes à qui vend : celles de ROUTES, et toutes celles du marché, que la
-	 * caisse tient. `marketSaleUnsealed` n'y est pas : sa clé n'est pas un id, et son callback seul la lit.
+	 * Les routes à identifiant ouvertes à qui vend : celles de ROUTES, et toutes celles du marché, que la caisse
+	 * tient. `marketSaleUnsealed` n'y est pas : sa clé n'est pas un id, et son callback seul la lit.
 	 *
 	 * @return string[]
 	 */
@@ -326,7 +367,6 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 			foreach($routesForMethod as $route => $routeInfo) {
 
 				if(
-					$method === 'GET' or
 					$routeInfo['id'] === FALSE or
 					$routeInfo['class'] === MarketSaleUnsealed_0_1betaApi::class
 				) {
@@ -360,13 +400,17 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 		$data->eStructure = $this->eStructure;
 		$data->query = ['id' => $id];
 
-		// Le seul argument que demande une de ces routes : le moyen de paiement que retire DELETE marketSale/{id}/payment
+		// Le seul argument que demandent ces routes : le moyen de paiement que pose PATCH marketSale/{id}/payment, lu dans
+		// le corps, et que retire DELETE marketSale/{id}/payment, lu dans l'adresse
+		$body = [];
+
 		if(array_key_exists('method', $routeInfo['arguments'])) {
 			$data->query['method'] = $this->getMethod()['id'];
+			$body['method'] = $this->getMethod()['id'];
 		}
 
-		// `Api::load()` relit le corps d'une écriture sur l'entrée de la requête, comme sous `callApi()`
-		\dev\ApiTestInput::set('{}');
+		// `ApiInternalData::readBody()` lit le corps d'une écriture sur l'entrée de la requête, comme sous `callApi()`
+		\dev\ApiTestInput::set(json_encode((object)$body));
 
 		try {
 			new \ReflectionMethod(\ApiRoute::class, 'loadInput')->invoke(NULL, $data, $routeInfo);
@@ -377,12 +421,13 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 	}
 
 	/**
-	 * Un élément de F1 par ressource que la vente écrit, posé dans la transaction. Le marché de l'ancienne caisse porte
-	 * la vente et sa ligne, et le service est pris sur un autre : un marché tenu par ses appareils ne se vend plus en ligne.
+	 * Un élément de F1 par ressource que la vente lit ou écrit, posé dans la transaction. Le marché de l'ancienne
+	 * caisse porte la vente et sa ligne, et le service est pris sur un autre : un marché tenu par ses appareils ne se
+	 * vend plus en ligne.
 	 *
 	 * @return array<string, int>
 	 */
-	private function getElementsSelling(): array {
+	private function getElementsSelling(\user\User $eUserAdmin): array {
 
 		$item = [
 			'product' => $this->getProduct()['id'], 'nature' => Item::GOOD, 'organic' => Item::NO, 'qualities' => [],
@@ -430,6 +475,33 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 		$eSale = $this->createSale($this->getCustomerOther(), ['preparationStatus' => Sale::CONFIRMED]);
 		$cItem = $this->createItem($eSale, $this->getProduct());
 
+		// Hors build() : build() aurait jugé le moyen et le montant, que le décor pose en dur
+		\payment\PaymentTransactionLib::createForTransaction(SaleLib::getById($eSale['id']), new \payment\Payment([
+			'method' => $this->getMethod(),
+			'status' => \payment\Payment::NOT_PAID,
+			'amountIncludingVat' => 1.0,
+			'paidAt' => NULL,
+		]));
+
+		$eProductStocked = $this->createProduct('zzTest stock des droits');
+		\product\StockLib::enable($eProductStocked);
+		\product\StockLib::set($eProductStocked, 5.0);
+
+		// Le vocabulaire commun, que toute structure lit. Hors build() : build() aurait jugé le nom et l'usage, que le
+		// décor pose en dur
+		$ePlantFamily = new \reference\PlantFamily([
+			'fqn' => 'famille-des-droits-'.uniqid(),
+			'name' => 'zzTest famille des droits '.uniqid()
+		]);
+		\reference\PlantFamilyLib::create($ePlantFamily);
+
+		$ePlantTag = new \reference\PlantTag([
+			'fqn' => 'etiquette-des-droits-'.uniqid(),
+			'usage' => \reference\PlantTag::VEGETABLE,
+			'name' => 'zzTest étiquette des droits '.uniqid(),
+		]);
+		\reference\PlantTagLib::create($ePlantTag);
+
 		return [
 			'customer' => $this->getCustomerOther()['id'],
 			'sale' => $eSale['id'],
@@ -441,46 +513,66 @@ class MarketMobileRouteApiTest extends MarketMobileFixtureTest {
 			'marketSale' => $marketSale['body']['id'],
 			'marketSaleItem' => $marketSaleItem['body']['id'],
 			'marketDevice' => $this->takeService($this->createMarket(['preparationStatus' => Sale::SELLING]), str_repeat('a', 32))['id'],
+			'invoice' => $this->getElementId($eUserAdmin, 'invoice'),
+			'payment' => \payment\Payment::model()->select('id')->whereSale($eSale)->get()['id'],
+			'paymentMethod' => $this->getElementId($eUserAdmin, 'paymentMethod'),
+			'productCategory' => $this->getElementId($eUserAdmin, 'productCategory'),
+			'stock' => \product\Stock::model()->select('id')->whereProduct($eProductStocked)->get()['id'],
+			'unit' => $this->getElementId($eUserAdmin, 'unit'),
+			'plant' => $this->getElementId($eUserAdmin, 'plant'),
+			'plantFamily' => $ePlantFamily['id'],
+			'plantSize' => $this->getElementId($eUserAdmin, 'plantSize'),
+			'plantTag' => $ePlantTag['id'],
+			'plantVariety' => $this->getElementId($eUserAdmin, 'plantVariety'),
 		];
 
 	}
 
 	/**
-	 * L'id d'un élément de F1 que désigne `$route`, le premier que rend à l'administrateur la liste de sa ressource,
-	 * nommée d'après le premier segment de la route (`product/{id}/vignette` se lit par `productList`). Une ressource
-	 * dont le décor n'a aucun élément en reçoit un, créé par l'administrateur dans la transaction.
+	 * L'id d'un élément de F1 que désigne `$route`, dont le premier segment nomme la ressource
+	 * (`product/{id}/vignette` désigne un produit). Il est toujours créé dans la transaction, une fois par ressource :
+	 * ce que la base porte pour F1 change à chaque rechargement, et ne décide pas du cas joué.
 	 */
 	private function getElementId(\user\User $eUserAdmin, string $route): int {
 
 		$resource = strtok($route, '/');
 
-		$response = $this->callAs($eUserAdmin, 'GET', $resource.'List', get: ['start' => 1, 'limit' => 1]);
-
-		$id = $response['body']['list'][0]['id'] ?? NULL;
-
-		if($id === NULL) {
-
-			$response = $this->callAs($eUserAdmin, 'POST', $resource, body: $this->getCreateBody($eUserAdmin, $resource));
-			$id = $response['body']['id'] ?? NULL;
-
-			$this->assertEquals(201, $response['status'], 'contrôle : l\'administrateur crée un élément de '.$resource.' ('.json_encode($response['body']).')');
-
-		}
-
-		return $id ?? self::ID_UNKNOWN;
+		return $this->once('element-'.$resource, fn() => match($resource) {
+			'customer' => $this->getCustomerOther()['id'],
+			'plant' => $this->getPlant()['id'],
+			'product' => $this->getProduct()['id'],
+			'unit' => $this->createUnit('zzTest droits')['id'],
+			default => $this->createElement($eUserAdmin, $resource)
+		});
 
 	}
 
-	/** Le corps qui crée un élément de `$resource`, que le décor de F1 ne porte pas toujours. */
-	private function getCreateBody(\user\User $eUserAdmin, string $resource): array {
+	/** Un élément de `$resource` que l'administrateur crée par la route de la ressource. */
+	private function createElement(\user\User $eUserAdmin, string $resource): int {
+
+		$response = $this->callAs($eUserAdmin, 'POST', $resource, body: $this->getCreateBody($resource));
+
+		$this->assertEquals(201, $response['status'], 'contrôle : l\'administrateur crée un élément de '.$resource.' ('.json_encode($response['body']).')');
+
+		return $response['body']['id'] ?? self::ID_UNKNOWN;
+
+	}
+
+	/** Le corps qui crée un élément de `$resource`. */
+	private function getCreateBody(string $resource): array {
 
 		return match($resource) {
 			'customerGroup' => ['name' => 'zzTest groupe des droits', 'type' => Customer::PRIVATE, 'color' => '#FF0000'],
+			'customerPrice' => [
+				'customer' => $this->getCustomerOther()['id'], 'group' => NULL, 'product' => $this->getProduct()['id'],
+				'price' => 4.0, 'priceInitial' => NULL
+			],
+			'paymentMethod' => ['name' => 'zzTest moyen des droits'],
 			'productCategory' => ['name' => 'zzTest catégorie des droits', 'icon' => NULL],
 			'supplier' => ['name' => 'zzTest fournisseur des droits'],
-			'plantSize' => ['name' => 'zzTest calibre des droits', 'comment' => NULL, 'plant' => $this->getElementId($eUserAdmin, 'plant'), 'yield' => NULL],
+			'plantSize' => ['name' => 'zzTest calibre des droits', 'comment' => NULL, 'plant' => $this->getPlant()['id'], 'yield' => FALSE],
 			'plantVariety' => [
-				'name' => 'zzTest variété des droits', 'plant' => $this->getElementId($eUserAdmin, 'plant'),
+				'name' => 'zzTest variété des droits', 'plant' => $this->getPlant()['id'],
 				'supplierSeed' => NULL, 'supplierPlant' => NULL, 'weightSeed1000' => NULL, 'numberPlantKilogram' => NULL
 			],
 			'invoice' => $this->getInvoiceBody(),

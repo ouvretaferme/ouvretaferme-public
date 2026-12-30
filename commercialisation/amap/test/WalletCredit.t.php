@@ -2,28 +2,32 @@
 namespace amap;
 
 /**
- * « Créditer » une cagnotte d'adhérent d'un chèque reçu (CAG-04, architecture 2.3), le même geste pour
+ * « Créditer » une cagnotte d'adhérent d'un règlement reçu (CAG-04, architecture 2.3), le même geste pour
  * le bureau et pour le producteur, par les routes `amap/wallet:credit` et `amap/wallet:doCredit`.
  *
  * Ce qui s'y prouve :
- * 1. le bureau crédite : une ligne de cagnotte par chèque, au montant, au jour de réception et avec
- *    la banque et les numéros postés, dont l'auteur est le membre du bureau ; un moyen posté à la main
- *    n'y change rien ;
+ * 1. le bureau crédite : une ligne de cagnotte par règlement, au montant, au moyen, au jour de réception et
+ *    avec la référence postés, dont l'auteur est le membre du bureau : des espèces ne se notent plus au chèque ;
  * 2. le producteur crédite la même cagnotte, et la ligne le nomme ;
  * 3. un montant nul, négatif ou qui s'arrondit à zéro est refusé, et rien ne s'écrit ;
  * 4. un crédit qui porterait le solde au-delà de sa colonne est refusé, le solde déjà crédité compté ;
- * 5. chez un producteur qui n'accepte plus les chèques, « Créditer » ne se montre plus, et le panneau
- *    comme le geste sont refusés ;
+ * 5. le moyen est l'un de ceux qui se notent à la main chez le producteur : un moyen absent, l'effet de
+ *    commerce, la carte en ligne, la cagnotte et un moyen désactivé sont refusés sans rien écrire. Un
+ *    producteur sans chèque crédite par ses autres moyens ; sans aucun moyen, « Créditer » ne se montre
+ *    plus, et le panneau comme le geste sont refusés ;
  * 6. une fiche que le rattachement ne règle pas par la cagnotte rend 404, au panneau comme au geste,
  *    celle que le même producteur règle dans une autre AMAP comprise ;
  * 7. qui n'est ni du bureau ni du producteur ne lit ni n'écrit ;
- * 8. le panneau lit le solde et la distribution qu'il ne couvre pas, et poste la cagnotte sans moyen ;
+ * 8. le panneau lit le solde et la distribution qu'il ne couvre pas, et propose les moyens du producteur, le
+ *    chèque en tête et choisi d'avance ; sans chèque, rien n'est choisi, sauf un moyen seul ;
  * 9. « Créditer des cagnottes », par `amap/wallet:creditCollection` et `amap/wallet:doCreditCollection` :
- *    une ligne par rang rempli, au jour de réception du lot, un rang vide n'écrivant rien ; un rang
- *    faux refuse tout le lot sans rien écrire et le bandeau le nomme ; une date future est refusée
- *    une fois ; une fiche en double, une fiche d'une autre AMAP et un lot vide sont refusés sans rien
+ *    une ligne par rang rempli, au moyen et au jour de réception du lot, un rang vide n'écrivant rien ; un rang
+ *    faux refuse tout le lot sans rien écrire et le bandeau le nomme ; une date future ou un moyen
+ *    que le producteur ne note pas est refusé une fois ; une fiche en double, une fiche d'une autre AMAP et un lot vide sont refusés sans rien
  *    écrire ; qui n'est ni du bureau ni du producteur ne lit ni n'écrit ; le panneau poste chaque
- *    cagnotte à son rang, sans moyen.
+ *    cagnotte à son rang, et le moyen une fois ;
+ * 10. le crédit groupé tient toutes les fiches avant sa première lecture simple, qui fige la vue de la transaction :
+ *     un crédit écrit pendant qu'il attend la seconde fiche resterait sinon invisible au règlement de ses ventes.
  *
  * Décor : `SubscriptionFixtureTest`, un contrat de huit jeudis réglé par la cagnotte, et Agathe qui y
  * souscrit, sa cagnotte ouverte à zéro par sa signature, puis Basile pour le crédit groupé. L'AMAP sans adhérent (`seedAmapBlank()`)
@@ -63,12 +67,7 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 
 		$this->connect(self::USER);
 
-		$eMethodTransfer = \payment\MethodLib::getByFqn($this->getStructure($this->structureFirst), \payment\MethodLib::TRANSFER);
-
-		$result = $this->executePage('amap/wallet:doCredit', $this->creditInput($eProducer, $eCustomer, '30.00') + [
-			// Posté à la main : le moyen ne se lit pas.
-			'method' => $eMethodTransfer['id']
-		]);
+		$result = $this->executePage('amap/wallet:doCredit', ['method' => $this->methodCash()] + $this->creditInput($eProducer, $eCustomer, '30.00'));
 
 		$this->assertEquals([\ReloadAction::class, NULL], $result, 'le crédit du bureau est refusé');
 		$this->assertTrue(new AlertUi()->getSuccess('Producer::credited') !== NULL, 'le crédit n\'a pas de message de succès');
@@ -77,9 +76,9 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 
 		$this->assertEquals(\payment\Wallet::IN_PAYMENT, $eWallet['source'], 'le crédit n\'est pas un règlement');
 		$this->assertEquals(30.0, $eWallet['amount'], 'le crédit n\'est pas du montant posté');
-		$this->assertEquals('zzTest Crédit Agricole, 4401', $eWallet['description'], 'le crédit ne garde pas la banque et les numéros');
+		$this->assertEquals('zzTest Crédit Agricole, 4401', $eWallet['description'], 'le crédit ne garde pas la référence');
 		$this->assertEquals(self::USER, $eWallet['createdBy']['id'], 'le crédit ne nomme pas le membre du bureau');
-		$this->assertEquals(\payment\MethodLib::CHECK, $eWallet['payment']['method']['fqn'], 'le crédit n\'est pas noté par chèque');
+		$this->assertEquals(\payment\MethodLib::CASH, $eWallet['payment']['method']['fqn'], 'des espèces reçues ne se notent pas en espèces');
 		$this->assertEquals($this->day(-1), $eWallet['payment']['paidAt'], 'le crédit ne garde pas le jour de réception');
 		$this->assertEquals(30.0, $this->balance($eCustomer), 'le solde n\'est pas crédité');
 
@@ -155,7 +154,7 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 
 	}
 
-	public function testRefusedWhenTheProducerNoLongerTakesChecks(): void {
+	public function testAMethodOutsideTheProducerIsRefused(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -165,29 +164,66 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 
 		$this->connect(self::USER);
 
-		// Témoin : le bureau voit « Créditer » tant que le producteur prend les chèques.
+		$this->assertEquals([\FailAction::class, 'SubscriptionPayment::method.check'], $this->executePage('amap/wallet:doCredit', ['method' => ''] + $this->creditInput($eProducer, $eCustomer, '30.00')), 'un crédit sans moyen passe');
+
+		foreach([\payment\MethodLib::BILL_EXCHANGE, \payment\MethodLib::ONLINE_CARD, \payment\MethodLib::WALLET] as $fqn) {
+			$this->assertEquals([\FailAction::class, 'SubscriptionPayment::method.check'], $this->executePage('amap/wallet:doCredit', ['method' => $this->method($fqn)] + $this->creditInput($eProducer, $eCustomer, '30.00')), 'un crédit se note par '.$fqn);
+		}
+
+		$this->assertTrue($this->lastLine($eCustomer)->empty(), 'un crédit refusé a écrit une ligne');
+
+	}
+
+	public function testAProducerWithoutChecksCreditsWithTheOtherMethods(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eProducer, $eCustomer] = $this->creditScene();
+
+		$check = $this->method(\payment\MethodLib::CHECK);
+
+		$this->keepMethods([\payment\MethodLib::CASH, \payment\MethodLib::TRANSFER]);
+		$this->connect(self::USER);
+
+		$this->assertTrue(str_contains($this->dueHtml($eProducer), WalletUi::urlCredit($eProducer, $eCustomer)), 'le bureau ne voit pas « Créditer » chez un producteur sans chèque');
+		$this->assertEquals([[\payment\MethodLib::CASH, \payment\MethodLib::TRANSFER], NULL], $this->methodsProposed($eProducer, $eCustomer), 'le panneau propose le chèque, ou choisit un moyen à la place de qui crédite');
+		$this->assertEquals([FALSE, FALSE], $this->checkCited($eProducer, $eCustomer), 'le champ « Référence » cite un chèque que le producteur n\'accepte pas');
+
+		$this->assertEquals([\FailAction::class, 'SubscriptionPayment::method.check'], $this->executePage('amap/wallet:doCredit', ['method' => $check] + $this->creditInput($eProducer, $eCustomer, '30.00')), 'un chèque se note chez un producteur qui n\'en accepte plus');
+		$this->assertTrue($this->lastLine($eCustomer)->empty(), 'un crédit refusé a écrit une ligne');
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/wallet:doCredit', ['method' => $this->method(\payment\MethodLib::TRANSFER)] + $this->creditInput($eProducer, $eCustomer, '30.00')), 'un producteur sans chèque ne crédite pas');
+		$this->assertEquals(\payment\MethodLib::TRANSFER, $this->lastLine($eCustomer)['payment']['method']['fqn'], 'le virement ne se note pas en virement');
+
+		$this->keepMethods([\payment\MethodLib::CASH]);
+
+		$this->assertEquals([[\payment\MethodLib::CASH], \payment\MethodLib::CASH], $this->methodsProposed($eProducer, $eCustomer), 'le seul moyen du producteur reste à choisir');
+
+	}
+
+	public function testRefusedWhenTheProducerTakesNoMethod(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eProducer, $eCustomer] = $this->creditScene();
+
+		$this->connect(self::USER);
+
 		$this->assertTrue(str_contains($this->dueHtml($eProducer), WalletUi::urlCredit($eProducer, $eCustomer)), 'témoin : le bureau ne voit pas « Créditer »');
 
-		$eStructureProducer = new \structure\Structure(['id' => $this->structureFirst]);
+		$input = $this->creditInput($eProducer, $eCustomer, '30.00');
 
-		// Le moyen est une ligne du producteur, qui le lit et l'écrit
-		$this->inStructure($eStructureProducer, function() use($eStructureProducer) {
+		$this->keepMethods([]);
 
-			$eMethodCheck = \payment\MethodLib::getByFqn($eStructureProducer, \payment\MethodLib::CHECK);
-			$eMethodCheck['status'] = \payment\Method::INACTIVE;
+		$this->assertFalse($eProducer->assertCredit(), 'le geste se montre chez un producteur sans moyen');
+		$this->assertFalse(str_contains($this->dueHtml($eProducer), WalletUi::urlCredit($eProducer, $eCustomer)), 'le bureau voit « Créditer » chez un producteur sans moyen');
 
-			// Sans `build()`, qui ne vérifierait que l'appartenance du statut à son enum : le décor veut
-			// un producteur qui a désactivé le chèque, que `SettingsTest` éprouve par sa route.
-			\payment\MethodLib::update($eMethodCheck, ['status']);
-			\payment\MethodLib::deleteCache($eStructureProducer);
-
-		});
-
-		$this->assertFalse($eProducer->assertCredit(), 'le geste se montre chez un producteur qui n\'accepte plus les chèques');
-		$this->assertFalse(str_contains($this->dueHtml($eProducer), WalletUi::urlCredit($eProducer, $eCustomer)), 'le bureau voit « Créditer » chez un producteur qui n\'accepte plus les chèques');
-
-		$this->assertEquals([\NotExpectedAction::class, 'acceptCredit'], $this->executePage('amap/wallet:credit', ['id' => $eProducer['id'], 'customer' => $eCustomer['id']], 'GET'), 'le panneau s\'ouvre chez un producteur qui n\'accepte plus les chèques');
-		$this->assertEquals([\NotExpectedAction::class, 'acceptCredit'], $this->executePage('amap/wallet:doCredit', $this->creditInput($eProducer, $eCustomer, '30.00')), 'le crédit passe chez un producteur qui n\'accepte plus les chèques');
+		$this->assertEquals([\NotExpectedAction::class, 'acceptCredit'], $this->executePage('amap/wallet:credit', ['id' => $eProducer['id'], 'customer' => $eCustomer['id']], 'GET'), 'le panneau s\'ouvre chez un producteur sans moyen');
+		$this->assertEquals([\NotExpectedAction::class, 'acceptCredit'], $this->executePage('amap/wallet:doCredit', $input), 'le crédit passe chez un producteur sans moyen');
 		$this->assertTrue($this->lastLine($eCustomer)->empty(), 'un crédit refusé a écrit une ligne');
 
 	}
@@ -325,7 +361,13 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 		$html = new WalletUi()->credit($data->e, $data->eCustomer, $data->eWallet)->body;
 
 		$this->assertEquals(1, preg_match('/<input[^>]* name="customer"[^>]* value="'.$eCustomer['id'].'"/', $html), 'le panneau ne poste pas la cagnotte');
-		$this->assertFalse(str_contains($html, 'name="method"'), 'le panneau propose un moyen');
+
+		[$methods, $selected] = $this->methodsProposed($eProducer, $eCustomer);
+		$this->assertEquals([TRUE, TRUE], $this->checkCited($eProducer, $eCustomer), 'le champ « Référence » ne dit plus qu\'on y met le numéro du chèque');
+
+		$this->assertEquals([\payment\MethodLib::CHECK, \payment\MethodLib::CHECK], [$methods[0], $selected], 'le chèque n\'est pas en tête, ou n\'est pas choisi d\'avance');
+		$this->assertTrue(in_array(\payment\MethodLib::CASH, $methods, TRUE), 'le panneau tait les espèces');
+		$this->assertEquals([], array_intersect([\payment\MethodLib::BILL_EXCHANGE, \payment\MethodLib::ONLINE_CARD, \payment\MethodLib::WALLET], $methods), 'le panneau propose un moyen que le geste refuse');
 
 	}
 
@@ -339,15 +381,10 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 
 		$this->connect(self::USER);
 
-		$eMethodTransfer = \payment\MethodLib::getByFqn($this->getStructure($this->structureFirst), \payment\MethodLib::TRANSFER);
-
-		$input = $this->collectionInput($eProducer, [
+		$input = ['method' => $this->methodCash()] + $this->collectionInput($eProducer, [
 			[$eCustomerAgathe, '30.00', 'zzTest Crédit Agricole, 4401'],
 			[$eCustomerBasile, '12.50', '']
-		]) + [
-			// Posé à la main : le moyen ne se lit pas.
-			'method' => [$eMethodTransfer['id'], $eMethodTransfer['id']]
-		];
+		]);
 
 		$action = $this->executePageAction('amap/wallet:doCreditCollection', $input);
 
@@ -359,9 +396,9 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 			$eWallet = $this->lastLine($eCustomer);
 
 			$this->assertEquals($amount, $eWallet['amount'], 'la ligne n\'est pas du montant posté sur son rang');
-			$this->assertEquals($description, $eWallet['description'], 'la ligne ne garde pas la banque et les numéros de son rang');
+			$this->assertEquals($description, $eWallet['description'], 'la ligne ne garde pas la référence de son rang');
 			$this->assertEquals(self::USER, $eWallet['createdBy']['id'], 'la ligne ne nomme pas le membre du bureau');
-			$this->assertEquals(\payment\MethodLib::CHECK, $eWallet['payment']['method']['fqn'], 'la ligne n\'est pas notée par chèque');
+			$this->assertEquals(\payment\MethodLib::CASH, $eWallet['payment']['method']['fqn'], 'la ligne n\'est pas notée au moyen du lot');
 			$this->assertEquals($this->day(-1), $eWallet['payment']['paidAt'], 'la ligne ne garde pas le jour de réception du lot');
 			$this->assertEquals($amount, $this->balance($eCustomer), 'le solde n\'est pas crédité');
 
@@ -394,6 +431,50 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 	 * Le rang de Basile est faux, celui d'Agathe juste : rien ne s'écrit, et un second envoi corrigé ne
 	 * crédite Agathe qu'une fois.
 	 */
+	public function testEveryCustomerIsLockedBeforeTheFirstRead(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eProducer, $eCustomerAgathe, $eCustomerBasile] = $this->creditCollectionScene();
+
+		$this->connect(self::USER);
+
+		$input = ['method' => $this->methodCash()] + $this->collectionInput($eProducer, [
+			[$eCustomerAgathe, '30.00', ''],
+			[$eCustomerBasile, '12.50', '']
+		]);
+
+		$queries = \Database::capture(fn() => $this->executePage('amap/wallet:doCreditCollection', $input));
+
+		$this->assertEquals([30.0, 12.5], [$this->balance($eCustomerAgathe), $this->balance($eCustomerBasile)], 'témoin : le lot ne crédite pas les deux cagnottes');
+
+		$lock = $this->findLockOn($queries, \selling\Customer::model());
+
+		$this->assertTrue($lock !== NULL, 'le crédit groupé ne verrouille aucune fiche');
+
+		if($lock === NULL) {
+			return;
+		}
+
+		$read = $this->findQuery($queries, fn(string $query) => str_starts_with(ltrim($query), 'SELECT') and $this->isLock($query) === FALSE, $lock);
+
+		$this->assertTrue($read !== NULL, 'témoin : le crédit groupé ne lit rien après son premier verrou');
+
+		foreach([$eCustomerAgathe, $eCustomerBasile] as $eCustomer) {
+
+			$lockCustomer = $this->findQuery($queries, fn(string $query) => (
+				$this->isLock($query, \selling\Customer::model()) and
+				preg_match('/\b'.$eCustomer['id'].'\b/', $query) === 1
+			), $lock);
+
+			$this->assertTrue($lockCustomer !== NULL and $lockCustomer < $read, 'une lecture simple précède le verrou de '.$eCustomer->getName());
+
+		}
+
+	}
+
 	public function testOneWrongRowRefusesTheWholeLot(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -470,6 +551,29 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 			[$eCustomerAgathe, '30.00', ''],
 			[$eCustomerBasile, '12.00', '']
 		], $this->day(1))), 'une date future n\'est pas refusée une seule fois, sous son champ');
+
+		$this->assertTrue($this->lastLine($eCustomerAgathe)->empty(), 'un lot refusé a écrit une ligne');
+		$this->assertTrue($this->lastLine($eCustomerBasile)->empty(), 'un lot refusé a écrit une ligne');
+
+	}
+
+	public function testAMethodOutsideTheProducerIsRefusedOnce(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eProducer, $eCustomerAgathe, $eCustomerBasile] = $this->creditCollectionScene();
+
+		$this->connect(self::USER);
+
+		$input = $this->collectionInput($eProducer, [
+			[$eCustomerAgathe, '30.00', ''],
+			[$eCustomerBasile, '12.00', '']
+		]);
+
+		$this->assertEquals([\FailAction::class, 'SubscriptionPayment::method.check'], $this->executePage('amap/wallet:doCreditCollection', ['method' => ''] + $input), 'un lot sans moyen passe, ou se refuse à chaque rang');
+		$this->assertEquals([\FailAction::class, 'SubscriptionPayment::method.check'], $this->executePage('amap/wallet:doCreditCollection', ['method' => $this->method(\payment\MethodLib::BILL_EXCHANGE)] + $input), 'un lot se note par effet de commerce, ou se refuse à chaque rang');
 
 		$this->assertTrue($this->lastLine($eCustomerAgathe)->empty(), 'un lot refusé a écrit une ligne');
 		$this->assertTrue($this->lastLine($eCustomerBasile)->empty(), 'un lot refusé a écrit une ligne');
@@ -575,7 +679,7 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 
 	}
 
-	public function testALotIsRefusedWhenTheProducerNoLongerTakesChecks(): void {
+	public function testALotIsRefusedWhenTheProducerTakesNoMethod(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -583,28 +687,18 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 
 		[$eProducer, $eCustomerAgathe] = $this->creditCollectionScene();
 
+		$input = $this->collectionInput($eProducer, [[$eCustomerAgathe, '30.00', '']]);
+
+		$this->keepMethods([\payment\MethodLib::CASH]);
 		$this->connect(self::USER);
 
-		// Témoin : le bureau voit « Créditer des cagnottes » tant que le producteur prend les chèques.
-		$this->assertTrue(str_contains(new WalletUi()->getCreditCollection($eProducer), WalletUi::urlCreditCollection($eProducer)), 'témoin : le bureau ne voit pas « Créditer des cagnottes »');
+		$this->assertTrue(str_contains(new WalletUi()->getCreditCollection($eProducer), WalletUi::urlCreditCollection($eProducer)), 'le bureau ne voit pas « Créditer des cagnottes » chez un producteur sans chèque');
 
-		$eStructureProducer = new \structure\Structure(['id' => $this->structureFirst]);
+		$this->keepMethods([]);
 
-		// Le moyen est une ligne du producteur, qui le lit et l'écrit
-		$this->inStructure($eStructureProducer, function() use($eStructureProducer) {
-
-			$eMethodCheck = \payment\MethodLib::getByFqn($eStructureProducer, \payment\MethodLib::CHECK);
-			$eMethodCheck['status'] = \payment\Method::INACTIVE;
-
-			// Sans `build()`, comme `testRefusedWhenTheProducerNoLongerTakesChecks()`.
-			\payment\MethodLib::update($eMethodCheck, ['status']);
-			\payment\MethodLib::deleteCache($eStructureProducer);
-
-		});
-
-		$this->assertEquals('', new WalletUi()->getCreditCollection($eProducer), 'le geste se montre chez un producteur qui n\'accepte plus les chèques');
-		$this->assertEquals([\NotExpectedAction::class, 'acceptCredit'], $this->executePage('amap/wallet:creditCollection', ['id' => $eProducer['id']], 'GET'), 'le panneau s\'ouvre chez un producteur qui n\'accepte plus les chèques');
-		$this->assertEquals([\NotExpectedAction::class, 'acceptCredit'], $this->executePage('amap/wallet:doCreditCollection', $this->collectionInput($eProducer, [[$eCustomerAgathe, '30.00', '']])), 'le lot passe chez un producteur qui n\'accepte plus les chèques');
+		$this->assertEquals('', new WalletUi()->getCreditCollection($eProducer), 'le geste se montre chez un producteur sans moyen');
+		$this->assertEquals([\NotExpectedAction::class, 'acceptCredit'], $this->executePage('amap/wallet:creditCollection', ['id' => $eProducer['id']], 'GET'), 'le panneau s\'ouvre chez un producteur sans moyen');
+		$this->assertEquals([\NotExpectedAction::class, 'acceptCredit'], $this->executePage('amap/wallet:doCreditCollection', $input), 'le lot passe chez un producteur sans moyen');
 		$this->assertTrue($this->lastLine($eCustomerAgathe)->empty(), 'un lot refusé a écrit une ligne');
 
 	}
@@ -640,8 +734,43 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 			$this->assertEquals(1, preg_match('/<input(?=[^>]* name="amount\['.$index.'\]")(?=[^>]* max="'.preg_quote((string)$max, '/').'")/', $html), 'le montant du rang n\'est pas borné à ce qui reste sous le plafond de sa cagnotte');
 		}
 
-		$this->assertFalse(str_contains($html, 'name="method'), 'le panneau propose un moyen');
+		$this->assertEquals([1, 0], [preg_match_all('/name="method"/', $html), substr_count($html, 'name="method[')], 'le moyen du lot ne se choisit pas une fois');
 		$this->assertEquals(1, preg_match('/<button[^>]* disabled="1"[^>]* type="submit"/', $html), 'le bouton n\'est pas grisé avant toute saisie');
+
+	}
+
+	/** « Après crédit » : le solde que le crédit laisse une fois réglées les livraisons qui l'attendaient, vide quand il ne les règle pas toutes. */
+	public function testThePanelAnnouncesTheBalanceTheCreditLeaves(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$after = $this->evalNode('
+			const script = require("fs").readFileSync('.json_encode(LIME_DIRECTORY.'/commercialisation/amap/static/js/wallet.js').', "utf8");
+
+			// Le script pose son écouteur au chargement.
+			globalThis.document = {delegateEventListener: () => {}};
+
+			require("vm").runInThisContext(script + "; globalThis.AmapWallet = AmapWallet;");
+
+			process.stdout.write(JSON.stringify([["2.5", "0", 50], ["0", "36", 50], ["0.7", "0.8", 0.1], ["0", "36", 20]].map(
+				([balance, unpaid, value]) => AmapWallet.getBalanceAfter({balance: balance, unpaid: unpaid}, value)
+			).map(after => Object.is(after, -0) ? "-0" : after)));
+		');
+
+		// Sans livraison en attente, avec une que le crédit règle, réglée au centime près, puis une qu'il ne règle pas.
+		$this->assertEquals([52.5, 14, 0, NULL], $after, 'le solde annoncé n\'est pas celui que le crédit laisse');
+
+		[$eProducer, $eCustomerAgathe] = $this->creditCollectionScene();
+
+		$this->connect(self::USER);
+
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($this->executePageAction('amap/wallet:creditCollection', ['id' => $eProducer['id']], 'GET'));
+
+		$data->cCustomer[$eCustomerAgathe['id']]['unpaid'] = 36.0;
+
+		$this->assertEquals(1, substr_count(new WalletUi()->creditCollection($data->e, $data->cCustomer, $data->eWallet)->body, 'data-unpaid="36"'), 'le rang ne donne pas au script ce que le crédit réglera');
 
 	}
 
@@ -705,6 +834,64 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 
 	}
 
+	private function method(string $fqn): int {
+		return \payment\MethodLib::getByFqn($this->getStructure($this->structureFirst), $fqn)['id'];
+	}
+
+	/** Le producteur désactive tous ses moyens qui se notent à la main, sauf ceux de `$fqns`. */
+	private function keepMethods(array $fqns): void {
+
+		$eStructureProducer = $this->getStructure($this->structureFirst);
+
+		// Le moyen est une ligne du producteur, qui le lit et l'écrit
+		$this->inStructure($eStructureProducer, function() use($eStructureProducer, $fqns) {
+
+			foreach(SubscriptionPaymentLib::getMethods($eStructureProducer) as $eMethod) {
+
+				if(in_array($eMethod['fqn'], $fqns, TRUE)) {
+					continue;
+				}
+
+				$eMethod['status'] = \payment\Method::INACTIVE;
+
+				// Sans `build()`, qui ne vérifierait que l'appartenance du statut à son enum : `SettingsTest`
+				// éprouve la désactivation par sa route.
+				\payment\MethodLib::update($eMethod, ['status']);
+
+			}
+
+			\payment\MethodLib::deleteCache($eStructureProducer);
+
+		});
+
+	}
+
+	/** Si le champ « Référence » cite un chèque, dans le panneau d'une cagnotte puis dans celui de plusieurs. */
+	private function checkCited(Producer $eProducer, \selling\Customer $eCustomer): array {
+
+		$dataCollection = $this->viewData('amap/wallet:creditCollection', ['id' => $eProducer['id']]);
+		$data = $this->viewData('amap/wallet:credit', ['id' => $eProducer['id'], 'customer' => $eCustomer['id']]);
+
+		return array_map(fn(string $html) => (bool)preg_match('/placeholder="[^"]*chèque/', $html), [
+			new WalletUi()->credit($data->e, $data->eCustomer, $data->eWallet)->body,
+			new WalletUi()->creditCollection($dataCollection->e, $dataCollection->cCustomer, $dataCollection->eWallet)->body
+		]);
+
+	}
+
+	/** Les moyens que le panneau propose, dans leur ordre, et celui qu'il choisit d'avance, `NULL` sans choix. */
+	private function methodsProposed(Producer $eProducer, \selling\Customer $eCustomer): array {
+
+		$data = $this->viewData('amap/wallet:credit', ['id' => $eProducer['id'], 'customer' => $eCustomer['id']]);
+
+		preg_match_all('/<option(?=[^>]* data-fqn="([^"]+)")([^>]*)>/', new WalletUi()->credit($data->e, $data->eCustomer, $data->eWallet)->body, $options, PREG_SET_ORDER);
+
+		$selected = array_filter($options, fn(array $option) => str_contains($option[2], ' selected'));
+
+		return [array_column($options, 1), array_values(array_column($selected, 1))[0] ?? NULL];
+
+	}
+
 	/** Ce que poste le panneau, un chèque reçu hier. */
 	private function creditInput(Producer $eProducer, \selling\Customer $eCustomer, string $amount): array {
 
@@ -712,6 +899,7 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 			'id' => $eProducer['id'],
 			'customer' => $eCustomer['id'],
 			'amount' => $amount,
+			'method' => $this->method(\payment\MethodLib::CHECK),
 			'description' => 'zzTest Crédit Agricole, 4401',
 			'paidAt' => $this->day(-1)
 		];
@@ -720,12 +908,13 @@ class WalletCreditTest extends SubscriptionFixtureTest {
 
 	/**
 	 * Ce que poste « Créditer des cagnottes », un rang par fiche dans l'ordre donné, chacun
-	 * `[fiche, montant, banque]`, et un chèque reçu hier sauf autre date.
+	 * `[fiche, montant, référence]`, des chèques reçus hier sauf autre date.
 	 */
 	private function collectionInput(Producer $eProducer, array $rows, ?string $paidAt = NULL): array {
 
 		$input = [
 			'id' => $eProducer['id'],
+			'method' => $this->method(\payment\MethodLib::CHECK),
 			'paidAt' => $paidAt ?? $this->day(-1),
 			'customer' => [],
 			'amount' => [],

@@ -71,7 +71,7 @@ class ConfigurationUi {
 
 				$including = '<h4>'.s("Toutes taxes comprises").'</h4>';
 				$including .= '<ul>';
-					$including .= '<li>'.s("Vous saisissez le prix toutes taxes comprises de vos produits, et Ouvretaferme en déduit le prix hors taxes qu'il enregistre.").'</li>';
+					$including .= '<li>'.s("Vous saisissez le prix toutes taxes comprises de vos produits, et le prix hors taxes enregistré en est déduit.").'</li>';
 					$including .= '<li>'.s("Une facture à un professionnel indique toujours le prix unitaire hors taxes et le total hors taxes de chaque taux de TVA, comme l'exige la loi.").'</li>';
 					$including .= '<li>'.s("Le total TTC d'une facture peut s'écarter de quelques centimes de la somme de vos prix TTC, parce que le prix hors taxes de chaque ligne est arrondi au centime avant le calcul de la TVA. Par exemple, 7 kg à 3,00 € TTC avec une TVA à 5,5 % sont facturés 21,01 € TTC au lieu de 21,00 €.").'</li>';
 				$including .= '</ul>';
@@ -83,7 +83,7 @@ class ConfigurationUi {
 					Configuration::INCLUDING => $including,
 				];
 				$d->required = TRUE;
-				$d->labelAfter = \util\FormUi::info(s("Vos prix déjà enregistrés ne changent pas quand vous changez ce réglage. Les prix particuliers se saisissent toujours toutes taxes comprises."));
+				$d->labelAfter = \util\FormUi::info(s("Vos prix déjà enregistrés ne changent pas quand vous changez ce réglage. Vous saisissez toujours les prix particuliers toutes taxes comprises."));
 				break;
 
 			case 'stockNotes' :

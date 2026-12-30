@@ -15,10 +15,12 @@ namespace amap;
  *    un changement de formule (`SubscriptionRequestLib::sign()`) : aucune date, aucune ligne de vente,
  *    aucune feuille, ni au bilan ; son document d'engagement dit qu'aucune distribution n'a été prise ;
  * 4. l'état de la souscription porte l'annulation qui attend, et la perd quand le producteur la refuse ;
- * 5. la réintégration de l'adhérent retire l'annulation qui attend sans défaire celle qui est
- *    acceptée, et retire de la fiche le refus d'une annulation ;
- * 6. deux accords lus ensemble n'en écrivent qu'un, l'accord tient le verrou de l'AMAP, et une
- *    souscription résiliée entre-temps refuse l'accord, qui ne se dit pas fait, et quitte « À traiter ».
+ * 5. la réintégration de l'adhérent, par sa fiche ou par sa nouvelle demande d'adhésion que le bureau
+ *    accepte, retire l'annulation qui attend sans défaire celle qui est acceptée, et retire de la fiche
+ *    le refus d'une annulation ;
+ * 6. deux accords lus ensemble n'en écrivent qu'un, l'accord tient le verrou de l'AMAP et celui des ventes
+ *    qu'il vide, et une souscription résiliée entre-temps refuse l'accord, qui ne se dit pas fait, et quitte
+ *    « À traiter ».
  *
  * Le refus d'une annulation, qui clôt la demande sans rien laisser au bureau, se prouve dans
  * `SubscriptionRefusedCancel`.
@@ -124,7 +126,7 @@ class SubscriptionCancelRequestTest extends SubscriptionFixtureTest {
 
 	}
 
-	public function testANotStartedSubscriptionEndsWhereItStarted(): void {
+	public function testANotStartedSubscriptionEndsTheDayBeforeItsStart(): void {
 
 		if($this->assertFixtures() === FALSE) {
 			return;
@@ -139,12 +141,12 @@ class SubscriptionCancelRequestTest extends SubscriptionFixtureTest {
 		$eSubscriptionRead = $this->read($eSubscription);
 
 		$this->assertEquals(
-			[Subscription::CANCELED, $eSubscription['startAt']],
+			[Subscription::CANCELED, new \DateTimeImmutable($eSubscription['startAt'])->modify('-1 day')->format('Y-m-d')],
 			[$eSubscriptionRead['status'], $eSubscriptionRead['endAt']],
-			'la souscription qui n\'a pas commencé ne finit pas le jour où elle commençait'
+			'la souscription qui n\'a pas commencé ne finit pas la veille de son début, comme celle que le bureau résilie'
 		);
 		$this->assertEquals([], $this->dates($eSubscription), 'la souscription qui n\'a pas commencé garde des dates');
-		$this->assertTrue(SaleLib::getBySubscriptionAfter($eSubscriptionRead, '1970-01-01')->empty(), 'la souscription qui n\'a pas commencé garde une ligne de vente');
+		$this->assertTrue(SaleLib::getBySubscriptionAfterForUpdate($eSubscriptionRead, '1970-01-01')->empty(), 'la souscription qui n\'a pas commencé garde une ligne de vente');
 
 		foreach($cDistribution as $eDistribution) {
 			$this->assertFalse($this->onSheet($eContract, $eDistribution, $eSubscription), 'une feuille porte la souscription qui n\'a pas commencé');
@@ -152,7 +154,7 @@ class SubscriptionCancelRequestTest extends SubscriptionFixtureTest {
 
 		$engagement = $this->engagement($eSubscriptionRead);
 
-		$this->assertTrue(str_contains($engagement, s("Aucune distribution n'a été prise.")), 'le document d\'engagement ne dit pas qu\'aucune distribution n\'a été prise');
+		$this->assertTrue(str_contains($engagement, s("avant sa première distribution.")), 'le document d\'engagement ne dit pas qu\'aucune distribution n\'a été prise');
 		$this->assertFalse(str_contains($engagement, s("Les distributions sont prises jusqu'au {endAt}.", ['endAt' => \util\DateUi::textual($eSubscriptionRead['endAt'], \util\DateUi::DATE)])), 'le document d\'engagement dit prises des distributions qui ne l\'ont pas été');
 
 		$this->connect(self::USER);
@@ -170,6 +172,41 @@ class SubscriptionCancelRequestTest extends SubscriptionFixtureTest {
 		$cCustomer = CsvLib::getExportBalance($this->getStructure($this->amap), TRUE);
 
 		$this->assertEquals(0, $cCustomer[$eCustomer['id']]['contracts'], 'le bilan compte la souscription qui n\'a pris aucune distribution');
+
+	}
+
+	/**
+	 * La souscription commence avant sa première distribution, et une échéance tombe avant l'une et l'autre. L'accord
+	 * finissait la souscription la veille de cette distribution : elle se comptait encore servie, et l'échéance restait à
+	 * 0 €.
+	 */
+	public function testASubscriptionStartedBeforeItsFirstDistributionEndsEmpty(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eCustomer, $eSubscription, $cDistribution] = $this->cancelScene('Maud', NULL, ['paymentMode' => Contract::SCHEDULE, 'paymentCounts' => NULL, 'paymentDates' => [$this->day(1), $this->day(60)]]);
+
+		// Sans `build()` : le tunnel propose la première distribution pour début, et un contrat peut commencer avant elle
+		$startAt = $this->day(15);
+		$this->tune($eContract, ['startAt' => \Clock::date()]);
+		Subscription::model()->update($eSubscription, ['startAt' => $startAt]);
+
+		$this->assertTrue($startAt < $this->getDeliveryDate($cDistribution->first()), 'témoin : la première distribution est celle du début');
+		$this->assertEquals(2, SubscriptionPaymentLib::getBySubscription($eSubscription)->count(), 'témoin : la souscription n\'a pas ses deux échéances');
+		$this->assertTrue(SubscriptionPaymentLib::getBySubscription($eSubscription)->first()['dueAt'] < $startAt, 'témoin : aucune échéance ne tombe avant le début');
+
+		$this->assertTrue(str_contains($this->subscriptionRecord($this->read($eSubscription), FALSE), s("montant du contrat")), 'témoin : la fiche de l\'adhérente ne porte pas ses chiffres');
+
+		$this->accept($this->requested($eCustomer, $eSubscription));
+
+		$eSubscriptionRead = $this->read($eSubscription);
+
+		$this->assertFalse(str_contains($this->subscriptionRecord($eSubscriptionRead, FALSE), s("montant dû")), 'la fiche d\'une souscription qui n\'a rien pris aligne des zéros');
+
+		$this->assertTrue($eSubscriptionRead->isCanceledBeforeStart(), 'la souscription sans distribution finit le '.$eSubscriptionRead['endAt'].', après son début');
+		$this->assertEquals(0, SubscriptionPaymentLib::getBySubscription($eSubscription)->count(), 'une échéance reste sur une souscription qui n\'a rien pris');
 
 	}
 
@@ -256,6 +293,47 @@ class SubscriptionCancelRequestTest extends SubscriptionFixtureTest {
 
 	}
 
+	public function testAnAcceptedRequestWithdrawsTheWaitingCancel(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eCustomer, $eSubscription] = $this->cancelScene('Rose', 2);
+
+		$eSubscriptionRequest = $this->requested($eCustomer, $eSubscription);
+
+		$this->connect(self::USER);
+
+		$eStructureAmap = $this->getStructure($this->amap);
+
+		// Sans `build()`, qui jugerait le formulaire des réglages puis celui de la demande : ce cas ne veut
+		// qu'une demande confirmée à l'adresse de la fiche, dans une AMAP qui en reçoit.
+		$eConfiguration = ConfigurationLib::readByStructure($eStructureAmap);
+		$eConfiguration['features'] = ['form'];
+		ConfigurationLib::update($eConfiguration, ['features']);
+
+		$eMembershipRequest = MembershipRequestLib::getNew($eStructureAmap, ConfigurationLib::readByStructure($eStructureAmap));
+		$eMembershipRequest->merge([
+			'firstName' => 'Rose',
+			'lastName' => 'ZZTEST',
+			'email' => $eCustomer['email'],
+			'phone' => '0639980305',
+			'priceName' => NULL,
+			'method' => new \payment\Method()
+		]);
+		MembershipRequestLib::create($eMembershipRequest);
+		MembershipRequestLib::confirm($eMembershipRequest);
+
+		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('amap/membershipRequest:doAccept', ['id' => $eMembershipRequest['id'], 'amount' => '']), 'le bureau n\'accepte pas la demande');
+
+		$this->assertEquals(\selling\Customer::ACTIVE, \selling\CustomerLib::getById($eCustomer['id'])['status'], 'l\'ancienne adhérente reste sortie de l\'AMAP');
+		$this->assertEquals(SubscriptionRequest::WITHDRAWN, SubscriptionRequestLib::getById($eSubscriptionRequest['id'], ['status'])['status'], 'l\'annulation qui attend le producteur reste ouverte après le retour de l\'adhérente');
+		$this->assertEquals(0, SubscriptionRequestLib::getWaitingByProducer($eContract['producer'])->count(), 'le producteur garde à traiter l\'annulation d\'une adhérente revenue');
+		$this->assertEquals(Subscription::SIGNED, $this->read($eSubscription)['status'], 'la souscription d\'une adhérente revenue est résiliée');
+
+	}
+
 	public function testARestoredMemberKeepsTheAcceptedCancel(): void {
 
 		if($this->assertFixtures() === FALSE) {
@@ -311,7 +389,7 @@ class SubscriptionCancelRequestTest extends SubscriptionFixtureTest {
 
 		$this->assertWaitsForTheLock(
 			$this->lockTheAmap(),
-			fn() => CustomerLib::restore($eContract['producer']['amap'], $eCustomerRead),
+			fn() => CustomerLib::restore($eContract['producer']['amap'], $eCustomerRead, notify: FALSE),
 			'la réintégration n\'attend pas le verrou de l\'AMAP'
 		);
 
@@ -386,6 +464,27 @@ class SubscriptionCancelRequestTest extends SubscriptionFixtureTest {
 	}
 
 	/** Le verrou de l'AMAP des courses, que prennent tous les gestes qui recomptent les échéances de ses souscriptions. */
+	/** Une facture du producteur validée pendant qu'il accorde l'arrêt laissait vider la vente facturée. */
+	public function testTheAcceptedCancelJudgesTheSalesBehindTheirLock(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[$eContract, $eCustomer, $eSubscription, $cDistribution] = $this->cancelScene('Bastien', 2);
+
+		$eDistribution = $this->nth($cDistribution, 4);
+
+		SaleLib::createByDistribution($this->producer($eContract), $eDistribution);
+
+		$eSubscriptionRequest = $this->requested($eCustomer, $eSubscription);
+
+		$this->assertSaleLockedBefore($eSubscription, $eDistribution, fn() => $this->accept($eSubscriptionRequest), Subscription::model(), 'l\'arrêt accordé');
+
+		$this->assertTrue(SaleLib::getBySubscriptionAfterForUpdate($this->read($eSubscription), $this->getDeliveryDate($this->nth($cDistribution, 3)))->empty(), 'témoin : la vente d\'après l\'arrêt garde son panier');
+
+	}
+
 	private function lockTheAmap(): string {
 		return '\\amap\\DistributionLib::lockAmap(new \\structure\\Structure([\'id\' => '.$this->raceAmap.']));';
 	}
@@ -450,17 +549,39 @@ class SubscriptionCancelRequestTest extends SubscriptionFixtureTest {
 
 	}
 
+	/** La fiche de la souscription répond à l'annulation chez le producteur, et ne la montre pas au bureau, qui l'a demandée. */
+	public function testTheRecordOfTheProducerAnswersTheCancellation(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		[, $eCustomer, $eSubscription] = $this->cancelScene('Fleur', 3);
+
+		$eSubscriptionRequest = $this->requested($eCustomer, $eSubscription);
+
+		$this->assertTrue($this->viewData(substr(SubscriptionUi::urlCollective($eSubscription), 1))->cSubscriptionRequest->empty(), 'la fiche du bureau montre l\'annulation qu\'il a demandée');
+
+		$this->connect($this->userProducer);
+
+		$html = new SubscriptionRequestUi()->getProducer($this->viewData(substr(SubscriptionUi::url($this->getStructure($this->structureFirst), $eSubscription), 1))->cSubscriptionRequest);
+
+		$this->assertTrue(str_contains($html, 'subscriptionRequest:doAccept'), 'la fiche du producteur ne propose pas d\'accepter l\'annulation');
+		$this->assertTrue(str_contains($html, SubscriptionRequestUi::urlRefuse($eSubscriptionRequest, 'subscription')), 'la fiche du producteur ne propose pas de refuser l\'annulation');
+
+	}
+
 	/**
 	 * La saison réglée par la cagnotte, et l'horloge au matin de la distribution de ce rang, ou avant la
 	 * saison.
 	 */
-	private function cancelScene(string $firstName, ?int $position): array {
+	private function cancelScene(string $firstName, ?int $position, array $terms = ['paymentMode' => Contract::WALLET]): array {
 
 		$this->connect(self::USER);
 
 		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene(weeks: 20, privatePrice: 12.5);
 
-		$this->tune($eContract, ['paymentMode' => Contract::WALLET]);
+		$this->tune($eContract, $terms);
 
 		$eCustomer = $this->customer($eStructureAmap, $firstName, new \user\User(), 'zz'.strtolower(iconv('UTF-8', 'ASCII//TRANSLIT', $firstName)).'-annulation@example.org');
 

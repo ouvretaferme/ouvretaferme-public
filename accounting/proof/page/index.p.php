@@ -185,21 +185,43 @@ new Page(function($data) {
 	})
 	->get('/@/justificatifs:archive', function($data) {
 
+		$data->hasFinancialYear = \financialYear\FinancialYearLib::getAll()->notEmpty();
 		$data->cFinancialYear = \proof\ExportLib::getFinancialYears();
+		$data->years = \proof\ExportLib::getYears();
 
 		throw new ViewAction($data);
 
 	})
 	->get('/@/justificatifs:zip', function($data) {
 
-		$eFinancialYear = \financialYear\FinancialYearLib::getById(GET('financialYear', 'int'));
+		$folders = new \proof\ProofUi()->getZipFolders();
 
-		if($eFinancialYear->empty()) {
-			throw new NotExistsAction();
+		// Une année civile n'est proposée qu'à une structure sans exercice (`ExportLib::getYears()`)
+		if(get_exists('year')) {
+
+			$year = GET('year', 'int');
+
+			if(in_array($year, \proof\ExportLib::getYears(), TRUE) === FALSE) {
+				throw new NotExistsAction();
+			}
+
+			$cProof = \proof\ExportLib::getByYear($year, $folders);
+			$name = new \proof\ProofUi()->getZipNameByYear($year);
+
+		} else {
+
+			$eFinancialYear = \financialYear\FinancialYearLib::getById(GET('financialYear', 'int'));
+
+			if($eFinancialYear->empty()) {
+				throw new NotExistsAction();
+			}
+
+			$cProof = \proof\ExportLib::getByFinancialYear($eFinancialYear, $folders);
+			$name = new \proof\ProofUi()->getZipName($eFinancialYear);
+
 		}
 
-		$cProof = \proof\ExportLib::getByFinancialYear($eFinancialYear, new \proof\ProofUi()->getZipFolders());
-		$file = \proof\ExportLib::build($cProof, \util\CsvLib::toCsv(new \proof\ProofUi()->getCsv($cProof)));
+		$file = \proof\ExportLib::build($cProof, fn(\Collection $cProof) => \util\CsvLib::toCsv(new \proof\ProofUi()->getCsv($cProof)));
 
 		try {
 
@@ -210,7 +232,7 @@ new Page(function($data) {
 
 			header('Content-Type: application/zip');
 			header('Content-Length: '.filesize($file));
-			header('Content-Disposition: '.Action::getContentDisposition(new \proof\ProofUi()->getZipName($eFinancialYear)));
+			header('Content-Disposition: '.Action::getContentDisposition($name));
 
 			readfile($file);
 

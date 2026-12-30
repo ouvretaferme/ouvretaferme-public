@@ -3,7 +3,7 @@ namespace map;
 
 /**
  * La carte des calques, posée sur la scène sous le bouton « Calques », qui sert à la fois à montrer
- * le décor et à choisir où l'on pose : une ligne par calque, que `sceneLayer.js` (`MapSceneLayer`)
+ * ou masquer un calque et à choisir où l'on pose : une ligne par calque ajouté, que `sceneLayer.js` (`MapSceneLayer`)
  * remplit depuis `layers` du format de la scène, et à sa place le formulaire d'un geste (créer,
  * renommer, supprimer).
  */
@@ -23,10 +23,10 @@ class DecorLayerUi {
 
 	/**
 	 * La carte flotte sur la scène (`plan-mapview-zones`, `plan-item`), et chaque geste y prend la place de la
-	 * liste sous le même titre de colonne. Les calques « Icônes des séries » et « Parcelles et jardins »
-	 * sont sur toutes les scènes, à côté des calques du décor, dont les gestes ne sont qu'à qui gère la structure.
+	 * liste sous le même titre de colonne. « Parcelles et jardins » est sur toutes les scènes, avant
+	 * les calques ajoutés, dont les gestes ne sont qu'à qui gère la structure.
 	 */
-	public function getCard(\structure\Structure $eStructure, \user\User $eUser, bool $relief): string {
+	public function getCard(\structure\Structure $eStructure, \user\User $eUser, bool $relief, bool $landscape = FALSE): string {
 
 		$manage = $eStructure->canManage();
 
@@ -40,11 +40,7 @@ class DecorLayerUi {
 
 		$eDecorLayer = new DecorLayer(['type' => array_key_first($types)]);
 
-		$texts = [
-			'base' => s("Décor"),
-		];
-
-		$h = '<div class="util-card plan-mapview-zones map-scene-layers hide" data-scene-layers-card="true" data-structure="'.$eStructure['id'].'" data-user="'.$eUser['id'].'" data-texts="'.encode(json_encode($texts, JSON_UNESCAPED_UNICODE)).'">';
+		$h = '<div class="util-card plan-mapview-zones map-scene-layers hide" data-scene-layers-card="true" data-structure="'.$eStructure['id'].'" data-user="'.$eUser['id'].'">';
 
 			$h .= '<div data-scene-layers-list="true">';
 				$h .= '<div class="plan-column-title plan-column-title-action">';
@@ -53,44 +49,17 @@ class DecorLayerUi {
 						$h .= '<a class="btn btn-sm btn-outline-primary" data-scene-layers-new="true">'.\Asset::icon('plus-circle').' '.s("Ajouter").'</a>';
 					}
 				$h .= '</div>';
-				// `MapSceneLayer` range les lignes des séries, des limites et du relief sous celle du décor ; sans décor, elles sont seules.
-				// Elles ne se renomment ni ne se suppriment : la place de la roue aligne leur interrupteur sur les autres
+				// `MapSceneLayer` range les calques ajoutés sous ces lignes. Elles ne se renomment ni ne se suppriment, donc n'ont pas de roue : la
+				// feuille de la scène garde les interrupteurs alignés
 				$h .= '<div data-scene-layers-rows="true">';
-					$h .= '<div class="plan-item" data-scene-series="true">';
-						$h .= '<div class="plan-item-title">';
-							$h .= '<span class="plan-item-text">';
-								$h .= '<span class="plan-item-name">'.s("Icônes des séries").'</span>';
-							$h .= '</span>';
-							$h .= \util\TextUi::switch(['class' => 'field-switch-sm']);
-							if($manage) {
-								$h .= '<span class="btn btn-sm btn-color-primary map-scene-layers-gear-away">'.\Asset::icon('gear-fill').'</span>';
-							}
-						$h .= '</div>';
-					$h .= '</div>';
-					$h .= '<div class="plan-item" data-scene-limits="true">';
-						$h .= '<div class="plan-item-title">';
-							$h .= '<span class="plan-item-text">';
-								$h .= '<span class="plan-item-name">'.s("Parcelles et jardins").'</span>';
-							$h .= '</span>';
-							$h .= \util\TextUi::switch(['class' => 'field-switch-sm']);
-							if($manage) {
-								$h .= '<span class="btn btn-sm btn-color-primary map-scene-layers-gear-away">'.\Asset::icon('gear-fill').'</span>';
-							}
-						$h .= '</div>';
-					$h .= '</div>';
+					// Sans tuile lue à l'IGN, la scène n'a pas de paysage à poser
+					if($landscape) {
+						$h .= self::getLandscape($eStructure, $eUser, '/map/scene:landscape?id='.$eStructure['id']);
+					}
+					$h .= self::getRow(['data-scene-limits' => 'true'], s("Parcelles et jardins"));
 					// Sous quelques mètres de dénivelé, le relief ne se verrait pas : la scène ne le reçoit pas, et rien ne s'allume
 					if($relief) {
-						$h .= '<div class="plan-item" data-scene-relief="true">';
-							$h .= '<div class="plan-item-title">';
-								$h .= '<span class="plan-item-text">';
-									$h .= '<span class="plan-item-name">'.s("Relief").'</span>';
-								$h .= '</span>';
-								$h .= \util\TextUi::switch(['class' => 'field-switch-sm']);
-								if($manage) {
-									$h .= '<span class="btn btn-sm btn-color-primary map-scene-layers-gear-away">'.\Asset::icon('gear-fill').'</span>';
-								}
-							$h .= '</div>';
-						$h .= '</div>';
+						$h .= self::getRow(['data-scene-relief' => 'true'], s("Relief"));
 					}
 				$h .= '</div>';
 			$h .= '</div>';
@@ -167,6 +136,37 @@ class DecorLayerUi {
 
 			}
 
+		$h .= '</div>';
+
+		return $h;
+
+	}
+
+	/**
+	 * La ligne « Paysage », qui montre ou cache ce que l'IGN apporte autour des parcelles, lu à l'adresse `$url`. Le
+	 * visiteur de la page publique n'a pas d'utilisateur.
+	 */
+	public static function getLandscape(\structure\Structure $eStructure, \user\User $eUser, string $url): string {
+
+		return self::getRow([
+			'data-scene-landscape' => 'true',
+			'data-structure' => $eStructure['id'],
+			'data-user' => $eUser->notEmpty() ? $eUser['id'] : '',
+			'data-url' => $url
+		], s("Paysage"));
+
+	}
+
+	/** Une ligne de la carte que l'utilisateur n'a pas ajoutée : son nom et son interrupteur, que `MapScene` tient. */
+	private static function getRow(array $attributes, string $name): string {
+
+		$h = '<div class="plan-item" '.attrs($attributes).'>';
+			$h .= '<div class="plan-item-title">';
+				$h .= '<span class="plan-item-text">';
+					$h .= '<span class="plan-item-name">'.$name.'</span>';
+				$h .= '</span>';
+				$h .= \util\TextUi::switch(['class' => 'field-switch-sm']);
+			$h .= '</div>';
 		$h .= '</div>';
 
 		return $h;

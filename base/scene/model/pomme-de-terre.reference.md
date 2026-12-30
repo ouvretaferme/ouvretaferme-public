@@ -22,7 +22,7 @@ Plant adulte en pleine végétation, de la fin du buttage à la floraison (juin 
 
 ## Couleurs (quatre au plus)
 - Sombre : `#24491f`, les pétioles et les hampes.
-- Moyen : `#376c2c`, les folioles.
+- Moyen : `#3d7a30`, les folioles.
 - Clair : `#f4efe0`, les fleurs.
 - Cœur : `#e8c440`, le cône d'anthères des fleurs.
 
@@ -39,3 +39,10 @@ Plant adulte en pleine végétation, de la fin du buttage à la floraison (juin 
 
 ## Jugement à l'aveugle
 - Parti pris B (port étalé, hampes florales au-dessus) : pomme de terre 3 juges sur 3, dont un sûr. L'ancien dôme sur butte était lu chou-fleur ou chou, 1 sur 3.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : des feuilles éparses sur des tiges nues, et des fleurs qui flottent sans pédoncule.
+- Trait retenu : un dôme bas et plein de onze feuilles composées à folioles ovales, d'où sortent trois fleurs blanches à coeur jaune portées par leur tige.
+- Couleurs : `#376c2c` devient `#3d7a30` (le feuillage clair). `#24491f`, `#f4efe0` et `#e8c440` inchangés.
+- Triangles 112 avant, 164 après, maximum 168.
+- Source : cette fiche, aucune photo mesurée.

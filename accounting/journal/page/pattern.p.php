@@ -190,13 +190,12 @@ new Page(function($data) {
 		$data->patternsTotal = $cPattern->empty() ? \journal\PatternLib::countTotal() : NULL;
 		$data->patternsActive = $cPattern->empty() ? \journal\PatternLib::countActive() : NULL;
 
-		// Les opérations similaires ne se proposent que sur la liste entière : une recherche tapée vise une trame
+		// Une recherche tapée filtre aussi les opérations similaires sur leur libellé : celui qui tape un mot du
+		// relevé cherche l'opération qui le porte, pas seulement une trame
 		$eCashflow = \bank\CashflowLib::getById(POST('cashflow', '?int'));
 
-		$search = $data->search->get('name');
-
-		$data->cCashflowSimilar = ($eCashflow->notEmpty() and ($search === NULL or $search === ''))
-			? \bank\CashflowLib::getSimilar($eCashflow, $data->eStructure['eFinancialYear'])
+		$data->cCashflowSimilar = $eCashflow->notEmpty()
+			? \bank\CashflowLib::getSimilar($eCashflow, $data->eStructure['eFinancialYear'], $data->search->get('name') ?? '')
 			: new Collection();
 
 		foreach($data->cCashflowSimilar as $eCashflowSimilar) {

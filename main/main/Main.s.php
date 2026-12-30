@@ -23,17 +23,12 @@ class MainSetting extends \Settings {
 	// document/cgu.pdf porte alors la dernière version déclarée dans UserSetting::$tos
 	const CGU_POPUP = (LIME_ENV !== ENV_DEV);
 
-	const LIMIT_TRAINING = '2025-01-10';
-
 	const URL_PHOTOS = 'https://www.dropbox.com/scl/fo/z3nkaufqkik90d0xs0b6q/h?rlkey=b69944c6ui40ck22gi6lk2imb&dl=0';
 
 	const URL_ASSOCIATION = 'https://asso.ouvretaferme.org';
 
-	// Le salon ne s'ouvre qu'à un membre du serveur ; l'invitation, à tout le monde
-	const URL_DISCORD_CHANNEL = 'https://discord.com/channels/1344219338684497961/1444680100548448307';
+	// L'invitation au serveur Discord, où mène l'affiche de la communauté
 	const URL_DISCORD_INVITE = 'https://discord.gg/bdSNc3PpwQ';
-	// Le salon comptabilité, visible du seul rôle que posent Gestion et Pilotage
-	const URL_DISCORD_ACCOUNTING = 'https://discord.com/channels/1344219338684497961/1569064484339720332';
 
 	// La caisse mobile revendique l'adresse de retour de sa connexion, /caisse-mobile/oauth, sur chaque domaine qui la
 	// sert (`commercialisation/selling/page/wellKnown.p.php`), pour l'appli que désignent `$mobileAndroidFingerprints`
@@ -79,8 +74,6 @@ class MainSetting extends \Settings {
 		'internal/mycelium/', // décision du 08/11 : le constat de la production rendu à Mycelium n'est pas publié
 		'internal/agent/', // décision du 03/11 : la lecture de la production par les sessions de l'équipe n'est pas publiée
 		'internal/yesterday/', // décision du 14/12 : la copie d'hier, son serveur et son entrée depuis la production ne sont pas publiés
-		'main/main/page/yesterday.p.php', // la route de hier que la production signe encore, jusqu'au passage des deux secrets au package
-		'main/main/conf/rewrite/yesterday.cfg', // le relais du vhost de hier, jusqu'à ce que son serveur inclue celui du package
 		'connector/', // décision du 24/11 : les services propres à l'exploitant, de ses fournisseurs d'envoi à la télétransmission aux impôts et à la veille des textes de droit, ne sont pas publiés
 		'community/', // décision du 06/12 : la communauté, son forum, son exploration et sa modération, n'est pas publiée
 		// Décision du 14/12 : le bac à sable, son canal depuis la production, son import, sa purge, ses routes et ses écrans ne sont pas publiés ; le format de la copie d'une structure de formation l'est, dans base/portability
@@ -91,6 +84,7 @@ class MainSetting extends \Settings {
 		'accounting/company/lib/Sandbox.o.php', // répond à l'événement du package, fermé
 		'accounting/company/test/SandboxReference.t.php',
 		'commercialisation/payment/test/MethodReferenceFill.t.php',
+		'commercialisation/amap/test/StructureCountry.t.php', // supprime les structures qu'il crée par la purge du bac à sable, seule suppression d'une structure
 		// Les migrations du bac à sable nomment ses classes ou ses tables : sans le package, `data/upgrade` tomberait sur elles en erreur. La production, qui déploie l'arbre entier, les garde.
 		'commercialisation/payment/migration/2026-11-23-bac-a-sable-moyens-de-paiement.php',
 		'migration/2026-11-17-bac-a-sable-canal.php',
@@ -134,7 +128,7 @@ class MainSetting extends \Settings {
 		// La comptabilité et la commercialisation se publient (décision du 22/11), sauf leurs packages fermés (ClosedBoundarySentinel::CLOSED_PACKAGES) et les fichiers qui suivent
 		'accounting/training/',
 		'commercialisation/local/',
-		'accounting/vat/static/document/cerfa/', // les formulaires et notices de l'administration fiscale, relus par la seule sentinelle de la ligne suivante
+		'accounting/vat/document/cerfa/', // les formulaires et notices de l'administration fiscale, relus par la seule sentinelle de la ligne suivante
 		'accounting/vat/test/NoticeQuoteSentinel.t.php', // lit les notices du dossier privé ci-dessus
 		'accounting/town/model/', // les modules et les fichiers Blender des modèles du bourg : l'écran ne lit que leur cuisson, `accounting/town/static/model/`
 		'accounting/town/test/ModelSentinel.t.php', // compare les modules du dossier privé ci-dessus à leur cuisson
@@ -150,26 +144,34 @@ class MainSetting extends \Settings {
 		'internal/securing/ui/Admin.u.php', // lu par les seules pages d'administration
 		'base/*/static/css/admin.css', // chargés par les seules interfaces d'administration
 		'framework/api/static/*/admin.*', // chargés par la seule interface d'administration
-		'internal/*/static/js/admin.js', // chargés par les seules interfaces d'administration
 		'base/structure/test/AdminProducerType.t.php', // éprouve un écran d'administration
 		'base/structure/test/AdminUser.t.php', // éprouve un écran d'administration, et nomme le virement attendu des abonnements
 		'base/structure/test/AdminNetwork.t.php', // éprouve la liste des structures de l'administration (AdminLib, AdminUi)
-		'base/structure/test/FixtureStructure.t.php', // compte le décor hors des chiffres de l'administration (AdminLib::countStructures())
+		'base/structure/test/AdminGet.t.php', // éprouve la fiche d'une structure de l'administration (/structure/admin/:get)
+		'base/structure/test/FixtureStructure.t.php', // compte le décor hors des chiffres de l'administration (AdminLib::countByOffer())
+		'commercialisation/amap/test/AdminList.t.php', // éprouve la liste des AMAP de l'administration (AdminLib)
 		'base/user/test/AdminWatch.t.php', // compare les SMS de la surveillance à leur texte, écrit par AdminWatchUi
+		'main/main/test/AdminSearchRegister.t.php', // éprouve la recherche des listes de l'administration, registres et journaux, celles de packages fermés comprises
 		'framework/api/test/WebhookAdmin.t.php', // éprouve l'onglet Webhooks de l'administration de l'API (AdminUi)
+		'main/main/test/AdminSearch.t.php', // éprouve la recherche des listes de l'administration, celles de packages fermés comprises
+		'main/main/test/AdminSearchStructure.t.php', // éprouve la recherche des listes de l'administration, utilisateurs et structures
+		'main/main/test/AdminSearchDev.t.php', // éprouve la recherche des listes de l'administration, erreurs, appels de l'API et webhooks
+		'main/main/test/AdminSearchFixture.php', // ne sert qu'aux tests de cette recherche
+		'main/main/test/AdminRegister.t.php', // éprouve trois registres de l'administration, celui des envois aux impôts compris, d'un package fermé
+		'base/user/test/AdminLogTitle.t.php', // éprouve le nom des pages de l'administration (AdminLogUi, AdminUi)
 		'base/structure/lib/Borrowed.l.php', // l'inventaire des données réelles que des tests empruntent à la copie de production : il nomme des structures de l'exploitant, et chaque test qui le lit reste privé avec lui (BorrowedSentinel)
 		// Tests publiés qui nomment une classe que la copie publique n'emporte pas, l'atteignent par un intermédiaire, lisent un fichier privé ou citent en commentaire un nom ou un numéro que PublicDataSentinel refuse (ClosedBoundarySentinel::REACHING) : ils restent dans le dépôt, la copie publique ne les lance pas (décision du 24/10, ClosedBoundarySentinel les relève)
 		'accounting/asset/test/Resume.t.php',
 		'accounting/asset/test/ResumeDateConfigureAi.t.php',
 		'accounting/bank/test/ReconciliationAccountedExplain.t.php',
+		'accounting/cash/test/RegisterAccountScript.t.php',
 		'accounting/company/test/AttackBench.t.php',
 		'accounting/company/test/NatureAdmin.t.php',
+		'accounting/company/test/ProofRegisterAdmin.t.php',
 		'accounting/financialYear/test/Feature.t.php',
 		'accounting/financialYear/test/Review.t.php',
-		'accounting/invoicing/test/EventReasonSanity.t.php',
 		'accounting/invoicing/test/FacturxCerfa.t.php',
 		'accounting/overview/test/MultiStructureBalance.t.php',
-		'accounting/overview/test/OpenExerciseBalance.t.php',
 		'accounting/preaccounting/test/FecCheckCli.t.php',
 		'accounting/preaccounting/test/ReconcilePayment.t.php',
 		'accounting/taxReturn/test/TaxSystemChangeFirstMicro.t.php',
@@ -177,6 +179,7 @@ class MainSetting extends \Settings {
 		'base/dashboard/test/Flag.t.php',
 		'base/entry/test/IntentionSentinel.t.php',
 		'base/hr/test/PresenceDeleteHrClosed.t.php',
+		'base/mail/test/PhoneContact.t.php',
 		'base/note/test/Note.t.php',
 		'base/note/test/NoteApi.t.php',
 		'base/note/test/NoteTargetSentinel.t.php',
@@ -185,19 +188,19 @@ class MainSetting extends \Settings {
 		'base/notification/test/Notification.t.php',
 		'base/product/test/Csv.t.php',
 		'base/product/test/ProductDeleteEngaged.t.php',
+		'base/product/test/ProductGestures.t.php',
 		'base/product/test/ProductVariant.t.php',
 		'base/product/test/ProductVignetteCopy.t.php',
 		'base/product/test/ProductWeb.t.php',
 		'base/product/test/Stock.t.php',
 		'base/structure/test/AccessSection.t.php',
+		'base/structure/test/ApiKeyAccountAdmin.t.php',
 		'base/structure/test/ApiKeyPage.t.php',
 		'base/structure/test/ApiUnlimited.t.php',
-		'base/structure/test/BetaAmap.t.php',
 		'base/structure/test/BorrowedSentinel.t.php',
 		'base/structure/test/CommunityCreateHost.t.php',
 		'base/structure/test/CrossDatabaseJoinSentinel.t.php',
 		'base/structure/test/CrossDatabaseReferenceSentinel.t.php',
-		'base/structure/test/Duplicate.t.php',
 		'base/structure/test/DuplicateSentinel.t.php',
 		'base/structure/test/FeatureBeta.t.php',
 		'base/structure/test/FeatureHr.t.php',
@@ -205,23 +208,29 @@ class MainSetting extends \Settings {
 		'base/structure/test/FixtureSentinel.t.php',
 		'base/structure/test/MenuAmap.t.php',
 		'base/structure/test/MenuFindCategory.t.php',
+		'base/structure/test/OnlineBoundMemo.t.php',
 		'base/structure/test/Profile.t.php',
 		'base/structure/test/ProfileCommunityBound.t.php',
 		'base/structure/test/RealStructureSentinel.t.php',
 		'base/structure/test/School.t.php',
 		'base/structure/test/StructureCreateSentinel.t.php',
 		'base/structure/test/VatConfigured.t.php',
+		'base/user/test/AdminAccount.t.php',
+		'base/user/test/AdminGet.t.php',
+		'base/user/test/AdminStats.t.php',
 		'base/user/test/BanIpAdmin.t.php',
 		'base/user/test/EmailAccessAdmin.t.php',
 		'base/user/test/Tos.t.php',
 		'base/user/test/UserAvatarUploadModerationAdmin.t.php',
 		'commercialisation/amap/test/FeatureResume.t.php',
-		'commercialisation/amap/test/Flag.t.php',
 		'commercialisation/amap/test/SaleCreatedInit.t.php',
+		'commercialisation/selling/test/MobileClient.t.php',
+		'crop/plant/test/VarietyRegisterMigration.t.php',
 		'framework/api/test/AdminLog.t.php',
 		'framework/dev/test/ApiSigningKeySentinel.t.php',
 		'framework/dev/test/CreateOnceSentinel.t.php',
 		'framework/dev/test/EnvironmentBranchSentinel.t.php',
+		'framework/dev/test/ErrorMonitoringDayAdmin.t.php',
 		'framework/dev/test/LayerSentinel.t.php',
 		'framework/dev/test/OrmSentinel.t.php',
 		'framework/dev/test/PageRightSentinel.t.php',
@@ -245,6 +254,7 @@ class MainSetting extends \Settings {
 		'main/learning/test/DateEnrollmentChecksSubscription.t.php',
 		'main/learning/test/DateEnrollmentStructure.t.php',
 		'main/learning/test/DateEnrollmentSubscription.t.php',
+		'main/learning/test/DateSignatureLate.t.php',
 		'main/learning/test/HelpArticlesPage.t.php',
 		'main/learning/test/NetworkClassic.t.php',
 		'main/learning/test/Offer.t.php',
@@ -262,11 +272,15 @@ class MainSetting extends \Settings {
 		'crop/plant/test/CommunityDefaultPlant.t.php',
 		'crop/plant/test/CommunityGuard.t.php',
 		'crop/plant/test/PlantCommunityApi.t.php',
+		'crop/plant/test/VarietyJournalTags.t.php',
+		'crop/plant/test/VarietyReferenceLink.t.php',
+		'crop/plant/test/VarietyReferenceMerge.t.php',
 		'crop/series/test/UsageScopeApi.t.php',
 		'production/toolbox/test/CompositionSale.t.php',
 		// Tests de accounting/ et commercialisation/ qui nomment une classe d'un package fermé, ou dérivent d'un test qui reste privé, que la copie publique n'emporte pas (décision du 08/12) : ils restent privés jusqu'à leur découplage, un par un. Un test découplé ne nomme plus de classe fermée et ne dérive plus d'un test privé, ClosedBoundarySentinel relève alors sa ligne, qui se retire pour qu'il parte.
 		'accounting/account/test/ConfigurationTaxReturnRof.t.php',
 		'accounting/bank/test/Dashboard.t.php',
+		'accounting/bank/test/PaymentHeldApi.t.php',
 		'accounting/bank/test/ReconciliationCommission.t.php',
 		'accounting/bank/test/ReconciliationDeadInvoicingCashed.t.php',
 		'accounting/bank/test/ReconciliationPurchaseCardAi.t.php',
@@ -277,9 +291,12 @@ class MainSetting extends \Settings {
 		'accounting/cash/test/CashAccountTransferApi.t.php',
 		'accounting/cash/test/CashAccountTransferRollBack.t.php',
 		'accounting/cash/test/CashflowRegisterList.t.php',
+		'accounting/cash/test/CashflowWithoutAccount.t.php',
 		'accounting/cash/test/ClosingBalanceNegative.t.php',
 		'accounting/cash/test/ClosingEmpty.t.php',
+		'accounting/cash/test/CreditNoteDeducted.t.php',
 		'accounting/cash/test/Dashboard.t.php',
+		'accounting/cash/test/ImportCashflowAmountEmpty.t.php',
 		'accounting/cash/test/ImportAutomaticOffer.t.php',
 		'accounting/cash/test/ImportRaw.t.php',
 		'accounting/cash/test/ImportReconciliationLog.t.php',
@@ -290,14 +307,20 @@ class MainSetting extends \Settings {
 		'accounting/cash/test/PartnerEmpty.t.php',
 		'accounting/cash/test/PartnerStructure.t.php',
 		'accounting/cash/test/PaymentExternalId.t.php',
+		'accounting/cash/test/PayoutAfterBank.t.php',
+		'accounting/cash/test/PayoutCashflowTaken.t.php',
+		'accounting/cash/test/PayoutFinancialYear.t.php',
 		'accounting/cash/test/PayoutLate.t.php',
+		'accounting/cash/test/PayoutReconciliateRefused.t.php',
 		'accounting/cash/test/ReconciliateGroup.t.php',
 		'accounting/cash/test/ReconciliateGroupSumup.t.php',
 		'accounting/cash/test/ReconciliateLink.t.php',
 		'accounting/cash/test/ReconciliateManualGuard.t.php',
+		'accounting/cash/test/ReconciliatePartial.t.php',
 		'accounting/cash/test/ReconciliatePassLockOrder.t.php',
 		'accounting/cash/test/ReconciliatePassPartial.t.php',
 		'accounting/cash/test/ReconciliateRollBack.t.php',
+		'accounting/cash/test/RegisterAccountChosenCashReceipts.t.php',
 		'accounting/cash/test/RegisterBankRequired.t.php',
 		'accounting/cash/test/RegisterExisting.t.php',
 		'accounting/cash/test/RegisterIdReused.t.php',
@@ -312,13 +335,16 @@ class MainSetting extends \Settings {
 		'accounting/cash/test/SuggestionInvoicing.t.php',
 		'accounting/cash/test/SuggestionInvoicingImport.t.php',
 		'accounting/cash/test/SuggestionMarketZero.t.php',
+		'accounting/cash/test/SuggestionOrder.t.php',
 		'accounting/cash/test/SuggestionPayout.t.php',
 		'accounting/cash/test/SuggestionRestore.t.php',
 		'accounting/cash/test/Todo.t.php',
 		'accounting/cash/test/TodoBankRefresh.t.php',
 		'accounting/cash/test/TodoGestures.t.php',
+		'accounting/cash/test/TodoWindow.t.php',
 		'accounting/cash/test/TransactionReconciliablePayment.t.php',
 		'accounting/cash/test/WaitingDeadInvoicing.t.php',
+		'accounting/cash/test/WaitingInvoicingWithoutType.t.php',
 		'accounting/cash/test/WaitingReconciliable.t.php',
 		'accounting/company/test/AccountingHelp.t.php',
 		'accounting/company/test/DictionaryItem.t.php',
@@ -341,6 +367,7 @@ class MainSetting extends \Settings {
 		'accounting/invoicing/test/CashedAfterSending.t.php',
 		'accounting/invoicing/test/CashedDate.t.php',
 		'accounting/invoicing/test/CashedWhileExpired.t.php',
+		'accounting/invoicing/test/CommentPage.t.php',
 		'accounting/invoicing/test/Dashboard.t.php',
 		'accounting/invoicing/test/InvoiceElectronicAddress.t.php',
 		'accounting/invoicing/test/InvoiceStructureAddressProposed.t.php',
@@ -351,16 +378,22 @@ class MainSetting extends \Settings {
 		'accounting/invoicing/test/InvoicingWithoutToken.t.php',
 		'accounting/invoicing/test/LifecyclePaid.t.php',
 		'accounting/invoicing/test/ListDirectDebitFigures.t.php',
+		'accounting/invoicing/test/PageTitle.t.php',
 		'accounting/invoicing/test/PaymentSent.t.php',
 		'accounting/invoicing/test/Queue.t.php',
 		'accounting/invoicing/test/ReasonRefused.t.php',
+		'accounting/invoicing/test/SameNumber.t.php',
+		'accounting/invoicing/test/SearchPaidAt.t.php',
 		'accounting/invoicing/test/SearchThirdParty.t.php',
 		'accounting/invoicing/test/StatusUnderway.t.php',
 		'accounting/invoicing/test/SummaryEscape.t.php',
+		'accounting/journal/test/RecordedVat.t.php',
 		'accounting/preaccounting/test/DeadInvoicing.t.php',
+		'accounting/preaccounting/test/ElectronicCreditNote.t.php',
 		'accounting/preaccounting/test/FecCreditNote.t.php',
 		'accounting/preaccounting/test/FecInvoicingDeposit.t.php',
 		'accounting/preaccounting/test/HiddenInvoicing.t.php',
+		'accounting/preaccounting/test/SuggestionMeanwhile.t.php',
 		'accounting/preaccounting/test/SuggestionPurchaseMethod.t.php',
 		'accounting/proof/test/Collect.t.php',
 		'accounting/proof/test/DepositInlineOffer.t.php',
@@ -405,17 +438,50 @@ class MainSetting extends \Settings {
 		'commercialisation/amap/test/Sheet.t.php',
 		'commercialisation/amap/test/SubscriptionPage.t.php',
 		'commercialisation/external/test/Waiting.t.php',
+		'commercialisation/pass/test/CancelTerminal.t.php',
+		'commercialisation/pass/test/CardAwaitedCollect.t.php',
 		'commercialisation/pass/test/CardEmpty.t.php',
 		'commercialisation/pass/test/CustomerSpaceBasket.t.php',
-		'commercialisation/pass/test/InvoiceRefused.t.php',
+		'commercialisation/pass/test/DeliveryCancelDate.t.php',
+		'commercialisation/pass/test/InvoiceRemind.t.php',
+		'commercialisation/pass/test/LinkDebitSimultaneous.t.php',
+		'commercialisation/pass/test/OfferArrival.t.php',
+		'commercialisation/pass/test/OfferDeliveriesText.t.php',
+		'commercialisation/pass/test/OfferDescription.t.php',
+		'commercialisation/pass/test/OfferLinkFixture.t.php',
+		'commercialisation/pass/test/OfferLinkPage.t.php',
+		'commercialisation/pass/test/OfferLinkShare.t.php',
+		'commercialisation/pass/test/OfferLinkSubscribe.t.php',
+		'commercialisation/pass/test/OfferLinkWebsite.t.php',
+		'commercialisation/pass/test/OfferSales.t.php',
 		'commercialisation/pass/test/OfferShop.t.php',
 		'commercialisation/pass/test/PartialPayment.t.php',
+		'commercialisation/pass/test/PartnerNoticeFixture.t.php',
+		'commercialisation/pass/test/PaymentSimultaneous.t.php',
+		'commercialisation/pass/test/ProducerActive.t.php',
+		'commercialisation/pass/test/ReaderFixture.t.php',
+		'commercialisation/pass/test/RecordLost.t.php',
+		'commercialisation/pass/test/RecordLostAlert.t.php',
+		'commercialisation/pass/test/RecordLostFixture.t.php',
+		'commercialisation/pass/test/RecordSettleReader.t.php',
+		'commercialisation/pass/test/ResubscribeAfter.t.php',
+		'commercialisation/pass/test/SaleSubscriptionLine.t.php',
+		'commercialisation/pass/test/SaleWithoutSubscription.t.php',
+		'commercialisation/pass/test/SaleLockGestures.t.php',
+		'commercialisation/pass/test/SellAnyAccounting.t.php',
+		'commercialisation/pass/test/ShopConfirm.t.php',
+		'commercialisation/pass/test/ShopCustomer.t.php',
 		'commercialisation/pass/test/ShopSubscribe.t.php',
+		'commercialisation/pass/test/ShopSubscribeFixture.t.php',
 		'commercialisation/pass/test/WalletDebit.t.php',
 		'commercialisation/payment/test/CommunitySaleApiSentinel.t.php',
+		'commercialisation/payment/test/DateEnrollmentPaidChannel.t.php',
+		'commercialisation/payment/test/DateEnrollmentPaidMail.t.php',
 		'commercialisation/payment/test/DateEnrollmentPayment.t.php',
 		'commercialisation/payment/test/DateEnrollmentRefund.t.php',
 		'commercialisation/payment/test/DateEnrollmentSaleCreditNote.t.php',
+		'commercialisation/payment/test/DateEnrollmentSeller.t.php',
+		'commercialisation/payment/test/InvoicePanelCreditNote.t.php',
 		'commercialisation/payment/test/LinkManualPayment.t.php',
 		'commercialisation/payment/test/LinkSaleDeleted.t.php',
 		'commercialisation/payment/test/LinkWallet.t.php',
@@ -425,6 +491,8 @@ class MainSetting extends \Settings {
 		'commercialisation/payment/test/PaymentElementUnionSentinel.t.php',
 		'commercialisation/payment/test/PaymentOnlineExternalId.t.php',
 		'commercialisation/payment/test/Terminal.t.php',
+		'commercialisation/payment/test/WalletLinkFixture.t.php',
+		'commercialisation/payment/test/WalletRefundFixture.t.php',
 		'commercialisation/payment/test/WebhookConnection.t.php',
 		'commercialisation/selling/test/ApiLockReadTour.t.php',
 		'commercialisation/selling/test/CampaignLimitOffers.t.php',
@@ -456,18 +524,27 @@ class MainSetting extends \Settings {
 		'commercialisation/selling/test/MarketMobileApi.t.php',
 		'commercialisation/selling/test/MarketPointing.t.php',
 		'commercialisation/selling/test/NotInstalledDocument.t.php',
+		'commercialisation/selling/test/OrderOwed.t.php',
+		'commercialisation/selling/test/OrderPaymentStatus.t.php',
 		'commercialisation/selling/test/SaleIntention.t.php',
 		'commercialisation/shop/test/CardMinimum.t.php',
+		'commercialisation/shop/test/CustomerRefused.t.php',
 		'commercialisation/shop/test/DesignSubscription.t.php',
 		'commercialisation/shop/test/HostedNavSentinel.t.php',
+		'commercialisation/shop/test/ProductDisabled.t.php',
 		'commercialisation/shop/test/Public.t.php',
+		'commercialisation/shop/test/SaleSentTwiceShared.t.php',
 		'commercialisation/shop/test/SaleWebhook.t.php',
 		'commercialisation/shop/test/SandboxPurge.t.php',
 		'commercialisation/shop/test/SharedCard.t.php',
+		'commercialisation/shop/test/SharedCardChargeError.t.php',
+		'commercialisation/shop/test/SharedCardConnection.t.php',
+		'commercialisation/shop/test/SharedCardConnectionRollBack.t.php',
 		'commercialisation/shop/test/SharedCardEmpty.t.php',
 		'commercialisation/shop/test/SharedCardFixture.t.php',
 		'commercialisation/shop/test/SharedCardPaymentAi.t.php',
 		'commercialisation/shop/test/SharedCardPaymentRollBackAi.t.php',
+		'commercialisation/shop/test/SharedCardProviderFixture.php',
 		'commercialisation/shop/test/SharedCardSubscription.t.php',
 		'commercialisation/shop/test/ShopSharedSubscription.t.php',
 	];
@@ -571,14 +648,6 @@ class MainSetting extends \Settings {
 	// une constante : un test la pose.
 	public static bool $forumPromoted = (LIME_ENV === ENV_DEV);
 
-	// L'adaptateur de la clé d'entrée sur hier, que le secret appelle encore le temps que les deux secrets passent à
-	// `\yesterday\YesterdaySetting::setLoginKey()` (migration/2026-12-14-hier-package-ferme.md) : le même nom de clé,
-	// le même seuil, et le drapeau que le package lit tant que l'adaptateur vit.
-	const YESTERDAY_LOGIN_KEY = 'yesterday-login';
-	const YESTERDAY_LOGIN_KEY_MIN = 32;
-
-	private static bool $hasYesterdayLoginKey = FALSE;
-
 	// L'origine de la production, d'où partent les liens et les formulaires d'entrée sur hier et sur le bac à sable,
 	// que ces installations exigent à l'égalité, et où leur déconnexion ramène. Une propriété et non une constante :
 	// un test la change pour jouer le refus.
@@ -630,27 +699,6 @@ class MainSetting extends \Settings {
 		return self::$cutOff;
 	}
 
-	/**
-	 * L'adaptateur de `\yesterday\YesterdaySetting::setLoginKey()`, que le secret appelle encore. Une valeur trop
-	 * courte retire la clé au lieu de la poser, comme la méthode du package.
-	 */
-	public static function setYesterdayLoginKey(string $value): void {
-
-		if(strlen($value) < self::YESTERDAY_LOGIN_KEY_MIN) {
-			\Lime::setRemoteKey(self::YESTERDAY_LOGIN_KEY, NULL);
-			self::$hasYesterdayLoginKey = FALSE;
-			return;
-		}
-
-		\Lime::setRemoteKey(self::YESTERDAY_LOGIN_KEY, $value);
-		self::$hasYesterdayLoginKey = TRUE;
-
-	}
-
-	public static function hasYesterdayLoginKey(): bool {
-		return self::$hasYesterdayLoginKey;
-	}
-
 	// La démo et le bac à sable partagent le Redis de leur serveur : chacune y range ses sessions et ses caches sous
 	// son préfixe, que main/Lime.s.php pose après le secret. Un secret réécrit ne peut donc ni l'oublier ni prendre
 	// celui de l'autre, ce qui donnerait à chacune les sessions de l'autre. La bascule de la nuit de la démo vide
@@ -670,13 +718,6 @@ class MainSetting extends \Settings {
 	public static array $hmacKeys = [];
 
 	public static ?int $onlineSeason = NULL;
-
-	public static $discord = [
-		'clientId' => '',
-		'clientSecret' => '',
-		'botToken' => '',
-		'guildId' => '',
-	];
 
 }
 

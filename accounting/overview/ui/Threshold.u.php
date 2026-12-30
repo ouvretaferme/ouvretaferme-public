@@ -120,7 +120,7 @@ class ThresholdUi {
 
 		}
 
-		$h .= $this->getNote(s("La limite s'apprécie sur l'ensemble des exploitations de l'exploitant, dont {siteName} ne voit que celle-ci."));
+		$h .= $this->getNote(s("La limite porte sur l'ensemble de vos exploitations, et seule celle-ci est comptée."));
 
 		return $h;
 
@@ -194,7 +194,7 @@ class ThresholdUi {
 		}
 
 		if($threshold['type'] === ThresholdLib::MICRO_BIC and $hasSeveral and $threshold['isMixed'] === FALSE) {
-			$content .= '<p class="util-annotation">'.s("Chaque catégorie de l'activité annexe se compare à son propre seuil.").'</p>';
+			$content .= '<p class="util-annotation">'.s("Chaque catégorie de l'activité annexe a son propre seuil.").'</p>';
 		}
 
 		if($threshold['isKnown'] === FALSE) {
@@ -306,7 +306,7 @@ class ThresholdUi {
 			$threshold['eFinancialYear']->isGaec() and
 			$threshold['year'] <= ThresholdLib::MICRO_BA_RETIRED_UNTIL
 		) {
-			$h .= $this->getNote(s("Pour les revenus {year}, les associés en âge de la retraite ne comptent pas dans la limite du groupement. {siteName} compte tous les associés renseignés sur l'exercice {financialYear}.", ['year' => $threshold['year'], 'financialYear' => \financialYear\FinancialYearUi::getYear($threshold['eFinancialYear'])]));
+			$h .= $this->getNote(s("Pour les revenus {year}, les associés en âge de la retraite ne comptent pas dans la limite du groupement. Tous les associés renseignés sur l'exercice {financialYear} sont comptés ici.", ['year' => $threshold['year'], 'financialYear' => \financialYear\FinancialYearUi::getYear($threshold['eFinancialYear'])]));
 		}
 
 		$h .= $this->getMicroBaYears($threshold, $canWriteIncome, $withEntry);
@@ -322,10 +322,16 @@ class ThresholdUi {
 		}
 
 		if($threshold['isKnown'] === FALSE) {
-			$h .= '<p>'.s("{siteName} ne connaît pas la limite des revenus {year}.", ['year' => $threshold['year']]).'</p>';
+			$h .= '<p>'.s("La limite des revenus {year} n'est pas encore connue.", ['year' => $threshold['year']]).'</p>';
 		}
 
 		$h .= $this->getEntries($threshold, $canWriteIncome);
+
+		$estimated = self::getEstimated($threshold);
+
+		if($estimated !== '') {
+			$h .= $this->getNote($estimated);
+		}
 
 		if($threshold['missing'] !== []) {
 			$h .= $this->getMissing($threshold, $canWriteIncome, $withEntry);
@@ -339,10 +345,12 @@ class ThresholdUi {
 			$h .= '<p>'.self::getConsequence($threshold).'</p>';
 		}
 
-		// Les comptes ne distinguent pas ces recettes des autres (article 69, VI) : la carte dit l'écart au lieu de le combler
+		// Les comptes ne distinguent pas ces recettes des autres (article 69, VI) : la carte dit l'écart, avec la version qui donne le nombre
+		$getLink = fn(string $version) => ['link' => '<a href="https://www.legifrance.gouv.fr/codes/article_lc/'.$version.'" target="_blank">'];
+
 		$h .= $this->getNote(match($threshold['thirdPartyFactor']) {
-			3 => s("La loi compte trois fois les recettes d'élevage ou de culture faites pour des tiers. {siteName} les compte une fois, comme les autres recettes."),
-			5 => s("La loi compte cinq fois les recettes d'élevage ou de culture faites pour des tiers. {siteName} les compte une fois, comme les autres recettes."),
+			3 => s("Si on vous paie pour élever des animaux ou cultiver des produits qui ne sont pas à vous, ces recettes comptent trois fois pour cette limite (<link>article 69 du CGI</link>). Ici, elles sont comptées une seule fois.", $getLink('LEGIARTI000054373846')),
+			5 => s("Si on vous paie pour élever des animaux ou cultiver des produits qui ne sont pas à vous, ces recettes comptent cinq fois pour cette limite (<link>article 69 du CGI</link>). Ici, elles sont comptées une seule fois.", $getLink('LEGIARTI000034597376')),
 		}, ' mb-0');
 
 		return $h;
@@ -374,8 +382,8 @@ class ThresholdUi {
 	}
 
 	/**
-	 * La ligne de la limite : la moyenne sur la limite et son rail, ou, quand une année manque, la moyenne à calculer
-	 * sur la limite, sans rail. Une limite inconnue ne s'écrit pas.
+	 * La ligne de la limite : la moyenne, la limite et leur rail, ou, quand une année manque, la moyenne à calculer
+	 * et la limite, sans rail. Une limite inconnue ne s'écrit pas.
 	 */
 	protected function getMicroBaMeasure(array $threshold): string {
 
@@ -386,7 +394,7 @@ class ThresholdUi {
 			if($threshold['limit'] === NULL) {
 				$measure = $average;
 			} else {
-				$measure = s("{average} sur {limit}", ['average' => $average, 'limit' => \util\TextUi::money($threshold['limit'], precision: 0)]);
+				$measure = s("{average}, pour une limite de {limit}", ['average' => $average, 'limit' => \util\TextUi::money($threshold['limit'], precision: 0)]);
 			}
 
 			return '<p><b>'.self::getLineLabel($threshold, ['kind' => $threshold['kind']]).'</b><br>'.$measure.'</p>';
@@ -403,7 +411,7 @@ class ThresholdUi {
 			if($line['limit'] === NULL) {
 				$h .= '<p>'.$label.s("{average} de moyenne", ['average' => $average]).'</p>';
 			} else {
-				$h .= '<p class="mb-0">'.$label.s("{average} de moyenne sur {limit}", ['average' => $average, 'limit' => \util\TextUi::money($line['limit'], precision: 0)]).'</p>';
+				$h .= '<p class="mb-0">'.$label.s("{average} de moyenne, pour une limite de {limit}", ['average' => $average, 'limit' => \util\TextUi::money($line['limit'], precision: 0)]).'</p>';
 				$h .= '<div class="mb-1">'.$this->getRail($line['amount'], $line['limit']).'</div>';
 			}
 
@@ -415,7 +423,7 @@ class ThresholdUi {
 
 	/**
 	 * Les recettes de chaque année en regard. Une année sans montant dit pourquoi, et porte sur la synthèse son
-	 * bouton de saisie, sur sa ligne.
+	 * bouton de saisie, sur sa ligne, quand elle peut se saisir.
 	 */
 	protected function getMicroBaYears(array $threshold, bool $canWriteIncome, bool $withEntry): string {
 
@@ -453,7 +461,7 @@ class ThresholdUi {
 
 						$h .= $this->getMicroBaYearEmpty($threshold, $year);
 
-						if($withEntry and $canWriteIncome) {
+						if($withEntry and $canWriteIncome and in_array($year, $threshold['writable'], TRUE)) {
 							$h .= ' <a href="'.\financialYear\IncomeUi::url($year).'" class="btn btn-outline-primary btn-sm">'.s("Saisir {year}", ['year' => $year]).'</a>';
 						}
 
@@ -469,6 +477,40 @@ class ThresholdUi {
 
 	}
 
+	/**
+	 * Les années dont le montant n'est pas sûr, une fois chacune : une créance reprise à une ouverture (`ThresholdLib::getMicroBaCarried()`),
+	 * une aide que son montant compte mal, ou une vente dont rien ne dit si elle est payée (`getMicroBaUncounted()`). Seule une créance
+	 * reprise et payée se chiffre : rendue, elle diminue le montant, et celui des autres n'est pas toujours connu. La création d'un
+	 * exercice ne montre pas ces montants (`$isCreation`) : la phrase y nomme les recettes.
+	 */
+	public static function getEstimated(array $threshold, bool $isCreation = FALSE): string {
+
+		$years = array_keys($threshold['carried'] + $threshold['uncounted']);
+		sort($years);
+
+		$sentences = [];
+
+		foreach($years as $year) {
+
+			$amount = $threshold['carried'][$year] ?? 0.0;
+			$values = ['amount' => \util\TextUi::money($amount, precision: 0), 'year' => $year];
+
+			$sentences[] = $isCreation ?
+				s("Les recettes de {year} sont estimées.", $values) :
+				s("Le montant de {year} est estimé.", $values);
+
+			if(round($amount) > 0.0) {
+				$sentences[] = $isCreation ?
+					s("Elles comprennent {amount} de ventes d'avant {year}, qui ne sont peut-être pas toutes agricoles.", $values) :
+					s("Il comprend {amount} de ventes d'avant {year}, qui ne sont peut-être pas toutes agricoles.", $values);
+			}
+
+		}
+
+		return implode(' ', $sentences);
+
+	}
+
 	/** Ce qui tient lieu de montant à une année sans recettes, qui dit pourquoi. */
 	private function getMicroBaYearEmpty(array $threshold, int $year): string {
 
@@ -476,8 +518,10 @@ class ThresholdUi {
 			return '<span class="util-empty">'.s("Comptes à choisir").'</span>';
 		} else if(in_array($year, $threshold['partial'], TRUE)) {
 			return '<span class="util-empty">'.s("Couverte en partie").'</span>';
+		} else if(in_array($year, $threshold['unpaid'], TRUE)) {
+			return '<span class="util-empty">'.(self::hasOtherSales($threshold, [$year]) ? s("Aucune vente agricole de {year} n'est enregistrée comme payée.", ['year' => $year]) : s("Aucune vente payée")).'</span>';
 		} else {
-			return '<span class="util-empty">'.($this->isCashReceipts ? s("Aucune année") : s("Aucun exercice")).'</span>';
+			return '<span class="util-empty">'.($this->isCashReceipts ? s("Aucune comptabilité") : s("Aucun exercice")).'</span>';
 		}
 
 	}
@@ -537,7 +581,7 @@ class ThresholdUi {
 			$h .= '<p class="util-annotation">'.self::getYears($parts).'.</p>';
 		}
 
-		$h .= '<p class="util-annotation">'.s("Les recettes d'élevage ou de culture pour des tiers ne sont pas distinguées des autres, et le seuil les compte toutes.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Les recettes d'élevage ou de culture pour des tiers ne sont pas distinguées des autres, et toutes sont comptées pour le seuil.").'</p>';
 
 		$h .= $this->getEntries($threshold, $canWriteIncome);
 
@@ -565,7 +609,7 @@ class ThresholdUi {
 		$classAfterButtons = ($threshold['missing'] !== [] and $canWriteIncome) ? ' class="mt-1"' : '';
 
 		if($periods !== []) {
-			$h .= '<p'.$classAfterButtons.'>'.p("L'exercice {periods} n'est pas dans {siteName}, qui ne peut pas mesurer ce seuil sans ses recettes.", "Les exercices {periods} ne sont pas dans {siteName}, qui ne peut pas mesurer ce seuil sans leurs recettes.", count($periods), ['periods' => self::getYears($periods)]).'</p>';
+			$h .= '<p'.$classAfterButtons.'>'.p("Il manque les recettes de l'exercice {periods} pour mesurer ce seuil.", "Il manque les recettes des exercices {periods} pour mesurer ce seuil.", count($periods), ['periods' => self::getYears($periods)]).'</p>';
 		}
 
 		// La phrase invite au geste de son bouton, et ne se pose qu'avec lui
@@ -697,7 +741,7 @@ class ThresholdUi {
 			$h .= '<p class="util-annotation">'.self::getDetail($threshold).'</p>';
 		}
 
-		$h .= '<p class="util-annotation">'.s("Une installation photovoltaïque se juge sur les recettes de l'année précédente seule.").'</p>';
+		$h .= '<p class="util-annotation">'.s("Pour une installation photovoltaïque, seules les recettes de l'année précédente comptent.").'</p>';
 
 		$h .= $this->getEntries($threshold, $canWriteIncome);
 
@@ -741,8 +785,8 @@ class ThresholdUi {
 			$values = ['year' => $year, 'labels' => self::getYears($labels)];
 
 			$h .= $this->getNote(match($threshold['type']) {
-				ThresholdLib::REAL_SIMPLIFIED => p("Le chiffre d'affaires de {year} vient de l'exercice {labels}, la saisie n'est plus lue.", "Le chiffre d'affaires de {year} vient des exercices {labels}, la saisie n'est plus lue.", count($labels), $values),
-				default => p("Les recettes de {year} viennent de l'exercice {labels}, la saisie n'est plus lue.", "Les recettes de {year} viennent des exercices {labels}, la saisie n'est plus lue.", count($labels), $values),
+				ThresholdLib::REAL_SIMPLIFIED => p("Le chiffre d'affaires de {year} vient de l'exercice {labels}, votre saisie à la main n'est plus prise en compte.", "Le chiffre d'affaires de {year} vient des exercices {labels}, votre saisie à la main n'est plus prise en compte.", count($labels), $values),
+				default => p("Les recettes de {year} viennent de l'exercice {labels}, votre saisie à la main n'est plus prise en compte.", "Les recettes de {year} viennent des exercices {labels}, votre saisie à la main n'est plus prise en compte.", count($labels), $values),
 			});
 
 		}
@@ -783,7 +827,8 @@ class ThresholdUi {
 	 *
 	 * Les seuils du micro (6a) ne lisent pas la saisie : ils disent ce qui manque et proposent de ranger, sans
 	 * inviter à saisir (`$withEntry`). Celui du micro-BA dit en une phrase les années sans exercice
-	 * (`getMicroBaWithout()`).
+	 * (`getMicroBaWithout()`), puis ce qu'il y a à faire de celles sans vente payée (`getMicroBaUnpaid()`), et n'invite pas à saisir une année
+	 * qui ne peut pas encore l'être.
 	 *
 	 * `$withStamp` clôt la rangée de boutons par le cachet de l'activité annexe, quand le seuil n'a pas de ligne où le poser
 	 * (`getCard()`). Sans bouton, le cachet ne se pose pas.
@@ -795,15 +840,29 @@ class ThresholdUi {
 		// L'invitation à saisir ne va qu'avec le bouton qui la suit, que le droit de saisir pose
 		$withInvite = ($withEntry and $canWriteIncome);
 
+		// Au micro-BA, une année qui n'est pas finie ne se saisit pas encore : elle se dit à part, sans invitation
+		$isSplit = ($withInvite and $threshold['type'] === ThresholdLib::MICRO_BA);
+		$splitYears = fn(array $years): array => $isSplit ?
+			array_values(array_filter([array_values(array_intersect($years, $threshold['writable'])), array_values(array_diff($years, $threshold['writable']))])) :
+			($years === [] ? [] : [array_values($years)]);
+		$acceptInvite = fn(array $years) => ($withInvite and ($isSplit === FALSE or array_diff($years, $threshold['writable']) === []));
+
 		$h = '';
 
 		if($threshold['type'] === ThresholdLib::MICRO_BA) {
-			$h .= $this->getMicroBaWithout($threshold, $yearsWithout, $withEntry, $withInvite);
+			$yearsWithoutFinancialYear = array_values(array_diff($yearsWithout, $threshold['unpaid']));
+
+			// Sans année à dire, le dossier de gestion y met quand même la moyenne conditionnelle
+			foreach($splitYears($yearsWithoutFinancialYear) ?: [[]] as $years) {
+				$h .= $this->getMicroBaWithout($threshold, $years, $withEntry, $acceptInvite($years));
+			}
+
+			$h .= $this->getMicroBaUnpaid($threshold, $withInvite);
 		} else if($yearsWithout !== []) {
 
 			$text = $this->isCashReceipts ?
-				s("Aucune année de {siteName} ne couvre {years}.", ['years' => self::getYears($yearsWithout)]) :
-				s("Aucun exercice de {siteName} ne couvre {years}.", ['years' => self::getYears($yearsWithout)]);
+				s("Votre comptabilité de {years} n'est pas dans {siteName}.", ['years' => self::getYears($yearsWithout)]) :
+				s("Aucun de vos exercices ne couvre {years}.", ['years' => self::getYears($yearsWithout)]);
 
 			if($withInvite) {
 				$text .= ' '.self::getEntry($threshold, count($yearsWithout));
@@ -813,26 +872,26 @@ class ThresholdUi {
 
 		}
 
-		if($threshold['partial'] !== []) {
+		foreach($splitYears($threshold['partial']) as $years) {
 
 			$text = $this->isCashReceipts ?
-				s("Une partie de {years} n'est couverte par aucune année de {siteName}.", ['years' => self::getYears($threshold['partial'])]) :
-				s("Une partie de {years} n'est couverte par aucun exercice de {siteName}.", ['years' => self::getYears($threshold['partial'])]);
+				s("Une partie de votre comptabilité de {years} n'est pas dans {siteName}.", ['years' => self::getYears($years)]) :
+				s("Vos exercices ne couvrent qu'une partie de {years}.", ['years' => self::getYears($years)]);
 
-			if($withInvite) {
-				$text .= ' '.self::getEntry($threshold, count($threshold['partial']));
+			if($acceptInvite($years)) {
+				$text .= ' '.self::getEntry($threshold, count($years));
 			}
 
 			$h .= '<p>'.$text.'</p>';
 
 		}
 
-		if($threshold['unranged'] !== []) {
+		foreach($splitYears(array_keys($threshold['unranged'])) as $years) {
 
 			$cFinancialYearUnranged = new \Collection();
 
-			foreach($threshold['unranged'] as $cFinancialYearOfYear) {
-				foreach($cFinancialYearOfYear as $eFinancialYear) {
+			foreach($years as $year) {
+				foreach($threshold['unranged'][$year] as $eFinancialYear) {
 					$cFinancialYearUnranged[$eFinancialYear['id']] = $eFinancialYear;
 				}
 			}
@@ -843,8 +902,8 @@ class ThresholdUi {
 
 			$text = p("L'exercice {financialYears} n'a aucun compte de l'activité annexe.", "Les exercices {financialYears} n'ont aucun compte de l'activité annexe.", count($labels), ['financialYears' => self::getYears($labels)]);
 
-			if($withInvite) {
-				$text .= ' '.self::getEntry($threshold, count($threshold['unranged']));
+			if($acceptInvite($years)) {
+				$text .= ' '.self::getEntry($threshold, count($years));
 			}
 
 			$h .= '<p>'.$text.'</p>';
@@ -900,26 +959,99 @@ class ThresholdUi {
 
 		if($withEntry === FALSE and $threshold['conditional'] !== NULL) {
 			$conditional = s("Si l'exploitation a été créée en {year}, les années d'avant comptent pour zéro et la moyenne est de {amount}.", ['year' => $threshold['conditional']['yearFirst'], 'amount' => \util\TextUi::money($threshold['conditional']['average'], precision: 0)]);
+
+			// L'année couverte en partie n'a pas de montant sur la page : le doute se dit de la moyenne, celui des autres années l'est déjà
+			$carried = array_diff_key($threshold['conditional']['carried'], $threshold['carried']);
+			$uncounted = array_diff_key($threshold['conditional']['uncounted'], $threshold['uncounted']);
+
+			if($carried !== [] or $uncounted !== []) {
+				$conditional .= ' '.s("La moyenne est estimée.");
+			}
 		}
 
 		if($yearsWithout === []) {
 			return ($conditional === '') ? '' : '<p>'.$conditional.'</p>';
 		}
 
-		$years = array_map(strval(...), $yearsWithout);
-		$yearsIn = (count($years) === 1) ? $years[0] : s("{list} et en {last}", ['list' => implode(', en ', array_slice($years, 0, -1)), 'last' => last($years)]);
+		$yearsIn = self::getYearsIn($yearsWithout);
 
 		$text = $this->isCashReceipts ?
-			s("Il manque une année de {siteName} en {years} pour calculer la moyenne.", ['years' => $yearsIn]) :
-			s("Il manque un exercice de {siteName} en {years} pour calculer la moyenne.", ['years' => $yearsIn]);
+			s("Il manque votre comptabilité en {years} pour calculer la moyenne.", ['years' => $yearsIn]) :
+			s("Il manque un exercice en {years} pour calculer la moyenne.", ['years' => $yearsIn]);
 
 		if($withInvite) {
-			$text .= ' '.p("Saisissez les recettes de cette année pour la calculer.", "Saisissez les recettes de chaque année pour la calculer.", count($years));
+			$text .= ' '.p("Saisissez les recettes de cette année pour la calculer.", "Saisissez les recettes de chaque année pour la calculer.", count($yearsWithout));
 		} else if($conditional !== '') {
 			$text .= ' '.$conditional;
 		}
 
 		return '<p>'.$text.'</p>';
+
+	}
+
+	/**
+	 * Ces années ont ou peuvent avoir des ventes payées qui n'entrent pas au seuil, celles d'une activité annexe ou de
+	 * l'achat-revente : c'est une vente agricole payée qui leur manque.
+	 */
+	public static function hasOtherSales(array $threshold, array $years): bool {
+		return (\account\Account::isAncillaryWritable() or array_intersect($years, $threshold['unpaidOutside']) !== []);
+	}
+
+	/**
+	 * Ce qu'il y a à faire, pour qui peut saisir, des années que des exercices couvrent sans aucune vente payée : enregistrer les
+	 * paiements, ou saisir l'année, zéro compris, une fois qu'elle est finie. La ligne de l'année dit déjà ce qui lui manque
+	 * (`getMicroBaYearEmpty()`). Une année qui a d'autres ventes payées dit ce que la saisie attend, comme `getMicroBaInvite()`.
+	 */
+	protected function getMicroBaUnpaid(array $threshold, bool $withInvite): string {
+
+		if($withInvite === FALSE) {
+			return '';
+		}
+
+		$h = '';
+
+		$years = array_values(array_intersect($threshold['unpaid'], $threshold['writable']));
+
+		if($years !== []) {
+			$h .= $this->getMicroBaInvite($threshold, $years);
+		}
+
+		foreach(array_diff($threshold['unpaid'], $years) as $year) {
+
+			$values = ['year' => $year, 'next' => $year + 1, 'zero' => \util\TextUi::money(0.0, precision: 0)];
+
+			$h .= '<p>'.(self::hasOtherSales($threshold, [$year]) ?
+				s("Enregistrez les paiements reçus en {year}. À partir du 1er janvier {next}, vous pourrez aussi saisir ici les ventes agricoles et les aides payées en {year}, même si vous n'en avez encaissé aucune.", $values) :
+				s("Enregistrez les paiements reçus en {year}. À partir du 1er janvier {next}, vous pourrez aussi saisir ici le total de vos recettes de {year}, même s'il est de {zero}.", $values)).'</p>';
+
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Ce qu'il y a à faire pour les années finies sans vente agricole payée. Une année qui a d'autres ventes payées se dit à
+	 * part, avec ce que la saisie attend : « vos recettes » les compterait.
+	 */
+	private function getMicroBaInvite(array $threshold, array $years): string {
+
+		$h = '';
+
+		foreach($years as $position => $year) {
+			if(self::hasOtherSales($threshold, [$year])) {
+				$h .= '<p>'.s("Enregistrez les paiements reçus en {year}, ou saisissez les ventes agricoles et les aides payées en {year}. Si vous n'en avez encaissé aucune, saisissez {zero}.", ['year' => $year, 'zero' => \util\TextUi::money(0.0, precision: 0)]).'</p>';
+				unset($years[$position]);
+			}
+		}
+
+		if($years === []) {
+			return $h;
+		}
+
+		$years = array_values($years);
+
+		return $h.'<p>'.p("Enregistrez les paiements reçus en {years}, ou saisissez vos recettes de {years}. Si vous n'avez rien encaissé cette année-là, saisissez {zero}.", "Enregistrez les paiements reçus en {years}, ou saisissez vos recettes de chaque année. Pour une année où vous n'avez rien encaissé, saisissez {zero}.", count($years), ['years' => self::getYearsIn($years), 'zero' => \util\TextUi::money(0.0, precision: 0)]).'</p>';
 
 	}
 
@@ -1169,7 +1301,7 @@ class ThresholdUi {
 			$h = s("Au-delà de {limit} de recettes hors taxes en moyenne sur trois années civiles consécutives, l'exploitant passe au réel l'année qui suit ces trois années (article 69 du CGI).", ['limit' => \util\TextUi::money($threshold['limit'], precision: 0)]);
 		}
 
-		return $h.' '.s("On mesure les recettes encaissées chaque année civile.");
+		return $h.' '.s("Une vente compte l'année où elle est payée.");
 
 	}
 
@@ -1190,7 +1322,7 @@ class ThresholdUi {
 
 		if($threshold['isCorporateTaxOnly']) {
 
-			$h = s("Au micro-BA, les recettes de l'activité annexe se déclarent toujours à part, au réel, en bénéfices industriels et commerciaux ou non commerciaux.").' ';
+			$h = s("Au micro-BA, la société déclare toujours les recettes de son activité annexe à part, au réel, en bénéfices industriels et commerciaux ou non commerciaux.").' ';
 
 			$h .= $threshold['isFirstYears']
 				? s("La société reste hors de l'impôt sur les sociétés tant que le montant de ses recettes commerciales annexes de {year}, taxes comprises, ne dépasse ni la moitié des recettes agricoles ni {limit} (article 206 du CGI).", $values)
@@ -1379,7 +1511,7 @@ class ThresholdUi {
 		if($threshold['type'] === ThresholdLib::ARTICLE_75) {
 
 			return match($threshold['consequence']) {
-				ThresholdLib::CONSEQUENCE_DETACHED => s("Avec ces montants, l'activité annexe ne se rattacherait plus au bénéfice agricole sur l'exercice {year}, et se déclarerait dans sa propre catégorie.", ['year' => $threshold['year']]),
+				ThresholdLib::CONSEQUENCE_DETACHED => s("Avec ces montants, l'activité annexe ne se rattacherait plus au bénéfice agricole sur l'exercice {year}, et serait déclarée dans sa propre catégorie.", ['year' => $threshold['year']]),
 				ThresholdLib::CONSEQUENCE_CORPORATE_TAX => s("Avec ces montants, la société relèverait de l'impôt sur les sociétés pour l'ensemble de son bénéfice dès le premier jour de l'exercice {year}, et devrait produire un bilan d'ouverture dans les soixante jours.", ['year' => $threshold['year']]),
 				ThresholdLib::CONSEQUENCE_SEPARATE => s("Avec ces montants, la société déclarerait l'activité annexe à part, sans relever de l'impôt sur les sociétés."),
 			};
@@ -1395,7 +1527,14 @@ class ThresholdUi {
 		}
 
 		if($threshold['type'] === ThresholdLib::REAL_NORMAL) {
-			return s("Avec ces montants, la structure relèverait du réel normal dès l'exercice {financialYear}, avec une liasse que {siteName} ne produit pas.", ['financialYear' => \financialYear\FinancialYearUi::getYear($threshold['eFinancialYear'])]);
+			// La liasse ouverte prépare la 2143, comme le dit l'aide du choix de l'impôt de l'exercice (FinancialYearUi)
+			$h = s("Avec ces montants, la structure relèverait du réel normal dès l'exercice {financialYear}, avec une déclaration 2143.", ['financialYear' => \financialYear\FinancialYearUi::getYear($threshold['eFinancialYear'])]);
+
+			if(\financialYear\FinancialYear::isTaxReturnOpen() === FALSE) {
+				$h .= ' '.\Asset::icon('exclamation-triangle').' '.s("{siteName} ne la fournit pas encore");
+			}
+
+			return $h;
 		}
 
 		if($threshold['type'] === ThresholdLib::REAL_SIMPLIFIED) {
@@ -1404,7 +1543,8 @@ class ThresholdUi {
 
 			return match($threshold['consequence']) {
 				ThresholdLib::CONSEQUENCE_NEXT => s("La société reste au réel simplifié sur l'exercice {financialYear}, la première année au-dessus ne changeant pas le régime sauf en cas de changement d'activité. Si {year} dépasse aussi la limite, elle relèverait du réel normal sur l'exercice clos en {next}.", $values),
-				ThresholdLib::CONSEQUENCE_NOW => s("Avec ces montants, la société relèverait du réel normal dès l'exercice {financialYear}, avec une liasse 2050 que {siteName} ne produit pas.", $values),
+				// La 2065 du réel normal n'est préparée par aucune liasse, ouverte ou non (FinancialYearUi, aide du choix de l'impôt)
+				ThresholdLib::CONSEQUENCE_NOW => s("Avec ces montants, la société relèverait du réel normal dès l'exercice {financialYear}, avec une déclaration 2065 et ses tableaux 2050.", $values).' '.\Asset::icon('exclamation-triangle').' '.s("{siteName} ne la fournit pas encore"),
 				ThresholdLib::CONSEQUENCE_REAL_SIMPLIFIED => s("Avec ces montants, la société relèverait du réel simplifié sur l'exercice {financialYear}, sauf si elle a choisi le réel normal.", $values),
 			};
 
@@ -1440,7 +1580,20 @@ class ThresholdUi {
 
 	}
 
-	protected static function getYears(array $years): string {
+	/** « 2024 et en 2025 », après « en ». */
+	public static function getYearsIn(array $years): string {
+
+		$years = array_map(strval(...), $years);
+
+		if(count($years) === 1) {
+			return $years[0];
+		}
+
+		return s("{list} et en {last}", ['list' => implode(', en ', array_slice($years, 0, -1)), 'last' => last($years)]);
+
+	}
+
+	public static function getYears(array $years): string {
 
 		$years = array_map(strval(...), $years);
 

@@ -66,104 +66,127 @@ class MethodUi {
 
 		$h = '';
 
-		$h .= '<div class="util-overflow-sm">';
+		$h .= '<table class="util-table-stack util-list-cards">';
+			$h .= '<thead>';
+				$h .= '<tr>';
+				$h .= '<th>'.s("Nom").'</th>';
+				$h .= '<th></th>';
+				$h .= '<th>'.s("Activé").'</th>';
+				$h .= '<th></th>';
+				$h .= '</tr>';
+			$h .= '</thead>';
 
-			$h .= '<table class="tr-even">';
-				$h .= '<thead>';
-					$h .= '<tr>';
-					$h .= '<th>'.s("Nom").'</th>';
-					$h .= '<th></th>';
-					$h .= '<th>'.s("Activé").'</th>';
-					$h .= '<th></th>';
-					$h .= '</tr>';
-				$h .= '</thead>';
+			$h .= '<tbody>';
 
-				$h .= '<tbody>';
+				foreach($cMethod as $eMethod) {
 
-					foreach($cMethod as $eMethod) {
+					$canWrite = $eMethod->canWrite();
+					$details = $this->getManageDetails($eStructure, $terminalOffer, $eMethod, $cCustomer, $cCustomerGroup);
 
-						$h .= '<tr>';
-							$h .= '<td>';
-								// Sur la ligne du nom, pour laisser l'annotation au type de client et aux restrictions
-								$h .= self::getNameWithPhone($eMethod);
-								$h .= '<div class="util-annotation">';
-									if($eMethod['customerType'] !== Method::ALL) {
-										$h .= '<span>'.self::p('customerType')->values[$eMethod['customerType']].'</span>';
-									}
-									$h .= new \selling\CustomerUi()->getRestrictions(
-										$cCustomer->find(fn($eCustomer) => in_array($eCustomer['id'], $eMethod['limitCustomers'])),
-										$cCustomerGroup->find(fn($eCustomerGroup) => in_array($eCustomerGroup['id'], $eMethod['limitGroups'])),
-										fn($list) => '<span>'.s("Uniquement pour {value}", $list).'</span>'
-									);
-									$h .= new \selling\CustomerUi()->getRestrictions(
-										$cCustomer->find(fn($eCustomer) => in_array($eCustomer['id'], $eMethod['excludeCustomers'])),
-										$cCustomerGroup->find(fn($eCustomerGroup) => in_array($eCustomerGroup['id'], $eMethod['excludeGroups'])),
-										fn($list) => '<span>'.s("Pas pour {value}", $list).'</span>'
-									);
-									if($eMethod['fqn'] === MethodLib::SUMUP_CARD) {
-										$h .= TerminalUi::getMethodOffer($eStructure, $terminalOffer);
-									}
-								$h .= '</div>';
-							$h .= '</td>';
-							$h .= '<td class="color-muted">';
-
-							if($eMethod['fqn'] !== NULL) {
-								$h .= s("Fourni par défaut");
-							} else {
-								$h .= s("Personnalisé");
+					$h .= '<tr'.($canWrite ? ' class="util-table-row-open"' : '').'>';
+						$h .= '<td class="util-table-stack-parts">';
+							// Sur la ligne du nom, pour laisser l'annotation au type de client et aux restrictions
+							$h .= '<div class="util-list-subject">'.self::getNameWithPhone($eMethod).'</div>';
+							// Au téléphone, seul un mode créé par la structure se signale, à la suite de ses précisions : les autres sont tous fournis
+							if($details !== '') {
+								$h .= '<div class="util-annotation">'.$details.($eMethod['fqn'] === NULL ? '<span class="util-table-stack-card-only"> · '.s("Personnalisé").'</span>' : '').'</div>';
+							} else if($eMethod['fqn'] === NULL) {
+								$h .= '<div class="util-annotation util-table-stack-card-only">'.s("Personnalisé").'</div>';
 							}
+						$h .= '</td>';
 
-							$h .= '</td>';
+						$h .= '<td class="color-muted util-table-stack-table-only">'.($eMethod['fqn'] === NULL ? s("Personnalisé") : s("Fourni par défaut")).'</td>';
 
+						$h .= '<td class="td-min-content util-table-stack-action">';
+						if($eMethod['structure']->empty()) {
+							$h .= '-';
+						} else if($eMethod['statusUpdatable'] === FALSE) {
 
-							$h .= '<td class="td-min-content">';
-							if($eMethod['structure']->empty()) {
-								$h .= '-';
-							} else if($eMethod['statusUpdatable'] === FALSE) {
+							$url = match($eMethod['fqn']) {
+								MethodLib::ONLINE_CARD => \structure\StructureUi::urlPaymentStripe($eStructure),
+								MethodLib::SUMUP_CARD => \structure\StructureUi::urlPaymentSumup($eStructure),
+							};
 
-								$url = match($eMethod['fqn']) {
-									MethodLib::ONLINE_CARD => \structure\StructureUi::urlPaymentStripe($eStructure),
-									MethodLib::SUMUP_CARD => \structure\StructureUi::urlPaymentSumup($eStructure),
-								};
-
+							// Dans un span : le lien posé à même la cellule du geste est celui qui ouvre le rang
+							$h .= '<span>';
 								if($eMethod['partnerLinked']) {
 									$h .= '<a href="'.$url.'" class="btn btn-badge btn-sm badge badge-success">'.s("Compte relié").'</a>';
 								} else {
 									$h .= '<a href="'.$url.'" class="btn btn-badge btn-sm badge badge-neutral">'.s("Compte non relié").'</a>';
 								}
+							$h .= '</span>';
 
-							} else {
-								$h .= \util\TextUi::switch([
-									'id' => 'method-switch-'.$eMethod['id'],
-									'disabled' => $eMethod->canWrite() === FALSE,
-									'data-ajax' => $eMethod->canWrite() ? '/payment/method:doUpdateStatus' : NULL,
-									'post-id' => $eMethod['id'],
-									'post-status' => ($eMethod['status'] === Method::ACTIVE) ? Method::INACTIVE : Method::ACTIVE
-								], $eMethod['status'] === Method::ACTIVE);
-							}
-							$h .= '</td>';
+						} else {
+							$h .= \util\TextUi::switch([
+								'id' => 'method-switch-'.$eMethod['id'],
+								'disabled' => $canWrite === FALSE,
+								'data-ajax' => $canWrite ? '/payment/method:doUpdateStatus' : NULL,
+								'post-id' => $eMethod['id'],
+								'post-status' => ($eMethod['status'] === Method::ACTIVE) ? Method::INACTIVE : Method::ACTIVE
+							], $eMethod['status'] === Method::ACTIVE);
+						}
+						$h .= '</td>';
 
-							$h .= '<td class="text-end">';
+						$h .= '<td class="text-end util-table-stack-action">';
 
-								$h .= '<a href="/payment/method:update?id='.$eMethod['id'].'" class="btn btn-only-icon btn-color-primary">';
+							$urlUpdate = '/payment/method:update?id='.$eMethod['id'];
+
+							$h .= '<span>';
+
+								$h .= '<a href="'.$urlUpdate.'" class="btn btn-only-icon btn-color-primary util-table-stack-table-only">';
 									$h .= \Asset::icon('gear-fill');
 								$h .= '</a> ';
 
-								if($eMethod->acceptDelete()) {
-									$h .= '<a data-ajax="/payment/method:doDelete" post-id="'.$eMethod['id'].'" class="btn btn-only-icon btn-outline-primary">';
+								// Un mode utilisé ne se supprime pas : seul son interrupteur reste (`MethodLib::delete()`)
+								if($eMethod->acceptDelete() and $eMethod['used'] === FALSE) {
+									$h .= '<a data-ajax="/payment/method:doDelete" post-id="'.$eMethod['id'].'" data-confirm="'.s("Supprimer ce mode de règlement ?").'" class="btn btn-only-icon btn-outline-primary">';
 										$h .= \Asset::icon('trash-fill');
 									$h .= '</a> ';
 								}
 
-							$h .= '</td>';
-						$h .= '</tr>';
-					}
-				$h .= '</tbody>';
-			$h .= '</table>';
+							$h .= '</span>';
 
-		$h .= '</div>';
+							// Au téléphone, le rang entier ouvre la modification
+							if($canWrite) {
+								$h .= '<a href="'.$urlUpdate.'" class="ml-1 util-table-stack-card-only">'.\Asset::icon('pencil').'</a>';
+							}
+
+						$h .= '</td>';
+					$h .= '</tr>';
+				}
+			$h .= '</tbody>';
+		$h .= '</table>';
 
 		return $h;
+
+	}
+
+	/** Ce qui précise un mode sous son nom : son type de client, ses restrictions et l'offre d'un TPE. */
+	private function getManageDetails(\structure\Structure $eStructure, ?array $terminalOffer, Method $eMethod, \Collection $cCustomer, \Collection $cCustomerGroup): string {
+
+		$details = [];
+
+		if($eMethod['customerType'] !== Method::ALL) {
+			$details[] = '<span>'.self::p('customerType')->values[$eMethod['customerType']].'</span>';
+		}
+
+		$details[] = new \selling\CustomerUi()->getRestrictions(
+			$cCustomer->find(fn($eCustomer) => in_array($eCustomer['id'], $eMethod['limitCustomers'])),
+			$cCustomerGroup->find(fn($eCustomerGroup) => in_array($eCustomerGroup['id'], $eMethod['limitGroups'])),
+			fn($list) => '<span>'.s("Uniquement pour {value}", $list).'</span>'
+		);
+
+		$details[] = new \selling\CustomerUi()->getRestrictions(
+			$cCustomer->find(fn($eCustomer) => in_array($eCustomer['id'], $eMethod['excludeCustomers'])),
+			$cCustomerGroup->find(fn($eCustomerGroup) => in_array($eCustomerGroup['id'], $eMethod['excludeGroups'])),
+			fn($list) => '<span>'.s("Pas pour {value}", $list).'</span>'
+		);
+
+		if($eMethod['fqn'] === MethodLib::SUMUP_CARD) {
+			$details[] = TerminalUi::getMethodOffer($eStructure, $terminalOffer);
+		}
+
+		return implode('<span class="util-table-stack-card-only"> · </span>', array_filter($details, fn(string $detail) => $detail !== ''));
 
 	}
 
@@ -292,6 +315,7 @@ class MethodUi {
 		return new \Panel(
 			id: 'panel-method-update',
 			title: s("Modifier le mode de règlement"),
+			subTitle: self::getNameWithPhone($eMethod),
 			body: $h
 		);
 

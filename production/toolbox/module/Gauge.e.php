@@ -79,11 +79,13 @@ class Gauge extends GaugeElement {
 					->whereStatus(Gauge::ACTIVE)
 					->count() === 0;
 
-			});
+			})
+			->acceptStored(['placed'], []);
 
 		// Le seul changement de statut est la suppression (`acceptUpdate()`).
 		$l->property('status')
-			->addAfterCheck('deleted', fn(string $status): bool => $status === Gauge::INACTIVE);
+			->addAfterCheck('deleted', fn(string $status): bool => $status === Gauge::INACTIVE)
+			->acceptStored(['deleted'], []);
 
 	}
 

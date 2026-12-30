@@ -230,6 +230,54 @@ class SubscriptionPaymentScheduleChangeTest extends SubscriptionFixtureTest {
 	}
 
 	/**
+	 * Le calendrier du contrat change pour toutes ses souscriptions en une fois : chacune garde les
+	 * paniers qu'elle a pris, donc son propre dû, et une souscription de plus ne coûte en lecture que ses
+	 * échéances, celles qui sortent et celles qui restent.
+	 */
+	public function testEverySubscriptionOfTheContractKeepsItsOwnDue(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$this->connect(self::USER);
+
+		[$eStructureAmap, $eContract, $eProduct, $ePoint, $cDistribution] = $this->scene();
+
+		$days = fn(int ...$positions): array => array_map(fn(int $position) => $this->getDeliveryDate($this->nth($cDistribution, $position)), $positions);
+
+		$this->tune($eContract, ['paymentMode' => Contract::SCHEDULE, 'paymentDates' => $days(2, 5)]);
+
+		$eSubscriptionLouise = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Louise'), $eProduct, $ePoint, $cDistribution);
+
+		$move = function(array $dates) use($eContract): int {
+
+			$eContractBefore = ContractLib::getById($eContract['id'], ['paymentDates', 'paymentMode', 'invoicing']);
+
+			$this->tune($eContract, ['paymentDates' => $dates]);
+
+			return count(preg_grep('/^\s*SELECT/', \Database::capture(fn() => SubscriptionPaymentLib::synchronizeByContract($eContract, $eContractBefore))));
+
+		};
+
+		$readsOne = $move($days(1, 5));
+
+		$eSubscriptionMarc = $this->engage($eStructureAmap, $eContract, $this->customer($eStructureAmap, 'Marc'), $eProduct, $ePoint, $cDistribution);
+		$this->deduct($eSubscriptionMarc, $cDistribution, 6);
+
+		$readsTwo = $move($days(2, 6));
+
+		$due = fn(Subscription $eSubscription): float => round(array_sum(SubscriptionPayment::model()->select('amount')->whereSubscription($eSubscription)->getColumn('amount')), 2);
+
+		$this->assertEquals([$days(2, 6), $days(2, 6)], [$this->dueDates($eSubscriptionLouise), $this->dueDates($eSubscriptionMarc)], 'le calendrier ne suit pas sur les deux souscriptions');
+		$this->assertEquals([28.0, 21.0], [$due($eSubscriptionLouise), $due($eSubscriptionMarc)], 'une souscription reçoit le dû d\'une autre');
+
+		$this->assertTrue($readsOne > 2, 'témoin : aucune lecture n\'est vue');
+		$this->assertEquals(2, $readsTwo - $readsOne, 'une souscription de plus relit ses dates ou son montant à part');
+
+	}
+
+	/**
 	 * Une souscription réglée par l'échéancier, sur des échéances le jour de la 3e et de la 6e
 	 * distribution.
 	 *

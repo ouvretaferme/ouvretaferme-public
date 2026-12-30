@@ -6,9 +6,9 @@ Class AlertUi {
 
 		return match($fqn) {
 
-			'Entry::code.check' => s("Cette case ne se saisit pas."),
-			'Entry::key.check' => s("Cette ligne ne se saisit pas."),
-			'Entry::key.individual' => s("Cette ligne ne se saisit que pour une entreprise individuelle."),
+			'Entry::code.check' => s("Vous ne pouvez pas renseigner cette case."),
+			'Entry::key.check' => s("Vous ne pouvez pas renseigner cette ligne."),
+			'Entry::key.individual' => s("Cette ligne ne concerne qu'une entreprise individuelle."),
 			'Entry::label.empty' => s("Donnez un libellé à la ligne."),
 			'Entry::associate.check' => s("Cet associé n'existe pas dans cet exercice."),
 			'Entry::value.check' => s("Saisissez un montant valide."),
@@ -21,13 +21,18 @@ Class AlertUi {
 			'Entry::workforce.empty' => s("Saisissez un effectif."),
 			'Entry::value.area' => s("Saisissez des hectares entiers et des ares de 0 à 99."),
 			'Entry::value.rate' => s("Saisissez un taux en pourcentage, avec deux décimales au plus."),
-			'Entry::value.boolean' => s("Cette case se coche ou se décoche."),
+			'Entry::value.boolean' => s("Cochez ou décochez la case."),
 			'Entry::value.percent' => s("Saisissez un pourcentage de 0 à 100."),
 			'Entry::value.choice' => s("Choisissez une valeur de la liste."),
 			'Entry::value.liability' => s("Choisissez un assujettissement total ou partiel."),
 			'Entry::text.check' => s("Le texte est trop long."),
 			'Entry::text.date' => s("Saisissez une date valide."),
 			'Entry::text.afterDisposal' => s("La date d'acquisition ne peut pas suivre la date de cession."),
+			'Entry::text.previous' => s("Le début de l'exercice suit la fin de l'exercice précédent et ne peut pas être modifié."),
+			'Entry::text.next' => s("La fin de l'exercice précède le début de l'exercice suivant et ne peut pas être modifiée."),
+			'Entry::text.openingMonth' => s("Saisissez une date du mois d'ouverture de l'exercice."),
+			'Entry::text.closingMonth' => s("Saisissez une date du mois de clôture de l'exercice."),
+			'Entry::text.order' => s("La date d'ouverture ne peut pas suivre la date de clôture."),
 
 			'Associate::type.check' => s("Indiquez si l'associé est une personne physique ou une société."),
 			'Associate::thirdParty.check' => s("Ce tiers n'existe pas."),
@@ -83,16 +88,16 @@ Class AlertUi {
 			'Subsidiary::country.check' => s("Choisissez le pays."),
 
 			'Deposit::depositedOn.check' => s("Saisissez une date de dépôt valide."),
-			'Deposit::depositedOn.period' => s("La date de dépôt se situe entre la fin de l'exercice et aujourd'hui."),
+			'Deposit::depositedOn.period' => s("Saisissez une date de dépôt entre la fin de l'exercice et aujourd'hui."),
 			'Deposit::deposited' => s("Cette liasse est déjà déposée. Rechargez la page pour la voir."),
 			'Deposit::blocking' => s("Des contrôles bloquent le dépôt. Rechargez la page pour les voir."),
 			'Deposit::confirm' => s("Confirmez les alertes de la liasse."),
 			'Deposit::pdf' => s("Le PDF de la liasse n'a pas pu être créé. Réessayez dans quelques instants."),
-			'Deposit::send.pending' => s("La liasse est déjà partie aux impôts et attend leur réponse. Rechargez la page pour la suivre."),
+			'Deposit::send.pending' => s("La liasse est déjà partie aux impôts, qui n'ont pas encore répondu. Rechargez la page pour suivre leur réponse."),
 			'Deposit::send.accepted' => s("Les impôts ont déjà accepté une liasse pour cet exercice. Rechargez la page pour la voir."),
 			'Deposit::send.check' => s("Des contrôles bloquent l'envoi. Rechargez la page pour les voir."),
 			'Deposit::send.mandate' => s("Le mandat de télétransmission reste à donner à l'étape Autoriser."),
-			'Deposit::withdraw.pending' => s("La liasse attend la réponse des impôts, elle ne revient pas au brouillon avant."),
+			'Deposit::withdraw.pending' => s("Attendez la réponse des impôts avant de revenir au brouillon."),
 
 			default => null
 

@@ -548,8 +548,8 @@ class FingerprintTest extends HarvestFixtureTest {
 	}
 
 	/**
-	 * « Récolter » sur une série d'une saison éloignée, listée parce qu'elle est récoltée cette semaine, et une
-	 * série de la saison de la même espèce.
+	 * « Récolter » sur deux séries de la saison, à côté d'une série d'une saison éloignée de la même espèce, listée parce
+	 * qu'elle est récoltée cette semaine.
 	 */
 	public function testBatchAroundOtherSeason(): void {
 
@@ -557,9 +557,12 @@ class FingerprintTest extends HarvestFixtureTest {
 
 		$eCultivationOld = $this->createCultivation($this->createSeries('Série d\'une saison éloignée', $this->getSeason() - 3), $ePlant);
 		$eTask = $this->createTaskHarvest($eCultivationOld, \Clock::week(), \Clock::date());
-		$this->createHarvest($eTask, 1.0, \Clock::date());
+		$this->createHarvestRecorded($eTask, 1.0, \Clock::date());
 
-		$eCultivation = $this->createCultivationHarvested($this->createSeries('Série de la saison'), $ePlant);
+		$cultivations = [
+			$this->createCultivationHarvested($this->createSeries('Série de la saison'), $ePlant),
+			$this->createCultivationHarvested($this->createSeries('Autre série de la saison'), $ePlant),
+		];
 
 		[$document, $dataBefore] = $this->render();
 
@@ -567,13 +570,13 @@ class FingerprintTest extends HarvestFixtureTest {
 			return;
 		}
 
-		$data = $this->callBatchHarvest([$eCultivationOld, $eCultivation], $instructions);
+		$data = $this->callBatchHarvest($cultivations, $instructions);
 
 		if($data === NULL) {
 			return;
 		}
 
-		$this->check($document, $instructions, '« Récolter » sur une série d\'une saison éloignée');
+		$this->check($document, $instructions, '« Récolter » à côté d\'une série d\'une saison éloignée');
 
 	}
 
@@ -2916,7 +2919,7 @@ class FingerprintTest extends HarvestFixtureTest {
 
 		$eCultivationOther = $this->createCultivation($eSeriesOther->notEmpty() ? $eSeriesOther : $eSeries, $ePlantOther);
 		$eTask = $this->createTaskHarvest($eCultivationOther, \Clock::week(), \Clock::date());
-		$this->createHarvest($eTask, 1.0, \Clock::date());
+		$this->createHarvestRecorded($eTask, 1.0, \Clock::date());
 
 		foreach([$eCultivation, $eCultivationOther] as $eCultivationVarieties) {
 
@@ -5431,8 +5434,10 @@ class FingerprintTest extends HarvestFixtureTest {
 		$this->createTaskWitness();
 		$eTask = $this->createTaskDoneLate($week);
 
-		$eTask['plannedUsers'] = [];
-		\series\TaskLib::updateUser(new \Collection([$eTask]), $this->getMember(), 'add');
+		// L'intervention du décor est faite, et `TaskLib::updateUser()` ne touche qu'une intervention à faire (décidé le
+		// 2026-12-18) : l'affectation se pose par `update()`, le filtre la lisant quel que soit le statut.
+		$eTask['plannedUsers'] = [$this->getMember()['id']];
+		\series\TaskLib::update($eTask, ['plannedUsers']);
 
 		\structure\MemberLib::setView('viewPlanningMine', \structure\StructureLib::getById($this->eStructure['id']), TRUE);
 
@@ -5526,7 +5531,8 @@ class FingerprintTest extends HarvestFixtureTest {
 			$log[] = 'témoin';
 		}
 
-		$actions = array_slice([ACTION_PLANTATION, ACTION_SEMIS_DIRECT, ACTION_TRAITEMENT], 0, $randomizer->getInt(1, 3));
+		// Pas de traitement : sans produit, dose ni surface, sa coche ouvre le panneau « Traitement fait » au lieu de cocher.
+		$actions = array_slice([ACTION_PLANTATION, ACTION_SEMIS_DIRECT, ACTION_FERTILISATION], 0, $randomizer->getInt(1, 3));
 
 		foreach($actions as $position => $action) {
 
@@ -5576,8 +5582,9 @@ class FingerprintTest extends HarvestFixtureTest {
 			foreach($cTask as $eTask) {
 
 				if($randomizer->getInt(0, 3) > 0) {
-					$eTask['plannedUsers'] = [];
-					\series\TaskLib::updateUser(new \Collection([$eTask]), $this->getMember(), 'add');
+					// Par `update()` et non `updateUser()`, qui saute une intervention faite (décidé le 2026-12-18)
+					$eTask['plannedUsers'] = [$this->getMember()['id']];
+					\series\TaskLib::update($eTask, ['plannedUsers']);
 				}
 
 			}
@@ -6659,7 +6666,8 @@ class FingerprintTest extends HarvestFixtureTest {
 			'series' => new \series\Series(),
 			'cultivation' => new \series\Cultivation(),
 			'plant' => new \plant\Plant(),
-			'action' => $this->getAction(ACTION_TRAITEMENT),
+			// Pas un traitement : sans produit, dose ni surface, sa coche ouvre le panneau « Traitement fait » au lieu de cocher.
+			'action' => $this->getAction(ACTION_FERTILISATION),
 			'category' => $this->getCategoryCulture(),
 			'status' => \series\Task::TODO,
 			'plannedWeek' => \Clock::week(),
@@ -6970,9 +6978,9 @@ class FingerprintTest extends HarvestFixtureTest {
 
 		$nodes = iterator_to_array($container->childNodes);
 
-		// Le client refuse un fragment à plus d'une racine (`renderOuter()`, `renderAdjacentHTML()` dans
-		// `lime.js`) : il lève et n'insère rien. L'applicateur échoue donc là où l'écran casserait.
-		$this->assertTrue(count($nodes) <= 1, 'fragment à '.count($nodes).' racines, que le navigateur refuse : '.mb_substr($html, 0, 120));
+		// Le client ne remplace un nœud que par un seul autre (`renderOuter()` dans `lime.js`), sinon il lève et la suite
+		// de la réponse est perdue. L'écran suit la même règle pour ses insertions.
+		$this->assertTrue(count($nodes) <= 1, 'fragment à '.count($nodes).' racines : '.mb_substr($html, 0, 120));
 
 		return $nodes;
 
@@ -7080,13 +7088,13 @@ class FingerprintTest extends HarvestFixtureTest {
 	}
 
 	/**
-	 * La coche d'une carte de la semaine qui suit, puis sa décoche : l'intervention garde sa semaine, donc la
+	 * La coche d'une carte de la semaine en cours, puis sa décoche : l'intervention garde sa semaine, donc la
 	 * réponse ne porte que la carte et la tête (`TaskYearLib::CARD`), et, appliquée à l'écran d'avant, rend
 	 * l'écran d'un rechargement, filtre des catégories compris.
 	 */
 	public function testYearDoneTodo(): void {
 
-		$week = toWeek(\Clock::date().' + 7 DAYS');
+		$week = \Clock::week();
 
 		$eTask = $this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, $week);
 
@@ -7150,7 +7158,7 @@ class FingerprintTest extends HarvestFixtureTest {
 	 */
 	public function testYearHidden(): void {
 
-		$week = toWeek(\Clock::date().' + 7 DAYS');
+		$week = \Clock::week();
 
 		$eTask = $this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, $week);
 
@@ -7223,18 +7231,18 @@ class FingerprintTest extends HarvestFixtureTest {
 	}
 
 	/**
-	 * La séquence de la contre-recette : une intervention prévue dans une semaine lointaine,
-	 * qui porte du temps cette semaine. Le navigateur demande la semaine lointaine (jeton posé), le serveur
+	 * La séquence de la contre-recette : une intervention prévue cette semaine, qui porte du temps
+	 * dans une semaine lointaine passée. Le navigateur demande la semaine lointaine (jeton posé), le serveur
 	 * la lit, puis la coche part et revient depuis la carte de cette semaine avant la réponse du chargement.
 	 * Appliquée après la coche, cette réponse périmée ne doit rien poser : la semaine reste à charger, et son
 	 * prochain chargement la rend à jour.
 	 */
 	public function testYearLoadAfterGesture(): void {
 
-		$weekFar = toWeek(\Clock::date().' + 56 DAYS');
+		$weekFar = toWeek(\Clock::date().' - 56 DAYS');
 
-		$eTask = $this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, $weekFar);
-		$this->createTimesheet($eTask, 1.0, \Clock::date());
+		$eTask = $this->createTask($this->getCultivation(), ACTION_PLANTATION, \series\Task::TODO, \Clock::week());
+		$this->createTimesheet($eTask, 1.0, week_date_day($weekFar, 2));
 
 		[$document] = $this->renderTaskYear();
 
@@ -7269,19 +7277,20 @@ class FingerprintTest extends HarvestFixtureTest {
 	}
 
 	/**
-	 * Sous le masque, une intervention prévue la semaine prochaine qui porte du temps huit semaines plus tôt,
-	 * dans une semaine que la page ne charge pas. Cochée depuis la semaine prochaine, elle garde ses deux
+	 * Sous le masque, une intervention prévue cette semaine qui porte du temps huit semaines plus tôt,
+	 * dans une semaine que la page ne charge pas. Cochée depuis sa semaine, elle garde ses deux
 	 * semaines (`TaskYearLib::CARD`). La semaine du temps se charge ensuite, l'intervention cochée réémise
-	 * (`shown`) : la carte cochée y paraît, comme dans la colonne du geste. La décoche depuis la semaine
-	 * prochaine la retrouve alors, et la semaine du temps redevient celle d'un chargement neuf parti du même
+	 * (`shown`) : la carte cochée y paraît, comme dans la colonne du geste. La décoche depuis sa semaine
+	 * la retrouve alors, et la semaine du temps redevient celle d'un chargement neuf parti du même
 	 * écran.
 	 */
 	public function testYearLoadShownUnderMask(): void {
 
-		$weekNext = toWeek(\Clock::date().' + 7 DAYS');
+		// La coche ne fait rien dans le futur (`TaskLib::getDoneSql()`) : l'intervention est prévue cette semaine.
+		$weekNext = \Clock::week();
 		$weekTime = toWeek(\Clock::date().' - 56 DAYS');
 
-		if($this->assertTrue(week_year($weekTime) === week_year($weekNext), 'la semaine du temps n\'est pas de l\'année de la semaine prochaine, le cas ne se monte pas') === FALSE) {
+		if($this->assertTrue(week_year($weekTime) === week_year($weekNext), 'la semaine du temps n\'est pas de l\'année de la semaine en cours, le cas ne se monte pas') === FALSE) {
 			return;
 		}
 

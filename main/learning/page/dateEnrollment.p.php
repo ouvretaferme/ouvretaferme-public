@@ -8,35 +8,35 @@
  * qui est le droit d'écrire la formation.
  */
 /**
- * La réponse du pointage (lot L8e) : la ligne de la personne, la présence de la fiche, l'état des
- * envois et leurs disques (lot G196). La date est relue pour son compte de confirmées, et le résultat au quiz
- * de la seule ligne, qui en a une colonne dès l'ouverture. Sans leçon, l'état des attestations de
- * présence se relit sur toutes les places de la date, et l'envoi se redessine avec lui (lot L8f).
+ * Ce que redessine un pointage, rendu sur ce que lit la page entière (`DateEnrollmentLib::fillList()`). La
+ * date est relue pour ses comptes, et le quiz se lit sur toutes ses places, que le suivi compte.
  */
-$renderAttendance = function($data): void {
+$fillAttendance = function($data, \learning\Date $eDate): void {
 
-	$data->eDate = \learning\DateLib::getById($data->e['date']['id']);
+	$data->eDate = \learning\DateLib::getById($eDate['id']);
 	$data->eDate['eCommunity'] = $data->eDate['course']['community']->community();
 	$data->eDate['canWrite'] = $data->eDate->assertWrite();
 	$data->eDate['canReadSurvey'] = $data->eDate->canReadSurvey();
+	$data->eDate['diagnosticReadable'] = new \learning\Diagnostic(['community' => $data->eDate['course']['community']])->canManage();
+	$data->eDate['eLessonQuiz'] = \learning\LessonLib::getLastQuiz($data->eDate['course']);
 
 	\learning\DateEnrollmentLib::fillCounts(new Collection([$data->eDate]));
-	\learning\DateEnrollmentLib::fillAttendedByDate($data->eDate);
 
-	$cDateEnrollment = \learning\DateEnrollmentLib::getByDate($data->eDate);
-	\learning\DateEnrollmentLib::fillAttestationRecipients($data->eDate, $cDateEnrollment);
-	\learning\DateCertificateLib::fillMailed($data->eDate, $cDateEnrollment);
-	\learning\CommunityLib::fillRefunded($cDateEnrollment);
-	\learning\CommunityLib::fillPaidSale($cDateEnrollment);
-	\learning\ObjectiveAnswerLib::fillDate($data->eDate, $cDateEnrollment);
-	\learning\DateEnrollmentLib::fillPersonalColumns($data->eDate, $cDateEnrollment);
-
-	$data->eDateEnrollment = $cDateEnrollment->find(fn(\learning\DateEnrollment $e) => $e['id'] === $data->e['id'])->first();
+	$data->cDateEnrollment = \learning\DateEnrollmentLib::getByDate($data->eDate);
 
 	if($data->eDate->isQuizOpened()) {
-		$data->eDate['eLessonQuiz'] = \learning\LessonLib::getLastQuiz($data->eDate['course']);
-		\learning\ProgressLib::fillDateQuiz($data->eDate, new Collection([$data->eDateEnrollment]));
+		\learning\ProgressLib::fillDateQuiz($data->eDate, $data->cDateEnrollment);
 	}
+
+	\learning\DateEnrollmentLib::fillList($data->eDate, $data->cDateEnrollment);
+
+};
+
+$renderAttendance = function($data) use($fillAttendance): void {
+
+	$fillAttendance($data, $data->e['date']);
+
+	$data->eDateEnrollment = $data->cDateEnrollment->find(fn(\learning\DateEnrollment $e) => $e['id'] === $data->e['id'])->first();
 
 	throw new ViewAction($data, ':attendance');
 
@@ -90,8 +90,8 @@ new \learning\DateEnrollmentPage(function($data) {
 
 		if($data->e['date']->isComplete()) {
 
-			// Ouverte hors d'un panneau, `FailAction` n'aurait d'autre page que son texte brut : la fiche
-			// dit que la date est complète. En 302, car une place peut se libérer.
+			// Ouverte hors d'un panneau, la fiche dit que la date est complète et montre les autres. En 302, car
+			// une place peut se libérer.
 			if(Route::getRequestedWith() === 'http') {
 				throw new RedirectAction(\learning\CourseUi::url($data->e['date']['course']), httpStatus: 'HTTP/1.1 302 Found');
 			}
@@ -101,6 +101,7 @@ new \learning\DateEnrollmentPage(function($data) {
 		}
 
 		\learning\DateEnrollmentLib::fillForm($data->e);
+		\learning\CommunityLib::fillVatExcluded($data->e['date']['course']);
 
 		$data->status = \learning\DateEnrollmentLib::getStatusForNew($data->e['date'], $data->e['eStructureCommunity']->getCommunity('learningConfirm'));
 
@@ -114,6 +115,9 @@ new \learning\DateEnrollmentPage(function($data) {
 	 * Rendu seul, le panneau se rechargerait par une requête ajax, que sa lecture ne sait pas venue de la
 	 * page entière, et l'inscription envoyée lui ferait refuser la date : la page entière, qui poste son
 	 * origine, mène à la fiche de la formation.
+	 *
+	 * Le panneau demande ensuite le niveau de départ d'une formation qui a des objectifs, à la place du
+	 * formulaire envoyé (vue).
 	 */
 	->doCreate(function($data) {
 
@@ -121,10 +125,16 @@ new \learning\DateEnrollmentPage(function($data) {
 			throw new RedirectAction(\learning\CourseUi::url($data->e['date']['course']).'?success=learning\\DateEnrollment::'.$data->e['status'], httpStatus: 'HTTP/1.1 302 Found');
 		}
 
+		if($data->e->acceptLevel()) {
+			throw new ViewAction($data);
+		}
+
 		throw new ReloadAction('learning', 'DateEnrollment::'.$data->e['status']);
 
 	})
 	->write('doCancel', function($data) {
+
+		\learning\CommunityLib::fillPaidSale(new Collection([$data->e]));
 
 		// La ligne annulée depuis un autre onglet se dit, au lieu de l'erreur que rendrait `validate:`.
 		$data->e->validate('acceptCancelMine', onFail: fn() => throw new FailAction('learning\DateEnrollment::changed'));
@@ -236,25 +246,55 @@ new \learning\DateEnrollmentPage(function($data) {
 
 	}, validate: ['canManage', 'acceptGiveSeat'])
 	/**
-	 * Le pointage d'une date finie : ni `acceptCancel()` ni `acceptUpdate()`, fermés sur une date
-	 * passée, mais `acceptAttend()`. Il est à l'encadrement de la date (`canAttend()`), pas seulement
-	 * à qui écrit la formation.
+	 * Le pointage est à l'encadrement de la date (`canAttend()`), pas seulement à qui écrit la formation.
+	 * L'état se juge sous le verrou du Lib : une ligne annulée ou une date reportée pendant que la page
+	 * était ouverte reçoit sa phrase.
 	 */
 	->write('doAttend', function($data) use($renderAttendance) {
 
+		$fw = new FailWatch();
+
 		\learning\DateEnrollmentLib::attend($data->e);
+
+		$fw->validate();
 
 		$renderAttendance($data);
 
-	}, validate: ['canAttend', 'acceptAttend'])
+	}, validate: ['canAttend'])
 	->write('doUnattend', function($data) use($renderAttendance) {
+
+		$fw = new FailWatch();
 
 		\learning\DateEnrollmentLib::unattend($data->e);
 
+		$fw->validate();
+
 		$renderAttendance($data);
 
-	}, validate: ['canAttend', 'acceptAttend'])
+	}, validate: ['canAttend'])
 	->quick(['attendedMinutes'], action: $renderAttendance, validate: ['canAttend', 'acceptAttendedMinutes']);
+
+/**
+ * « Tous présents », sous le droit de pointer une personne : `id` est celui de la date.
+ */
+new \learning\DatePage(function($data) {
+
+		\user\ConnectionLib::checkLogged();
+
+	})
+	->write('doAttendAll', function($data) use($fillAttendance) {
+
+		$fw = new FailWatch();
+
+		\learning\DateLib::attendAll($data->e);
+
+		$fw->validate();
+
+		$fillAttendance($data, $data->e);
+
+		throw new ViewAction($data, ':attendanceAll');
+
+	}, validate: ['canRun']);
 
 /**
  * Le niveau de départ d'un membre, rattrapé ou repris depuis la fiche jusqu'au début de la date
@@ -272,6 +312,10 @@ new \learning\DateEnrollmentPage(function($data) {
 	->read('updateLevel', fn($data) => throw new ViewAction($data), validate: ['canLevel', 'acceptLevel'])
 	->write('doLevel', function($data) {
 
+		// Jugé avant `build()` : une date commencée ou une ligne annulée depuis l'ouverture du panneau n'a
+		// plus d'objectif à lire, et la saisie passerait pour un envoi sans aucun niveau.
+		$data->e->validate('acceptLevel', onFail: fn() => throw new FailAction('learning\DateEnrollment::levels.closed'));
+
 		$fw = new FailWatch();
 
 		$data->e->build(['levels'], $_POST);
@@ -288,7 +332,7 @@ new \learning\DateEnrollmentPage(function($data) {
 
 		throw new ReloadAction('learning', 'DateEnrollment::levels');
 
-	}, validate: ['canLevel', 'acceptLevel']);
+	}, validate: ['canLevel']);
 
 /**
  * L'attestation de présence d'une formation sans leçon (lot L8f), au compte de la place depuis la
@@ -306,6 +350,13 @@ new \learning\DateEnrollmentPage(function($data) {
 	})
 	->read('/formation/date/inscription/{id}/attestation', function($data) {
 
+		// La personne inscrite s'adresse à l'organisateur. Qui ouvre l'attestation d'une autre est l'organisateur.
+		$data->e->validate('acceptPresenceAttestation', onFail: fn() => throw new FailAction(
+			$data->e['user']->isOnline() ?
+				'learning\DateEnrollment::attestationUnavailable' :
+				'learning\DateEnrollment::attestationUnavailableOther'
+		));
+
 		$content = \main\PdfLib::build('/learning/pdf:presence?id='.$data->e['id'], footer: \main\PdfUi::getPagingFooter());
 
 		if($content === NULL) {
@@ -314,7 +365,7 @@ new \learning\DateEnrollmentPage(function($data) {
 
 		throw new PdfAction($content, \learning\AttestationUi::getPresenceFilename($data->e));
 
-	}, validate: ['canRead', 'acceptPresenceAttestation']);
+	}, validate: ['canRead']);
 
 /**
  * La date d'arrivée d'un déplacement, postée par le panneau : une autre date de la même formation,
@@ -387,12 +438,48 @@ new \learning\DateEnrollmentPage(function($data) {
 		\learning\CommunityLib::fillRefunded(new Collection([$data->e]));
 		\learning\CommunityLib::fillPaidSale(new Collection([$data->e]));
 
+		// Tous les diagnostics de la personne pour le réseau, un onglet chacun : l'équipe y lit celui que
+		// l'inscription garde et rattache un autre.
+		$data->e['cDiagnostic'] = \learning\DiagnosticLib::getByEnrollment($data->e);
+
+		foreach($data->e['cDiagnostic'] as $eDiagnostic) {
+			\learning\DiagnosticLib::fill($eDiagnostic);
+		}
+
 		if($data->e['diagnostic']->notEmpty()) {
 			$data->e['diagnostic'] = \learning\DiagnosticLib::getById($data->e['diagnostic']);
 			\learning\DiagnosticLib::fill($data->e['diagnostic']);
 		}
 
+		\learning\ObjectiveAnswerLib::fillDate($data->e['date'], new Collection([$data->e]));
+
+		if($data->e['date']->isQuizOpened()) {
+			$data->e['date']['eLessonQuiz'] = \learning\LessonLib::getLastQuiz($data->e['date']['course']);
+			\learning\ProgressLib::fillDateQuiz($data->e['date'], new Collection([$data->e]));
+		}
+
+		if($data->e['date']->acceptClosing()) {
+			\learning\DateCertificateLib::fillMailedByEnrollment($data->e);
+		}
+
 		throw new ViewAction($data);
+
+	}, validate: ['canManage', 'acceptManage'])
+	/**
+	 * L'équipe rattache à l'inscription un autre diagnostic de la personne pour le réseau
+	 * (`DateEnrollment::diagnostic.attach`) : la liste des inscrits et la fiche lisent alors celui-là.
+	 */
+	->write('doAttachDiagnostic', function($data) {
+
+		$fw = new FailWatch();
+
+		$data->e->build(['diagnostic'], $_POST);
+
+		$fw->validate();
+
+		\learning\DateEnrollmentLib::update($data->e, ['diagnostic']);
+
+		throw new ReloadAction('learning', 'DateEnrollment::diagnosticAttached');
 
 	}, validate: ['canManage', 'acceptManage'])
 	/**
@@ -408,6 +495,10 @@ new \learning\DateEnrollmentPage(function($data) {
 
 	}, validate: ['canManage', 'acceptUpdatePersonal'])
 	->write('doUpdatePersonal', function($data) {
+
+		// L'état de l'inscription ne se juge que dans `updatePersonal()`, sous verrou, qui le dit : jugé ici,
+		// il rendrait une page introuvable à qui a ouvert le panneau avant le geste d'un autre.
+		$data->e['date']->validate('acceptWrite');
 
 		$fw = new FailWatch();
 
@@ -433,7 +524,7 @@ new \learning\DateEnrollmentPage(function($data) {
 
 		throw new ReloadAction('learning', 'DateEnrollment::personalUpdated');
 
-	}, validate: ['canManage', 'acceptUpdatePersonal'])
+	}, validate: ['canManage'])
 	->read('updateVivea', function($data) {
 
 		// La page entière seule poste l'origine : le panneau recharge l'écran qu'il recouvre.
@@ -526,6 +617,9 @@ new \learning\DateEnrollmentPage(function($data) {
 		throw new ReloadAction('learning', 'DateEnrollment::paymentMailed');
 
 	}, validate: ['canManage', 'acceptMailPayment'])
+	/**
+	 * Le délai entre deux demandes ne se juge que dans `mailAttestation()`, à l'écriture, qui le dit.
+	 */
 	->write('doMailAttestation', function($data) {
 
 		$fw = new FailWatch();
@@ -541,7 +635,7 @@ new \learning\DateEnrollmentPage(function($data) {
 
 		throw new ReloadAction('learning', 'DateEnrollment::attestationAsked');
 
-	}, validate: ['canManage', 'acceptMailAttestation'])
+	}, validate: ['canManage', 'acceptViveaAttestation'])
 	->read('move', function($data) {
 
 		// Une vente réglée sans règlement reçu sur la ligne, ou remboursée, ne se lit pas dans
@@ -631,6 +725,7 @@ new \learning\DateEnrollmentPage(function($data) {
 
 		$data->mail = \learning\DateEnrollmentLib::getExampleMail($data->e['date'], \learning\DateEnrollment::CUSTOMIZE_ADDED);
 		$data->e['memberPick'] = \learning\DateEnrollmentLib::acceptMemberPick($data->e['date']);
+		$data->e['memberFree'] = ($data->e['memberPick'] and \learning\DateEnrollmentLib::hasMemberFree($data->e['date']));
 
 		throw new ViewAction($data);
 
@@ -697,12 +792,7 @@ new Page(function($data) {
 		// Le bouton d'ouverture juge le nombre de confirmées, le résultat au quiz le rapporte au même
 		// nombre : la liste et l'export les lisent tous deux.
 		\learning\DateEnrollmentLib::fillCounts(new Collection([$data->eDate]));
-		\learning\DateEnrollmentLib::fillLinkRecipients(new Collection([$data->eDate]));
-		\learning\VisioLib::fillZoomMeeting(new Collection([$data->eDate]));
 		$data->eDate['eLessonQuiz'] = \learning\LessonLib::getLastQuiz($data->eCourse);
-
-		// Le bouton d'envoi du questionnaire juge qu'il a au moins une question à poser.
-		$data->eDate['surveyQuestions'] = $data->eDate->isSurveyMailed() ? 0 : \learning\EnrollmentQuestionLib::getSurveyByCourse($data->eCourse)->count();
 
 		if($data->eDate->isQuizOpened()) {
 			\learning\ProgressLib::fillDateQuiz($data->eDate, $data->cDateEnrollment);
@@ -711,23 +801,20 @@ new Page(function($data) {
 	})
 	->get('/formation/date/{id}', function($data) {
 
-		$data->origin = GET('origin', \learning\CourseUi::ORIGINS, '');
-
-		\learning\DateEnrollmentLib::fillAttendedByDate($data->eDate);
-		\learning\DateEnrollmentLib::fillAttestationRecipients($data->eDate, $data->cDateEnrollment);
-		\learning\DateCertificateLib::fillMailed($data->eDate, $data->cDateEnrollment);
+		\learning\DateEnrollmentLib::fillList($data->eDate, $data->cDateEnrollment);
 
 		$data->cDateSheet = \learning\DateSheetLib::getByDate($data->eDate);
 		$data->eDate['sheets'] = $data->cDateSheet->count();
 
-		\learning\DateEnrollmentLib::fillLosesLessons($data->eCourse, $data->cDateEnrollment);
-		\learning\ObjectiveAnswerLib::fillDate($data->eDate, $data->cDateEnrollment);
-		\learning\DateEnrollmentLib::fillPersonalColumns($data->eDate, $data->cDateEnrollment);
-		\learning\CommunityLib::fillRefunded($data->cDateEnrollment);
-		\learning\CommunityLib::fillPaidSale($data->cDateEnrollment);
+		// L'émargement électronique : la demi-journée demandée, sinon celle qui est ouverte ou la prochaine.
+		$data->signingSlot = $data->eDate->acceptSigning() ? \learning\DateSignatureLib::getRequestedKey($data->eDate['slots'], GET('slot', '?string')) : NULL;
 
 		$data->eStructure = \structure\StructureLib::getById($data->eCourse['community']);
 		$data->eDate['eCommunity'] = \structure\CommunityLib::getByStructure($data->eStructure);
+
+		// La fiche d'un diagnostic reste à l'équipe des formations du réseau (`Diagnostic::canManage()`) : un
+		// encadrant voit le résultat sans l'ouvrir.
+		$data->eDate['diagnosticReadable'] = new \learning\Diagnostic(['community' => $data->eStructure])->canManage();
 
 		// L'adresse d'inscription que l'état vide propose de copier, seulement si elle inscrit : fermée
 		// (lot annuaire), elle mène au site de l'organisme, qui a sa propre adresse.
@@ -741,7 +828,7 @@ new Page(function($data) {
 
 	})
 	// L'ancienne adresse de la page, que gardent des favoris et des e-mails déjà partis.
-	->get('/formation/date/{id}/inscrits', fn($data) => throw new PermanentRedirectAction(\learning\DateEnrollmentUi::urlList($data->eDate, GET('origin', \learning\CourseUi::ORIGINS, ''))))
+	->get('/formation/date/{id}/inscrits', fn($data) => throw new PermanentRedirectAction(\learning\DateEnrollmentUi::urlList($data->eDate)))
 	/**
 	 * La feuille d'émargement (lot L8e), rendue par l'adresse signée de `pdf:sheet`, que le navigateur
 	 * sans tête lit sans compte connecté : le droit est jugé par la Page, l'état ici.
@@ -749,7 +836,7 @@ new Page(function($data) {
 	->get('/formation/date/{id}/emargement', function($data) {
 
 		if($data->eDate->acceptSheet() === FALSE) {
-			throw new NotAllowedAction();
+			throw new FailAction('learning\Date::sheetUnavailable');
 		}
 
 		$content = \main\PdfLib::build('/learning/pdf:sheet?id='.$data->eDate['id'], footer: \main\PdfUi::getPagingFooter());
@@ -758,7 +845,43 @@ new Page(function($data) {
 			throw new NotExistsAction();
 		}
 
+		// Le téléchargement de la feuille signée entre au journal de l'émargement, que l'art. 14 des
+		// conditions de VIVEA veut complet.
+		if($data->eDate->isSigningElectronic()) {
+			\learning\DateSignatureLib::logExport($data->eDate, 'pdf');
+		}
+
 		throw new PdfAction($content, \learning\SheetUi::getFilename($data->eDate));
+
+	})
+	/**
+	 * Le journal de l'émargement électronique d'une date close, en CSV pour un tableur : point-virgule et
+	 * BOM, que le tableur attend pour lire l'UTF-8. Même état que la feuille signée, dont le pied imprime
+	 * l'empreinte de la dernière ligne du journal, mais l'encadrant n'a que la feuille : le journal porte
+	 * l'adresse IP et l'appareil de chaque inscrit, et reste à qui écrit la formation, comme l'export
+	 * (décidé le 2026-12-23). Son téléchargement entre au journal avant la lecture, et le fichier le contient.
+	 */
+	->get('/formation/date/{id}/journal', function($data) {
+
+		if($data->eDate->canWrite() === FALSE) {
+			throw new NotAllowedAction();
+		}
+
+		if(
+			$data->eDate->acceptSheet() === FALSE or
+			$data->eDate->isSigningElectronic() === FALSE
+		) {
+			throw new FailAction('learning\Date::signingJournalUnavailable');
+		}
+
+		\learning\DateSignatureLib::logExport($data->eDate, 'csv');
+
+		$cDateSigningLog = \learning\DateSigningLogLib::getByDate($data->eDate);
+		$cDateEnrollment = \learning\DateEnrollmentLib::getSheetByDate($data->eDate);
+
+		$csv = "\xEF\xBB\xBF".\util\CsvLib::toCsv(new \learning\DateSigningLogUi()->getExport($cDateSigningLog, $cDateEnrollment));
+
+		throw new DataAction($csv, 'text/csv; charset=utf-8', 'journal-emargement-'.$data->eDate['id'].'.csv');
 
 	})
 	/**

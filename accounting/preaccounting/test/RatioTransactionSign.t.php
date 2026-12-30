@@ -153,11 +153,10 @@ class RatioTransactionSignTest extends \Test {
 	}
 
 	/**
-	 * La TVA déjà portée par les acomptes (compte 44587) se répartit entre les taux au prorata de leur TTC sur la base du
-	 * document, son montant ou, en trop-perçu, son réglé. Avoir de -20,00 € TTC à 20 % (-3,33 € de TVA) remboursé
-	 * -5,00 €, le quart, avec 1,00 € de TVA d'acompte : la base reste -20,00 €, le taux porte -3,33 + 1,00 = -2,33 € de
-	 * TVA, et le remboursement -2,33 / 4 = -0,5825, soit -0,58 €. Prendre le réglé pour base, comme un document positif
-	 * en trop-perçu, compterait l'acompte quatre fois.
+	 * La TVA déjà portée par les acomptes (compte 44587) se retire au taux que l'acompte portait, sur la base du
+	 * document et non sur son réglé. Avoir de -20,00 € TTC à 20 % (-3,33 € de TVA) remboursé -5,00 €, le quart, avec
+	 * 1,00 € de TVA d'acompte à 20 % : le taux porte -3,33 + 1,00 = -2,33 € de TVA, et le remboursement
+	 * -2,33 / 4 = -0,5825, soit -0,58 €.
 	 */
 	public function testCreditNoteDepositVatOnItsAmount(): void {
 
@@ -173,12 +172,54 @@ class RatioTransactionSignTest extends \Test {
 		$itemDeposit = [
 			FecLib::FEC_COLUMN_ACCOUNT_LABEL => \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS,
 			FecLib::FEC_COLUMN_DEVISE_AMOUNT => 1.00,
+			FecLib::EXTRA_FEC_COLUMN_VAT_RATE => 20.0,
 		];
 
 		$ratiosByVat = new RatioTransactionLib($eSale, cPayment: new \Collection([$ePayment]), itemsDeposit: [$itemDeposit])->getByVat();
 
 		$this->assertEquals(-5.00, round($ratiosByVat['20']['splitByPayments'][10]['amountIncludingVat'], 2), 'avoir avec acompte, TTC');
 		$this->assertEquals(-0.58, round($ratiosByVat['20']['splitByPayments'][10]['vat'], 2), 'avoir avec acompte, TVA sur la base de l\'avoir');
+
+	}
+
+	/**
+	 * Avoir émis passé par la plateforme, de 120,00 € TTC à 20 % en positif, dont 60,00 € ont été repris d'un acompte avec
+	 * 10,00 € de TVA : il reste 10,00 € de TVA pour un net de -60,00 €. Un remboursement de -30,00 €, la moitié du net, en
+	 * reprend 5,00 €, au signe des totaux.
+	 */
+	public function testElectronicCreditNoteDepositVatOnItsNet(): void {
+
+		$eInvoicing = new \invoicing\Invoicing([
+			'id' => 1,
+			'type' => 381,
+			'direction' => \invoicing\Invoicing::OUT,
+			'date' => \Clock::date(),
+			'deposits' => [2],
+			'priceIncludingVat' => 120.00,
+			'priceExcludingVat' => 100.00,
+			'netPriceIncludingVat' => -60.00,
+			'paymentAmount' => -30.00,
+			'vatByRate' => [['vatRate' => 20.0, 'amount' => 100.00, 'vat' => 20.00]],
+			'cLine' => new \Collection(),
+		]);
+
+		$ePayment = new \payment\Payment([
+			'id' => 10,
+			'amountIncludingVat' => -30.00,
+			'status' => \payment\Payment::PAID,
+			'method' => new \payment\Method(),
+		]);
+
+		$itemDeposit = [
+			FecLib::FEC_COLUMN_ACCOUNT_LABEL => \account\AccountSetting::VAT_TO_REGULATE_DEPOSIT_CLASS,
+			FecLib::FEC_COLUMN_DEVISE_AMOUNT => -10.00,
+			FecLib::EXTRA_FEC_COLUMN_VAT_RATE => 20.0,
+		];
+
+		$ratiosByVat = new RatioTransactionLib($eInvoicing, cPayment: new \Collection([$ePayment]), itemsDeposit: [$itemDeposit])->getByVat();
+
+		$this->assertEquals(30.00, round($ratiosByVat['20']['splitByPayments'][10]['amountIncludingVat'], 2), 'le remboursement, TTC');
+		$this->assertEquals(5.00, round($ratiosByVat['20']['splitByPayments'][10]['vat'], 2), 'sa part de la TVA nette de l\'acompte');
 
 	}
 

@@ -105,6 +105,10 @@ abstract class StallFixtureTest extends \catalog\CatalogFixtureTest {
 	/** Un panier aux particuliers, sans espèce ni unité, comme le décor de `Composition.t.php`. */
 	protected function createComposition(string $name, float $price): \product\Product {
 
+		// Avant le panier, qui allume une fonctionnalité de la structure, que les autres tests écrivent après ces lignes :
+		// dans l'ordre inverse, deux tests s'interbloquent.
+		\structure\FixtureLib::lockRegimeRows($this->eStructure);
+
 		return $this->createProduct($name, [
 			'profile' => \product\Product::BASKET,
 			'compositionVisibility' => \product\Product::PRIVATE,

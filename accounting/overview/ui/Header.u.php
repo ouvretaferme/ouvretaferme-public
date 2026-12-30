@@ -6,7 +6,7 @@ Class HeaderUi {
 	public static function getOverviewName(\financialYear\FinancialYear $eFinancialYear): string {
 		return $eFinancialYear->isCashReceipts() ?
 			s("Synthèse de {value}", $eFinancialYear->getLabel()) :
-			s("Synthèse de l'exercice {value}", $eFinancialYear->getLabel());
+			s("Synthèse de l'exercice {value}", \financialYear\FinancialYearUi::getUnbreakableLabel($eFinancialYear));
 	}
 
 	public function getTitle(\structure\Structure $eStructure, string $selectedView, \financialYear\Document $eDocument = new \financialYear\Document(), ?bool $hasData = NULL, \financialYear\FinancialYear $eFinancialYearComparison = new \financialYear\FinancialYear(), bool $hasTabs = FALSE, string $search = ''): string {

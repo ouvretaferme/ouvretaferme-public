@@ -22,13 +22,10 @@ Class FecPdfLib {
 
 				try {
 
-					$file = tempnam('/tmp', 'pdf-').'.pdf';
-
 					$url = \Lime::signRemote('accounting', $url);
 
 					$arguments = [
 						'url' => $url,
-						'destination' => $file,
 					];
 
 					if($footer !== NULL) {
@@ -42,13 +39,7 @@ Class FecPdfLib {
 						$arguments['landscape'] = '1';
 					}
 
-					\main\PdfLib::execute($arguments);
-
-					$content = file_get_contents($file);
-
-					unlink($file);
-
-					return $content;
+					return \main\PdfLib::render($arguments);
 
 				} finally {
 					\Cache::redis()->delete($lock);

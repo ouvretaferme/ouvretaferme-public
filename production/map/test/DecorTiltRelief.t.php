@@ -340,7 +340,7 @@ class DecorTiltReliefTest extends \Test {
 				// Les emprises n\'existent que sur la feuille de pose (`attach()`) : chaque élément se refait avec elles
 				const padded = decor => {
 					const material = () => new THREE.MeshBasicMaterial();
-					decor.pads = { allowed: material(), refused: material(), allowedLine: material(), refusedLine: material(), casing: material() };
+					decor.pads = { allowed: material(), refused: material(), allowedLine: material(), refusedLine: material() };
 					decor.elements.forEach(e => decor.build(e));
 					return decor;
 				};

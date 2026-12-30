@@ -390,9 +390,9 @@ abstract class UpgradeLib {
 
 	/**
 	 * Les scripts de la suite qui attendent une étape que la dernière mise en production a retenue : ceux dont la
-	 * ligne `Avant :` ou `Après :` de leur `.md` nomme le fichier de l'étape, ou, de proche en proche, un script qui
-	 * l'attend déjà, par la règle que l'exécutant applique aussi (`MigrationFormatLib::getAwaiting()`). Chacun avec le fichier
-	 * retenu dont il dépend. Vide sans étape retenue.
+	 * ligne `Avant :` ou `Après :` de leur `.md` nomme le fichier de l'étape, ou, de proche en proche, un fichier de
+	 * `migration/`, à script ou non, qui l'attend déjà, par la règle que l'exécutant applique aussi
+	 * (`MigrationFormatLib::getAwaiting()`). Chacun avec le fichier retenu dont il dépend. Vide sans étape retenue.
 	 *
 	 * @param array<string, UpgradeLib> $scripts
 	 * @param list<string> $retained les fichiers des étapes retenues
@@ -400,10 +400,14 @@ abstract class UpgradeLib {
 	 */
 	public static function getAwaiting(array $scripts, array $retained, string $directory = LIME_DIRECTORY): array {
 
-		return MigrationFormatLib::getAwaiting($retained, array_keys($scripts), function(string $name) use($directory): ?string {
+		$files = array_map(fn(string $file) => basename($file, '.md'), glob($directory.'/migration/*.md'));
+
+		$awaiting = MigrationFormatLib::getAwaiting($retained, [...array_keys($scripts), ...$files], function(string $name) use($directory): ?string {
 			$file = $directory.'/migration/'.$name.'.md';
 			return is_file($file) ? MigrationFormatLib::getOrderLines(file_get_contents($file)) : NULL;
 		});
+
+		return array_intersect_key($awaiting, $scripts);
 
 	}
 
@@ -535,6 +539,9 @@ abstract class UpgradeLib {
 			if($script->check() === FALSE) {
 				throw new \Exception($name.' has run but check() still returns FALSE');
 			}
+
+			// Lue par l'exécutant de mise en production : un échec d'après cette ligne n'est plus celui du script
+			echo $name.' : JOUEE'."\n";
 
 			\migration\HistoryLib::writeConstat($server, $name, 0, \migration\History::PLAYED, self::getBlob($script));
 

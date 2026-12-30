@@ -41,6 +41,12 @@ class WritingLib {
 	const ABSENCE_METHOD = 'method';
 	const ABSENCE_OPEN_INVOICE = 'open-invoice';
 
+	// Les valeurs lues que reprend la ligne qu'écrit un rapprochement au livre (`getAtOnce()`). Une valeur incertaine
+	// n'est pas enregistrée (proof.yml, `doubted`) : le montant, la TVA et le tiers font la ligne, d'où viennent aussi
+	// son compte et sa trame ; la date, le net à payer et l'échéance font la proposition elle-même, qui les compare à
+	// l'opération. Le SIREN et le numéro de TVA ne servent qu'à reconnaître le tiers, que la première couvre
+	const DOUBTED_AT_ONCE = [Proof::AMOUNT, Proof::VAT, Proof::THIRD_PARTY, Proof::DATE, Proof::AMOUNT_DUE, Proof::INSTALLMENTS];
+
 	// La devise de la comptabilité, celle des écritures
 	const CURRENCY = 'EUR';
 
@@ -60,18 +66,56 @@ class WritingLib {
 			return NULL;
 		}
 
-		$cProof = Proof::model()
-			->select(self::getProofSelection())
-			->whereId('IN', new CashflowModel()->select('proof')->whereCashflow($eCashflow)->getSql())
-			->sort(['id' => SORT_ASC])
+		return self::prepare(self::getProofsByCashflows([$eCashflow['id']])[$eCashflow['id']] ?? new \Collection(), $amount, self::getOperationType($eCashflow), $used, FALSE, $eFinancialYear);
+
+	}
+
+	/**
+	 * Les justificatifs rattachés à ces opérations bancaires, tels que l'attribution les reprend.
+	 *
+	 * @return array<int, \Collection> les justificatifs, par id d'opération
+	 */
+	public static function getProofsByCashflows(array $cashflows): array {
+
+		if($cashflows === []) {
+			return [];
+		}
+
+		$cProofCashflow = Cashflow::model()
+			->select(['proof', 'cashflow'])
+			->whereCashflow('IN', $cashflows)
 			->getCollection();
 
-		$type = match($eCashflow['type']) {
+		$cProof = Proof::model()
+			->select(self::getProofSelection())
+			->whereId('IN', $cProofCashflow->getColumnCollection('proof')->getIds())
+			->sort(['id' => SORT_ASC])
+			->getCollection(index: 'id');
+
+		self::applyReversed($cProof);
+
+		$proofs = [];
+
+		foreach($cProof as $eProof) {
+
+			foreach($cProofCashflow->find(fn(Cashflow $eProofCashflow) => $eProofCashflow['proof']->is($eProof)) as $eProofCashflow) {
+				$proofs[$eProofCashflow['cashflow']['id']] ??= new \Collection();
+				$proofs[$eProofCashflow['cashflow']['id']][$eProof['id']] = $eProof;
+			}
+
+		}
+
+		return $proofs;
+
+	}
+
+	/** Le sens des écritures d'une opération bancaire. */
+	private static function getOperationType(\bank\Cashflow $eCashflow): string {
+
+		return match($eCashflow['type']) {
 			\bank\Cashflow::DEBIT => \journal\Operation::DEBIT,
 			\bank\Cashflow::CREDIT => \journal\Operation::CREDIT,
 		};
-
-		return self::prepare($cProof, $amount, $type, $used, FALSE, $eFinancialYear);
 
 	}
 
@@ -83,6 +127,8 @@ class WritingLib {
 			->select(self::getProofSelection())
 			->whereId('IN', new CashModel()->select('proof')->whereCash($eCash)->getSql())
 			->getCollection();
+
+		self::applyReversed($cProof);
 
 		// Un échéancier porte une écriture par échéance déjà écrite, et rien ne dit laquelle : la ligne de caisse
 		// se prépare donc comme une échéance qui attend encore. Une ligne qui doublerait une échéance écrite se
@@ -228,10 +274,14 @@ class WritingLib {
 	 * comme celui de la lecture, puisqu'il n'a pas été choisi sur la fiche. Un tiers que le SIREN ou le
 	 * numéro de TVA de la pièce contredit ne s'écrit pas (`MatchLib::isThirdPartyContradicted()`) : la
 	 * fiche signale le désaccord (`getThirdPartiesByCashflow()`).
+	 *
+	 * Un groupe constaté par la clôture ou extourné par l'ouverture ne donne pas son tiers
+	 * (`withoutClosingGroups()`) : les pièces sans fournisseur n'y laissent aucun tiers, et le seul qu'il nomme
+	 * est alors celui d'une autre pièce.
 	 */
 	public static function updateMissingThirdParty(Proof $eProof, array $hashes): void {
 
-		$cThirdParty = self::getThirdPartiesByHashes($hashes);
+		$cThirdParty = self::getThirdPartiesByHashes(self::withoutClosingGroups($hashes));
 
 		if($cThirdParty->count() !== 1) {
 			return;
@@ -312,8 +362,18 @@ class WritingLib {
 	 * clôture.
 	 */
 	public static function updateMissingDocumentByProof(Proof $eProof): void {
+		self::updateMissingDocument($eProof, self::getHashesByProof($eProof));
+	}
 
-		$hashes = array_merge(
+	/**
+	 * Les groupes d'écritures que le justificatif atteint : celui qui lui est rattaché, ceux de ses opérations
+	 * bancaires et ceux de ses lignes de caisse.
+	 *
+	 * @return list<string>
+	 */
+	private static function getHashesByProof(Proof $eProof): array {
+
+		return array_values(array_unique(array_merge(
 			Operation::model()
 				->whereProof($eProof)
 				->getColumn('hash'),
@@ -328,20 +388,189 @@ class WritingLib {
 				->whereAccountingHash('!=', NULL)
 				->whereId('IN', new CashModel()->select('cash')->whereProof($eProof)->getSql())
 				->getColumn('accountingHash')
-		);
-
-		self::updateMissingDocument($eProof, array_values(array_unique($hashes)));
+		)));
 
 	}
 
-	public static function getProof(int $id): Proof {
+	/**
+	 * Les groupes d'écritures sans ceux que la clôture constate (dettes et créances, charges et produits constatés
+	 * d'avance) ni ceux que l'ouverture extourne : ils réunissent plusieurs pièces, et ne disent rien d'une seule.
+	 *
+	 * @return list<string>
+	 */
+	private static function withoutClosingGroups(array $hashes): array {
 
-		return Proof::model()
-			->select(self::getProofSelection() + [
-				'attached' => ProofLib::getAttachedSql(),
+		return array_values(array_filter($hashes, fn(string $hash) => in_array(mb_substr($hash, -1), [
+			\journal\JournalSetting::HASH_LETTER_ACCRUAL,
+			\journal\JournalSetting::HASH_LETTER_DEFERRAL,
+			\journal\JournalSetting::HASH_LETTER_RETAINED,
+		], TRUE) === FALSE));
+
+	}
+
+	/**
+	 * `$forUpdate`, dans la transaction d'une saisie et en première lecture : la ligne du justificatif se verrouille
+	 * avant d'être lue, si bien que deux saisies de la même pièce (le lot et la fiche, ou deux onglets) s'attendent,
+	 * et que la seconde voit ce que la première a écrit (`written`, `attached`). La lecture qui suit le verrou reste
+	 * simple : sous `FOR UPDATE`, les sous-requêtes de `attached` liraient l'instantané pris avant l'attente.
+	 *
+	 * Ni `written` ni `attached` ne comptent une constatation contre-passée (`getHashesReversed()`).
+	 */
+	public static function getProof(int $id, bool $forUpdate = FALSE): Proof {
+
+		if($forUpdate) {
+			Proof::model()
+				->select('id')
+				->whereId($id)
+				->getForUpdate();
+		}
+
+		$read = fn(array $hashesExcluded): Proof => Proof::model()
+			->select(self::getProofSelection($hashesExcluded) + [
+				'attached' => ProofLib::getAttachedSql(hashesExcluded: $hashesExcluded),
 			])
 			->whereId($id)
 			->get();
+
+		$eProof = $read([]);
+
+		if($eProof->empty() or $eProof['written'] === FALSE) {
+			return $eProof;
+		}
+
+		$hashesReversed = self::getHashesReversed($eProof);
+
+		return ($hashesReversed === []) ? $eProof : $read($hashesReversed);
+
+	}
+
+	/**
+	 * Les groupes où la clôture d'un exercice a constaté la dette du justificatif, et que l'ouverture du suivant a
+	 * contre-passés pour lui. La charge reste à l'exercice clos : dans le suivant, l'extourne et la saisie du paiement
+	 * s'annulent. Le justificatif garde son rattachement à ces groupes, qui ne disent plus que son paiement est écrit.
+	 *
+	 * L'extourne se reconnaît à son groupe, comme à la clôture (`ClosingAccrualLib::getAccrualsBefore()`) : elle manque
+	 * avant l'ouverture, et quand le journal des constatations y a été décoché. De la trésorerie à l'engagement, elle ne
+	 * porte que les pièces au 408, une dette au 401 attendant son règlement (`OpeningLib::getAccrualManualIds()`). Un
+	 * exercice rouvert reçoit encore des écritures : la charge pourrait s'y compter deux fois, et sa constatation compte
+	 * jusqu'à ce qu'il soit clos de nouveau.
+	 *
+	 * @return list<string>
+	 */
+	private static function getHashesReversed(Proof $eProof): array {
+
+		$hashes = Operation::model()
+			->whereProof($eProof)
+			->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_ACCRUAL)
+			->getColumn('hash');
+
+		if($hashes === []) {
+			return [];
+		}
+
+		$cFinancialYear = \financialYear\FinancialYearLib::getAll();
+		$hashesReversed = [];
+
+		foreach(array_unique($hashes) as $hash) {
+
+			$cOperation = \journal\Operation::model()
+				->select(['id', 'hash', 'document', 'accountLabel', 'type', 'amount', 'thirdParty', 'financialYear'])
+				->whereHash($hash)
+				->getCollection();
+
+			if($cOperation->empty()) {
+				continue;
+			}
+
+			$eFinancialYear = $cFinancialYear[$cOperation->first()['financialYear']['id']];
+			$startDate = date('Y-m-d', strtotime($eFinancialYear['endDate'].' + 1 day'));
+			$eFinancialYearNext = $cFinancialYear->find(fn(\financialYear\FinancialYear $e) => $e['startDate'] === $startDate, limit: 1, default: new \financialYear\FinancialYear());
+
+			if($eFinancialYear->isClosed() === FALSE or $eFinancialYearNext->empty()) {
+				continue;
+			}
+
+			$hasReversal = \journal\Operation::model()
+				->whereFinancialYear($eFinancialYearNext)
+				->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_ACCRUAL.\journal\JournalSetting::HASH_LETTER_RETAINED)
+				->exists();
+
+			if(
+				$hasReversal and
+				(
+					\financialYear\OpeningLib::isReversing($eFinancialYear, $eFinancialYearNext) or
+					self::isAccruedWithoutSupplier($eProof, $cOperation)
+				)
+			) {
+				$hashesReversed[] = $hash;
+			}
+
+		}
+
+		return $hashesReversed;
+
+	}
+
+	/**
+	 * Toutes les dettes du justificatif sont au 408 dans le groupe `$cOperation` d'une clôture, que l'ouverture extourne
+	 * même en passant à l'engagement. Deux pièces du même numéro et du même tiers peuvent y être l'une au 401, l'autre au
+	 * 408 : rien ne dit laquelle est la sienne, et sa constatation compte.
+	 */
+	private static function isAccruedWithoutSupplier(Proof $eProof, \Collection $cOperation): bool {
+
+		$eProof->expects(['number', 'fileName', 'thirdParty']);
+
+		$manualIds = \financialYear\OpeningLib::getAccrualManualIds($cOperation);
+		$document = $eProof->getDocument();
+		$classes = [\account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_TO_PAY_CLASS, ...\account\AccountSetting::THIRD_ACCOUNT_DEBT_CLASSES];
+
+		$cOperationDebt = $cOperation->find(fn(\journal\Operation $eOperation) => (
+			$eOperation['document'] === $document and
+			$eOperation['thirdParty']->is($eProof['thirdParty']) and
+			\account\AccountLabelLib::isFromClasses($eOperation['accountLabel'], $classes)
+		));
+
+		return ($cOperationDebt->notEmpty() and array_diff($cOperationDebt->getIds(), $manualIds) === []);
+
+	}
+
+	// Une écriture porte le justificatif, hors des constatations contre-passées
+	private static function isWritten(Proof $eProof, bool $lock = FALSE): bool {
+
+		$mOperation = Operation::model()->whereProof($eProof);
+
+		if($lock) {
+			$mOperation->option('for-update');
+		}
+
+		$hashes = $mOperation->getColumn('hash');
+
+		return ($hashes !== [] and array_diff($hashes, self::getHashesReversed($eProof)) !== []);
+
+	}
+
+	/**
+	 * `written` sans les constatations contre-passées, pour des justificatifs lus ensemble (`getProofSelection()`). Une
+	 * seule lecture cherche ceux qu'une clôture a constatés, et rien ne se lit quand aucun n'est écrit.
+	 */
+	private static function applyReversed(\Collection $cProof): void {
+
+		$cProofWritten = $cProof->find(fn(Proof $eProof) => $eProof['written']);
+
+		if($cProofWritten->empty()) {
+			return;
+		}
+
+		$cProofAccrued = Operation::model()
+			->whereProof('IN', $cProofWritten)
+			->whereHash('LIKE', '%'.\journal\JournalSetting::HASH_LETTER_ACCRUAL)
+			->getColumn('proof');
+
+		foreach($cProof as $eProof) {
+			if($cProofAccrued->contains(fn(Proof $eProofAccrued) => $eProofAccrued->is($eProof))) {
+				$eProof['written'] = self::isWritten($eProof);
+			}
+		}
 
 	}
 
@@ -402,42 +631,46 @@ class WritingLib {
 			return;
 		}
 
-		$cOperation = \journal\Operation::model()
-			->select(['id', 'document', 'thirdParty'])
-			->whereDocument('IN', array_unique($cProofWritable->makeArray(fn(Proof $eProof) => $eProof->getNumberDocument())))
-			->whereThirdParty('IN', array_unique($cProofWritable->makeArray(fn(Proof $eProof) => $eProof['thirdParty']['id'])))
-			->sort(['id' => SORT_ASC])
-			->getCollection();
-
-		// La première écriture de chaque pièce et de chaque tiers, comme `getOperationByNumber()`, la pièce comparée
-		// comme la base la compare (`utf8mb4_general_ci`) : sans casse, sans accent, sans espace finale
-		$key = fn(string $document, int $thirdParty) => mb_strtoupper(preg_replace('/\p{Mn}/u', '', \Normalizer::normalize(rtrim($document, ' '), \Normalizer::FORM_D))).'|'.$thirdParty;
-
-		$operations = [];
-
-		foreach($cOperation as $eOperation) {
-			$operations[$key($eOperation['document'], $eOperation['thirdParty']['id'])] ??= $eOperation;
-		}
+		// La première écriture de chaque justificatif, comme `getOperationByNumber()` : une colonne chacun, la pièce et
+		// l'exercice comparés par la base (`ProofLib::fillDocumented()`)
+		$select = [];
 
 		foreach($cProofWritable as $eProof) {
-			$eProof['eOperationDocumented'] = $operations[$key($eProof->getNumberDocument(), $eProof['thirdParty']['id'])] ?? new \journal\Operation();
+
+			$condition = 'm1.document = '.\journal\Operation::model()->format($eProof->getNumberDocument()).' AND m1.thirdParty = '.$eProof['thirdParty']['id'].' AND ('.self::getWrittenSql($eProof).')';
+
+			$select['proof'.$eProof['id']] = new \Sql('MIN(IF('.$condition.', m1.id, NULL))', 'int');
+
+		}
+
+		$eOperation = new \journal\OperationModel()
+			->select($select)
+			->whereDocument('IN', array_unique($cProofWritable->makeArray(fn(Proof $eProof) => $eProof->getNumberDocument())))
+			->whereThirdParty('IN', array_unique($cProofWritable->makeArray(fn(Proof $eProof) => $eProof['thirdParty']['id'])))
+			->get();
+
+		foreach($cProofWritable as $eProof) {
+			if($eOperation['proof'.$eProof['id']] !== NULL) {
+				$eProof['eOperationDocumented'] = new \journal\Operation(['id' => $eOperation['proof'.$eProof['id']]]);
+			}
 		}
 
 	}
 
 	/**
 	 * L'écriture déjà passée pour un justificatif, qui remplace « Créer les écritures comptables » par « Voir
-	 * l'écriture » sur sa fiche (R-53) : la première dont la pièce est son numéro et le tiers le sien. Le
-	 * tiers s'ajoute ici au numéro, que la conservation regarde sans lui (`ProofLib::fillDocumented()`) : deux
-	 * fournisseurs peuvent émettre le même numéro de facture, et proposer de créer une écriture qui manque
-	 * se répare d'une saisie, alors qu'un justificatif détruit sous une écriture qui le cite ne se rattrape
-	 * pas. Sans numéro ou sans tiers, aucune : le nom du fichier que le point des dettes écrit en pièce ne
-	 * désigne pas une facture, et un numéro court comme « 1 » se retrouve sur des centaines d'écritures sans
-	 * tiers, dont aucune n'est plus la sienne qu'une autre.
+	 * l'écriture » sur sa fiche (R-53) : la première dont la pièce est son numéro et le tiers le sien, là où
+	 * `getWrittenSql()` la cherche, un fournisseur pouvant reprendre ses numéros chaque année. Le tiers s'ajoute ici
+	 * au numéro, que la conservation regarde sans lui (`ProofLib::fillDocumented()`) : deux fournisseurs peuvent
+	 * émettre le même numéro de facture, et proposer de créer une écriture qui manque se répare d'une saisie, alors
+	 * qu'un justificatif détruit sous une écriture qui le cite ne se rattrape pas. Sans numéro ou sans tiers, aucune :
+	 * le nom du fichier que le point des dettes écrit en pièce ne désigne pas une facture, et un numéro court comme
+	 * « 1 » se retrouve sur des centaines d'écritures sans tiers, dont aucune n'est plus la sienne qu'une autre.
+	 * Une constatation contre-passée n'en est pas une (`getHashesReversed()`) : le paiement reste à écrire.
 	 */
 	public static function getOperationByNumber(Proof $eProof): \journal\Operation {
 
-		$eProof->expects(['number', 'thirdParty']);
+		$eProof->expects(['number', 'thirdParty', 'date']);
 
 		$document = $eProof->getNumberDocument();
 
@@ -445,12 +678,78 @@ class WritingLib {
 			return new \journal\Operation();
 		}
 
-		return \journal\Operation::model()
-			->select('id')
+		$written = self::getWrittenSql($eProof);
+
+		// Une écriture sans hash, qu'un `NOT IN` écarterait, n'est dans aucun groupe : elle compte
+		$read = fn(array $hashesExcluded): \journal\Operation => \journal\Operation::model()
+			->select(['id', 'hash'])
 			->whereDocument($document)
 			->whereThirdParty($eProof['thirdParty'])
+			->where($written)
+			->or(
+				fn() => $this->whereHash(NULL),
+				fn() => $this->whereHash('NOT IN', $hashesExcluded),
+				if: $hashesExcluded !== []
+			)
 			->sort(['id' => SORT_ASC])
 			->get();
+
+		$eOperation = $read([]);
+
+		if($eOperation->empty() or \journal\OperationLib::isAccrualHash($eOperation['hash']) === FALSE) {
+			return $eOperation;
+		}
+
+		$hashesReversed = self::getHashesReversed($eProof);
+
+		return ($hashesReversed === []) ? $eOperation : $read($hashesReversed);
+
+	}
+
+	/**
+	 * Où une écriture `m1` du numéro et du tiers d'un justificatif le dit déjà écrit : les exercices où sa pièce le
+	 * retient (`ProofLib::getDocumentedFinancialYearSql()`), et deux ajouts décidés le 2026-12-22, propres à la
+	 * saisie, sans lesquels la charge s'écrirait une seconde fois. La conservation ne les lit pas.
+	 * - Tous les exercices de celui de la pièce à celui où cette saisie s'écrirait : une pièce d'un exercice clos
+	 *   depuis longtemps a pu être écrite à la main dans l'un d'eux.
+	 * - L'achat enregistré avant sa facture, dans les `ProofSetting::WRITTEN_BEFORE_MONTHS` mois qui la précèdent :
+	 *   sa charge ou son immobilisation, quel qu'en soit le montant ou le règlement, comme dans un même exercice.
+	 *   Un acompte (4091) n'en est pas une, la charge de la pièce reste à écrire.
+	 * Une pièce dite à tort déjà écrite se répare d'une saisie au livre-journal, et sa fiche montre l'écriture en cause
+	 * (`ProofLib::fillOperationsDocumented()`), alors qu'une charge écrite deux fois se voit mal.
+	 */
+	public static function getWrittenSql(Proof $eProof): string {
+
+		$sql = ProofLib::getDocumentedFinancialYearSql($eProof);
+
+		if($eProof['date'] === NULL) {
+			return $sql;
+		}
+
+		$eFinancialYear = ProofLib::getFinancialYear($eProof['date']);
+		$eFinancialYearJournal = self::getFinancialYearForJournal($eProof, \structure\Structure::getConnected()['eFinancialYear']);
+
+		if(
+			$eFinancialYear->notEmpty() and
+			$eFinancialYearJournal->notEmpty() and
+			$eFinancialYearJournal['status'] === \financialYear\FinancialYear::OPEN
+		) {
+
+			$dates = [$eFinancialYear['startDate'], $eFinancialYearJournal['startDate']];
+
+			$cFinancialYear = \financialYear\FinancialYearLib::getAll()
+				->find(fn(\financialYear\FinancialYear $e) => ($e['startDate'] >= min($dates) and $e['startDate'] <= max($dates)));
+
+			$sql .= ' OR m1.financialYear IN ('.implode(', ', $cFinancialYear->getIds()).')';
+
+		}
+
+		$format = fn(string $value) => \journal\Operation::model()->format($value);
+
+		return $sql.' OR (
+			m1.date BETWEEN SUBDATE('.$format($eProof['date']).', INTERVAL '.ProofSetting::WRITTEN_BEFORE_MONTHS.' MONTH) AND '.$format($eProof['date']).' AND
+			(m1.accountLabel LIKE '.$format(\account\AccountSetting::CHARGE_ACCOUNT_CLASS.'%').' OR m1.accountLabel LIKE '.$format(\account\AccountSetting::ASSET_GENERAL_CLASS.'%').')
+		)';
 
 	}
 
@@ -551,6 +850,427 @@ class WritingLib {
 	}
 
 	/**
+	 * Au livre des recettes, la pièce n'écrit rien (`isJournalOpen()`) : c'est l'opération bancaire rapprochée qui
+	 * entre au livre, à la date du paiement, et son attribution reprend la pièce (`prepareCashflow()`). La fiche
+	 * l'ouvre sous les gardes de la route qui l'enregistre (`bank/cashflow:allocate`), dans `$eFinancialYear`,
+	 * l'exercice où l'opération s'écrit (`\bank\CashflowLib::getFinancialYear()`). Une vente garde son chemin,
+	 * l'import de ventes, dont la facture règle ensuite l'opération : la reprendre ici la compterait deux fois.
+	 */
+	public static function isAllocatable(Proof $eProof, \bank\Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYear): bool {
+
+		$eProof->expects(['direction']);
+		$eCashflow->expects(['date', 'account' => ['accountNumber']]);
+
+		return (
+			$eProof['direction'] === Proof::IN and
+			$eFinancialYear->notEmpty() and
+			$eFinancialYear->isCashReceipts() and
+			$eCashflow['account']['accountNumber'] !== NULL and
+			$eCashflow->acceptFinancialYear($eFinancialYear) and
+			$eCashflow->acceptAllocate()
+		);
+
+	}
+
+	/** Le justificatif n'a aucune valeur incertaine que reprend la ligne du livre (`DOUBTED_AT_ONCE`). */
+	public static function isCertain(Proof $eProof): bool {
+
+		foreach(self::DOUBTED_AT_ONCE as $doubt) {
+
+			if($eProof->isDoubted($doubt)) {
+				return FALSE;
+			}
+
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Ce qu'écrit au livre le rapprochement d'un justificatif d'achat avec une opération bancaire qui attend
+	 * (« Rapprocher et enregistrer ») : la proposition le montre, et l'action le juge de nouveau après le rapprochement,
+	 * par cette même méthode. `$cProof` porte les justificatifs de l'opération, celui proposé compris.
+	 *
+	 * La ligne est celle que le panneau d'attribution aurait remplie (`getOperations()`), sur le compte reçu : le
+	 * montant et la TVA de la lecture, la date et le libellé de l'opération. `panel` dit qu'une saisie reste à faire au
+	 * panneau, et le geste ne fait alors que rapprocher : plusieurs justificatifs, un montant qui diffère de l'opération, une pièce autoliquidée,
+	 * dont la TVA est due par l'acheteur et ne se déduit pas du TTC payé, une trame qui répartit ou décide de la TVA,
+	 * un compte hors des charges, une opération sans moyen de paiement, un assujettissement à la TVA que l'exercice
+	 * ne dit pas.
+	 *
+	 * Une page de propositions passe `$accounts`, les comptes habituels de ses tiers lus une fois (`fillAtOnce()`).
+	 *
+	 * @return array{panel: bool, eAccount: \account\Account, ePattern: \journal\Pattern, input: array, vat: array, vatTotal: float}
+	 */
+	public static function getAtOnce(\structure\Structure $eStructure, \bank\Cashflow $eCashflow, \Collection $cProof, \financialYear\FinancialYear $eFinancialYear, \account\Account $eAccount, \journal\Pattern $ePattern, \Collection $cConfigurationHistory, ?array $accounts = NULL): array {
+
+		$eCashflow->expects(['amount', 'date', 'type', 'memo', 'suggestedMethod']);
+
+		// L'assujettissement au début de l'exercice dit s'il est renseigné (`FinancialYearLib::isHasVatMissing()`),
+		// et celui de la date du paiement, celle des écritures, règle leur TVA
+		$hasVat = \structure\ConfigurationLib::getHasVatByHistory($eStructure, $cConfigurationHistory, [$eFinancialYear['startDate'], $eCashflow['date']]);
+
+		$panel = [
+			'panel' => TRUE,
+			'eAccount' => $eAccount,
+			'ePattern' => $ePattern,
+			'input' => [],
+			'vat' => [],
+			'vatTotal' => 0.0,
+		];
+
+		if(
+			$cProof->count() !== 1 or
+			$cProof->first()->isAutoLiquidated() or
+			$eAccount->empty() or
+			\account\AccountLabelLib::isFromClass($eAccount['class'], (string)\account\AccountSetting::CHARGE_ACCOUNT_CLASS) === FALSE or
+			$eCashflow['suggestedMethod']->empty() or
+			($ePattern->notEmpty() and self::isPatternAtOnce($ePattern, self::getOperationType($eCashflow)) === FALSE) or
+			$hasVat[$eFinancialYear['startDate']] === NULL
+		) {
+			return $panel;
+		}
+
+		$amount = abs($eCashflow['amount']);
+		$type = self::getOperationType($eCashflow);
+
+		$proofWriting = self::prepare($cProof, $amount, $type, TRUE, FALSE, $eFinancialYear, $accounts);
+
+		if($proofWriting === NULL or $proofWriting['fill'] !== self::FULL) {
+			return $panel;
+		}
+
+		$accountLabel = $ePattern->empty() ?
+			\account\AccountLabelLib::pad($eAccount['class']) :
+			\journal\PatternLib::getLinesLoaded($ePattern)->first()['accountLabel'];
+
+		$cOperation = self::getOperationsByHasVat($proofWriting['eProof'], self::FULL, $amount, $type, $eCashflow->getMemo(), $eCashflow['date'], $eFinancialYear, $hasVat[$eCashflow['date']], $accountLabel);
+
+		$vat = [];
+
+		foreach($cOperation as $eOperation) {
+
+			if($eOperation['vatAmount'] === 0.0) {
+				continue;
+			}
+
+			// Une TVA lue sous la règle d'un compte qui n'en déduit pas (0 %, hors champ) serait refusée à l'écriture
+			// (`OperationLib::manageVat()`) : le panneau laisse choisir entre le compte et la TVA
+			if(
+				$eOperation['vatRule'] !== \journal\Operation::VAT_STD_DEDUCTIBLE and
+				($eOperation['vatRule'] !== \journal\Operation::VAT_STD or $eOperation['account']['vatClass'] === NULL)
+			) {
+				return $panel;
+			}
+
+			$vat[] = ['rate' => $eOperation['vatRate'], 'amount' => $eOperation['vatAmount']];
+
+		}
+
+		return [
+			'panel' => FALSE,
+			'eAccount' => $eAccount,
+			'ePattern' => $ePattern,
+			'input' => self::getAllocateInput($cOperation, $eCashflow, $eFinancialYear),
+			'vat' => $vat,
+			'vatTotal' => round(array_sum(array_column($vat, 'amount')), 2),
+		];
+
+	}
+
+	/**
+	 * Le compte que propose la ligne d'un rapprochement au livre, avec la trame d'où il vient : la seule trame du
+	 * tiers, sinon son compte habituel, sinon le 60, le compte que le livre propose d'office à une dépense venue de
+	 * la banque (`\journal\CashReceiptsBookLib::DEFAULT_ACCOUNTS`). `$patterns` et `$accounts` sont lus pour toute
+	 * la page (`\journal\PatternLib::getByThirdParties()`, `\bank\CashflowLib::suggestChargeAccountsByThirdParties()`), et le
+	 * compte se lit dans le plan mémoïsé de l'exercice, sans requête.
+	 *
+	 * @return array{eAccount: \account\Account, ePattern: \journal\Pattern}
+	 */
+	public static function getAccountAtOnce(Proof $eProof, array $patterns, array $accounts, \financialYear\FinancialYear $eFinancialYear): array {
+
+		$eProof->expects(['thirdParty']);
+
+		$thirdParty = $eProof['thirdParty']->empty() ? NULL : $eProof['thirdParty']['id'];
+
+		if($thirdParty !== NULL and isset($patterns[$thirdParty])) {
+
+			$ePattern = $patterns[$thirdParty];
+			$cPatternLine = \journal\PatternLib::getLinesLoaded($ePattern);
+
+			return [
+				'eAccount' => ($cPatternLine->count() === 1) ? \account\AccountLib::askByClassOrParent($cPatternLine->first()['accountLabel'], $eFinancialYear) : new \account\Account(),
+				'ePattern' => $ePattern,
+			];
+
+		}
+
+		$accountLabel = ($thirdParty !== NULL and isset($accounts[$thirdParty])) ?
+			$accounts[$thirdParty] :
+			\account\AccountLabelLib::pad((string)\account\AccountSetting::CHARGE_BUY_ACCOUNT_CLASS);
+
+		return [
+			'eAccount' => \account\AccountLib::askByClassOrParent($accountLabel, $eFinancialYear),
+			'ePattern' => new \journal\Pattern(),
+		];
+
+	}
+
+	/**
+	 * Ce que la proposition d'une opération bancaire écrit au livre, posé en `allocate` sur chaque proposition :
+	 * `NULL` quand elle ne fait que rapprocher, sinon ce que rend `getAtOnce()`, augmenté de l'exercice. La page
+	 * juge le justificatif proposé avec ceux déjà rattachés à l'opération, comme l'action après le rapprochement.
+	 * Toutes les lectures se font pour la page entière. `$accountsPosted`, indexé par proposition, porte les comptes
+	 * que la barre de sélection a repris des lignes (`applyAccountPosted()`).
+	 */
+	public static function fillAtOnce(\structure\Structure $eStructure, \Collection $cSuggestion, array $accountsPosted = []): void {
+
+		$cSuggestionCashflow = $cSuggestion->find(fn(Suggestion $eSuggestion) => $eSuggestion['source'] === Suggestion::CASHFLOW, clone: FALSE);
+
+		foreach($cSuggestion as $eSuggestion) {
+			$eSuggestion['allocate'] = NULL;
+		}
+
+		if($cSuggestionCashflow->empty() or $eStructure->canManageAccounting() === FALSE) {
+			return;
+		}
+
+		$cashflows = $cSuggestionCashflow->getColumnCollection('cashflow')->getIds();
+
+		$cCashflow = \bank\CashflowLib::getByIds($cashflows, \bank\Cashflow::getSelection(), index: 'id');
+		$cProofProposed = Proof::model()
+			->select(self::getProofSelection())
+			->whereId('IN', $cSuggestionCashflow->getColumnCollection('proof')->getIds())
+			->getCollection(index: 'id');
+		$proofsAttached = self::getProofsByCashflows($cashflows);
+
+		$accounts = \bank\CashflowLib::suggestChargeAccountsByThirdParties($cProofProposed->getColumnCollection('thirdParty')->getIds());
+		$cConfigurationHistory = \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat');
+
+		$patternsByFinancialYear = [];
+
+		foreach($cSuggestionCashflow as $eSuggestion) {
+
+			if(
+				$cCashflow->offsetExists($eSuggestion['cashflow']['id']) === FALSE or
+				$cProofProposed->offsetExists($eSuggestion['proof']['id']) === FALSE
+			) {
+				continue;
+			}
+
+			$eCashflow = $cCashflow[$eSuggestion['cashflow']['id']];
+			$eProof = $cProofProposed[$eSuggestion['proof']['id']];
+			$eFinancialYear = \bank\CashflowLib::getFinancialYear($eCashflow, new \financialYear\FinancialYear(), \financialYear\FinancialYearLib::getAll());
+
+			if(
+				self::isAllocatable($eProof, $eCashflow, $eFinancialYear) === FALSE or
+				self::isCertain($eProof) === FALSE
+			) {
+				continue;
+			}
+
+			$patternsByFinancialYear[$eFinancialYear['id']] ??= \journal\PatternLib::getByThirdParties($cProofProposed->getColumnCollection('thirdParty')->getIds(), $eFinancialYear);
+
+			$cProof = clone ($proofsAttached[$eCashflow['id']] ?? new \Collection());
+			$cProof[$eProof['id']] = $eProof;
+
+			$proposed = self::getAccountAtOnce($eProof, $patternsByFinancialYear[$eFinancialYear['id']], $accounts, $eFinancialYear);
+			$proposed = self::applyAccountPosted($proposed, $accountsPosted[$eSuggestion['id']] ?? '', $eFinancialYear);
+
+			$eSuggestion['allocate'] = self::getAtOnce($eStructure, $eCashflow, $cProof, $eFinancialYear, $proposed['eAccount'], $proposed['ePattern'], $cConfigurationHistory, $accounts) + [
+				'eFinancialYear' => $eFinancialYear,
+			];
+
+		}
+
+	}
+
+	/**
+	 * « Rapprocher et enregistrer », après le rapprochement de la proposition et dans la transaction de l'appelant :
+	 * l'opération s'écrit d'après le justificatif (`getAtOnce()`), jugée de nouveau sur ses justificatifs relus.
+	 * `$account` est le numéro posté, qui remplace le compte que la proposition montrait, et la trame d'où il
+	 * venait ne sert plus. Rend `FALSE` quand l'opération demande une saisie que le geste ne fait pas : l'appelant
+	 * annule alors tout, rapprochement compris, puisque le geste n'existe que pour une ligne écrite d'un clic.
+	 */
+	public static function allocateAtOnce(\structure\Structure $eStructure, Proof $eProof, Suggestion $eSuggestion, string $account): bool {
+
+		if(
+			$eSuggestion['source'] !== Suggestion::CASHFLOW or
+			$eStructure->canManageAccounting() === FALSE or
+			$eStructure->usesAccounting() === FALSE
+		) {
+			return FALSE;
+		}
+
+		$eCashflow = \bank\CashflowLib::getById($eSuggestion['cashflow']['id']);
+		$eFinancialYear = \bank\CashflowLib::getFinancialYear($eCashflow, $eStructure['eFinancialYear'], $eStructure['cFinancialYear']);
+
+		$cProof = self::getProofsByCashflows([$eCashflow['id']])[$eCashflow['id']] ?? new \Collection();
+
+		if($cProof->offsetExists($eProof['id']) === FALSE) {
+			return FALSE;
+		}
+
+		$eProofRead = $cProof[$eProof['id']];
+
+		if(
+			self::isAllocatable($eProofRead, $eCashflow, $eFinancialYear) === FALSE or
+			self::isCertain($eProofRead) === FALSE
+		) {
+			return FALSE;
+		}
+
+		$thirdParties = $eProofRead['thirdParty']->empty() ? [] : [$eProofRead['thirdParty']['id']];
+		$accounts = \bank\CashflowLib::suggestChargeAccountsByThirdParties($thirdParties);
+		$proposed = self::getAccountAtOnce($eProofRead, \journal\PatternLib::getByThirdParties($thirdParties, $eFinancialYear), $accounts, $eFinancialYear);
+
+		['eAccount' => $eAccount, 'ePattern' => $ePattern] = self::applyAccountPosted($proposed, $account, $eFinancialYear);
+
+		$atOnce = self::getAtOnce($eStructure, $eCashflow, $cProof, $eFinancialYear, $eAccount, $ePattern, \structure\ConfigurationHistoryLib::getByField($eStructure, 'hasVat'), $accounts);
+
+		if($atOnce['panel']) {
+			return FALSE;
+		}
+
+		\bank\CashflowLib::getImportData($eCashflow);
+
+		\bank\CashflowLib::allocate($eStructure, $eCashflow, $eFinancialYear, $atOnce['input'], ($eCashflow->canProofStatus() and $eCashflow->acceptWithoutProof()), $atOnce['input']);
+
+		if($ePattern->notEmpty()) {
+			\journal\PatternLib::incrementUsed($ePattern);
+		}
+
+		return TRUE;
+
+	}
+
+	/**
+	 * Le compte posté depuis la ligne remplace celui que la proposition montrait, et la trame d'où il venait ne sert
+	 * plus. Le champ du compte poste un numéro, que le plan de l'exercice du paiement résout ; au-delà de la longueur
+	 * d'un libellé de compte, plus aucun chiffre ne désigne un compte.
+	 *
+	 * @param array{eAccount: \account\Account, ePattern: \journal\Pattern} $proposed
+	 * @return array{eAccount: \account\Account, ePattern: \journal\Pattern}
+	 */
+	private static function applyAccountPosted(array $proposed, string $account, \financialYear\FinancialYear $eFinancialYear): array {
+
+		if($account === '') {
+			return $proposed;
+		}
+
+		$eAccountPosted = \account\AccountLib::getLongestPrefix(mb_substr($account, 0, \account\AccountLabelLib::ACCOUNT_LABEL_SIZE), $eFinancialYear);
+
+		if($eAccountPosted->is($proposed['eAccount'])) {
+			return $proposed;
+		}
+
+		return ['eAccount' => $eAccountPosted, 'ePattern' => new \journal\Pattern()];
+
+	}
+
+	/**
+	 * « Rapprocher et enregistrer » sur les lignes cochées de la page des rapprochements : chaque proposition se
+	 * juge comme sa ligne (`fillAtOnce()`), avec le compte que la ligne montrait. Un refus nomme l'opération en cause,
+	 * qu'elle ne s'écrive pas d'un clic ou qu'elle soit cochée deux fois : deux justificatifs rapprochés d'une même
+	 * opération en font une saisie au panneau. Rend les propositions indexées par opération bancaire, dans l'ordre
+	 * des opérations, celui où le lot les écrit, chacune avec son opération lue.
+	 */
+	public static function checkAtOnceCollection(\structure\Structure $eStructure, \Collection $cSuggestion, array $accountsPosted): \Collection {
+
+		if($cSuggestion->find(fn(Suggestion $eSuggestion) => $eSuggestion['source'] !== Suggestion::CASHFLOW)->notEmpty()) {
+			throw new \NotExpectedAction('Source');
+		}
+
+		self::fillAtOnce($eStructure, $cSuggestion, $accountsPosted);
+
+		$cCashflow = \bank\CashflowLib::getByIds($cSuggestion->getColumnCollection('cashflow')->getIds(), \bank\Cashflow::getSelection(), index: 'id');
+
+		$cSuggestionByCashflow = new \Collection();
+
+		foreach($cSuggestion as $eSuggestion) {
+
+			$eCashflow = $cCashflow[$eSuggestion['cashflow']['id']];
+
+			if($cSuggestionByCashflow->offsetExists($eCashflow['id'])) {
+				\Fail::log('Proof::allocateCollection.sameCashflow', [$eCashflow]);
+				continue;
+			}
+
+			if($eSuggestion['allocate'] === NULL or $eSuggestion['allocate']['panel']) {
+				\Fail::log('Proof::allocateCollection.atOnce', [$eCashflow]);
+			}
+
+			$eSuggestion['cashflow'] = $eCashflow;
+			$cSuggestionByCashflow[$eCashflow['id']] = $eSuggestion;
+
+		}
+
+		return $cSuggestionByCashflow->sort(['cashflow' => ['id' => SORT_ASC]]);
+
+	}
+
+	/**
+	 * Une trame qui porte tout le montant sur un seul compte, dans le sens de l'opération, et laisse la TVA à la
+	 * pièce : seul son compte compte alors, et la ligne s'écrit sans le panneau.
+	 */
+	private static function isPatternAtOnce(\journal\Pattern $ePattern, string $type): bool {
+
+		if(\journal\PatternLib::isSplit($ePattern)) {
+			return FALSE;
+		}
+
+		$cPatternLine = \journal\PatternLib::getLinesLoaded($ePattern);
+
+		if($cPatternLine->count() !== 1) {
+			return FALSE;
+		}
+
+		$ePatternLine = $cPatternLine->first();
+
+		return (
+			$ePatternLine['type'] === $type and
+			$ePatternLine['vatRate'] === NULL and
+			$ePatternLine['vatCoefficient'] === NULL and
+			$ePatternLine['vatRule'] === NULL
+		);
+
+	}
+
+	/**
+	 * Les écritures proposées, au format de la grille que poste le panneau d'attribution
+	 * (`\journal\OperationLib::prepareOperations()`), avec le moyen de paiement que le panneau propose d'office.
+	 */
+	public static function getAllocateInput(\Collection $cOperation, \bank\Cashflow $eCashflow, \financialYear\FinancialYear $eFinancialYear): array {
+
+		$eJournalCode = \journal\OperationLib::getJournalCodeByDefault($cOperation, $eFinancialYear);
+
+		$input = [
+			'financialYear' => $eFinancialYear['id'],
+			'paymentDate' => $eCashflow['date'],
+			'paymentMethod' => $eCashflow['suggestedMethod']->empty() ? NULL : $eCashflow['suggestedMethod']['id'],
+			'journalCode' => $eJournalCode->empty() ? NULL : $eJournalCode['id'],
+		];
+
+		foreach(array_values($cOperation->getArrayCopy()) as $index => $eOperation) {
+			$input['date'][$index] = $eOperation['date'];
+			$input['accountNumber'][$index] = $eOperation['accountNumber'];
+			$input['accountLabel'][$index] = $eOperation['accountLabel'];
+			$input['description'][$index] = $eOperation['description'];
+			$input['document'][$index] = $eOperation['document'] ?? '';
+			$input['thirdParty'][$index] = $eOperation['thirdParty']->empty() ? '' : $eOperation['thirdParty']['id'];
+			$input['type'][$index] = $eOperation['type'];
+			$input['amount'][$index] = $eOperation['amount'];
+			$input['vatRate'][$index] = $eOperation['vatRate'];
+			$input['vatValue'][$index] = $eOperation['vatAmount'];
+			$input['vatRule'][$index] = $eOperation['vatRule'];
+		}
+
+		return $input;
+
+	}
+
+	/**
 	 * Une facture rattachée à l'opération bancaire qui la règle se saisit encore tant qu'aucune écriture
 	 * ne porte le justificatif. À l'engagement, elle s'inscrit au 401 avant que l'opération ne la règle :
 	 * il faut un fournisseur nommé, un 401 au plan, une opération qui attend, aucune facture électronique
@@ -580,16 +1300,14 @@ class WritingLib {
 			return FALSE;
 		}
 
-		$mOperation = Operation::model()->whereProof($eProof);
 		$mCash = Cash::model()->whereProof($eProof);
 
 		if($lock) {
 			self::lockProof($eProof, $isAccrual);
-			$mOperation->option('for-update');
 			$mCash->option('for-update');
 		}
 
-		if($mOperation->exists() or $mCash->exists()) {
+		if(self::isWritten($eProof, $lock) or $mCash->exists()) {
 			return FALSE;
 		}
 
@@ -930,6 +1648,8 @@ class WritingLib {
 
 		$description = self::getDescription($eProof);
 
+		// Hors de tout exercice ouvert, la date de la pièce serait refusée au paiement par un associé : « Payé le » reste à remplir
+		$proofWriting['paidAt'] = ($date === NULL) ? NULL : $eProof['date'];
 		$proofWriting['dateClosed'] = ($eProof['date'] !== NULL and $date === NULL and ProofLib::isClosedDate($eProof['date']));
 		$proofWriting['kind'] = WithoutProofLib::getKind($eFinancialYear);
 		$proofWriting['credit'] = ($type === \journal\Operation::CREDIT);
@@ -998,11 +1718,15 @@ class WritingLib {
 	 *
 	 * Payé par un associé, la saisie se juge aussi sur « Payé le » (checkAssociatePayer()).
 	 *
+	 * `$forUpdate` pour la saisie, qui ouvre sa transaction avant ce jugement : le justificatif s'y verrouille en
+	 * première lecture (getProof()). L'aperçu du lot juge sans écrire, hors de toute transaction, où un verrou
+	 * n'est pas possible ; la saisie de chaque pièce le rejuge ensuite sous le sien.
+	 *
 	 * @return array{eProof: Proof, eFinancialYear: \financialYear\FinancialYear, eCashflow: \bank\Cashflow, paidAt: ?string, eFinancialYearPaid: \financialYear\FinancialYear, isAssociateSettlement: bool}
 	 */
-	public static function checkJournal(\structure\Structure $eStructure, int $proofId, ?string $paidBy, array $input): array {
+	public static function checkJournal(\structure\Structure $eStructure, int $proofId, ?string $paidBy, array $input, bool $forUpdate = FALSE): array {
 
-		$eProof = self::getProof($proofId);
+		$eProof = self::getProof($proofId, forUpdate: $forUpdate);
 
 		if($eProof->empty()) {
 			throw new \NotExpectedAction('Proof not writable');
@@ -1131,8 +1855,9 @@ class WritingLib {
 			return $checked;
 		}
 
-		// Laissé vide, « Payé le » reprend la date de la pièce, sa valeur par défaut
-		$paidAt = var_filter($input['paidAt'] ?? NULL, '?string') ?: $eProof['date'];
+		// Laissé vide, « Payé le » reprend la date de la pièce, sa valeur par défaut ; hors d'un exercice ouvert, la personne le remplit
+		$paidAtInput = var_filter($input['paidAt'] ?? NULL, '?string') ?: NULL;
+		$paidAt = $paidAtInput ?? $eProof['date'];
 
 		if($paidAt === NULL or \util\DateLib::isValid($paidAt) === FALSE) {
 			\journal\Operation::fail('paidAt.check', [$credit]);
@@ -1142,7 +1867,7 @@ class WritingLib {
 		$eFinancialYearPaid = \financialYear\FinancialYearLib::getOpenFinancialYearByDate($paidAt);
 
 		if($eFinancialYearPaid->empty()) {
-			\journal\Operation::fail('paidAt.financialYear', [$credit]);
+			\journal\Operation::fail(($paidAtInput === NULL) ? 'paidAt.check' : 'paidAt.financialYear', [$credit]);
 			return $checked;
 		}
 
@@ -1317,6 +2042,11 @@ class WritingLib {
 
 			// `edited` part avec la mention, comme de la fiche : une relecture de la pièce ne la réécrit plus
 			ProofLib::update($chosen['eProofAutoLiquidated'], $chosen['properties']);
+
+			// Supprimé depuis sa lecture, rien n'a été écrit, et le journal n'en garde rien
+			if(Proof::model()->whereId($eProof)->exists() === FALSE) {
+				throw new \FailAction('proof\File::proof.deleted');
+			}
 
 			// Une correction de ce que le document porte, comme l'interrupteur de la fiche
 			\securing\LogLib::createByValues(\securing\LogSetting::EVENT_PROOF_CORRECT, ['proof' => $chosen['eProofAutoLiquidated'], 'eOld' => $eProof, 'properties' => ['vatAutoLiquidation']]);
@@ -1501,9 +2231,10 @@ class WritingLib {
 			return ['refusal' => ['patternWithoutVat', []]];
 		}
 
-		$hasVat = \structure\ConfigurationLib::getHasVatByDate(\structure\Structure::getConnected(), $eOperationFirst['date'] ?? $eFinancialYear['endDate']);
+		// Inconnu à la date, NULL : la ligne garde alors la règle de son compte (`getOperation()`)
+		$hasVat = \structure\ConfigurationLib::getConfigurationForDate(\structure\Structure::getConnected(), 'hasVat', $eOperationFirst['date'] ?? $eFinancialYear['endDate']);
 
-		if($hasVat and $eProof->isAutoLiquidated() and $ePatternLine['vatCoefficient'] !== NULL and $ePatternLine['vatCoefficient'] < 100) {
+		if($hasVat === TRUE and $eProof->isAutoLiquidated() and $ePatternLine['vatCoefficient'] !== NULL and $ePatternLine['vatCoefficient'] < 100) {
 			return ['refusal' => ['patternAutoLiquidationCoefficient', []]];
 		}
 
@@ -1538,7 +2269,7 @@ class WritingLib {
 
 		if($complement > 0.0) {
 
-			$eOperationComplement = self::getOperation($eProof, $ePatternLineComplement['accountLabel'], $type, $complement, NULL, NULL, $ePatternLineComplement['description'] ?? self::getDescription($eProof), $eOperationFirst['date'], $eFinancialYear);
+			$eOperationComplement = self::getOperation($eProof, $ePatternLineComplement['accountLabel'], $type, $complement, NULL, NULL, $ePatternLineComplement['description'] ?? self::getDescription($eProof), $eOperationFirst['date'], $eFinancialYear, $hasVat);
 			$eOperationComplement['vatAmount'] = 0.0;
 
 			$cOperation[] = $eOperationComplement;
@@ -1676,6 +2407,8 @@ class WritingLib {
 	 * dit qu'une autre opération l'a déjà prélevée quand c'est le cas (`isInstallmentTaken`, lu sur
 	 * `$eCashflow['installmentTaken']`, que `\preaccounting\BankLib::getChargeRefusal()` vient de poser), et si
 	 * les rejets de ces prélèvements sont déjà tous écrits (`isInstallmentRejected`, lu sur `$eCashflow['installmentRejected']`).
+	 * La date de la facture peut faire douter de son enregistrement d'abord au compte du fournisseur (`isYearDoubted`,
+	 * `\bank\WritingAlertLib::isYearDoubted()`) : l'écran ne l'annonce pas, la case de l'enregistrement dira quoi vérifier.
 	 */
 	public static function applyChargeRefusal(\structure\Structure $eStructure, ?array $proofWriting, ?string $refusal, \bank\Cashflow $eCashflow): ?array {
 
@@ -1734,6 +2467,12 @@ class WritingLib {
 		$proofWriting['rateKept'] = NULL;
 		$proofWriting['isInstallmentTaken'] = ($isSchedule and $eCashflow['installmentTaken'] !== NULL);
 		$proofWriting['isInstallmentRejected'] = ($proofWriting['isInstallmentTaken'] and $eCashflow['installmentRejected']);
+		$proofWriting['isYearDoubted'] = (
+			// Ces annonces parlent d'une échéance ou d'autres factures du fournisseur, pas de celle qui est rattachée
+			in_array($refusal, [\preaccounting\BankLib::REASON_PROOF_SCHEDULE, \preaccounting\BankLib::REASON_SETTLEMENT, \preaccounting\BankLib::REASON_THIRD_PARTY_INVOICE], TRUE) === FALSE and
+			$proofWriting['cProof']->count() === 1 and
+			\bank\WritingAlertLib::isYearDoubted(new \Collection([$eCashflow]), $eStructure['eFinancialYear'])
+		);
 
 		return $proofWriting;
 
@@ -2132,15 +2871,19 @@ class WritingLib {
 
 	/**
 	 * La taxe d'une prestation de services est exigible chez le fournisseur quand il encaisse le prix, sauf
-	 * s'il a opté pour les débits (CGI art. 269, 2, c), et le droit à déduction naît à ce moment (CGI art.
-	 * 271, I, 2). La saisie ne connaît pas cette option et retient l'encaissement : payée par l'associé un
-	 * autre jour que la facture, la TVA attend au 44589 dans le groupe de la facture, et la ligne de charge le
-	 * désigne comme son compte de TVA. Avec l'option, la déduction vient plus tard que le droit, jamais plus
+	 * s'il a opté pour les débits (CGI art. 269, 2, c, maintenu en 2027 ; voir aussi CIBS, art. L214-6), et le
+	 * droit à déduction naît à ce moment (CGI art. 271, I, 2 ; repris au 1er janvier 2027 par
+	 * CIBS, art. L222-2). La saisie ne connaît pas cette option et retient l'encaissement : payée par l'associé
+	 * un autre jour que la facture, la TVA attend au 44589 dans le groupe de la facture, et la ligne de charge
+	 * le désigne comme son compte de TVA. Avec l'option, la déduction vient plus tard que le droit, jamais plus
 	 * tôt. Celle d'un bien se déduit à la facture. Un plan sans 44589 (association) laisse la TVA au 44566,
 	 * comme les autres saisies depuis un justificatif. Rend les lignes de TVA passées au 44589, avec le taux
 	 * de leur charge.
+	 *
+	 * Sans `$paidAt`, la facture est une pièce modifiée dont la TVA attendait déjà (`OperationLib::prepareOperations()`) :
+	 * elle attend toujours, quel que soit le jour du paiement.
 	 */
-	private static function moveVatToPending(string $hash, \financialYear\FinancialYear $eFinancialYear, string $paidAt): \Collection {
+	public static function moveVatToPending(string $hash, \financialYear\FinancialYear $eFinancialYear, ?string $paidAt = NULL): \Collection {
 
 		$cOperationVat = \journal\Operation::model()
 			->select([
@@ -2178,6 +2921,34 @@ class WritingLib {
 		}
 
 		return $cOperationVatPending;
+
+	}
+
+	/**
+	 * La TVA de ces lignes, qui attendait au compte `$waitingClass` avant que la pièce ne soit modifiée, y revient : le recalcul
+	 * de `OperationLib::prepareOperations()` l'a mise à `$vatClass` ou à l'un de ses sous-comptes, avant le règlement ou la
+	 * facture. Une TVA autoliquidée est due et déduite dans la même pièce : elle n'attend rien.
+	 */
+	public static function moveVatToWaiting(string $hash, string $vatClass, string $waitingClass, \Collection $cOperationOrigin): void {
+
+		$cOperationVat = \journal\Operation::model()
+			->select(['id', 'operation' => ['id']])
+			->whereHash($hash)
+			->whereAccountLabel('LIKE', $vatClass.'%')
+			->whereAccountLabel('NOT LIKE', \account\AccountSetting::VAT_DEDUCTIBLE_INTRACOM_CLASS.'%')
+			->whereOperation('IN', $cOperationOrigin)
+			->getCollection();
+
+		foreach($cOperationVat as $eOperationVat) {
+
+			$eOperationVat['accountNumber'] = $waitingClass;
+			$eOperationVat['accountLabel'] = \account\AccountLabelLib::pad($waitingClass);
+			\journal\OperationLib::update($eOperationVat, ['accountNumber', 'accountLabel']);
+
+			$eOperationVat['operation']['vatAccountNumber'] = $waitingClass;
+			\journal\OperationLib::update($eOperationVat['operation'], ['vatAccountNumber']);
+
+		}
 
 	}
 
@@ -2291,8 +3062,9 @@ class WritingLib {
 	 * (`Proof::isReminder()`). Rattachée au même paiement, cette facture est alors seule à être regardée. Un
 	 * bulletin de paie ne se reprend pas non plus : le débit qu'il justifie est le net payé, et la charge qu'il
 	 * porte est le brut, que la saisie du débit compenserait avec les retenues (`Proof::isPayslip()`).
+	 * `$accounts` porte les comptes habituels des tiers déjà lus pour toute une page (`getAccountLabel()`).
 	 */
-	private static function prepare(\Collection $cProof, float $amount, string $type, bool $used, bool $isCash, \financialYear\FinancialYear $eFinancialYear): ?array {
+	private static function prepare(\Collection $cProof, float $amount, string $type, bool $used, bool $isCash, \financialYear\FinancialYear $eFinancialYear, ?array $accounts = NULL): ?array {
 
 		$cProof = $cProof->find(fn(Proof $eProof) => ($eProof->isReminder() === FALSE and $eProof->isPayslip() === FALSE));
 
@@ -2342,7 +3114,7 @@ class WritingLib {
 			'used' => $used,
 			'rates' => count($rates),
 			'rateKept' => $rateKept,
-			'hasAccount' => (self::getAccountLabel($eProof, $fill, $eFinancialYear) !== NULL),
+			'hasAccount' => (self::getAccountLabel($eProof, $fill, $eFinancialYear, $accounts) !== NULL),
 			'readBase' => round(array_sum(array_column($rates, 'base')), 2),
 			'readVat' => round(array_sum(array_column($rates, 'amount')), 2),
 			'vatOverAmount' => ($hasReadBase === FALSE and self::isVatOverAmount($eProof, $rates)),
@@ -2417,7 +3189,11 @@ class WritingLib {
 
 			$amountProof = ($cProof->count() === 1) ? $amount : abs($eProof['amount']);
 
-			foreach(self::getOperations($eProof, $proofWriting['fill'], $amountProof, $type, $description, $date, $eFinancialYear) as $eOperation) {
+			// Le libellé est celui du justificatif, comme à sa saisie depuis le journal (`prepareJournal()`) : le tiers dit
+			// mieux la charge au grand livre que le libellé de la banque, qui ne reste que pour un justificatif sans tiers
+			$descriptionProof = self::getDescription($eProof);
+
+			foreach(self::getOperations($eProof, $proofWriting['fill'], $amountProof, $type, ($descriptionProof !== '') ? $descriptionProof : $description, $date, $eFinancialYear) as $eOperation) {
 				$cOperation[] = $eOperation;
 			}
 
@@ -2435,11 +3211,12 @@ class WritingLib {
 		return ($eProof['amount'] !== NULL and round(array_sum(array_column($rates, 'amount')), 2) >= round(abs($eProof['amount']), 2));
 	}
 
-	private static function getProofSelection(): array {
+	/** @param list<string> $hashesExcluded Les groupes d'écritures que `written` ne compte pas */
+	private static function getProofSelection(array $hashesExcluded = []): array {
 
 		return ProofElement::getSelection() + [
 			'thirdParty' => \thirdParty\ThirdParty::getSelection(),
-			'written' => new \Sql(new OperationModel()->whereProof(new \Sql('m1.id'))->existsSql(), 'bool'),
+			'written' => new \Sql(new OperationModel()->whereProof(new \Sql('m1.id'))->whereHash('NOT IN', $hashesExcluded, if: $hashesExcluded !== [])->existsSql(), 'bool'),
 		];
 
 	}
@@ -2586,8 +3363,9 @@ class WritingLib {
 	/**
 	 * Le taux que les écritures proposées gardent quand le compte change. Un échéancier ne porte aucun taux
 	 * (`getRates()`), et le taux par défaut du compte de charge n'en est pas un de la pièce : aucune TVA ne se
-	 * déduit sur la foi du seul échéancier (CGI, art. 271, II, 1, a et 2, a). Son 0 % se garde donc comme un
-	 * taux lu, et seule une saisie le change.
+	 * déduit sur la foi du seul échéancier (CGI, art. 271, II, 1, a et 2, a ; le premier est repris au
+	 * 1er janvier 2027 par CIBS, art. L224-3 ; le second reste au CGI, à côté de CIBS, art. L224-2). Son 0 % se
+	 * garde donc comme un taux lu, et seule une saisie le change.
 	 */
 	private static function getRateKeptDefault(Proof $eProof, string $fill): ?float {
 
@@ -2605,11 +3383,21 @@ class WritingLib {
 	 */
 	public static function getOperations(Proof $eProof, string $fill, float $amount, string $type, string $description, ?string $date, \financialYear\FinancialYear $eFinancialYear, ?string $accountLabelPattern = NULL): \Collection {
 
+		$hasVat = \structure\ConfigurationLib::getConfigurationForDate(\structure\Structure::getConnected(), 'hasVat', $date ?? $eFinancialYear['endDate']);
+
+		return self::getOperationsByHasVat($eProof, $fill, $amount, $type, $description, $date, $eFinancialYear, $hasVat, $accountLabelPattern);
+
+	}
+
+	/**
+	 * `getOperations()` sous l'assujettissement à `$date` déjà lu, tel que l'historique de configuration le donne :
+	 * NULL quand il est inconnu à cette date, ce que la règle de TVA d'un compte distingue d'une structure non
+	 * redevable (`\account\AccountLib::getVatRule()`). Une page qui prépare plusieurs propositions lit
+	 * l'historique une fois (`getAtOnce()`).
+	 */
+	private static function getOperationsByHasVat(Proof $eProof, string $fill, float $amount, string $type, string $description, ?string $date, \financialYear\FinancialYear $eFinancialYear, ?bool $hasVat, ?string $accountLabelPattern): \Collection {
+
 		$eProof->expects(['number', 'thirdParty']);
-
-		$eStructure = \structure\Structure::getConnected();
-
-		$hasVat = \structure\ConfigurationLib::getHasVatByDate($eStructure, $date ?? $eFinancialYear['endDate']);
 
 		$accountLabel = $accountLabelPattern ?? self::getAccountLabel($eProof, $fill, $eFinancialYear);
 
@@ -2619,23 +3407,23 @@ class WritingLib {
 
 		$cOperation = new \Collection();
 
-		if($fill === self::FULL and $hasVat and self::getRates($eProof) !== []) {
+		if($fill === self::FULL and $hasVat === TRUE and self::getRates($eProof) !== []) {
 
 			foreach(self::getRates($eProof) as $rate) {
-				$cOperation[] = self::getOperation($eProof, $accountLabel, $type, $rate['base'], $rate['amount'], $rate['rate'], $description, $date, $eFinancialYear);
+				$cOperation[] = self::getOperation($eProof, $accountLabel, $type, $rate['base'], $rate['amount'], $rate['rate'], $description, $date, $eFinancialYear, $hasVat);
 			}
 
 			return $cOperation;
 
 		}
 
-		$rateKept = $hasVat ? self::getRateKeptDefault($eProof, $fill) : NULL;
+		$rateKept = ($hasVat === TRUE) ? self::getRateKeptDefault($eProof, $fill) : NULL;
 
 		if($rateKept === NULL) {
-			$cOperation[] = self::getOperation($eProof, $accountLabel, $type, $amount, NULL, NULL, $description, $date, $eFinancialYear);
+			$cOperation[] = self::getOperation($eProof, $accountLabel, $type, $amount, NULL, NULL, $description, $date, $eFinancialYear, $hasVat);
 		} else {
 			$vat = round($amount - $amount / (1 + $rateKept / 100), 2);
-			$cOperation[] = self::getOperation($eProof, $accountLabel, $type, round($amount - $vat, 2), $vat, $rateKept, $description, $date, $eFinancialYear);
+			$cOperation[] = self::getOperation($eProof, $accountLabel, $type, round($amount - $vat, 2), $vat, $rateKept, $description, $date, $eFinancialYear, $hasVat);
 		}
 
 		return $cOperation;
@@ -2643,26 +3431,182 @@ class WritingLib {
 	}
 
 	/**
-	 * La TVA due d'une pièce autoliquidée telle que la fiche l'annonce, au taux normal : le taux du compte
-	 * de charge, que l'écriture lui préfère (`getOperationsAutoLiquidation()`), ne se connaît qu'une fois
-	 * le compte choisi. `NULL` pour une pièce qui n'est pas autoliquidée, ou dans une zone sans taux normal
-	 * ou exonérée. Le montant est dans la devise de la pièce, comme celui que la fiche affiche au-dessus :
-	 * l'écriture le convertit en euros avec le reste de la pièce.
+	 * La TVA due d'une pièce autoliquidée telle que la fiche l'annonce, une entrée par taux. C'est toujours celle de la
+	 * pièce entière : une fois le bien livré ou le service rendu, la taxe que l'acheteur doit ne suit pas ses paiements,
+	 * alors qu'un acompte versé avant un service rend la sienne exigible (CGI, art. 269, 2, b bis et d ; repris au 1er
+	 * janvier 2027 par CIBS, art. L214-7, et CIBS, art. L214-3).
+	 *
+	 * Écrite à son montant, la pièce a la TVA due de ses écritures, sans recalcul, la grille ayant pu en corriger le taux.
+	 * Écrite en partie, elle a le taux de ses écritures quand elles n'en ont qu'un, à vérifier, le reste pouvant en avoir
+	 * un autre. Sinon le taux normal, à vérifier aussi, la loi fixant le taux d'après le bien ou le service. Un total qui
+	 * dépasse la pièce compte aussi autre chose, un total nul vient d'un virement rejeté ou d'une écriture annulée, et un
+	 * total de sens contraire n'est pas celui de la pièce : aucun ne dit son taux.
+	 *
+	 * Une pièce en devise se compare en euros, au cours de sa date (`convert()`). Payée à un autre cours, elle paraît écrite
+	 * en partie ou dépassée.
+	 *
+	 * Vide pour une pièce qui n'est pas autoliquidée ou n'a pas de montant, et dans une zone sans taux normal tant que la
+	 * pièce n'est pas écrite à son montant.
+	 *
+	 * @return list<array{rate: ?float, amount: float, currency: string, isRateToCheck: bool}>
 	 */
-	public static function getAutoLiquidationDue(Proof $eProof): ?array {
+	public static function getAutoLiquidationDue(Proof $eProof): array {
 
-		$eProof->expects(['amount']);
+		$eProof->expects(['amount', 'isVatRequired']);
 
-		$rate = self::getStandardRate(\structure\Structure::getConnected());
-
-		if($eProof->isAutoLiquidated() === FALSE or $eProof['amount'] === NULL or $rate === NULL or $rate === 0.0) {
-			return NULL;
+		if($eProof->isAutoLiquidated() === FALSE or $eProof['amount'] === NULL) {
+			return [];
 		}
 
-		return [
-			'rate' => $rate,
-			'amount' => round($eProof['amount'] * $rate / 100, 2),
-		];
+		$cOperation = self::getAutoLiquidationOperations($eProof);
+		$total = round($cOperation->sum(fn(\journal\Operation $eOperation) => $eOperation->getSignedAmount()), 2);
+
+		$eProofConverted = self::convert($eProof);
+
+		// Sans cours publié à cette date, la comparaison n'est pas possible
+		$amount = ($eProofConverted->getCurrency() === self::CURRENCY) ? $eProofConverted['amount'] : 0.0;
+		$due = [];
+
+		if($total * $amount > 0.0 and abs($total) <= abs($amount)) {
+			$lines = self::getAutoLiquidationWritten($cOperation);
+			$due = self::sumAutoLiquidationDue(($lines === []) ? self::getAutoLiquidationByAccount($eProof, $cOperation) : $lines);
+		}
+
+		if($due !== [] and $total === $amount) {
+			return $due;
+		}
+
+		$rate = (count($due) === 1) ? $due[0]['rate'] : NULL;
+		$rate ??= (float)self::getStandardRate(\structure\Structure::getConnected());
+		$vat = round($eProof['amount'] * $rate / 100, 2);
+
+		return ($vat === 0.0) ? [] : [['rate' => $rate, 'amount' => $vat, 'currency' => $eProof->getCurrency(), 'isRateToCheck' => TRUE]];
+
+	}
+
+	/**
+	 * Les lignes écrites pour une pièce autoliquidée : charges, immobilisations, TVA due et TVA déductible, qui font
+	 * ensemble le HT, que la structure soit redevable ou en franchise. Un paiement règle parfois plusieurs pièces : une
+	 * ligne qui en nomme une autre, à la casse et à la ponctuation près, est écartée.
+	 */
+	private static function getAutoLiquidationOperations(Proof $eProof): \Collection {
+
+		$hashes = self::withoutClosingGroups(self::getHashesByProof($eProof));
+
+		if($hashes === []) {
+			return new \Collection();
+		}
+
+		$classes = [(string)\account\AccountSetting::CHARGE_ACCOUNT_CLASS, (string)\account\AccountSetting::ASSET_GENERAL_CLASS, \account\AccountSetting::VAT_TO_PAY_INTRACOM_CLASS, \account\AccountSetting::VAT_BUY_CLASS_PREFIX];
+		$numberKeys = [NULL, ProofLib::getNumberKey($eProof['number'])];
+
+		return \journal\Operation::model()
+			->select(['id', 'hash', 'operation', 'accountLabel', 'type', 'amount', 'document', 'financialYear' => ['accountingMode']])
+			->whereHash('IN', $hashes)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->find(fn(\journal\Operation $eOperation) => (in_array(ProofLib::getNumberKey($eOperation['document']), $numberKeys, TRUE) and \account\AccountLabelLib::isFromClasses($eOperation['accountLabel'], $classes)));
+
+	}
+
+	/**
+	 * La TVA due que les écritures portent au 4452, sans la recalculer, donc en euros. Son taux est celui de la zone qui
+	 * donne ce montant au centime près, `NULL` quand aucun ne le donne : une TVA saisie à la main, ou plusieurs taux sur
+	 * une seule ligne. La base est la charge dont la ligne est tirée, ou le HT de tout le groupe quand elle n'est liée à
+	 * aucune, en franchise ou reprise d'un FEC.
+	 */
+	private static function getAutoLiquidationWritten(\Collection $cOperation): array {
+
+		$cOperationDue = $cOperation->find(fn(\journal\Operation $eOperation) => \account\AccountLabelLib::isFromClass($eOperation['accountLabel'], \account\AccountSetting::VAT_TO_PAY_INTRACOM_CLASS));
+		$written = [];
+
+		foreach($cOperationDue as $eOperationDue) {
+
+			$eOperationLinked = $eOperationDue['operation'];
+			$key = $eOperationLinked->empty() ? $eOperationDue['hash'] : 'operation-'.$eOperationLinked['id'];
+
+			$written[$key] ??= [
+				'amount' => 0.0,
+				'base' => round($cOperation
+					->find(fn(\journal\Operation $eOperation) => $eOperationLinked->empty() ? ($eOperation['hash'] === $eOperationDue['hash']) : $eOperation->is($eOperationLinked))
+					->sum(fn(\journal\Operation $eOperation) => $eOperation->getSignedAmount()), 2),
+			];
+
+			$written[$key]['amount'] -= $eOperationDue->getSignedAmount();
+
+		}
+
+		$vatRates = array_filter(\product\ProductSetting::getVatRates(\structure\Structure::getConnected()));
+		$due = [];
+
+		foreach($written as ['amount' => $amount, 'base' => $base]) {
+			$rate = array_find($vatRates, fn(int|float $vatRate) => round($base * $vatRate / 100, 2) === round($amount, 2));
+			$due[] = ['rate' => ($rate === NULL) ? NULL : (float)$rate, 'amount' => $amount, 'currency' => self::CURRENCY, 'isRateToCheck' => FALSE];
+		}
+
+		return $due;
+
+	}
+
+	/**
+	 * La TVA due au taux du compte de chaque ligne, pour le seul livre des recettes en franchise : une comptabilité complète
+	 * ou une structure redevable aurait écrit sa TVA due au 4452. Un compte sans taux prend le taux normal, à vérifier,
+	 * comme un taux que la zone de la structure n'a pas : le plan n'a que ceux de la métropole, et 20 % n'existe pas à La
+	 * Réunion.
+	 */
+	private static function getAutoLiquidationByAccount(Proof $eProof, \Collection $cOperation): array {
+
+		if($eProof['isVatRequired'] or $cOperation->contains(fn(\journal\Operation $eOperation) => $eOperation['financialYear']->isCashReceipts() === FALSE)) {
+			return [];
+		}
+
+		$eStructure = \structure\Structure::getConnected();
+		$rateStandard = (float)self::getStandardRate($eStructure);
+		$vatRates = array_filter(\product\ProductSetting::getVatRates($eStructure));
+
+		return $cOperation->makeArray(function(\journal\Operation $eOperation) use($rateStandard, $vatRates): array {
+
+			$rateAccount = self::getAutoLiquidationRate($eOperation['accountLabel'], $eOperation['financialYear']);
+			$isRateToCheck = (in_array($rateAccount, $vatRates) === FALSE);
+			$rate = $isRateToCheck ? $rateStandard : $rateAccount;
+
+			return ['rate' => $rate, 'amount' => $eOperation->getSignedAmount() * $rate / 100, 'currency' => self::CURRENCY, 'isRateToCheck' => $isRateToCheck];
+
+		});
+
+	}
+
+	/** Une entrée par taux, sans celles qu'une écriture inverse ramène à zéro. */
+	private static function sumAutoLiquidationDue(array $lines): array {
+
+		$due = [];
+
+		foreach($lines as $line) {
+
+			$key = $line['rate'].'-'.(int)$line['isRateToCheck'];
+
+			$due[$key] ??= array_replace($line, ['amount' => 0.0]);
+			$due[$key]['amount'] += $line['amount'];
+
+		}
+
+		$due = array_map(fn(array $line) => array_replace($line, ['amount' => round($line['amount'], 2)]), $due);
+
+		return array_values(array_filter($due, fn(array $line) => $line['amount'] !== 0.0));
+
+	}
+
+	/**
+	 * Le taux du compte de charge ou d'immobilisation d'une pièce autoliquidée, pour l'écriture comme pour la fiche. `NULL`
+	 * quand le compte n'est pas choisi, n'en donne pas ou donne 0 % : le taux normal en tient lieu, un service autoliquidé
+	 * étant taxé même acheté sur un compte qui ne l'est pas d'ordinaire.
+	 */
+	private static function getAutoLiquidationRate(?string $accountLabel, \financialYear\FinancialYear $eFinancialYear): ?float {
+
+		$eAccount = ($accountLabel === NULL) ? new \account\Account() : \account\AccountLib::askByClassOrParent($accountLabel, $eFinancialYear);
+		$rate = $eAccount->empty() ? NULL : \journal\PatternLine::getAccountVatRate($eAccount['class']);
+
+		return ($rate === 0.0) ? NULL : $rate;
 
 	}
 
@@ -2675,42 +3619,41 @@ class WritingLib {
 	}
 
 	/**
-	 * Une pièce autoliquidée (CGI, art. 283, 2 et 2 bis) ne facture pas de TVA : le montant payé est le HT,
-	 * et la TVA due par la structure se calcule dessus, au taux du compte de charge, ou au taux normal quand
-	 * le compte n'en donne pas ou donne 0 % : un service autoliquidé est taxé, même acheté sur un compte qui
-	 * ne l'est pas d'ordinaire. Ce taux n'est qu'une proposition, la loi fixant le taux d'après le bien ou
-	 * le service : la grille le corrige comme toute autre ligne. Une zone sans taux normal ne calcule
-	 * aucune TVA, et la ligne part à 0 €, à compléter dans la grille.
+	 * Une pièce autoliquidée (CGI, art. 283, 2 et 2 bis ; repris au 1er janvier 2027 par CIBS, art. L215-5,
+	 * pour un service, et par CIBS, art. L215-2, pour une acquisition de biens) ne facture pas de TVA : le
+	 * montant payé est le HT, et la TVA due par la structure se calcule dessus, au taux du compte
+	 * (`getAutoLiquidationRate()`), ou au taux normal. Ce taux n'est qu'une proposition, la loi fixant le taux
+	 * d'après le bien ou le service : la grille le corrige comme toute autre ligne. Une zone sans taux normal
+	 * ne calcule aucune TVA, et la ligne part à 0 €, à compléter dans la grille.
 	 *
 	 * Une pièce qui facture une TVA ne passe pas ici, même avec la mention, ni une vente
 	 * (`Proof::isAutoLiquidated()`). Une pièce qu'une structure en franchise n'autoliquide pas d'office,
-	 * acquisition intracommunautaire ou fournisseur établi en France, n'y passe que si elle a mis la
-	 * mention elle-même : la lecture ne la lui pose pas (`ReadLib::isAutoLiquidation()`).
+	 * acquisition intracommunautaire sans redevabilité récente ou fournisseur établi en France, n'y passe que si
+	 * elle a mis la mention elle-même : la lecture ne la lui pose pas (`ReadLib::isAutoLiquidation()`).
 	 *
 	 * Assujettie, la structure la déclare et la déduit : une ligne en `VAT_AUTO_LIQUIDATION`, dont
 	 * l'enregistrement tire la TVA due (4452) et la TVA déductible (445662). En franchise
-	 * (CGI, art. 293 E, I), elle la doit sans pouvoir la déduire : la TVA s'ajoute à la charge, et une ligne
-	 * de 4452 de sens contraire la porte, parce que l'enregistrement d'une structure en franchise ne
-	 * tire aucune ligne de TVA. Les lignes font ensemble le montant payé dans les deux cas.
+	 * (CGI, art. 293 E, I ; repris au 1er janvier 2027 par CIBS, art. L221-4, et CIBS, art. L233-21), elle la
+	 * doit sans pouvoir la déduire : la TVA s'ajoute à la charge, et une ligne de 4452 de sens contraire la
+	 * porte, parce que l'enregistrement d'une structure en franchise ne tire aucune ligne de TVA. Les lignes
+	 * font ensemble le montant payé dans les deux cas.
+	 *
+	 * Au livre des recettes, en franchise, seul le montant payé s'inscrit : le livre suit l'argent et ne tient pas
+	 * de dette, dont la fiche du justificatif garde le montant (`getAutoLiquidationDue()`). La TVA versée ensuite à
+	 * l'État va au compte de la charge d'origine, ou de l'immobilisation. C'est un choix (décidé le 2026-12-24),
+	 * aucun texte lu ne fixant ce compte pour un livre des recettes ; il suit la règle d'une comptabilité complète,
+	 * où une taxe non récupérable entre dans le prix d'achat (PCG, art. 213-31 et 213-8).
 	 */
-	private static function getOperationsAutoLiquidation(Proof $eProof, ?string $accountLabel, bool $hasVat, float $amount, string $type, string $description, ?string $date, \financialYear\FinancialYear $eFinancialYear): \Collection {
+	private static function getOperationsAutoLiquidation(Proof $eProof, ?string $accountLabel, ?bool $hasVat, float $amount, string $type, string $description, ?string $date, \financialYear\FinancialYear $eFinancialYear): \Collection {
 
-		$eStructure = \structure\Structure::getConnected();
-
-		$eAccount = ($accountLabel === NULL) ? new \account\Account() : \account\AccountLib::getLongestPrefix($accountLabel, $eFinancialYear);
-		$rate = $eAccount->empty() ? NULL : \journal\PatternLine::getAccountVatRate($eAccount['class']);
-
-		if($rate === NULL or $rate === 0.0) {
-			$rate = self::getStandardRate($eStructure);
-		}
-
+		$rate = self::getAutoLiquidationRate($accountLabel, $eFinancialYear) ?? self::getStandardRate(\structure\Structure::getConnected());
 		$vat = ($rate === NULL) ? 0.0 : round($amount * $rate / 100, 2);
 
 		$cOperation = new \Collection();
 
-		if($hasVat) {
+		if($hasVat === TRUE) {
 
-			$eOperation = self::getOperation($eProof, $accountLabel, $type, $amount, $vat, $rate, $description, $date, $eFinancialYear);
+			$eOperation = self::getOperation($eProof, $accountLabel, $type, $amount, $vat, $rate, $description, $date, $eFinancialYear, $hasVat);
 			$eOperation['vatRule'] = \journal\Operation::VAT_AUTO_LIQUIDATION;
 			$eOperation['amountIncludingVAT'] = $amount;
 
@@ -2720,7 +3663,12 @@ class WritingLib {
 
 		}
 
-		$cOperation[] = self::getOperation($eProof, $accountLabel, $type, round($amount + $vat, 2), NULL, NULL, $description, $date, $eFinancialYear);
+		if($eFinancialYear->isCashReceipts()) {
+			$cOperation[] = self::getOperation($eProof, $accountLabel, $type, $amount, NULL, NULL, $description, $date, $eFinancialYear, $hasVat);
+			return $cOperation;
+		}
+
+		$cOperation[] = self::getOperation($eProof, $accountLabel, $type, round($amount + $vat, 2), NULL, NULL, $description, $date, $eFinancialYear, $hasVat);
 
 		if($vat !== 0.0) {
 
@@ -2729,7 +3677,7 @@ class WritingLib {
 				\journal\Operation::CREDIT => \journal\Operation::DEBIT,
 			};
 
-			$cOperation[] = self::getOperation($eProof, \account\AccountLabelLib::pad(\account\AccountSetting::VAT_TO_PAY_INTRACOM_CLASS), $typeVat, $vat, NULL, NULL, $description, $date, $eFinancialYear);
+			$cOperation[] = self::getOperation($eProof, \account\AccountLabelLib::pad(\account\AccountSetting::VAT_TO_PAY_INTRACOM_CLASS), $typeVat, $vat, NULL, NULL, $description, $date, $eFinancialYear, $hasVat);
 
 		}
 
@@ -2741,9 +3689,11 @@ class WritingLib {
 	 * Le compte habituel du tiers, avec la même règle qu'une opération bancaire (L3-1). Deux taux lus
 	 * sans TTC qui retombe ne proposent pas de compte : la saisie repart vide (planche 9, d3). Un
 	 * justificatif déjà écrit n'en propose pas non plus, sa charge étant passée (L3-17). `$eFinancialYear` est
-	 * l'exercice où la charge s'écrit, vide pour une ligne de caisse qu'aucun exercice ne couvre.
+	 * l'exercice où la charge s'écrit, vide pour une ligne de caisse qu'aucun exercice ne couvre. `$accounts`, lu
+	 * par `CashflowLib::suggestChargeAccountsByThirdParties()` pour une page qui montre plusieurs justificatifs,
+	 * évite de relire le compte habituel de chaque tiers.
 	 */
-	public static function getAccountLabel(Proof $eProof, string $fill, \financialYear\FinancialYear $eFinancialYear): ?string {
+	public static function getAccountLabel(Proof $eProof, string $fill, \financialYear\FinancialYear $eFinancialYear, ?array $accounts = NULL): ?string {
 
 		if(
 			$fill === self::WRITTEN or
@@ -2754,6 +3704,10 @@ class WritingLib {
 
 		if($eProof->isSocialContribution()) {
 			return self::getSocialContributionAccountLabel($eProof, $eFinancialYear);
+		}
+
+		if($accounts !== NULL) {
+			return $eProof['thirdParty']->empty() ? NULL : ($accounts[$eProof['thirdParty']['id']] ?? NULL);
 		}
 
 		return \bank\CashflowLib::suggestChargeAccountByThirdParty($eProof['thirdParty']);
@@ -2965,9 +3919,16 @@ class WritingLib {
 
 	}
 
-	private static function getOperation(Proof $eProof, ?string $accountLabel, string $type, float $base, ?float $vat, ?float $rate, string $description, ?string $date, \financialYear\FinancialYear $eFinancialYear): \journal\Operation {
+	/**
+	 * Une écriture proposée, dont la règle de TVA suit le compte. Au livre, une ligne sans compte prend la règle
+	 * de la ligne que propose d'office une opération bancaire, d'après `$hasVat`, l'assujettissement à la date de
+	 * l'écriture que l'appelant a déjà lu : la pièce lue ne doit pas laisser une ligne sans règle là où la saisie
+	 * sans pièce en a une.
+	 */
+	private static function getOperation(Proof $eProof, ?string $accountLabel, string $type, float $base, ?float $vat, ?float $rate, string $description, ?string $date, \financialYear\FinancialYear $eFinancialYear, ?bool $hasVat): \journal\Operation {
 
-		$eAccount = ($accountLabel === NULL) ? new \account\Account() : \account\AccountLib::getLongestPrefix($accountLabel, $eFinancialYear);
+		// Le plan mémoïsé de l'exercice, sans requête : une page prépare les écritures de chacune de ses propositions
+		$eAccount = ($accountLabel === NULL) ? new \account\Account() : \account\AccountLib::askByClassOrParent($accountLabel, $eFinancialYear);
 
 		$eOperation = new \journal\Operation([
 			'fromPattern' => TRUE,
@@ -2987,8 +3948,12 @@ class WritingLib {
 			'vatKept' => ($rate === NULL) ? NULL : \journal\Operation::VAT_KEPT_RATE,
 		]);
 
+		// La règle de `AccountLib::getVatRule()`, sans relire l'historique de configuration : 0 % pour une structure
+		// non redevable, celle du compte sinon, y compris quand l'assujettissement est inconnu à la date
 		if($eAccount->notEmpty()) {
-			$eOperation['vatRule'] = \account\AccountLib::getVatRule(\structure\Structure::getConnected(), $eAccount, $eFinancialYear, $date ?? $eFinancialYear['endDate']);
+			$eOperation['vatRule'] = ($hasVat === FALSE) ? \journal\Operation::VAT_0 : \account\AccountLib::getVatRuleByClass($eAccount, $eFinancialYear);
+		} else if($eFinancialYear->notEmpty() and $eFinancialYear->isCashReceipts()) {
+			$eOperation['vatRule'] = \journal\CashReceiptsBookLib::getDefaultVatRule($hasVat === TRUE);
 		}
 
 		return $eOperation;

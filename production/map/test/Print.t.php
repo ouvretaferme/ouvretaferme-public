@@ -66,8 +66,8 @@ class PrintTest extends \Test {
 		$this->assertFalse(str_contains($h, 'id="plan-print-zone-900001"'), 'aucune pour la parcelle sans contour');
 		$this->assertTrue(str_contains($h, '.printMaps([{"map":"plan-print-structure","zone":null},{"map":"plan-print-zone-900000","zone":900000},{"map":"plan-print-zone-900002","zone":900002}])'), 'le rendu reçoit les cadres dans l\'ordre des cartes');
 		$this->assertTrue(str_contains($h, 'basemap: "satellite"'), 'la carte se rend sur le fond demandé');
-		$this->assertEquals(1, substr_count($h, 'pdf-structure-heading">'.s("Plan de la ferme {value}", 2026)), 'l\'en-tête du plan en liste ne se pose qu\'une fois');
-		$this->assertTrue(strpos($h, 'pdf-structure-heading">'.s("Plan de la ferme {value}", 2026)) < strpos($h, 'id="plan-zone-900000"'), 'et ouvre la liste, avant la première parcelle');
+		$this->assertEquals(1, substr_count($h, 'pdf-structure-heading">'.s("Plan des parcelles {value}", 2026)), 'l\'en-tête du plan en liste ne se pose qu\'une fois');
+		$this->assertTrue(strpos($h, 'pdf-structure-heading">'.s("Plan des parcelles {value}", 2026)) < strpos($h, 'id="plan-zone-900000"'), 'et ouvre la liste, avant la première parcelle');
 		$this->assertTrue(strpos($h, 'id="plan-zone-900000"') < strpos($h, 'id="plan-print-zone-900000"') and strpos($h, 'id="plan-print-zone-900000"') < strpos($h, 'data-zone="900000"'), 'la carte d\'une parcelle se pose sous sa barre, avant ses jardins');
 		$this->assertEquals(1, substr_count($h, 'class="plan-schema plan-schema-print"'), 'les parcelles se suivent dans un seul plan, sans page à part');
 

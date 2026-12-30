@@ -802,6 +802,113 @@ class TeammateTest extends \dev\TransactionTest {
 	}
 
 	/**
+	 * « Hors planning » au téléphone : la tête dit une fois ce qu'est la date, et chaque rang ne porte plus que la sienne.
+	 * Une invitation n'a pas de date d'ajout : elle garde « expire le » devant la sienne, et un tableau qui n'a que des
+	 * invitations n'a pas de tête.
+	 */
+	public function testOutsideTable(): void {
+
+		$this->setClock('2026-06-15 10:00:00');
+
+		$eMemberAccess = $this->createAccess('Tête du tableau', $this->eStructure);
+
+		$eInvite = new \structure\Invite([
+			'structure' => $this->eStructure,
+			'member' => new \structure\Member(),
+			'type' => \structure\Invite::MEMBER,
+			'cRole' => \structure\RoleLib::getByStructure($this->eStructure),
+			'cSection' => new \Collection(),
+			'sendMail' => FALSE
+		]);
+
+		$fw = new \FailWatch();
+
+		$eInvite->build(\structure\InviteLib::getPropertiesCreate()($eInvite), [
+			'memberRole' => $eMemberAccess['role']['id'],
+			'email' => 'zz-tete-du-tableau@example.org',
+			'expiresAt' => '2026-07-01'
+		]);
+
+		if($this->assertTrue($fw->ok(), 'l\'invitation du décor est refusée : '.$fw->getLast()) === FALSE) {
+			return;
+		}
+
+		\structure\InviteLib::create($eInvite);
+
+		$action = $this->executePage('ferme/'.$this->eStructure['id'].'/equipe', ['id' => $this->eStructure['id']], 'GET');
+
+		$data = $this->getProperty($action, 'data');
+
+		$cMemberOutside = $data->cMemberOutside->find(fn(\structure\Member $eMember) => $eMember->is($eMemberAccess));
+		$cInvite = $data->cInvite->find(fn(\structure\Invite $eInviteShown) => $eInviteShown->is($eInvite));
+
+		$this->assertEquals([1, 1], [$cMemberOutside->count(), $cInvite->count()], 'la page Équipe rend la personne hors planning et l\'invitation');
+
+		$name = 'Équipe Tête du tableau';
+		$role = $eMemberAccess['role']['name'];
+
+		$this->assertEquals([
+			['Personne', 'Ajouté'],
+			[$name, '15/06/2026', $role],
+			['Invitations en attente 1'],
+			['zz-tete-du-tableau@example.org', 'expire le 01/07/2026', $role]
+		], $this->getOutsideRows($data->team, $cMemberOutside, $cInvite), 'une personne, puis une invitation');
+
+		$this->assertEquals([
+			['Invitations en attente 1'],
+			['zz-tete-du-tableau@example.org', 'expire le 01/07/2026', $role]
+		], $this->getOutsideRows($data->team, new \Collection(), $cInvite), 'une invitation seule');
+
+	}
+
+	/**
+	 * Les lignes de « Hors planning » telles que le téléphone les lit, sans la vignette ni les gestes. La tête n'y est que
+	 * si le tableau la garde, et une cellule y porte devant elle le nom que la carte imprimerait.
+	 */
+	private function getOutsideRows(array $team, \Collection $cMemberOutside, \Collection $cInvite): array {
+
+		$html = new TeammateUi()->getManage($this->eStructure, $team, 2026, $cMemberOutside, $cInvite, new \Collection());
+		$document = \Dom\HTMLDocument::createFromString('<!doctype html><html><body>'.$html.'</body></html>', LIBXML_NOERROR);
+
+		$tables = iterator_to_array($document->querySelectorAll('table'), FALSE);
+		$table = end($tables);
+
+		if($table->classList->contains('util-table-stack-headed') === FALSE) {
+			$table->querySelector('thead')->remove();
+		}
+
+		foreach(iterator_to_array($table->querySelectorAll('.util-table-stack-table-only, tbody td:first-child:not([colspan]), .btn, .dropdown-list'), FALSE) as $hidden) {
+			$hidden->remove();
+		}
+
+		$rows = [];
+
+		foreach($table->querySelectorAll('tr') as $row) {
+
+			$cells = [];
+
+			foreach($row->children as $cell) {
+
+				$label = $cell->querySelector('[data-label]')?->getAttribute('data-label') ?? '';
+				$text = trim(preg_replace('/\s+/u', ' ', $label.' '.$cell->textContent));
+
+				if($text !== '') {
+					$cells[] = $text;
+				}
+
+			}
+
+			if($cells !== []) {
+				$rows[] = $cells;
+			}
+
+		}
+
+		return $rows;
+
+	}
+
+	/**
 	 * Le rang d'une personne de l'équipe s'ouvre entier sur sa fiche, au bureau comme au téléphone : son nom porte le
 	 * lien qui couvre le rang (`util-link-cover`) dans un tableau qui l'étend à toutes les largeurs
 	 * (`util-link-cover-wide`), et non le seul chevron, que le bureau masque. Un contrat de comportement : sans ces deux
@@ -932,6 +1039,38 @@ class TeammateTest extends \dev\TransactionTest {
 		$ePresence->build(['user', 'from', 'to'], ['user' => $eTeammate['user']['id'], 'from' => '2026-07-01', 'to' => '2026-07-31']);
 
 		$this->assertTrue($fw->ok(), 'une période neuve qui commence le lendemain passe');
+
+	}
+
+	/**
+	 * Une personne sans compte retirée de la structure pendant qu'on l'ajoute à l'équipe : l'ajout, jugé avant la
+	 * suppression, relit l'adhésion sous verrou et ne laisse pas de fiche d'équipe sur un compte fermé.
+	 */
+	public function testCreateAfterGhostDeletedIsRefused(): void {
+
+		$this->setClock('2026-06-15 10:00:00');
+
+		$eUser = \structure\MemberLib::getNewGhostUser()->merge([
+			'firstName' => 'Équipe',
+			'lastName' => 'Retirée'
+		]);
+
+		\structure\MemberLib::createGhostUser($this->eStructure, $eUser);
+
+		// L'ajout a passé build() avant la suppression, comme une requête simultanée
+		$eTeammate = new Teammate([
+			'structure' => $this->eStructure,
+			'user' => $eUser
+		]);
+
+		\structure\MemberLib::deleteGhostUser($this->eStructure, $eUser);
+
+		$fw = new \FailWatch();
+
+		TeammateLib::create($eTeammate);
+
+		$this->assertTrue($fw->has('Teammate::user.member'), 'l\'ajout est refusé');
+		$this->assertFalse(TeammateLib::isTeammate($this->eStructure, $eUser), 'aucune fiche d\'équipe ne reste');
 
 	}
 
@@ -1647,6 +1786,36 @@ class TeammateTest extends \dev\TransactionTest {
 
 		$this->assertTrue(PresenceLib::getByUser($this->eStructure, $eTeammate['user'])->empty(), 'les deux périodes à venir s\'effacent');
 		$this->assertFalse(TeammateLib::isTeammate($this->eStructure, $eTeammate['user']), 'et la personne sort de l\'équipe');
+
+	}
+
+	/**
+	 * Une période posée par un autre onglet entre le contrôle et l'écriture fait refuser la mise au planning : ni fiche
+	 * d'équipe sans période, ni message de réussite.
+	 */
+	public function testCreateRefusedPresenceLeavesNoTeammate(): void {
+
+		$this->setClock('2026-06-15 10:00:00');
+
+		$eTeammate = $this->createGhost('Doublon', [
+			['2026-01-01', '2026-12-31']
+		]);
+
+		// Hors build() : la fiche d'équipe s'efface seule, sans les périodes, pour que la seconde les trouve sous son verrou.
+		Teammate::model()->delete($eTeammate);
+
+		$eTeammateNew = new Teammate([
+			'structure' => $this->eStructure,
+			'user' => $eTeammate['user'],
+			'ePresence' => $this->getPresence('2026-06-15', NULL)
+		]);
+
+		$fw = new \FailWatch();
+
+		TeammateLib::create($eTeammateNew);
+
+		$this->assertTrue($fw->has('Presence::to.present'), 'la période qui en chevauche une autre est refusée');
+		$this->assertFalse(TeammateLib::isTeammate($this->eStructure, $eTeammate['user']), 'et la personne n\'entre pas dans l\'équipe');
 
 	}
 

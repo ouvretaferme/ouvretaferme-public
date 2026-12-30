@@ -43,14 +43,16 @@ class DashboardLib {
 
 	/**
 	 * Les outils que la Boite propose (`ToolboxSetting::isOpen()`), par leur valeur de `ToolboxSetting::TOOLS`,
-	 * qui nomme aussi leur ligne de préférence, dans l'ordre de l'inventaire.
+	 * qui nomme aussi leur ligne de préférence, dans l'ordre de l'inventaire, puis le registre phytosanitaire et le
+	 * catalogue E-Phy : sortis de la Boite (18 et 19/12/2026), ils gardent leur raccourci et leur ligne de préférence,
+	 * mais ne s'épinglent plus.
 	 */
 	private static function getShortcuts(\structure\Structure $eStructure): array {
 
 		$toolsFavorite = ToolLib::getFavorites($eStructure);
 		$shortcuts = [];
 
-		foreach(ToolboxSetting::TOOLS as $tool) {
+		foreach([...ToolboxSetting::TOOLS, ToolboxSetting::TOOL_TREATMENT, ToolboxSetting::TOOL_CATALOG] as $tool) {
 
 			if(ToolboxSetting::isOpen($eStructure, $tool)) {
 				$shortcuts[$tool] = [

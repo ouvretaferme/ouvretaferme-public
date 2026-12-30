@@ -5,15 +5,20 @@ namespace vat;
  * Les factures électroniques reçues dont une déclaration de TVA déduit la taxe sur la période où le droit à déduction est
  * né, avant leur règlement, en comptabilité de trésorerie d'une structure assujettie, livre des recettes compris.
  *
- * Pour tout redevable, la taxe d'une livraison de biens est exigible à la livraison (article 269 du CGI, 2-a), le droit à
- * déduction naît à cette date (article 271 du CGI, I-2) et la déduction s'opère au titre du mois de cette naissance
- * (article 271 du CGI, I-3), dès que la facture est détenue à la date du dépôt de la déclaration de la période
- * (BOI-TVA-DED-40-20, § 25). À compter du 2027-01-01, ces articles sont repris par le CIBS : le droit naît quand la
- * taxe devient exigible (article L222-2 du CIBS) et se déduit quand la facture est détenue (article L224-2 du CIBS). La
- * recodification est faite à droit constant et le § 25 reste opposable (ordonnance n° 2025-1247, JORFTEXT000053091516,
- * article 46, III ; BOI-RES-TVA-000253, 2.1 et 3.1) : la règle de période ne change pas en 2027. Elle tient au § 25 et
- * se relit s'il est rapporté ou réécrit. Une prestation de services reste déduite à son règlement : sa taxe est exigible à
- * l'encaissement (article 269 du CGI, 2-c), sauf option du prestataire pour les débits.
+ * La taxe d'une livraison de biens est exigible à la livraison, et celle d'un acompte à son encaissement (article 269 du
+ * CGI, 2-a). Quand le vendeur relève du régime simplifié de l'agriculture, négociant en bestiaux compris, elle l'est à
+ * l'encaissement des acomptes ou du prix, sauf son option pour les débits (article 298 bis du CGI, I, 2° et II, 4° ;
+ * BOI-TVA-SECT-80-30-30, § 10). Le droit à déduction naît à la date d'exigibilité (article 271 du CGI, I-2) et la
+ * déduction s'opère au titre du mois de cette naissance (article 271 du CGI, I-3), dès que la facture est détenue à la
+ * date du dépôt de la déclaration de la période
+ * (BOI-TVA-DED-40-20, § 25). À compter du 2027-01-01, la même règle est écrite au CIBS : le droit naît quand la taxe
+ * devient exigible (CIBS, art. L214-2 ; CIBS, art. L214-6 ; CIBS, art. L214-9 ; CIBS, art. L222-2) et se déduit quand la
+ * facture est détenue (article L224-2 du CIBS). Le I-3 de l'article 271 du CGI reste applicable jusqu'au décret qui le
+ * reprendra (ordonnance n° 2025-1247, art. 15). La recodification est faite à droit constant et le § 25 reste opposable
+ * (ordonnance n° 2025-1247, JORFTEXT000053091516, article 46, III ; BOI-RES-TVA-000253, 2.1 et 3.1) : la règle de
+ * période ne change pas en 2027. Elle tient au § 25 et se relit s'il est rapporté ou réécrit. Une prestation de services
+ * reste déduite à son règlement : sa taxe est exigible à l'encaissement (article 269 du CGI, 2-c), sauf option du
+ * prestataire pour les débits.
  *
  * Le périmètre est toute la trésorerie assujettie (décidé le 2026-11-23). La tolérance du BOI-TVA-SECT-80-30-50-10, § 90,
  * qui retarde la prise en charge de la taxe des biens livrés et non payés, ne vaut que pour le régime simplifié des
@@ -32,6 +37,9 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	// comptées (getCollectedTaken()). Elle n'est pas une case : les lecteurs des cases de la photo la sautent, une case
 	// absente de la comptabilité du jour ne se comparant pas (CerfaLib::getChangedFields())
 	const string COLLECTED_KEY = 'declarationPurchase';
+
+	// Les cases qui comptent la taxe des factures de cette liste (getCollectedFields())
+	const array COLLECTED_FIELDS = ['0702', '0703', '0059', '0600'];
 
 	/**
 	 * Le premier jour d'un droit qu'une déclaration rattrape d'elle-même. Une facture dont le droit est né avant, que la
@@ -80,7 +88,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	 * hors délai à son règlement sans que la raison POSTPONED_RIGHT_FROM le dise.
 	 *
 	 * Le contrôle s'écrit avant le 01/01/2028 et agit au calcul de la déclaration. Le test
-	 * DeclarationPurchaseTest::testDeadlineUncheckedUntil() l'annonce DEADLINE_NOTICE_IN_MONTHS mois plus tôt
+	 * DeclarationPurchaseDeadlineTest::testTheCheckIsNotDueToday() l'annonce DEADLINE_NOTICE_IN_MONTHS mois plus tôt
 	 * (isDeadlineCheckDue()).
 	 */
 	const string DEADLINE_UNCHECKED_UNTIL = '2028-01-01';
@@ -176,7 +184,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			return self::getRightForAll(DeclarationPurchase::VAT_DUE_DATE_CODE, $cLine, $goodsDate);
 		}
 
-		$businessProcess = self::getBusinessProcess($eInvoicing);
+		$businessProcess = $eInvoicing->getBusinessProcess();
 
 		if(in_array($code, [\invoicing\InvoicingSetting::VAT_DUE_DATE_UBL_INVOICE_ISSUE, \invoicing\InvoicingSetting::VAT_DUE_DATE_CII_INVOICE_ISSUE], TRUE)) {
 
@@ -231,7 +239,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			return FALSE;
 		}
 
-		$businessProcess = self::getBusinessProcess($eInvoicing);
+		$businessProcess = $eInvoicing->getBusinessProcess();
 
 		return (
 			$businessProcess === NULL or
@@ -262,7 +270,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			$eInvoicing['profile'] !== \invoicing\Invoicing::DEPOSIT and
 			\invoicing\InvoicingLib::isDepositType($eInvoicing['type']) === FALSE and
 			$eInvoicing->isIncomingFlow() === FALSE and
-			mb_substr(self::getBusinessProcess($eInvoicing) ?? '', 0, 1) === 'B' and
+			mb_substr($eInvoicing->getBusinessProcess() ?? '', 0, 1) === 'B' and
 			in_array($eInvoicing['vatDueDateCode'], \invoicing\InvoicingSetting::VAT_DUE_DATE_CODES_DEBIT, TRUE) === FALSE
 		);
 
@@ -292,7 +300,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			$eInvoicing->isIncomingFlow() === FALSE and
 			$eInvoicing['profile'] !== \invoicing\Invoicing::DEPOSIT and
 			\invoicing\InvoicingLib::isDepositType($eInvoicing['type']) === FALSE and
-			self::getBusinessProcess($eInvoicing) === 'B1' and
+			$eInvoicing->getBusinessProcess() === 'B1' and
 			in_array($eInvoicing['vatDueDateCode'], \invoicing\InvoicingSetting::VAT_DUE_DATE_CODES_PAYMENT, TRUE)
 		);
 
@@ -325,13 +333,6 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	public static function getDeliveryDate(\invoicing\Invoicing $eInvoicing): ?string {
 
 		return $eInvoicing['raw']['delivery_information']['delivery_date'] ?? NULL;
-
-	}
-
-	/** Le cadre de facturation (BT-23), que la plateforme ne range dans aucune colonne. */
-	public static function getBusinessProcess(\invoicing\Invoicing $eInvoicing): ?string {
-
-		return $eInvoicing['raw']['process_control']['business_process_type'] ?? NULL;
 
 	}
 
@@ -761,6 +762,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 		$ePayment['invoicing'] = $eDocument;
 
 		\proof\CashflowLib::fillCommission(new \Collection([$ePayment['cashflow']]));
+		\preaccounting\FecLib::fillAccrualImportable(new \Collection([$eDocument]), \financialYear\FinancialYearLib::getAll());
 
 		if($ePayment->getAccountingGap() === 0.0 or $ePayment->isAccountingGapOnCashflow()) {
 			return [];
@@ -780,6 +782,11 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	 *    et se perd au-delà ;
 	 *  - un avoir arrivé au plus tard à la fin de la période, qui rectifie une facture prise et encore due : la déduction se
 	 *    rectifie sur la déclaration du mois où la structure en a connaissance (article 271 du CGI, II-3).
+	 *
+	 * Un achat dont la dernière approbation est partielle n'est pas pris, même quand un de ses règlements est
+	 * importé : chaque règlement déduit sa taxe (`InvoicingLib::getLastApprovalPartialIds()`). Ce qu'une déclaration déposée
+	 * avant l'approbation a tracé reste déduit, et ses règlements le soldent (getDeducted()). Approuvé ensuite en entier,
+	 * il est de nouveau pris.
 	 *
 	 * Une facture que l'utilisateur laisse au paiement, déjà tracée par une autre déclaration, ou comptée par la photo
 	 * enregistrée d'une autre déclaration encore en brouillon (getDrafted()), n'est pas prise. Une facture dont le droit est
@@ -802,7 +809,6 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			->whereDirection(\invoicing\Invoicing::IN)
 			->whereStatus(\invoicing\Invoicing::SYNCHRONIZED)
 			->wherePdpStatus('!=', NULL)
-			->wherePdpStatus('!=', \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY)
 			->whereProfile('!=', \invoicing\Invoicing::DEPOSIT)
 			->whereHasVat(TRUE)
 			->where('paymentStatus IS NULL OR paymentStatus != '.\invoicing\Invoicing::model()->format(\invoicing\Invoicing::NEVER_PAID))
@@ -819,6 +825,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 		$traced = self::getTraced($cInvoicing->getIds(), $eDeclaration);
 		$draftEntries = self::getDrafted($eDeclaration);
 		$paidAfter = self::getPaidAfter($eStructure, $cInvoicing->getIds(), $to, $eDeclaration);
+		$partiallyIds = \invoicing\InvoicingLib::getLastApprovalPartialIds(new \invoicing\InvoicingModel()->whereId('IN', $cInvoicing->getIds()));
 		$cDeclarationDeposited = self::getDeposited();
 
 		$taken = [];
@@ -831,6 +838,11 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 
 			// Une autofacture reçue est une vente : la structure y est le vendeur
 			if($eInvoicing->isBuyer() === FALSE or isset($traced['other'][$eInvoicing['id']])) {
+				continue;
+			}
+
+			// Laissée à ses règlements, elle reste dans la liste : tracée avant l'approbation, un avoir peut encore la citer
+			if(in_array($eInvoicing['id'], $partiallyIds, TRUE)) {
 				continue;
 			}
 
@@ -1256,7 +1268,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 
 	/**
 	 * Le contrôle du délai sur le règlement est-il dû, à `$today` ou aujourd'hui ? Vrai à partir de
-	 * DEADLINE_NOTICE_IN_MONTHS mois avant DEADLINE_UNCHECKED_UNTIL : DeclarationPurchaseTest::testDeadlineUncheckedUntil()
+	 * DEADLINE_NOTICE_IN_MONTHS mois avant DEADLINE_UNCHECKED_UNTIL : DeclarationPurchaseDeadlineTest::testTheCheckIsNotDueToday()
 	 * rougit alors.
 	 */
 	public static function isDeadlineCheckDue(?string $today = NULL): bool {
@@ -1447,7 +1459,8 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	 *
 	 * Une déclaration déposée lit ses traces, une déclaration encore ouverte ses traces puis ses candidates neuves
 	 * (getOpenParts()). Seule la trésorerie assujettie a des candidates : l'engagement écrit la taxe à la date de la
-	 * facture.
+	 * facture. La taxe déjà déduite, elle, se retire dans toutes les tenues : un exercice à l'engagement prend le règlement
+	 * d'une facture que la déclaration d'un exercice en trésorerie a déduite.
 	 *
 	 * @return array{period: array, caughtUp: array, credits: array<string, float>}
 	 */
@@ -1455,13 +1468,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 
 		$context = ['period' => [], 'caughtUp' => [], 'credits' => []];
 
-		$parts = self::getParts($eStructure, $eFinancialYear, $search);
-
-		if($parts === NULL) {
-			return $context;
-		}
-
-		foreach($parts as $part) {
+		foreach(self::getParts($eStructure, $eFinancialYear, $search) ?? [] as $part) {
 
 			$key = $part['caughtUp'] ? 'caughtUp' : 'period';
 
@@ -1542,7 +1549,8 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	 * En comptabilité complète, une déclaration déposée se réenregistre sans être rouverte (DeclarationLib::saveCerfa()),
 	 * et ce premier enregistrement prend sa recherche quand elle est encore déposée : sa photo ne compte que ses traces,
 	 * pas une facture arrivée depuis. L'écran de la déclaration montre l'écart (VatLib::getAccountingChanges()), l'envoi
-	 * EDI la refuse (`accountingChanged`) et un second enregistrement la compte. Déposée à la main dans cet état, la
+	 * EDI la refuse (`accountingChanged`) et un second enregistrement la compte si la structure y reprend le montant du
+	 * jour (DeclarationLib::mixCollectedTaken()). Déposée à la main dans cet état, la
 	 * facture est rattrapée par la période suivante en déduction omise si son droit est né à partir de RIGHT_FROM (ou
 	 * qu'elle est laissée à la période), dans le délai de l'article 208, I de l'annexe II au CGI, et qu'elle est encore
 	 * due (getCandidates()) ; sinon sa taxe est déduite à son règlement.
@@ -1589,9 +1597,21 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			return [];
 		}
 
+		return [self::COLLECTED_KEY => self::getEntries(self::getParts($eStructure, $eFinancialYear, $search) ?? [])];
+
+	}
+
+	/**
+	 * Les entrées de getCollectedTaken() pour des parts déjà lues (getParts(), ou `taken` de getForCheck()).
+	 *
+	 * @param list<array> $parts
+	 * @return list<array{invoicing: int, rightOrigin: string, rightDate: string, caughtUp: bool, amountExcludingVat: float, vat: float, vatAsset: float}>
+	 */
+	public static function getEntries(array $parts): array {
+
 		$taken = [];
 
-		foreach(self::getParts($eStructure, $eFinancialYear, $search) ?? [] as $part) {
+		foreach($parts as $part) {
 
 			$taken[] = [
 				'invoicing' => $part['eInvoicing']['id'],
@@ -1607,7 +1627,150 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 
 		usort($taken, fn(array $a, array $b) => $a['invoicing'] <=> $b['invoicing']);
 
-		return [self::COLLECTED_KEY => $taken];
+		return $taken;
+
+	}
+
+	/**
+	 * Les factures reçues qu'un enregistrement compte, chacune en entier ou pas du tout. Le dépôt les trace : une facture n'a
+	 * qu'une trace, et la déclaration suivante reprend celles qui n'en ont pas.
+	 *
+	 * Une facture du jour (`$today`) est comptée, à ses montants du jour, quand toutes ses cases sont au montant du jour, ou
+	 * quand l'écran la montrait et que la structure a changé une de ses cases. Une case restée à son montant enregistré ne
+	 * prouve rien seule : une taxe de quelques centimes ne la déplace pas à l'euro près. Une facture de l'enregistrement
+	 * précédent (`$before`) dont une case garde un montant qui n'est plus celui du jour reste comptée, à ses anciens
+	 * montants. L'avis des écarts reste sur les cases gardées.
+	 *
+	 * Un avoir reçu rend une taxe due (article 271 du CGI, II-3) : compté par une case et laissé par une autre, il ne
+	 * s'enregistre pas.
+	 *
+	 * @param array<string, array{isToday: bool, isKept: bool}> $states Pour chaque case de COLLECTED_FIELDS, si elle est au
+	 * montant du jour, et si elle est réenregistrée à son montant
+	 * @param list<int> $invoicingsShown Les factures que l'écran montrait
+	 * @return ?list<array> NULL quand un avoir n'est compté qu'en partie
+	 */
+	public static function mixTaken(string $cerfa, array $before, array $today, array $states, array $invoicingsShown): ?array {
+
+		$before = array_column($before, NULL, 'invoicing');
+		$taken = [];
+
+		$isLeft = fn(string $field): bool => ($states[$field]['isKept'] and $states[$field]['isToday'] === FALSE);
+
+		foreach($today as $entry) {
+
+			$fields = self::getCollectedFields($cerfa, $entry);
+
+			$isCounted = (
+				array_all($fields, fn(string $field) => $states[$field]['isToday']) or
+				(in_array($entry['invoicing'], $invoicingsShown, TRUE) and array_any($fields, fn(string $field) => $states[$field]['isKept'] === FALSE))
+			);
+
+			if($isCounted === FALSE) {
+				continue;
+			}
+
+			$entryBefore = $before[$entry['invoicing']] ?? [];
+
+			if(
+				(float)$entry['vat'] + (float)$entry['vatAsset'] < 0.0 and
+				array_any($fields, fn(string $field, string $property) => $isLeft($field) and (float)($entryBefore[$property] ?? 0) !== (float)$entry[$property])
+			) {
+				return NULL;
+			}
+
+			$taken[$entry['invoicing']] = $entry;
+
+		}
+
+		foreach($before as $invoicingId => $entry) {
+
+			if(array_any(self::getCollectedFields($cerfa, $entry), fn(string $field) => $isLeft($field))) {
+				$taken[$invoicingId] ??= $entry;
+			}
+
+		}
+
+		ksort($taken);
+
+		return array_values($taken);
+
+	}
+
+	/**
+	 * De quoi dire à l'écran que la déclaration suivante ne reprendra pas les factures reçues de `$taken` (getEntries()),
+	 * facture par facture, comme mixTaken() les compte : `saved` rend le montant enregistré de chaque case de
+	 * COLLECTED_FIELDS, NULL avant un premier enregistrement, et `invoicings` les cases de chaque facture, `fields` celles du
+	 * jour et `before` celles de l'enregistrement, vide pour une facture arrivée depuis. Les factures aux mêmes cases n'y
+	 * sont qu'une fois. Vide sans facture reçue. Les avoirs n'y entrent pas.
+	 *
+	 * @param list<array> $taken
+	 * @return array{}|array{saved: array<string, ?float>, invoicings: list<array{fields: list<string>, before: list<string>}>}
+	 */
+	public static function getFieldsTaken(string $cerfa, array $taken, Declaration $eDeclaration): array {
+
+		$hasData = $eDeclaration->hasData();
+		$before = $hasData ? array_column($eDeclaration['collectedData'][self::COLLECTED_KEY] ?? [], NULL, 'invoicing') : [];
+		$invoicings = [];
+
+		foreach($taken as $entry) {
+
+			if((float)$entry['vat'] + (float)$entry['vatAsset'] <= 0.0) {
+				continue;
+			}
+
+			$invoicing = [
+				'fields' => array_values(self::getCollectedFields($cerfa, $entry)),
+				'before' => isset($before[$entry['invoicing']]) ? array_values(self::getCollectedFields($cerfa, $before[$entry['invoicing']])) : [],
+			];
+
+			if(in_array($invoicing, $invoicings, TRUE) === FALSE) {
+				$invoicings[] = $invoicing;
+			}
+
+		}
+
+		if($invoicings === []) {
+			return [];
+		}
+
+		return [
+			'saved' => array_map(
+				fn(string $field) => $hasData ? round((float)($eDeclaration['data'][$field] ?? 0), 2) : NULL,
+				array_combine(self::COLLECTED_FIELDS, self::COLLECTED_FIELDS)
+			),
+			'invoicings' => $invoicings,
+		];
+
+	}
+
+	/**
+	 * Les cases qui comptent une entrée de getCollectedTaken(), sous la taxe que chacune reçoit, comme getContext() les
+	 * range : l'omission rattrapée en 0059, la taxe d'un avoir en ligne 14 du 3517-AGR (0600), le reste en 0702 ou 0703
+	 * selon le compte.
+	 *
+	 * @return array{vat?: string, vatAsset?: string}
+	 */
+	private static function getCollectedFields(string $cerfa, array $entry): array {
+
+		$fields = [];
+
+		foreach(['vat' => '0702', 'vatAsset' => '0703'] as $property => $field) {
+
+			if((float)$entry[$property] === 0.0) {
+				continue;
+			}
+
+			if($entry['caughtUp']) {
+				$fields[$property] = '0059';
+			} else if($cerfa === Declaration::CA12A and (float)$entry[$property] < 0.0) {
+				$fields[$property] = '0600';
+			} else {
+				$fields[$property] = $field;
+			}
+
+		}
+
+		return $fields;
 
 	}
 
@@ -2066,6 +2229,12 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 		// Les règlements de la période que le compte n'a pas vus : les plus récents d'abord
 		if($covered['vat'] !== 0.0 or $covered['vatAsset'] !== 0.0) {
 
+			$dates = self::getRight($eInvoicing, withSupplier: FALSE)['dates'];
+
+			if($cDeclarationPurchase->contains(fn(DeclarationPurchase $eDeclarationPurchase) => self::hasMovedLines($eInvoicing, $dates, $eDeclarationPurchase))) {
+				$full = self::splitLikeTrace($full, $deducted['vat'], $deducted['vatAsset']);
+			}
+
 			usort($paymentsBefore, fn(array $a, array $b) => $b['id'] <=> $a['id']);
 
 			foreach($paymentsBefore as $payment) {
@@ -2428,9 +2597,13 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	 * La part de chaque trace que les règlements du jour couvrent sans que le compte l'ait su : la trace, moins la même
 	 * part refaite aujourd'hui par le calcul du compte (getTaken(), getRemainingRatio()), sur les dates du droit de la
 	 * facture et la fin de la période de la trace. Rien ne change entre le compte et ce calcul que les règlements : la
-	 * facture reçue ne se modifie pas, et la marque de son fournisseur, qui peut changer après le compte, n'est pas lue
-	 * (getRight()). Un avoir prend sa part sur la facture qu'il cite (getCreditNoteCandidate()) : il n'a
-	 * rien de couvert.
+	 * facture reçue ne change ni de montant ni de date, et la marque de son fournisseur, qui peut changer après le
+	 * compte, n'est pas lue (getRight()). Un avoir prend sa part sur la facture qu'il cite (getCreditNoteCandidate()) : il
+	 * n'a rien de couvert.
+	 *
+	 * Le compte d'une ligne, lui, peut changer après la trace (hasMovedLines()) : la part refaite est alors répartie comme la
+	 * trace, et les deux se comparent compte par compte comme si aucune ligne n'avait changé. Sans cela, un compte que la
+	 * trace n'a pas pris passerait pour couvert, et la somme déduite dépasserait la taxe de la pièce.
 	 *
 	 * Les règlements datés après la période comptent tous comme dus à sa fin. Le compte a pu en écarter un que la
 	 * déclaration de sa date avait déjà déduit (getPaidAfter()) : sa part refaite est alors plus grande que la trace, et
@@ -2457,6 +2630,10 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			$paidAfter = array_sum(array_column(array_filter($payments, fn(array $payment) => $payment['date'] > $to), 'amount')) - $gapSettled;
 			$part = self::getTaken($eInvoicing, $dates, $to, self::getRemainingRatio($eInvoicing, $paidAfter));
 
+			if(self::hasMovedLines($eInvoicing, $dates, $eDeclarationPurchase)) {
+				$part = self::splitLikeTrace($part, (float)$eDeclarationPurchase['vat'], (float)$eDeclarationPurchase['vatAsset']);
+			}
+
 			// Une part refaite plus grande que la trace, dans le sens de la part tracée, ne laisse rien de couvert
 			foreach(['vat', 'vatAsset'] as $property) {
 
@@ -2470,6 +2647,45 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 		}
 
 		return $covered;
+
+	}
+
+	/**
+	 * Des lignes de la facture ont changé de compte depuis la trace, entre les biens et les immobilisations : la taxe tracée,
+	 * coupée aujourd'hui par le calcul du compte (getTaken()), ne donne plus les parts de la trace. Le calcul est le même des
+	 * deux côtés, arrondis compris : sans changement de compte, les parts sont égales au centime.
+	 */
+	private static function hasMovedLines(\invoicing\Invoicing $eInvoicing, array $dates, DeclarationPurchase $eDeclarationPurchase): bool {
+
+		$to = $eDeclarationPurchase['declaration']['to'];
+
+		$full = self::getTaken($eInvoicing, $dates, $to, 1.0);
+		$total = round($full['vat'] + $full['vatAsset'], 2);
+
+		// Une taxe nette nulle n'a pas de répartition à comparer
+		if($total === 0.0) {
+			return FALSE;
+		}
+
+		$vat = round((float)$eDeclarationPurchase['vat'], 2);
+		$vatAsset = round((float)$eDeclarationPurchase['vatAsset'], 2);
+
+		$part = self::getTaken($eInvoicing, $dates, $to, ($vat + $vatAsset) / $total);
+
+		return ($part['vat'] !== $vat or $part['vatAsset'] !== $vatAsset);
+
+	}
+
+	/**
+	 * La taxe d'une part (getTaken()), répartie entre les biens et les immobilisations sur les poids de la trace.
+	 *
+	 * @return array{vat: float, vatAsset: float}
+	 */
+	private static function splitLikeTrace(array $part, float $vatWeight, float $vatAssetWeight): array {
+
+		[$vatCents, $vatAssetCents] = self::splitVat((int)round(($part['vat'] + $part['vatAsset']) * 100), $vatWeight, $vatAssetWeight);
+
+		return ['vat' => $vatCents / 100, 'vatAsset' => $vatAssetCents / 100];
 
 	}
 
@@ -2563,7 +2779,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 
 		$date = max($eDeclaration['to'], $eFinancialYear['startDate']);
 		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
-		$document = VatUi::getTranslations('document', ['from' => \util\DateUi::numeric($eDeclaration['from']), 'to' => \util\DateUi::numeric($eDeclaration['to'])]);
+		$document = self::getEntryDocument($eDeclaration);
 
 		$switched = self::getSwitchedBeforeFinding(\structure\Structure::getConnected(), $cDeclarationPurchase);
 		$room = self::getAccruedRoom($eFinancialYear, $cDeclarationPurchase);
@@ -2882,7 +3098,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			->sort(['id' => SORT_ASC])
 			->getCollection(index: 'invoicing');
 
-		$lines = self::getPaymentLines($cPayment->getColumn('accountingHash'));
+		$counted = self::getCountedByPayment($eStructure, $cPayment->getColumn('accountingHash'));
 		$deducted = [];
 		$accrued = [];
 
@@ -2904,7 +3120,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 
 			$accrued[$invoicingId] ??= self::getAccrued($eStructure, $eDeclarationPurchase['invoicing'], $deducted[$invoicingId]);
 
-			self::writePayment($eDeclaration, $eDeclarationPurchase, $ePayment, self::getCounted($lines[$ePayment['accountingHash']], $deducted[$invoicingId][$ePayment['id']]), $accrued[$invoicingId][$ePayment['id']] ?? 0.0);
+			self::writePayment($eDeclaration, $eDeclarationPurchase, $ePayment, $counted[$ePayment['id']]['charged'], $accrued[$invoicingId][$ePayment['id']] ?? 0.0);
 
 		}
 
@@ -2955,7 +3171,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 		$eInvoicing = $eDeclarationPurchase['invoicing'];
 		$date = max($paymentDate, $eFinancialYear['startDate']);
 		$hash = \journal\OperationLib::generateHash(\journal\JournalSetting::HASH_LETTER_WRITE);
-		$document = VatUi::getTranslations('document', ['from' => \util\DateUi::numeric($eDeclaration['from']), 'to' => \util\DateUi::numeric($eDeclaration['to'])]);
+		$document = self::getEntryDocument($eDeclaration);
 		$description = self::getEntryDescription($eInvoicing['number'], $eDeclaration['to'], $paymentDate);
 
 		$total = round($share['vat'] + $share['vatAsset'], 2);
@@ -3007,6 +3223,43 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 		}
 
 		return VatUi::getTranslations($code, ['number' => $number] + $params);
+
+	}
+
+	/** La pièce que portent la constatation et le reclassement d'un règlement : la déclaration qui a déduit la taxe. */
+	private static function getEntryDocument(Declaration $eDeclaration): string {
+		return VatUi::getTranslations('document', ['from' => \util\DateUi::numeric($eDeclaration['from']), 'to' => \util\DateUi::numeric($eDeclaration['to'])]);
+	}
+
+	/**
+	 * Parmi ces écritures, celles que le dépôt d'une déclaration a passées pour ses factures reçues : la constatation de leur taxe
+	 * (writeEntry()) et le reclassement d'un règlement (writePayment()).
+	 */
+	public static function getEntryHashes(array $hashes): array {
+
+		if($hashes === []) {
+			return [];
+		}
+
+		$cDeclarationPurchase = DeclarationPurchase::model()
+			->select(['declaration' => ['from', 'to']])
+			->whereHash('!=', NULL)
+			->group('declaration')
+			->getCollection();
+
+		if($cDeclarationPurchase->empty()) {
+			return [];
+		}
+
+		$documents = $cDeclarationPurchase->makeArray(fn(DeclarationPurchase $eDeclarationPurchase) => self::getEntryDocument($eDeclarationPurchase['declaration']));
+
+		return \journal\Operation::model()
+			->select('hash')
+			->whereHash('IN', $hashes)
+			->whereVatDeclaration('!=', NULL)
+			->whereDocument('IN', array_values(array_unique($documents)))
+			->group('hash')
+			->getColumn('hash');
 
 	}
 
@@ -3137,27 +3390,22 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			->getColumn('invoicing')
 			->getIds();
 
-		$lines = self::getPaymentLines($cPayment->getColumn('accountingHash'));
+		if($invoicingIds === []) {
+			return [];
+		}
+
+		$counted = self::getCountedByPayment($eStructure, $cPayment->getColumn('accountingHash'));
 
 		$paid = [];
-		$deducted = [];
 
 		foreach($cPayment as $ePayment) {
 
-			$invoicingId = $ePayment['invoicing']['id'];
-
-			if(in_array($invoicingId, $invoicingIds, TRUE) === FALSE or self::isRerouted($ePayment['accountingHash'])) {
-				continue;
-			}
-
-			$deducted[$invoicingId] ??= self::getDeducted($eStructure, $ePayment['invoicing']);
-
 			// Un règlement que le compte de la trace a vu n'en solde rien (getDeducted())
-			if(array_key_exists($ePayment['id'], $deducted[$invoicingId]) === FALSE) {
+			if(isset($counted[$ePayment['id']]) === FALSE or self::isRerouted($ePayment['accountingHash'])) {
 				continue;
 			}
 
-			array_push($paid, ...self::getCounted($lines[$ePayment['accountingHash']], $deducted[$invoicingId][$ePayment['id']]));
+			array_push($paid, ...$counted[$ePayment['id']]['charged']);
 
 		}
 
@@ -3166,16 +3414,521 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	}
 
 	/**
+	 * La part déjà déduite que comptent les bascules du 44586, à l'engagement : la clôture d'un exercice en trésorerie a
+	 * constaté la facture, son règlement en a basculé la taxe au 44566 ou au 44562, puis une déclaration de l'exercice
+	 * clos, déposée après lui, l'a déduite. La constatation du dépôt n'a rien écrit pour cette part
+	 * (getSwitchedBeforeFinding()), que la bascule ferait donc déduire une seconde fois.
+	 *
+	 * @param \Collection $cOperationFlip Les lignes de VatLib::getPendingFlipOperations()
+	 * @return list<array{account: string, vatRate: float, amount: float, date: string}>
+	 */
+	public static function getFlipDeducted(\structure\Structure $eStructure, \Collection $cOperationFlip): array {
+
+		$cOperationPurchase = $cOperationFlip->find(fn(\journal\Operation $eOperation) => str_starts_with($eOperation['accountLabel'], \account\AccountSetting::VAT_BUY_CLASS_PREFIX));
+
+		if($cOperationPurchase->empty() or DeclarationPurchase::model()->exists() === FALSE) {
+			return [];
+		}
+
+		$hashes = \journal\Operation::model()
+			->select('hash')
+			->whereHash('IN', array_unique($cOperationPurchase->getColumn('hash')))
+			->whereAccountLabel('LIKE', \account\AccountSetting::VAT_CHARGES_TO_PAY_CLASS.'%')
+			->group('hash')
+			->getColumn('hash');
+
+		if($hashes === []) {
+			return [];
+		}
+
+		// Base commune : les règlements se lisent à part, par leur empreinte
+		$cPayment = \payment\Payment::model()
+			->select(['id', 'invoicing', 'accountingHash'])
+			->whereStructure($eStructure)
+			->whereStatus(\payment\Payment::PAID)
+			->whereAccountingHash('IN', $hashes)
+			->whereInvoicing('!=', NULL)
+			->getCollection();
+
+		if($cPayment->empty()) {
+			return [];
+		}
+
+		$counted = self::getCountedByPayment($eStructure, $hashes);
+		$deducted = [];
+
+		foreach($cPayment as $ePayment) {
+
+			// Écrit après le dépôt, le règlement a basculé vers le 44585 la part déduite
+			if(isset($counted[$ePayment['id']]) === FALSE or self::isRerouted($ePayment['accountingHash'])) {
+				continue;
+			}
+
+			array_push($deducted, ...$counted[$ePayment['id']]['flipped']);
+
+		}
+
+		return $deducted;
+
+	}
+
+	/**
+	 * La part déjà déduite que chaque règlement fait compter aux cases, sur la bascule du 44586 de sa pièce (`flipped`) et
+	 * sur les lignes de taxe liées à leur charge (`charged`). Un règlement seul dans sa pièce prend toutes ses lignes
+	 * (getCounted()), la bascule d'abord, chaque compte pour lui.
+	 *
+	 * Les règlements d'une même pièce se partagent ses lignes : ce que l'un prend n'est plus à l'autre, et la pièce ne fait
+	 * jamais retirer plus de taxe qu'elle n'en porte. Un règlement passé au 401 porte la bascule de sa taxe, ou aucune ;
+	 * passé en charge, il porte la sienne. Les règlements d'une facture que personne n'a déduite y prennent leur part aussi,
+	 * qui reste déductible. Le résultat ne dépend pas de l'ordre des règlements.
+	 *
+	 * @param list<string> $hashes
+	 * @param bool $isTracedFirst Entre deux règlements que rien ne départage, celui d'une facture déjà déduite d'abord au
+	 *    compte du fournisseur, et le dernier sur les lignes de taxe : la lecture la plus favorable, que getDoubtful()
+	 *    compare à la règle
+	 * @return array<int, array{flipped: list<array>, charged: list<array>}> Sous chaque règlement d'une facture tracée qui
+	 *    en solde une part, ses lignes comme getCounted() les rend
+	 */
+	private static function getCountedByPayment(\structure\Structure $eStructure, array $hashes, bool $isTracedFirst = FALSE): array {
+
+		$hashes = array_values(array_unique($hashes));
+
+		$cPaymentByHash = \payment\Payment::model()
+			->select(self::getPaymentSelection())
+			->whereStructure($eStructure)
+			->whereStatus(\payment\Payment::PAID)
+			->whereAccountingHash('IN', $hashes)
+			->whereInvoicing('!=', NULL)
+			->sort(['id' => SORT_ASC])
+			->getCollection(index: ['accountingHash', 'id']);
+
+		$invoicingIds = [];
+
+		foreach($cPaymentByHash as $cPayment) {
+			array_push($invoicingIds, ...$cPayment->getColumnCollection('invoicing')->getIds());
+		}
+
+		$deductedByInvoicing = self::getDeductedByInvoicing($eStructure, array_values(array_unique($invoicingIds)));
+
+		if($deductedByInvoicing === []) {
+			return [];
+		}
+
+		$chargedLines = self::getPaymentLines($hashes);
+		$flippedLines = self::getFlippedLines($hashes);
+
+		$counted = [];
+		$shared = [];
+
+		foreach($cPaymentByHash as $hash => $cPayment) {
+
+			$shares = [];
+
+			foreach($cPayment as $ePayment) {
+				if(isset($deductedByInvoicing[$ePayment['invoicing']['id']][$ePayment['id']])) {
+					$shares[$ePayment['id']] = $deductedByInvoicing[$ePayment['invoicing']['id']][$ePayment['id']];
+				}
+			}
+
+			if($shares === []) {
+				continue;
+			}
+
+			if($cPayment->count() > 1) {
+				$shared[$hash] = $shares;
+				continue;
+			}
+
+			$paymentId = array_key_first($shares);
+			$flipped = self::getCounted($flippedLines[$hash] ?? [], $shares[$paymentId]);
+
+			$counted[$paymentId] = [
+				'flipped' => $flipped,
+				'charged' => self::getCounted($chargedLines[$hash] ?? [], self::getLeftAfter($shares[$paymentId], $flipped)),
+			];
+
+		}
+
+		if($shared === []) {
+			return $counted;
+		}
+
+		$claims = self::getClaims($cPaymentByHash, array_keys($shared), $isTracedFirst);
+
+		foreach($shared as $hash => $shares) {
+
+			$claimsPiece = $claims[$hash];
+
+			$flipped = self::shareLines($flippedLines[$hash] ?? [], $claimsPiece, TRUE, $isTracedFirst);
+			$charged = self::shareLines($chargedLines[$hash] ?? [], $claimsPiece, FALSE, $isTracedFirst);
+
+			foreach($shares as $paymentId => $share) {
+
+				$counted[$paymentId] = [
+					'flipped' => self::getCounted($flipped[$paymentId], $share),
+					'charged' => self::getCounted($charged[$paymentId], $share),
+				];
+
+			}
+
+		}
+
+		return $counted;
+
+	}
+
+	/**
+	 * Les lignes de taxe au 4456 que chaque pièce bascule depuis le 44586, au format de getPaymentLines().
+	 *
+	 * @return array<string, list<array{account: string, vatRate: float, amount: float, date: string, document: ?string}>>
+	 */
+	private static function getFlippedLines(array $hashes): array {
+
+		$hashesAccrued = \journal\Operation::model()
+			->select('hash')
+			->whereHash('IN', $hashes)
+			->whereAccountLabel('LIKE', \account\AccountSetting::VAT_CHARGES_TO_PAY_CLASS.'%')
+			->group('hash')
+			->getColumn('hash');
+
+		if($hashesAccrued === []) {
+			return [];
+		}
+
+		$lines = [];
+
+		foreach(array_chunk($hashesAccrued, \journal\OperationLib::HASH_LIMIT) as $hashesChunk) {
+
+			$search = new \Search(['hash' => \journal\OperationLib::joinHashes($hashesChunk), 'financialYear' => new \financialYear\FinancialYear()]);
+
+			foreach(VatLib::getPendingFlipOperations($search) as $eOperation) {
+
+				if(str_starts_with($eOperation['accountLabel'], \account\AccountSetting::VAT_BUY_CLASS_PREFIX)) {
+					$lines[$eOperation['hash']][] = [
+						'account' => $eOperation['accountNumber'],
+						'vatRate' => (float)$eOperation['vatRate'],
+						'amount' => ($eOperation['type'] === \journal\Operation::DEBIT ? 1 : -1) * (float)$eOperation['amount'],
+						'date' => $eOperation['date'],
+						'document' => SettlementLib::foldDocument($eOperation['document']),
+					];
+				}
+
+			}
+
+		}
+
+		return $lines;
+
+	}
+
+	/**
+	 * Ce qui reste de la part d'un règlement une fois ses lignes prises, compte par compte. Ce qu'un compte a rendu de trop,
+	 * pris pour l'autre (getCounted()), se retire de l'autre.
+	 *
+	 * @param array{vat: float, vatAsset: float} $share
+	 * @return array{vat: float, vatAsset: float}
+	 */
+	private static function getLeftAfter(array $share, array $counted): array {
+
+		if($counted === []) {
+			return $share;
+		}
+
+		$taken = ['vat' => 0.0, 'vatAsset' => 0.0];
+
+		foreach($counted as $line) {
+			$taken[str_starts_with($line['account'], \account\AccountSetting::VAT_ASSET_CLASS) ? 'vatAsset' : 'vat'] += $line['amount'];
+		}
+
+		// Les lignes d'un avoir sont au crédit, sa part est positive
+		$direction = (array_sum($taken) < 0.0) ? -1 : 1;
+		$left = [];
+
+		foreach(['vat', 'vatAsset'] as $property) {
+			$left[$property] = round($share[$property] - $direction * $taken[$property], 2);
+		}
+
+		foreach(['vat' => 'vatAsset', 'vatAsset' => 'vat'] as $property => $other) {
+			if($left[$property] * $share[$property] <= 0.0 and $left[$property] !== 0.0) {
+				$left[$other] = round($left[$other] + $left[$property], 2);
+				$left[$property] = 0.0;
+			}
+		}
+
+		return $left;
+
+	}
+
+	/**
+	 * Ce que chaque règlement des pièces données porte de taxe, signé comme ses lignes (`vat`), et la part de son montant
+	 * que la pièce passe au compte du fournisseur (`settled`, de 0 à 1). Chaque ligne au 401 ou au 404 se donne aux
+	 * règlements de son fournisseur, d'abord à celui dont elle porte le numéro de facture, sauf si une ligne de taxe le
+	 * porte aussi : ce qui dépasse ce règlement va aux autres. Viennent ensuite une facture que la clôture a constatée,
+	 * puis le règlement du même montant. Entre deux règlements que rien ne départage, celui d'une facture non déduite
+	 * d'abord, la déduction n'étant jamais prise deux fois, puis au prorata.
+	 *
+	 * @param \Collection $cPaymentByHash Les règlements par pièce
+	 * @param bool $isTracedFirst Celui d'une facture déjà déduite d'abord (getCountedByPayment())
+	 * @return array<string, array<int, array{direction: int, number: ?string, vat: array{vat: float, vatAsset: float}, settled: float, isAccrued: bool, isPending: bool, isTraced: bool}>>
+	 */
+	private static function getClaims(\Collection $cPaymentByHash, array $hashes, bool $isTracedFirst): array {
+
+		$invoicingIds = [];
+
+		foreach($hashes as $hash) {
+			array_push($invoicingIds, ...$cPaymentByHash[$hash]->getColumnCollection('invoicing')->getIds());
+		}
+
+		$invoicingIds = array_values(array_unique($invoicingIds));
+
+		$cInvoicing = \invoicing\Invoicing::model()
+			->select(\invoicing\Invoicing::getSelection())
+			->whereId('IN', $invoicingIds)
+			->getCollection(index: 'id');
+
+		$closingByInvoicing = \financialYear\AccrualLib::getVatClosingByInvoicing($cInvoicing, \financialYear\FinancialYearLib::getAll());
+
+		// Par facture déjà déduite, ce que la constatation du dépôt a soldé du 44586 (writeFinding())
+		$accruedByInvoicing = [];
+
+		foreach(DeclarationPurchase::model()
+			->select(['invoicing', 'vatAccrued'])
+			->whereInvoicing('IN', $invoicingIds)
+			->getCollection() as $eDeclarationPurchase) {
+
+			$invoicingId = $eDeclarationPurchase['invoicing']['id'];
+			$accruedByInvoicing[$invoicingId] = round(($accruedByInvoicing[$invoicingId] ?? 0.0) + abs((float)$eDeclarationPurchase['vatAccrued']), 2);
+
+		}
+
+		$cOperationByHash = \journal\Operation::model()
+			->select(['id', 'hash', 'accountLabel', 'amount', 'type', 'document', 'thirdParty'])
+			->whereHash('IN', $hashes)
+			->sort(['id' => SORT_ASC])
+			->getCollection(index: ['hash', 'id']);
+
+		$claims = [];
+
+		foreach($hashes as $hash) {
+
+			$payments = [];
+
+			foreach($cPaymentByHash[$hash] as $ePayment) {
+
+				$eInvoicing = $cInvoicing[$ePayment['invoicing']['id']];
+				$date = \preaccounting\FecPaymentLib::getPaymentDate($ePayment);
+				$full = self::getTaken($eInvoicing, array_fill_keys($eInvoicing['cLine']->getIds(), $date), $date, 1.0);
+				$total = abs(self::getDueTotal($eInvoicing));
+				$direction = self::isReversed($eInvoicing) ? -1 : 1;
+				$amount = round(abs((float)$ePayment['amountIncludingVat']), 2);
+				$ratio = ($total > 0.0) ? min(1.0, $amount / $total) : 0.0;
+
+				// Un avoir peut porter ses montants en positif comme en négatif : le sens de la pièce décide
+				$sign = $direction * (($full['vat'] + $full['vatAsset'] < 0.0) ? -1 : 1);
+
+				$payments[$ePayment['id']] = [
+					'direction' => $direction,
+					'vat' => ['vat' => round($sign * $full['vat'] * $ratio, 2), 'vatAsset' => round($sign * $full['vatAsset'] * $ratio, 2)],
+					'number' => SettlementLib::foldDocument($eInvoicing['number']),
+					'seller' => $eInvoicing['seller']->empty() ? NULL : $eInvoicing['seller']['id'],
+					'amount' => $amount,
+					'left' => $amount,
+					'isAccrued' => isset($closingByInvoicing[$eInvoicing['id']]),
+					'isPending' => array_any($closingByInvoicing[$eInvoicing['id']] ?? [], fn(array $closing) => $closing['vat'] > round($closing['deducted'] + ($accruedByInvoicing[$eInvoicing['id']] ?? 0.0), 2)),
+					'isTraced' => isset($accruedByInvoicing[$eInvoicing['id']]),
+				];
+
+			}
+
+			$cOperation = $cOperationByHash[$hash] ?? new \Collection();
+
+			$documentsTaxed = array_map(
+				SettlementLib::foldDocument(...),
+				$cOperation->find(fn(\journal\Operation $eOperation) => str_starts_with($eOperation['accountLabel'], \account\AccountSetting::VAT_BUY_CLASS_PREFIX))->getColumn('document')
+			);
+
+			foreach($cOperation as $eOperation) {
+
+				if(\account\AccountLabelLib::isFromClasses($eOperation['accountLabel'], \account\AccountSetting::THIRD_ACCOUNT_SUPPLIER_DEBT_CLASSES) === FALSE) {
+					continue;
+				}
+
+				$direction = ($eOperation['type'] === \journal\Operation::DEBIT) ? 1 : -1;
+				$candidates = array_filter($payments, fn(array $payment) => $payment['direction'] === $direction and $payment['left'] > 0.0);
+
+				if($eOperation['thirdParty']->notEmpty()) {
+					$candidates = array_filter($candidates, fn(array $payment) => $payment['seller'] === $eOperation['thirdParty']['id']) ?: $candidates;
+				}
+
+				$document = SettlementLib::foldDocument($eOperation['document']);
+
+				$isNumbered = ($document !== NULL and in_array($document, $documentsTaxed, TRUE) === FALSE);
+
+				$settled = round((float)$eOperation['amount'], 2);
+
+				$rank = fn(array $payment): array => [($isNumbered and $payment['number'] === $document) ? 0 : 1, $payment['isAccrued'] ? 0 : 1, $payment['left'] === $settled ? 0 : 1, ($payment['isTraced'] === $isTracedFirst) ? 0 : 1];
+
+				foreach(self::shareByRank(array_map(fn(array $payment) => $payment['left'], $candidates), array_map($rank, $candidates), $settled) as $paymentId => $amount) {
+					$payments[$paymentId]['left'] = round($payments[$paymentId]['left'] - $amount, 2);
+				}
+
+			}
+
+			foreach($payments as $paymentId => $payment) {
+				$claims[$hash][$paymentId] = [
+					'direction' => $payment['direction'],
+					'number' => $payment['number'],
+					'vat' => $payment['vat'],
+					'settled' => ($payment['amount'] > 0.0) ? 1 - $payment['left'] / $payment['amount'] : 0.0,
+					'isAccrued' => $payment['isAccrued'],
+					'isPending' => $payment['isPending'],
+					'isTraced' => $payment['isTraced'],
+				];
+			}
+
+		}
+
+		return $claims;
+
+	}
+
+	/**
+	 * Répartit `$amount` entre des demandes positives, au plus chacune, par rang croissant puis au prorata dans un rang, au
+	 * centime. Le résultat ne dépend pas de l'ordre des demandes, au centime de l'arrondi près.
+	 *
+	 * @param array<int, float> $wanted
+	 * @param array<int, list<int>> $ranks
+	 * @return array<int, float>
+	 */
+	private static function shareByRank(array $wanted, array $ranks, float $amount): array {
+
+		$shares = array_map(fn(float $value) => 0.0, $wanted);
+		$byRank = [];
+
+		foreach($wanted as $id => $value) {
+			$byRank[implode('-', $ranks[$id])][$id] = $value;
+		}
+
+		ksort($byRank);
+
+		foreach($byRank as $wantedRank) {
+
+			$total = round(array_sum($wantedRank), 2);
+			$taken = round(min($total, $amount), 2);
+			$amount = round($amount - $taken, 2);
+
+			foreach($wantedRank as $id => $value) {
+
+				$share = ($total > 0.0) ? min($taken, round($taken * $value / $total, 2)) : 0.0;
+
+				$shares[$id] = $share;
+				$taken = round($taken - $share, 2);
+				$total = round($total - $value, 2);
+
+			}
+
+		}
+
+		return $shares;
+
+	}
+
+	/**
+	 * Partage les lignes de taxe d'une pièce entre ses règlements, factures déduites ou non, au plus ce que chacun en porte :
+	 * la part passée au compte du fournisseur sur la bascule, le reste sur les lignes en charge, chaque compte de taxe
+	 * d'abord pour la sienne. Une ligne va au règlement de la facture dont elle porte le numéro. Sans numéro, une bascule
+	 * va d'abord à une facture constatée dont la taxe attend encore au 44586 (`isPending`), une ligne en charge à une facture
+	 * qu'aucune clôture n'a constatée, puis à une facture déjà déduite, pour ne jamais compter sa taxe deux fois.
+	 *
+	 * Les règlements ne reçoivent jamais plus que ce que les lignes portent. Seule une ligne nette de la taxe d'un avoir en
+	 * porte plus qu'elle n'en montre, et il faut pour cela que le compte porte exactement la somme de l'avoir et des factures.
+	 *
+	 * @param list<array{account: string, vatRate: float, amount: float, date: string, document: ?string}> $lines
+	 * @param array<int, array> $claims Ceux de la pièce (getClaims())
+	 * @param bool $isTracedFirst La lecture la plus favorable : la facture déjà déduite passe la dernière (getCountedByPayment())
+	 * @return array<int, list<array>> Les lignes de chaque règlement, réduites à sa part
+	 */
+	private static function shareLines(array $lines, array $claims, bool $isFlipped, bool $isTracedFirst): array {
+
+		$shared = array_map(fn(array $claim) => [], $claims);
+
+		$wanted = [];
+		$ranks = [];
+
+		foreach($claims as $paymentId => $claim) {
+
+			$ratio = $isFlipped ? $claim['settled'] : 1 - $claim['settled'];
+			$ranks[$paymentId] = [($isFlipped ? $claim['isPending'] : $claim['isAccrued'] === FALSE) ? 0 : 1, ($claim['isTraced'] !== $isTracedFirst) ? 0 : 1];
+
+			foreach($claim['vat'] as $property => $vat) {
+				$wanted[$property][$paymentId] = round($vat * $ratio, 2);
+			}
+
+		}
+
+		$getProperty = fn(array $line): string => str_starts_with($line['account'], \account\AccountSetting::VAT_ASSET_CLASS) ? 'vatAsset' : 'vat';
+
+		// Une ligne nette de la taxe d'un avoir se rend à chacun entière, l'avoir en moins
+		foreach($wanted as $property => $wantedProperty) {
+
+			$linesProperty = array_filter($lines, fn(array $line) => $getProperty($line) === $property);
+
+			if(
+				$linesProperty !== [] and
+				array_all($linesProperty, fn(array $line) => $line['amount'] > 0.0) and
+				array_any($wantedProperty, fn(float $vat) => $vat < 0.0) and
+				abs(array_sum(array_column($linesProperty, 'amount')) - array_sum($wantedProperty)) < 0.03
+			) {
+
+				foreach(array_filter($wantedProperty) as $paymentId => $vat) {
+					$shared[$paymentId][] = ['amount' => $vat] + $linesProperty[array_key_first($linesProperty)];
+					$wanted[$property][$paymentId] = 0.0;
+				}
+
+				$lines = array_diff_key($lines, $linesProperty);
+
+			}
+
+		}
+
+		foreach([TRUE, FALSE] as $isOwnAccount) {
+
+			foreach($lines as $position => $line) {
+
+				$property = (($getProperty($line) === 'vat') === $isOwnAccount) ? 'vat' : 'vatAsset';
+				$direction = ($line['amount'] < 0.0) ? -1 : 1;
+
+				$shares = self::shareByRank(
+					array_map(fn(float $vat) => max(0.0, $direction * $vat), $wanted[$property]),
+					array_map(fn(int $paymentId) => [($claims[$paymentId]['number'] !== NULL and $claims[$paymentId]['number'] === $line['document']) ? 0 : 1, ...$ranks[$paymentId]], array_combine(array_keys($claims), array_keys($claims))),
+					abs($line['amount'])
+				);
+
+				foreach(array_filter($shares) as $paymentId => $share) {
+					$shared[$paymentId][] = ['amount' => $direction * $share] + $line;
+					$wanted[$property][$paymentId] = round($wanted[$property][$paymentId] - $direction * $share, 2);
+					$lines[$position]['amount'] = round($lines[$position]['amount'] - $direction * $share, 2);
+				}
+
+			}
+
+		}
+
+		return $shared;
+
+	}
+
+	/**
 	 * Les lignes de taxe au 4456 des pièces de règlement que les cases comptent, celles liées à leur base
 	 * (VatLib::getForCheck()), par pièce, signées au débit en positif. Les pièces lues portent toutes une telle ligne : leur
 	 * hash vient d'une recherche sur elles.
 	 *
-	 * @return array<string, list<array{account: string, vatRate: float, amount: float, date: string}>>
+	 * @return array<string, list<array{account: string, vatRate: float, amount: float, date: string, document: ?string}>>
 	 */
 	private static function getPaymentLines(array $hashes): array {
 
 		$cOperation = \journal\Operation::model()
-			->select(['hash', 'date', 'accountNumber', 'amount', 'type', 'operation' => ['vatRate']])
+			->select(['hash', 'date', 'document', 'accountNumber', 'amount', 'type', 'operation' => ['vatRate']])
 			->whereHash('IN', $hashes)
 			->whereAccountLabel('LIKE', \account\AccountSetting::VAT_BUY_CLASS_PREFIX.'%')
 			->whereOperation('!=', NULL)
@@ -3191,6 +3944,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 				'vatRate' => (float)$eOperation['operation']['vatRate'],
 				'amount' => ($eOperation['type'] === \journal\Operation::DEBIT ? 1 : -1) * (float)$eOperation['amount'],
 				'date' => $eOperation['date'],
+				'document' => SettlementLib::foldDocument($eOperation['document']),
 			];
 
 		}
@@ -3319,10 +4073,11 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 
 	/**
 	 * Ce que l'onglet Factures d'achat montre de la déduction avant le règlement sur la période `$from` à `$to`, en trésorerie
-	 * assujettie : les factures, une ligne par ligne du formulaire, et les trois signaux. Une déclaration déposée lit ses
+	 * assujettie : les factures, une ligne par ligne du formulaire, et les signaux. Une déclaration déposée lit ses
 	 * traces, une déclaration encore ouverte ses traces puis ses candidates neuves, la même liste que ses cases
 	 * (getOpenParts()) : une ligne tracée n'est pas modifiable. Les signaux ne bloquent rien et OTF n'écrit rien pour eux :
-	 * ils disent ce que la structure corrige elle-même.
+	 * ils disent ce que la structure corrige elle-même. Un exercice à l'engagement n'a que `doubtful`, le règlement d'une
+	 * facture qu'une déclaration en trésorerie a déduite.
 	 *
 	 * Chaque ligne porte son groupe : 0703 (immobilisations, 44562), 0702 (autres biens, 44566), 0059 (déduction omise
 	 * rattrapée), `payment` (laissée au règlement par l'utilisateur, par son cadre de facturation (isPostponedByFrame()), par
@@ -3336,19 +4091,27 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	 * droit est né dans la période et qu'une déclaration déposée d'une période suivante a rattrapée est aussi sous
 	 * `drafted`, avec la raison COUNTED_BY_DEPOSIT. Une déclaration déposée lit ses traces, qui ne portent pas cette part.
 	 *
-	 * @return array{declared: bool, declaredAt: ?string, rows: list<array>, lostDeadline: ?string, similar: list<array>, twice: list<array>, charged: list<array>}
+	 * `taken` rend les parts elles-mêmes, que le formulaire de la même page renvoie avec ses cases (DeclarationLib::getShown()).
+	 *
+	 * @return array{declared: bool, declaredAt: ?string, taken: list<array>, rows: list<array>, lostDeadline: ?string, similar: list<array>, twice: list<array>, charged: list<array>, doubtful: list<array>}
 	 */
 	public static function getForCheck(\structure\Structure $eStructure, \financialYear\FinancialYear $eFinancialYear, Declaration $eDeclaration, string $from, string $to): array {
 
 		$check = [
 			'declared' => $eDeclaration->isDeclared(),
 			'declaredAt' => $eDeclaration->isDeclared() ? $eDeclaration['declaredAt'] : NULL,
+			'taken' => [],
 			'rows' => [],
 			'lostDeadline' => NULL,
 			'similar' => [],
 			'twice' => [],
 			'charged' => [],
+			'doubtful' => [],
 		];
+
+		if($check['declared'] === FALSE) {
+			$check['doubtful'] = self::getDoubtful($eStructure, $from, $to);
+		}
 
 		if(self::isConcerned($eStructure, $eFinancialYear, $to) === FALSE) {
 			return $check;
@@ -3363,6 +4126,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 
 		$candidates = self::getCandidates($eStructure, $eDeclaration, $from, $to, $deposit);
 		$taken = $check['declared'] ? self::getTracedParts($eDeclaration) : self::getOpenParts($eDeclaration, $candidates['taken']);
+		$check['taken'] = $taken;
 		$postponed = self::getPostponed($eStructure, $eDeclaration, $to, $deposit);
 
 		$invoicingIds = array_map(fn(array $part) => $part['eInvoicing']['id'], array_merge($taken, $postponed));
@@ -3491,6 +4255,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			'deducted' => NULL,
 			'lost' => NULL,
 			'signals' => count($purchaseCheck['similar']) + count($purchaseCheck['twice']) + count($purchaseCheck['charged']),
+			'doubtful' => count($purchaseCheck['doubtful']),
 		];
 
 		foreach($groups as $key => $groupsSummed) {
@@ -3520,7 +4285,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 
 		}
 
-		if($summary['deducted'] === NULL and $summary['lost'] === NULL and $summary['signals'] === 0) {
+		if($summary['deducted'] === NULL and $summary['lost'] === NULL and $summary['signals'] === 0 and $summary['doubtful'] === 0) {
 			return [];
 		}
 
@@ -3594,6 +4359,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	 * Les factures que l'utilisateur laisse à leur règlement, et dont la période aurait pu déduire la taxe : la part qu'elle
 	 * aurait prise si l'utilisateur l'avait choisie, quand la facture est encore due à la fin de la période. Ce sont les factures
 	 * que lit getCandidates(), réduites à celles que l'utilisateur a mises au règlement, que getCandidates() écarte. Un
+	 * achat approuvé en partie n'y est pas : il n'a pas de choix à faire tant que l'approbation n'est pas entière. Un
 	 * avoir n'a pas de choix : sa taxe suit la facture qu'il cite.
 	 *
 	 * @return list<array>
@@ -3605,7 +4371,6 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			->whereDirection(\invoicing\Invoicing::IN)
 			->whereStatus(\invoicing\Invoicing::SYNCHRONIZED)
 			->wherePdpStatus('!=', NULL)
-			->wherePdpStatus('!=', \invoicing\InvoicingSetting::STATUS_APPROVED_PARTIALLY)
 			->whereProfile('!=', \invoicing\Invoicing::DEPOSIT)
 			->whereHasVat(TRUE)
 			->where('vatDeductionChoice = '.\invoicing\Invoicing::model()->format(\invoicing\Invoicing::PAYMENT).' OR (vatDeductionChoice IS NULL AND vatDueDate IS NULL)')
@@ -3629,12 +4394,13 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 
 		$traced = self::getTraced($cInvoicing->getIds(), $eDeclaration);
 		$paidAfter = self::getPaidAfter($eStructure, $cInvoicing->getIds(), $to, $eDeclaration);
+		$partiallyIds = \invoicing\InvoicingLib::getLastApprovalPartialIds(new \invoicing\InvoicingModel()->whereId('IN', $cInvoicing->getIds()));
 
 		$postponed = [];
 
 		foreach($cInvoicing as $eInvoicing) {
 
-			if($eInvoicing->isBuyer() === FALSE or isset($traced['other'][$eInvoicing['id']]) or self::isReversed($eInvoicing)) {
+			if($eInvoicing->isBuyer() === FALSE or isset($traced['other'][$eInvoicing['id']]) or in_array($eInvoicing['id'], $partiallyIds, TRUE) or self::isReversed($eInvoicing)) {
 				continue;
 			}
 
@@ -3898,6 +4664,106 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 	}
 
 	/**
+	 * Les écritures de la période qui règlent plusieurs factures, dont l'une est déjà déduite, sans dire à laquelle va chaque
+	 * ligne. La règle suppose deux fois : une ligne au compte du fournisseur règle une facture non déduite (getClaims()), une
+	 * ligne de taxe est celle de la facture déjà déduite (shareLines()). Le montant est ce que ces suppositions écartent : la
+	 * taxe que la règle retire, moins celle que retireraient les suppositions inverses. Un numéro de facture, un
+	 * fournisseur, une constatation ou un montant qui départage les règlements ne laisse aucun écart.
+	 *
+	 * L'écriture est rendue avec son groupe, pour que l'écran n'offre de la modifier que si elle peut l'être
+	 * (`\journal\Operation::assertUpdateFromRead()`).
+	 *
+	 * @return list<array{eOperation: \journal\Operation, paymentDate: string, numbers: list<string>, numbersDeducted: list<string>, amount: float}>
+	 *    Les factures réglées, et parmi elles celles qu'une déclaration a déjà déduites, en tout ou en partie
+	 */
+	private static function getDoubtful(\structure\Structure $eStructure, string $from, string $to): array {
+
+		$invoicingIds = DeclarationPurchase::model()
+			->select('invoicing')
+			->getColumn('invoicing')
+			->getIds();
+
+		if($invoicingIds === []) {
+			return [];
+		}
+
+		$getPayments = fn() => \payment\Payment::model()
+			->select(['invoicing' => ['number', 'date']] + self::getPaymentSelection())
+			->whereStructure($eStructure)
+			->whereStatus(\payment\Payment::PAID)
+			->sort(['id' => SORT_ASC]);
+
+		$dates = [];
+
+		foreach($getPayments()->whereAccountingHash('!=', NULL)->whereInvoicing('IN', $invoicingIds)->getCollection() as $ePayment) {
+
+			$date = \preaccounting\FecPaymentLib::getPaymentDate($ePayment);
+
+			if($date >= $from and $date <= $to) {
+				$dates[$ePayment['accountingHash']] = $date;
+			}
+
+		}
+
+		if($dates === []) {
+			return [];
+		}
+
+		$cPaymentByHash = $getPayments()
+			->whereAccountingHash('IN', array_keys($dates))
+			->whereInvoicing('!=', NULL)
+			->getCollection(index: ['accountingHash', 'id'])
+			->find(fn(\Collection $cPayment) => $cPayment->count() > 1);
+
+		$hashes = $cPaymentByHash->getKeys();
+
+		if($hashes === []) {
+			return [];
+		}
+
+		$counted = self::getCountedByPayment($eStructure, $hashes);
+		$countedTracedFirst = self::getCountedByPayment($eStructure, $hashes, isTracedFirst: TRUE);
+
+		$doubtful = [];
+
+		foreach($cPaymentByHash as $hash => $cPayment) {
+
+			$paymentIds = array_flip($cPayment->getIds());
+			$withdrawn = fn(array $counted): float => array_sum(array_map(
+				fn(array $lines) => array_sum(array_column($lines['flipped'], 'amount')) + array_sum(array_column($lines['charged'], 'amount')),
+				array_intersect_key($counted, $paymentIds)
+			));
+
+			$amount = round($withdrawn($counted) - $withdrawn($countedTracedFirst), 2);
+
+			// Un centime est un arrondi de la taxe, pas une facture à désigner
+			if($amount <= 0.01) {
+				continue;
+			}
+
+			$cInvoicing = $cPayment->getColumnCollection('invoicing');
+			$cInvoicingDeducted = $cInvoicing->find(fn(\invoicing\Invoicing $eInvoicing) => in_array($eInvoicing['id'], $invoicingIds, TRUE));
+
+			$cOperation = \journal\OperationLib::getByHash($hash);
+
+			$eOperation = $cOperation->first();
+			$eOperation['cOperationHash'] = $cOperation;
+
+			$doubtful[] = [
+				'eOperation' => $eOperation,
+				'paymentDate' => $dates[$hash],
+				'numbers' => array_values(array_unique($cInvoicing->getColumn('number'))),
+				'numbersDeducted' => array_values(array_unique($cInvoicingDeducted->getColumn('number'))),
+				'amount' => $amount,
+			];
+
+		}
+
+		return $doubtful;
+
+	}
+
+	/**
 	 * Les règlements de la période, écrits à la main et rattachés à une facture qu'une déclaration déposée a déduite avant le
 	 * règlement, dont l'écriture porte moins de taxe que la part déduite, ou aucune : ce qu'aucune ligne de taxe ne porte est
 	 * passé dans la charge de la saisie et reste au 44585 (writePayment()). L'écriture proposée le retire de la charge,
@@ -3958,7 +4824,7 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 			}
 
 			$eOperationCharge = \journal\Operation::model()
-				->select(['accountLabel', 'account' => ['class', 'description']])
+				->select(['accountLabel', 'accountNumber', 'financialYear'])
 				->whereHash($ePayment['accountingHash'])
 				->whereType(\journal\Operation::DEBIT)
 				->sort(['id' => SORT_ASC])
@@ -3969,29 +4835,70 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 				continue;
 			}
 
-			$isPassed = \journal\Operation::model()
-				->whereAccountLabel('LIKE', \account\AccountSetting::VAT_BUY_UNPAID_DEDUCTED_CLASS.'%')
-				->whereType(\journal\Operation::DEBIT)
-				->whereAmount($amount)
-				->whereDate('>=', $date)
-				->whereHash('!=', $ePayment['accountingHash'])
-				->exists();
-
-			if($isPassed) {
-				continue;
-			}
-
 			$charged[] = [
+				'hash' => $ePayment['accountingHash'],
 				'eInvoicing' => $ePayment['invoicing'],
 				'eDeclarationDeducting' => $cDeclarationPurchase[$ePayment['invoicing']['id']]['declaration'],
 				'eOperationCharge' => $eOperationCharge,
+				'eAccountCharge' => \account\AccountLib::askByClassOrParent($eOperationCharge['accountNumber'] ?? $eOperationCharge['accountLabel'], $eOperationCharge['financialYear']),
 				'paymentDate' => $date,
 				'amount' => $amount,
 			] + self::getSignalEntryDate($date);
 
 		}
 
-		return $charged;
+		return self::removePassedCharged($charged);
+
+	}
+
+	/**
+	 * Retire les signaux dont la correction est passée : un débit du 44585 du même montant, à la date du règlement ou après,
+	 * hors de l'écriture du règlement. Chaque débit n'éteint qu'un signal, sans quoi deux règlements qui ont la même TVA à
+	 * retirer de la charge seraient éteints ensemble par la première correction. Les débits se prennent du plus ancien au
+	 * plus récent, et chacun éteint le plus ancien signal qu'il peut corriger. Un débit ne corrige jamais le règlement dont
+	 * il fait partie : dans ce cas rare, un autre ordre pourrait éteindre un signal de plus, et le signal restant propose
+	 * une écriture de trop, que la structure voit avant de la passer.
+	 *
+	 * @param list<array> $charged
+	 * @return list<array>
+	 */
+	private static function removePassedCharged(array $charged): array {
+
+		if($charged === []) {
+			return [];
+		}
+
+		$cOperation = \journal\Operation::model()
+			->select(['amount', 'date', 'hash'])
+			->whereAccountLabel('LIKE', \account\AccountSetting::VAT_BUY_UNPAID_DEDUCTED_CLASS.'%')
+			->whereType(\journal\Operation::DEBIT)
+			->whereAmount('IN', array_values(array_unique(array_column($charged, 'amount'))))
+			->whereDate('>=', min(array_column($charged, 'paymentDate')))
+			->sort(['date' => SORT_ASC, 'id' => SORT_ASC])
+			->getCollection();
+
+		uasort($charged, fn(array $a, array $b) => strcmp($a['paymentDate'], $b['paymentDate']));
+
+		foreach($cOperation as $eOperation) {
+
+			foreach($charged as $key => $signal) {
+
+				if(
+					round((float)$eOperation['amount'], 2) === $signal['amount'] and
+					$signal['paymentDate'] <= $eOperation['date'] and
+					$signal['hash'] !== $eOperation['hash']
+				) {
+					unset($charged[$key]);
+					break;
+				}
+
+			}
+
+		}
+
+		ksort($charged);
+
+		return array_values($charged);
 
 	}
 
@@ -4010,6 +4917,51 @@ class DeclarationPurchaseLib extends DeclarationPurchaseCrud {
 		}
 
 		return ['entryDate' => $date, 'closedYear' => NULL];
+
+	}
+
+	/**
+	 * Parmi des factures, celles dont une déclaration déposée a déduit la taxe avant le règlement. Une déclaration rouverte
+	 * a été déposée (release()) ; celle dont l'envoi attend sa réponse porte ses traces sans l'être encore.
+	 *
+	 * @param list<int> $invoicingIds
+	 * @return list<int>
+	 */
+	public static function getDeclaredInvoicingIds(array $invoicingIds): array {
+
+		if($invoicingIds === []) {
+			return [];
+		}
+
+		$cDeclarationPurchase = DeclarationPurchase::model()
+			->select(['invoicing', 'declaration' => ['id', 'declaredAt']])
+			->whereInvoicing('IN', $invoicingIds)
+			->getCollection();
+
+		if($cDeclarationPurchase->empty()) {
+			return [];
+		}
+
+		$declaredIds = DeclarationHistory::model()
+			->select('declaration')
+			->whereDeclaration('IN', $cDeclarationPurchase->getColumnCollection('declaration')->getIds())
+			->whereAction(DeclarationHistory::DECLARE)
+			->getColumn('declaration')
+			->getIds();
+
+		$ids = [];
+
+		foreach($cDeclarationPurchase as $eDeclarationPurchase) {
+
+			$eDeclaration = $eDeclarationPurchase['declaration'];
+
+			if($eDeclaration['declaredAt'] !== NULL or in_array($eDeclaration['id'], $declaredIds, TRUE)) {
+				$ids[] = $eDeclarationPurchase['invoicing']['id'];
+			}
+
+		}
+
+		return array_values(array_unique($ids));
 
 	}
 

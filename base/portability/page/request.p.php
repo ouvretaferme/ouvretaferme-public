@@ -5,6 +5,9 @@
  * requête nommerait. Le fichier ne part qu'après un code envoyé à l'adresse du compte connecté (`\user\MailCodeLib`).
  */
 
+// Le code reçu par e-mail remet l'archive : le journal des erreurs ne le garde pas
+\dev\ErrorPhpLib::hideParameter('code');
+
 /**
  * La demande prête que l'identifiant désigne, la structure de sa ligne ouverte et le droit jugé sur elle.
  */

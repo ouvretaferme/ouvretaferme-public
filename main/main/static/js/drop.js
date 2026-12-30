@@ -132,18 +132,21 @@ class MainDrop {
 	}
 
 	/**
-	 * Une photo JPEG ou PNG plus grande que la taille de lecture est réduite avant l'envoi (R-04b),
-	 * l'orientation de la prise de vue appliquée aux pixels. Un HEIC part tel quel, le navigateur ne
-	 * sachant pas le lire : le serveur le convertit. Une photo que le navigateur ne sait pas ouvrir
-	 * part aussi telle quelle, et le serveur décide.
+	 * Une photo JPEG ou PNG plus grande que la taille de lecture (`getRatio()`) est réduite avant l'envoi
+	 * (R-04b), l'orientation de la prise de vue appliquée aux pixels. Un HEIC part tel quel, le navigateur ne
+	 * sachant pas le lire : le serveur le convertit. Une photo que le navigateur ne sait pas ouvrir, ou
+	 * redessiner, part aussi telle quelle, et le serveur décide, avec la même règle (`FileLib::reducePhoto()`).
 	 *
 	 * Un PNG ne connaît pas de qualité, `toBlob()` l'ignore et une photo réduite peut en ressortir plus
 	 * lourde. Au-delà du poids que le serveur stocke, avant ou après réduction, il part donc en JPEG,
 	 * sur fond blanc, sous un nom en .jpg. En deçà, il reste un PNG, qui garde net le texte d'une
 	 * capture d'écran, et le serveur le recompresse sans perte.
 	 *
-	 * `settings` porte `photoSize`, `photoWeight` et `photoQuality`, que l'écran qui envoie tient du
-	 * serveur, en attributs `data-` comme en objet.
+	 * Une image allongée garde un grand côté au-delà de `photoSize` : son JPEG est réduit encore tant qu'il
+	 * dépasse ce poids, sans descendre sous `photoSize`.
+	 *
+	 * `settings` porte `photoSize`, `photoSide`, `photoWeight` et `photoQuality`, que l'écran qui envoie tient
+	 * du serveur, en attributs `data-` comme en objet.
 	 */
 	static async reduce(settings, file) {
 
@@ -162,40 +165,44 @@ class MainDrop {
 			return file;
 		}
 
-		const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
-		const heavy = (file.type === 'image/png' && file.size > weightMax);
+		const ratio = this.getRatio(settings, bitmap.width, bitmap.height);
+		const heavy = (file.size > weightMax && (file.type === 'image/png' || Math.max(bitmap.width, bitmap.height) > max));
 
 		if(ratio === 1 && heavy === false) {
 			bitmap.close();
 			return file;
 		}
 
-		const canvas = document.createElement('canvas');
-		canvas.width = Math.round(bitmap.width * ratio);
-		canvas.height = Math.round(bitmap.height * ratio);
-
-		const context = canvas.getContext('2d');
-		context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+		let canvas = this.draw(bitmap, ratio);
 
 		bitmap.close();
 
 		const encode = type => new Promise(resolve => canvas.toBlob(resolve, type, parseInt(settings.photoQuality) / 100));
 
-		let blob = heavy ? null : await encode(file.type);
+		let type = file.type;
+		let blob = (heavy && type === 'image/png') ? null : await encode(type);
 
-		if(file.type === 'image/png' && (blob === null || blob.size > weightMax)) {
+		if(type === 'image/png' && (blob === null || blob.size > weightMax)) {
+
+			const context = canvas.getContext('2d');
 
 			context.globalCompositeOperation = 'destination-over';
 			context.fillStyle = 'white';
 			context.fillRect(0, 0, canvas.width, canvas.height);
 
-			blob = await encode('image/jpeg');
+			type = 'image/jpeg';
+			blob = await encode(type);
 
-			if(blob === null) {
-				return file;
-			}
+		}
 
-			return new File([blob], file.name.replace(/\.png$/i, '') +'.jpg', {type: 'image/jpeg'});
+		while(blob !== null && blob.size > weightMax && Math.max(canvas.width, canvas.height) > max) {
+
+			canvas = this.draw(canvas, Math.max(
+				max / Math.max(canvas.width, canvas.height),
+				0.95 * Math.sqrt(weightMax / blob.size)
+			));
+
+			blob = await encode(type);
 
 		}
 
@@ -203,7 +210,35 @@ class MainDrop {
 			return file;
 		}
 
-		return new File([blob], file.name, {type: file.type});
+		const name = (type === file.type) ? file.name : file.name.replace(/\.png$/i, '') +'.jpg';
+
+		return new File([blob], name, {type: type});
+
+	}
+
+	static draw(source, ratio) {
+
+		const canvas = document.createElement('canvas');
+		canvas.width = Math.max(1, Math.round(source.width * ratio));
+		canvas.height = Math.max(1, Math.round(source.height * ratio));
+
+		canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+
+		return canvas;
+
+	}
+
+	/**
+	 * Ce qu'il reste d'un côté de l'image à sa taille de lecture, 1 quand elle n'est pas réduite, la même règle
+	 * que `FileLib::getPhotoRatio()` : le grand côté est ramené à `photoSize`, sauf si le petit tombe avant à
+	 * `photoSide`. Une longue capture ou un ticket déroulé serait sinon réduit à une bande illisible.
+	 */
+	static getRatio(settings, width, height) {
+
+		return Math.min(1, Math.max(
+			parseInt(settings.photoSize) / Math.max(width, height),
+			parseInt(settings.photoSide) / Math.min(width, height)
+		));
 
 	}
 

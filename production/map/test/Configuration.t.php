@@ -9,7 +9,8 @@ namespace map;
  * Les réglages de culture (saisons, planches, rotations) n'ont plus que cette
  * ligne pour source : les saisons d'une structure neuve, leurs incréments, le changement d'année et
  * l'écran « Les cultures » s'y écrivent, et le mémo de `ConfigurationLib::getByStructure()` les rend
- * aussitôt. La création d'une structure, qui pose la ligne, l'est par `structure\Duplicate`.
+ * aussitôt. La création d'une structure, qui pose la ligne, l'est par
+ * `structure\CreateProduction`.
  *
  * Chaque méthode part d'une structure sans réglage : la ligne que le dev aurait déjà se retire dans la
  * transaction de la méthode.
@@ -27,6 +28,12 @@ class ConfigurationTest extends \dev\ApiTest {
 		parent::setUp();
 
 		\user\ConnectionLib::setOnline($this->getAdmin());
+
+		$this->clearConfiguration();
+
+	}
+
+	private function clearConfiguration(): void {
 
 		$eConfiguration = Configuration::model()
 			->select(['id', 'structure'])
@@ -183,7 +190,7 @@ class ConfigurationTest extends \dev\ApiTest {
 
 		$this->assertEquals([2037, 2037], [$eConfiguration['seasonFirst'], $eConfiguration['seasonLast']]);
 
-		ConfigurationLib::deleteByStructure($this->eStructure);
+		$this->clearConfiguration();
 
 		$this->setClock('2037-'.sprintf('%02d', \structure\StructureSetting::NEW_SEASON - 1).'-01 10:00:00');
 
@@ -248,7 +255,7 @@ class ConfigurationTest extends \dev\ApiTest {
 		$this->assertTrue($fw->ok());
 		$this->assertEquals([2037, 2037], array_values(ConfigurationLib::readByStructure($this->eStructure)->extracts(['seasonFirst', 'seasonLast'])));
 
-		ConfigurationLib::deleteByStructure($this->eStructure);
+		$this->clearConfiguration();
 
 		ConfigurationLib::adoptDecor($this->eStructure);
 
@@ -270,20 +277,6 @@ class ConfigurationTest extends \dev\ApiTest {
 		$eConfiguration->build(['defaultBedWidth'], ['defaultBedWidth' => 4], new \PropertyList('update'));
 
 		$this->assertTrue($fw->has('Configuration::defaultBedWidth.size'));
-
-	}
-
-	/** La duplication retire la ligne posée à la création, pour faire place à celle de sa source. */
-	public function testDeleteByStructure(): void {
-
-		ConfigurationLib::adoptDecor($this->eStructure);
-		$this->assertEquals(1, $this->countRows());
-
-		ConfigurationLib::deleteByStructure($this->eStructure);
-		$this->assertEquals(0, $this->countRows());
-
-		ConfigurationLib::deleteByStructure($this->eStructure);
-		$this->assertEquals(0, $this->countRows());
 
 	}
 

@@ -80,6 +80,17 @@ class LoginRedirectTest extends \Test {
 
 	}
 
+	/** La page de connexion colle « success=… » à l'adresse rendue : celle du changement d'e-mail finit par un séparateur, comme les autres. */
+	public function testABouncedEmailLeadsToItsForm(): void {
+
+		$eUser = ConnectionLib::getOnline();
+
+		User::model()->update($eUser, ['bounce' => TRUE]);
+
+		$this->assertEquals(\Lime::getHostUrl().'/user/update:email?', $this->getRedirectLogin(NULL), 'la page où corriger l\'adresse en échec');
+
+	}
+
 	public function testAnotherHostIsDropped(): void {
 
 		$this->assertEquals(NULL, $this->getRedirectLogin('https://evil.example/'), 'un autre hôte');

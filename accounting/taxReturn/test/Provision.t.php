@@ -106,11 +106,11 @@ class ProvisionTest extends \Test {
 		$this->assertEquals(['start' => 1000, 'dotation' => 1000, 'recovery' => 1000, 'end' => 1000], $entered['lines'][ProvisionLib::REGULATED]['cases'], 'ce qui reste aux autres provisions réglementées');
 		$this->assertEquals($provisions['total'], $entered['total'], 'le total ne change pas');
 		$this->assertEquals($entered, ProvisionLib::withCows($entered, ['start' => 3000, 'dotation' => 8000]), 'appliquée deux fois, elle ne retire qu\'une fois');
-		$this->assertEquals(['cows' => [], 'cowsReduction' => [], 'cowsCeiling' => [], 'cowsClosed' => [], 'cowsDeduction' => ['dotation' => 8000, 'year' => 2024]], ProvisionLib::getCowsGaps($entered, 15000, '2024-12-31'), 'un exercice clos en 2024 ne connaît aucune minoration, et sa dotation croise la déduction de l\'article 70');
+		$this->assertEquals(['cows' => [], 'cowsReduction' => [], 'cowsCeiling' => [], 'cowsUnchecked' => [], 'cowsClosed' => [], 'cowsDeduction' => ['dotation' => 8000, 'year' => 2024]], ProvisionLib::getCowsGaps($entered, 15000, '2024-12-31'), 'un exercice clos en 2024 ne connaît aucune minoration, et sa dotation croise la déduction de l\'article 70');
 
 		$over = ProvisionLib::withCows($provisions, ['start' => 3000, 'dotation' => 16000]);
 
-		$this->assertEquals(['cows' => ['dotation', 'end'], 'cowsReduction' => [], 'cowsCeiling' => ['dotation' => 16000, 'ceiling' => 15000, 'reducedCeiling' => 15000, 'reduction' => 0, 'year' => 2024], 'cowsClosed' => [], 'cowsDeduction' => ['dotation' => 16000, 'year' => 2024]], ProvisionLib::getCowsGaps($over, 15000, '2024-12-31'), 'au-delà des comptes et du plafond');
+		$this->assertEquals(['cows' => ['dotation', 'end'], 'cowsReduction' => [], 'cowsCeiling' => ['dotation' => 16000, 'ceiling' => 15000, 'reducedCeiling' => 15000, 'reduction' => 0, 'year' => 2024], 'cowsUnchecked' => [], 'cowsClosed' => [], 'cowsDeduction' => ['dotation' => 16000, 'year' => 2024]], ProvisionLib::getCowsGaps($over, 15000, '2024-12-31'), 'au-delà des comptes et du plafond');
 		$this->assertEquals([], ProvisionLib::getCowsGaps($over, 30000, '2024-12-31')['cowsCeiling']);
 
 	}
@@ -160,11 +160,59 @@ class ProvisionTest extends \Test {
 		$this->assertEquals([], ProvisionLib::getCowsGaps($thirteen, 45000, '2026-12-31')['cowsCeiling'], 'sous le plafond minoré de trois associés, 36 000 €');
 		$this->assertEquals(36000, ProvisionLib::getCowsGaps(ProvisionLib::withCows($provisions, ['dotation' => 40000]), 45000, '2026-12-31')['cowsCeiling']['reducedCeiling'], 'le plafond multiplié se minore aussi');
 
-		$this->assertEquals(15000, ProvisionLib::getCowsCeiling(\structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL, 0));
-		$this->assertEquals(15000, ProvisionLib::getCowsCeiling(6597, 3), 'une SCEA ne multiplie pas le plafond');
-		$this->assertEquals(45000, ProvisionLib::getCowsCeiling(\structure\StructureSetting::CATEGORIE_GAEC, 3));
-		$this->assertEquals(60000, ProvisionLib::getCowsCeiling(6598, 6), 'quatre associés au plus');
-		$this->assertEquals(15000, ProvisionLib::getCowsCeiling(6598, 0), 'une EARL sans fiche d\'associé garde le plafond d\'un exploitant');
+	}
+
+	/**
+	 * CGI 73 A, I, troisième alinéa, et BOI-BA-BASE-20-30-20-20 § 100 : 15 000 € par exercice, multipliés pour un GAEC ou
+	 * une EARL par le nombre d'associés exploitants, quatre au plus, celui que l'exercice porte. Sans ce nombre,
+	 * le plafond ne se calcule pas.
+	 */
+	public function testCowsCeiling(): void {
+
+		$this->assertEquals(15000, ProvisionLib::getCowsCeiling($this->getFinancialYear(\structure\StructureSetting::CATEGORIE_JURIDIQUE_ENTREPRENEUR_INDIVIDUEL, NULL)), 'un exploitant individuel');
+		$this->assertEquals(15000, ProvisionLib::getCowsCeiling($this->getFinancialYear(6597, 3)), 'une SCEA ne multiplie pas le plafond');
+		$this->assertEquals(45000, ProvisionLib::getCowsCeiling($this->getFinancialYear(\structure\StructureSetting::CATEGORIE_GAEC, 3)), 'un GAEC de trois associés exploitants');
+		$this->assertEquals(60000, ProvisionLib::getCowsCeiling($this->getFinancialYear(\structure\StructureSetting::CATEGORIE_GAEC, 6)), 'un GAEC de six associés : quatre au plus (BOFIP § 100)');
+		$this->assertEquals(15000, ProvisionLib::getCowsCeiling($this->getFinancialYear(6598, 1)), 'une EARL d\'un associé exploitant');
+		$this->assertEquals(NULL, ProvisionLib::getCowsCeiling($this->getFinancialYear(6598, NULL)), 'une EARL sans nombre n\'a pas de plafond calculé');
+		$this->assertEquals(NULL, ProvisionLib::getCowsCeiling($this->getFinancialYear(\structure\StructureSetting::CATEGORIE_GAEC, 0)), 'un GAEC sans nombre n\'a pas de plafond calculé');
+
+	}
+
+	/**
+	 * Sans nombre d'associés exploitants, le plafond d'un seul associé, minoré à la clôture de l'exercice, est ce que tout
+	 * nombre permet : l'écart ne se pose qu'au-dessus, un euro après, et jamais celui d'un dépassement. La minoration ne
+	 * donne pas de plafond, et la dotation minorée n'est pas bornée à celui d'un associé.
+	 */
+	public function testCowsUnchecked(): void {
+
+		$provisions = ProvisionLib::computeProvisions([
+			'14800000' => ['opening' => 0.0, 'debit' => 0.0, 'credit' => 70000.0],
+		]);
+
+		$get = fn(int $dotation, ?int $ceiling, string $endDate) => ProvisionLib::getCowsGaps(ProvisionLib::withCows($provisions, ['dotation' => $dotation]), $ceiling, $endDate);
+
+		foreach(['2024-12-31' => 15000, '2025-12-31' => 13500, '2026-12-31' => 12000, '2027-12-31' => 11250, '2028-12-31' => 11250] as $endDate => $threshold) {
+
+			$this->assertEquals([[], []], [$get($threshold, NULL, $endDate)['cowsUnchecked'], $get($threshold, NULL, $endDate)['cowsCeiling']], $endDate.' : '.$threshold.' €, permis quel que soit le nombre');
+			$this->assertEquals([['dotation' => $threshold + 1], []], [$get($threshold + 1, NULL, $endDate)['cowsUnchecked'], $get($threshold + 1, NULL, $endDate)['cowsCeiling']], $endDate.' : un euro au-dessus, le plafond n\'est pas comparé');
+
+		}
+
+		$this->assertEquals(['dotation' => 20000, 'reduction' => 20, 'year' => 2026, 'reducedCeiling' => NULL, 'reduced' => 16000], $get(20000, NULL, '2026-12-31')['cowsReduction'], 'la minoration, sans plafond');
+		$this->assertEquals([], $get(20000, NULL, '2024-12-31')['cowsReduction'], 'aucune minoration en 2024');
+		$this->assertEquals([[], []], [$get(0, NULL, '2026-12-31')['cowsUnchecked'], $get(0, NULL, '2026-12-31')['cowsReduction']], 'sans dotation, rien');
+		$this->assertEquals([['dotation' => 70000], []], [$get(70000, NULL, '2026-12-31')['cowsUnchecked'], $get(70000, NULL, '2026-12-31')['cowsCeiling']], 'au-delà même de quatre associés, le nombre reste demandé');
+		$this->assertEquals([], $get(20000, 15000, '2026-12-31')['cowsUnchecked'], 'un plafond calculé se compare');
+
+	}
+
+	private function getFinancialYear(int $legalCategory, ?int $associates): \financialYear\FinancialYear {
+
+		return new \financialYear\FinancialYear([
+			'legalCategory' => $legalCategory,
+			'associates' => $associates,
+		]);
 
 	}
 
@@ -196,10 +244,11 @@ class ProvisionTest extends \Test {
 		$sixteen = ProvisionLib::withCows($provisions, ['dotation' => 16000]);
 
 		$this->assertEquals(
-			['cows' => [], 'cowsReduction' => [], 'cowsCeiling' => [], 'cowsClosed' => ['dotation' => 16000, 'year' => 2029], 'cowsDeduction' => []],
+			['cows' => [], 'cowsReduction' => [], 'cowsCeiling' => [], 'cowsUnchecked' => [], 'cowsClosed' => ['dotation' => 16000, 'year' => 2029], 'cowsDeduction' => []],
 			ProvisionLib::getCowsGaps($sixteen, 15000, '2029-03-31'),
 			'un exercice clos en 2029 : la provision n\'est plus ouverte, ni minoration ni plafond ne se disent'
 		);
+		$this->assertEquals([], ProvisionLib::getCowsGaps($sixteen, NULL, '2029-03-31')['cowsUnchecked'], 'ni que le plafond n\'est pas comparé, sans nombre d\'associés');
 		$this->assertEquals(['dotation' => 16000, 'year' => 2023], ProvisionLib::getCowsGaps($sixteen, 15000, '2023-12-31')['cowsClosed'], 'un exercice clos en 2023 : la provision n\'est pas encore ouverte');
 		$this->assertEquals([], ProvisionLib::getCowsGaps($sixteen, 15000, '2028-12-31')['cowsClosed'], 'un exercice clos le 31 décembre 2028 reste ouvert');
 		$this->assertEquals(25, ProvisionLib::getCowsGaps($sixteen, 15000, '2028-12-31')['cowsReduction']['reduction'], 'et se minore encore');

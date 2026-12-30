@@ -42,6 +42,7 @@ class AttackBenchTest extends \account\AccountingTest {
 	 */
 	const POSTS = [
 		'thirdParty/index:query' => [\proof\Proof::class, 'proof'],
+		'thirdParty/csv:doResetThirdParties' => [\structure\Structure::class, 'structure'],
 		'thirdParty/csv:doImportThirdParties' => [\structure\Structure::class, 'structure'],
 		'thirdParty/csv:doCreateThirdParties' => [\structure\Structure::class, 'structure'],
 	];
@@ -51,11 +52,12 @@ class AttackBenchTest extends \account\AccountingTest {
 	 * Des pages de lecture de la structure postée y figurent aussi : avec `structure` à B, B lirait la sienne.
 	 */
 	const ATTACK_A_ONLY = [
+		'thirdParty/csv:doResetThirdParties' => 'le fichier effacé est celui de la structure postée, que la garde du constructeur borne (canManageAccounting)',
 		'thirdParty/csv:doImportThirdParties' => 'l\'import se fait dans la structure postée, que la garde du constructeur borne (canManageAccounting)',
 		'thirdParty/csv:doCreateThirdParties' => 'les tiers se créent dans la structure postée, que la garde du constructeur borne (canManageAccounting)',
 		'thirdParty/index:doCreate' => 'le tiers se crée dans la structure postée, que canCreate borne',
 		'thirdParty/index:index' => 'la page ne désigne que la structure postée, la liste des tiers de la structure ouverte, bornée par la garde du constructeur (canObserveAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
-		'thirdParty/csv:importThirdParties' => 'la page ne désigne que la structure postée, le fichier de tiers déposé par la structure ouverte, qu\'un reset dans l\'adresse efface, bornés à elle par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
+		'thirdParty/csv:importThirdParties' => 'la page ne désigne que la structure postée, le fichier de tiers déposé par la structure ouverte, borné à elle par la garde du constructeur (canManageAccounting) : sous F2, B lirait la sienne, ce qu\'il a le droit de faire',
 	];
 
 	const EXCEPTIONS = [];

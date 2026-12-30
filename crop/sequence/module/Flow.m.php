@@ -61,6 +61,8 @@ class FlowModel extends \ModuleModel {
 			'action' => ['element32', 'work\Action', 'cast' => 'element'],
 			'methods' => ['json', 'cast' => 'array'],
 			'tools' => ['json', 'cast' => 'array'],
+			'toolsQuantity' => ['json', 'null' => TRUE, 'cast' => 'array'],
+			'toolsRemoved' => ['json', 'null' => TRUE, 'cast' => 'array'],
 			'products' => ['json', 'cast' => 'array'],
 			'description' => ['text16', 'min' => 1, 'max' => NULL, 'null' => TRUE, 'cast' => 'string'],
 			'fertilizer' => ['json', 'null' => TRUE, 'cast' => 'array'],
@@ -80,7 +82,7 @@ class FlowModel extends \ModuleModel {
 		]);
 
 		$this->propertiesList = array_merge($this->propertiesList, [
-			'id', 'crop', 'plant', 'sequence', 'structure', 'action', 'methods', 'tools', 'products', 'description', 'fertilizer', 'weekOnly', 'weekStart', 'weekStop', 'yearOnly', 'yearStart', 'yearStop', 'seasonOnly', 'seasonStart', 'seasonStop', 'positionOnly', 'positionStart', 'positionStop', 'frequency'
+			'id', 'crop', 'plant', 'sequence', 'structure', 'action', 'methods', 'tools', 'toolsQuantity', 'toolsRemoved', 'products', 'description', 'fertilizer', 'weekOnly', 'weekStart', 'weekStop', 'yearOnly', 'yearStart', 'yearStop', 'seasonOnly', 'seasonStart', 'seasonStop', 'positionOnly', 'positionStart', 'positionStop', 'frequency'
 		]);
 
 		$this->propertiesToModule += [
@@ -131,6 +133,12 @@ class FlowModel extends \ModuleModel {
 			case 'tools' :
 				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
 
+			case 'toolsQuantity' :
+				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
+			case 'toolsRemoved' :
+				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
 			case 'products' :
 				return $value === NULL ? NULL : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
 
@@ -155,6 +163,12 @@ class FlowModel extends \ModuleModel {
 				return $value === NULL ? NULL : json_decode($value, TRUE);
 
 			case 'tools' :
+				return $value === NULL ? NULL : json_decode($value, TRUE);
+
+			case 'toolsQuantity' :
+				return $value === NULL ? NULL : json_decode($value, TRUE);
+
+			case 'toolsRemoved' :
 				return $value === NULL ? NULL : json_decode($value, TRUE);
 
 			case 'products' :
@@ -208,6 +222,14 @@ class FlowModel extends \ModuleModel {
 
 	public function whereTools(...$data): FlowModel {
 		return $this->where('tools', ...$data);
+	}
+
+	public function whereToolsQuantity(...$data): FlowModel {
+		return $this->where('toolsQuantity', ...$data);
+	}
+
+	public function whereToolsRemoved(...$data): FlowModel {
+		return $this->where('toolsRemoved', ...$data);
 	}
 
 	public function whereProducts(...$data): FlowModel {

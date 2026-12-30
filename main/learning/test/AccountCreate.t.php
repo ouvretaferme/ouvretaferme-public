@@ -288,6 +288,102 @@ class AccountCreateTest extends LearningDateFixtureTest {
 
 	}
 
+	/**
+	 * Une leçon du programme ou du menu ouvre le panneau du compte et y ramène, compte créé comme
+	 * compte déjà connu : inscrit quand rien ne reste à demander, lecteur sans inscription sinon, la leçon portant le
+	 * bouton qui commence la formation. Une leçon d'une autre formation ne mène nulle part.
+	 */
+	public function testLesson(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eCourse = $this->seedAccount();
+		$eLessonFirst = CourseLib::getFirst(ChapterLib::getByCourse($eCourse));
+		$eLesson = $this->createLessonWritten($this->createChapter($eCourse, 'zzTest second module'), 'zzTest seconde leçon', 10);
+		$eLessonOther = $this->createLessonWritten($this->createChapter($this->createCourse($this->eStructureNetwork, Course::PUBLISHED, Course::ACCEPTED, type: Course::ONLINE), 'zzTest module'), 'zzTest leçon d\'une autre formation', 10);
+
+		$this->actAs(new \user\User());
+
+		foreach(['programme' => $this->renderFiche($eCourse), 'menu' => $this->renderMenu($eCourse)] as $place => $html) {
+			foreach([$eLessonFirst, $eLesson] as $eLessonLinked) {
+				$this->assertTrue(str_contains($html, 'href="/learning/account:create?course='.$eCourse['id'].'&origin='.$eLessonLinked['id'].'"'), $place.' : la leçon '.$eLessonLinked['id'].' ouvre le panneau du compte');
+				$this->assertFalse(str_contains($html, 'href="'.LessonUi::url($eLessonLinked).'"'), $place.' : et non la leçon '.$eLessonLinked['id'].', qui renverrait à la connexion');
+			}
+		}
+
+		$data = $this->executeView('learning/account:create', ['course' => $eCourse['id'], 'origin' => $eLesson['id']]);
+
+		$this->assertTrue($data instanceof \stdClass, 'le panneau se prépare : '.(is_string($data) ? $data : 'vue'));
+
+		$panel = new AccountUi()->create($data->eUser, $data->eCourse, $data->enrollFirst, $data->eLessonOrigin);
+
+		$this->assertTrue(str_contains($panel->body, 'post-redirect="'.LessonUi::url($eLesson).'"'), 'qui a déjà un compte revient à la leçon');
+		$this->assertEquals(1, preg_match('/<input[^>]*name="origin"[^>]*value="'.$eLesson['id'].'"/', $panel->body), 'la leçon voyage par le formulaire : '.$panel->body);
+
+		foreach([
+			'inscription immédiate' => [\structure\Community::IMMEDIATE, $eLesson, LessonUi::url($eLesson), TRUE],
+			'question de la prise en charge' => [\structure\Community::FUNDING, $eLesson, LessonUi::url($eLesson), FALSE],
+			'leçon d\'une autre formation' => [\structure\Community::IMMEDIATE, $eLessonOther, LessonUi::url($eLessonFirst), TRUE],
+		] as $case => [$onlineConfirm, $eLessonOrigin, $url, $enrolled]) {
+
+			$this->actAs($this->eUserAdmin);
+			$this->setOnlineConfirm($onlineConfirm);
+			$this->actAs(new \user\User());
+
+			$email = 'zztest.compte-lecon-'.$eLessonOrigin['id'].'-'.$onlineConfirm.'@example.org';
+
+			$this->assertEquals([\RedirectAction::class, NULL], $this->executePage('learning/account:doCreate', ['origin' => (string)$eLessonOrigin['id']] + $this->getInput($eCourse, $email), redirect: $redirect), $case.' : le compte se crée');
+			$this->assertTrue(str_starts_with($redirect, $url.'?'), $case.' : arrivée sur '.$url.', reçu '.$redirect);
+
+			$eUser = \user\User::model()->select('id')->whereEmail($email)->get();
+
+			$this->actAs($this->eUserAdmin);
+
+			$this->assertEquals($enrolled, Enrollment::model()->whereUser($eUser)->whereCourse($eCourse)->exists(), $case.' : l\'inscription');
+
+		}
+
+	}
+
+	/**
+	 * Le programme et le menu suivent le bouton de tête : une pause montrée ferme l'inscription que la lecture
+	 * demande, et ses leçons ne mènent plus nulle part ; en lecture libre, elles s'ouvrent sans compte.
+	 */
+	public function testLessonPausedAndOpen(): void {
+
+		if($this->assertFixtures() === FALSE) {
+			return;
+		}
+
+		$eCourse = $this->seedAccount();
+		$eLesson = CourseLib::getFirst(ChapterLib::getByCourse($eCourse));
+
+		$this->assertEquals([\ViewAction::class, NULL], $this->executePage('learning/course:doUpdateEnrollmentPaused', ['id' => (string)$eCourse['id'], 'enrollmentPaused' => '1']), 'le réseau met la formation en pause');
+
+		$this->actAs(new \user\User());
+
+		foreach(['programme' => $this->renderFiche($eCourse), 'menu' => $this->renderMenu($eCourse)] as $place => $html) {
+			$this->assertTrue(str_contains($html, 'zzTest leçon'), $place.' : en pause, la leçon se montre encore');
+			$this->assertEquals([FALSE, FALSE], [str_contains($html, '/learning/account:create'), str_contains($html, 'href="'.LessonUi::url($eLesson).'"')], $place.' : sans mener à la leçon ni au compte');
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+		$eCourse['open'] = TRUE;
+		CourseLib::update($eCourse, ['open']);
+
+		$this->actAs(new \user\User());
+
+		foreach(['programme' => $this->renderFiche($eCourse), 'menu' => $this->renderMenu($eCourse)] as $place => $html) {
+			$this->assertTrue(str_contains($html, 'href="'.LessonUi::url($eLesson).'"'), $place.' : en lecture libre, la leçon s\'ouvre, pause ou non');
+		}
+
+		$this->actAs($this->eUserAdmin);
+
+	}
+
 	private function getInput(Course $eCourse, string $email): array {
 
 		return [
@@ -314,6 +410,24 @@ class AccountCreateTest extends LearningDateFixtureTest {
 		}
 
 		return new CourseUi()->getFiche($data->eCourse, $data->cChapter, $data->cStaff, $data->eEnrollment, $data->cProgress, $data->cStructure, $data->isLogged, $data->cDate);
+
+	}
+
+	/**
+	 * Le menu de gauche de la fiche, qui liste les mêmes leçons que son programme, ses adresses
+	 * décodées : il échappe leurs `&`, le programme non.
+	 */
+	private function renderMenu(Course $eCourse): string {
+
+		$data = $this->executeView('formation/'.$eCourse['id'], []);
+
+		$this->assertTrue($data instanceof \stdClass, 'la fiche '.$eCourse['id'].' se prépare : '.(is_string($data) ? $data : 'vue'));
+
+		if(($data instanceof \stdClass) === FALSE) {
+			return '';
+		}
+
+		return html_entity_decode(new CourseUi()->getMenu($data->eCourse, $data->cChapterMenu, $data->cProgress, $data->isLogged, $data->hasCatalog));
 
 	}
 

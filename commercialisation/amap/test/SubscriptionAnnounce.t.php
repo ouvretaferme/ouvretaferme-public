@@ -24,7 +24,9 @@ namespace amap;
  * 10. la marche « La signature » de celui qui inscrit vient de la même réponse, par la porte de son
  *     envoi ;
  * 11. l'aperçu garde les portes de l'écran qui rend le formulaire ;
- * 12. l'en-tête de la grille d'une commande par date dit l'unité de son prix.
+ * 12. l'en-tête de la grille d'une commande par date dit l'unité de son prix ;
+ * 13. un échéancier publié sans date annonce tout le montant le jour de la signature, sur la carte et
+ *     dans le formulaire.
  *
  * Lancement : dev/test package=amap file=SubscriptionAnnounce
  */
@@ -33,7 +35,8 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 	const WEEKS = 8;
 	const PRICE = 12.5;
 
-	// Les requêtes d'un geste du formulaire (cliquet) : 4 pour le contrat, 3 pour la fiche de
+	// Les requêtes d'un geste du formulaire (cliquet) : 5 pour le contrat, dont l'état de ses produits en
+	// catalogue, que sa sélection charge partout (`ContractProductLib::delegateDisabled()`), 3 pour la fiche de
 	// l'adhérent, 1 pour les points, 6 pour les formules et leur prix, 3 pour les dates et celles que
 	// le contrat écarte (`ContractExclusionLib::getByContract()`). Le formulaire entier en payait 26. La
 	// mesure est prise à chaud, après un premier appel dans le même processus : une frappe réelle est
@@ -45,16 +48,16 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 	// L'ouverture de l'AMAP avant la lecture en ajoute 7 : le rattachement du contrat, lu avant
 	// d'ouvrir l'AMAP (`ProducerLib::getSidesById()`, 2), ses deux structures (2), et la fiche que la
 	// porte de l'adhérent juge avant d'ouvrir, avec sa structure et l'adresse du compte (3).
-	const QUERIES_SEASON = 24;
-	const QUERIES_ORDER_BY_DATE = 25;
+	const QUERIES_SEASON = 25;
+	const QUERIES_ORDER_BY_DATE = 26;
 
 	// Le geste de l'adhérent qui renouvelle son adhésion en s'engageant, sur un collectif à deux tarifs
-	// et un tarif posté : les 17 d'un geste, et 6 pour l'adhésion à renouveler, que la relecture et la
+	// et un tarif posté : les 18 d'un geste, et 6 pour l'adhésion à renouveler, que la relecture et la
 	// somme de « Mon engagement » lisent (l'adhésion qui court, la structure, la configuration et ses
 	// tarifs, les moyens, la dernière adhésion, `SubscriptionLib::getMembershipRenewal()`). La somme
 	// lit la cotisation parmi ces tarifs, sans relire la configuration (`getEngagementShare()`). Les 7 de
 	// l'ouverture de l'AMAP s'y ajoutent, comme à un geste.
-	const QUERIES_SEASON_MEMBERSHIP = 30;
+	const QUERIES_SEASON_MEMBERSHIP = 31;
 
 	/** L'AMAP sans adhérent porte le tarif d'un autre collectif (`priceForeign()`). */
 	public function init(): void {
@@ -98,7 +101,7 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 		$this->assertTrue(str_contains($this->openCard($eContract), self::figure('par cagnotte')), 'la cagnotte annonce des échéances qu\'elle n\'a pas');
 
 		$this->tune($eContract, ['paymentMode' => Contract::SCHEDULE, 'paymentDates' => NULL]);
-		$this->assertTrue(str_contains($this->openCard($eContract), self::figure('avec un échéancier')), 'la carte ne dit pas l\'échéancier');
+		$this->assertTrue(str_contains($this->openCard($eContract), self::figure('avec un échéancier, en 1 échéance')), 'la carte d\'un échéancier sans date tait l\'échéance que la signature écrira');
 
 	}
 
@@ -147,7 +150,7 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 		$this->assertEquals([], SubscriptionPaymentLib::getPlanned($eContract, 20.0), 'la facture annonce des échéances');
 
 		$this->tune($eContract, ['paymentMode' => Contract::SCHEDULE, 'paymentDates' => NULL]);
-		$this->assertEquals([], SubscriptionPaymentLib::getPlanned($eContract, 20.0), 'un contrat sans dates annonce un échéancier');
+		$this->assertEquals([\Clock::date() => 20.0], SubscriptionPaymentLib::getPlanned($eContract, 20.0), 'un échéancier sans date tait que tout est dû le jour de la signature');
 
 	}
 
@@ -169,6 +172,16 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 		$this->assertTrue(str_contains($without, 'id="subscription-kept"') and str_contains($without, '<span class="amap-subscription-kept-amount">'.\util\TextUi::money(self::WEEKS * self::PRICE).'</span>'), 'sans compteur, l\'adhérent ne lit plus son montant sous ses dates');
 		$this->assertFalse(str_contains($without, 'data-price'), 'le formulaire porte un prix que le navigateur multiplierait');
 		$this->assertTrue(str_contains($without, $this->announcement($eContract, NULL, FALSE)), 'sans minimum, l\'annonce du contrat a disparu avec celle du minimum');
+
+		// Une saison s'engage en absences, une commande par date en distributions à prendre.
+		foreach([FALSE, TRUE] as $forOther) {
+			$this->assertEquals([TRUE, FALSE], [str_contains($this->announcement($eContract, NULL, $forOther), 'sans limite d\'absences.'), str_contains($this->announcement($eContract, NULL, $forOther), 'combien')], 'une saison sans limite dit de choisir ses distributions');
+		}
+
+		$eContractOrder = clone $eContract;
+		$eContractOrder['profile'] = Contract::ORDER_BY_DATE;
+
+		$this->assertTrue(str_contains($this->announcement($eContractOrder, NULL, FALSE), 'vous laisse choisir combien vous en prenez'), 'une commande par date ne dit plus qu\'on choisit ses distributions');
 
 		// Au plus 2 absences, donc au moins 6 dates retenues sur 8.
 		$this->tune($eContract, ['absencesMax' => 2]);
@@ -226,7 +239,8 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 		$data = $this->viewData('amap/'.$eStructureAmap['id'].'/contrats/'.$eContract['id'].'/souscrire');
 		$form = new SubscriptionUi()->getSubscribeForm($data->eContract, $data->eSubscription, $data->cDistributionRemaining, $data->cDistributionKept, $data->cDistributionWithdrawn, $data->minimum, $data->minimumKept, $data->maximum, $data->distributionsTotal, $data->distributionsPast, $data->forOther);
 
-		$this->assertFalse(str_contains($form, 'id="subscription-rule-dates"'), 'un contrat sans dates annonce un échéancier');
+		// Publié sans date, l'échéancier rend tout dû le jour de la signature : l'adhérent le lit avant de signer.
+		$this->assertTrue(str_contains($form, '<span id="subscription-rule-dates">'.\util\DateUi::numeric(\Clock::date(), \util\DateUi::DATE).', '.\util\TextUi::money(100.0).'</span>'), 'un échéancier sans date tait ce que l\'adhérent devra le jour de sa signature');
 		$this->assertTrue(str_contains($form, ContractUi::getRulePayment($data->eContract)), 'la phrase du règlement a quitté « Mon règlement »');
 
 	}
@@ -245,7 +259,7 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 
 		$eSubscription = $this->engage($eStructureAmap, $eContract, $eCustomer, $eProduct, $ePoint, $cDistribution);
 
-		$this->assertTrue(str_contains($this->contractCards($eStructureAmap, $eCustomer), self::figure('4 sur 4')), 'la sonde ne trouve pas le compte d\'une souscription entière : elle vise à côté');
+		$this->assertTrue(str_contains($this->contractCards($eStructureAmap, $eCustomer), '4 distributions, '), 'la sonde ne trouve pas le compte d\'une souscription entière : elle vise à côté');
 
 		$eSubscriptionDistribution = SubscriptionDistribution::model()
 			->select(SubscriptionDistribution::getSelection())
@@ -260,7 +274,7 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 		// une absence de la même façon, reportée ou non.
 		SubscriptionDistributionLib::update($eSubscriptionDistribution, ['status', 'postponedTo']);
 
-		$this->assertTrue(str_contains($this->contractCards($eStructureAmap, $eCustomer), self::figure('3 sur 4')), 'une absence sort la date du total auquel la carte rapporte les dates retenues');
+		$this->assertTrue(str_contains($this->contractCards($eStructureAmap, $eCustomer), '3 distributions sur 4, '), 'une absence sort la date du total auquel la carte rapporte les dates retenues');
 
 		// La période quitte toutes les dates retenues : la souscription n'en a plus une dans le contrat.
 		$last = $this->getDeliveryDate($this->nth($cDistribution, 3));
@@ -270,7 +284,7 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 		$cards = $this->contractCards($eStructureAmap, $eCustomer);
 
 		$this->assertFalse(str_contains($cards, '0 sur 0'), 'la carte d\'une souscription sans date dans le contrat dit « 0 sur 0 »');
-		$this->assertTrue(str_contains($cards, self::figure('aucune')), 'la carte ne dit pas qu\'aucune distribution n\'est retenue');
+		$this->assertTrue(str_contains($cards, 'Aucune distribution, '), 'la carte ne dit pas qu\'aucune distribution n\'est retenue');
 
 	}
 
@@ -426,7 +440,7 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 		$cards = $this->contractCards($eStructureAmap, $eCustomer);
 
 		$this->assertTrue(
-			str_contains($cards, self::figure(\util\TextUi::money(round(array_sum($written), 2)))),
+			str_contains($cards, '7 distributions, '.\util\TextUi::money(round(array_sum($written), 2)).'<'),
 			'la carte d\'une souscription signée n\'affiche pas la somme de ses échéances'
 		);
 		$this->assertFalse(str_contains($cards, '23,345'), 'la carte d\'une souscription signée montre un millième que ses échéances ne se partagent pas');
@@ -580,7 +594,7 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 
 		$form = $this->subscribeForm($eStructureAmap, $eContract, FALSE);
 
-		$this->assertTrue(str_contains($form, ContractUi::getRulePayment($eContract)), 'la cagnotte ne liste pas ses moyens de recharge');
+		$this->assertTrue(str_contains($form, ContractUi::getRulePayment($eContract, forCustomer: TRUE)), 'la cagnotte ne liste pas ses moyens de recharge');
 		$this->assertTrue(str_contains($form, 'zzOrdre du verger'), 'la cagnotte perd l\'ordre du chèque');
 
 	}
@@ -1473,10 +1487,10 @@ class SubscriptionAnnounceTest extends SubscriptionFixtureTest {
 		$instructions = [];
 
 		foreach($amounts as $distribution => $amountDistribution) {
-			$instructions[] = ['#subscription-order-amount-'.$distribution, 'innerHtml', SubscriptionUi::getOrderAmount($amountDistribution)];
+			$instructions[] = ['#subscription-order-amount-'.$distribution, 'innerHtml', SubscriptionUi::getAmountPlanned($amountDistribution)];
 		}
 
-		$instructions[] = ['#subscription-order-total', 'outerHtml', new SubscriptionUi()->getOrderTotal($this->plannedData($input)->eSubscription['cContractProductOffered'], $numbers, $amount)];
+		$instructions[] = ['#subscription-order-total', 'innerHtml', new SubscriptionUi()->getOrderTotal($this->plannedData($input)->eSubscription['cContractProductOffered'], $numbers, $amount)];
 
 		return $instructions;
 

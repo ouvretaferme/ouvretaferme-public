@@ -170,6 +170,21 @@ class HashedSecretTest extends \dev\TransactionTest {
 
 	}
 
+	/** Un cookie abîmé ou écrit à la main ne désigne aucune ligne, et n'empêche pas de se déconnecter. */
+	public function testLogOutWithABrokenCookie(): void {
+
+		ConnectionLib::logInUser($this->eUser, remember: TRUE);
+
+		[$key, $id] = $this->readCookie();
+
+		$_COOKIE[$this->cookieName] = $key.'.abc';
+
+		$this->assertTrue(ConnectionLib::logOut($this->eUser), 'la déconnexion va au bout');
+		$this->assertFalse(isset($_COOKIE[$this->cookieName]), 'le cookie s\'efface');
+		$this->assertEquals(UserAuto::ACTIVE, $this->getAuto((int)$id)['status'], 'et la ligne qu\'il ne désigne pas reste');
+
+	}
+
 	public function testTheForgottenPasswordTokenIsStoredHashed(): void {
 
 		$eUserAuth = UserLib::checkForgottenPasswordLink($this->eUser['email']);

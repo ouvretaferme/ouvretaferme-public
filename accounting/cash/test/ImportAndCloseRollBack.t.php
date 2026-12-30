@@ -3,16 +3,12 @@ namespace cash;
 
 /**
  * Le refus de « Importer et valider jusqu'au … » (`RegisterLib::importAndClose()`) : l'import est fait, la validation
- * refuse, et rien de l'import ne reste. Le rollBack() remet la pile du serveur à 0 quel que soit l'étage
- * (`framework/core/Module.php`) : la transaction du test et son décor sont défaits avec lui. Le cas lève en dernier, et
- * ne lit plus ensuite que ce qui n'aurait pas dû survivre. D'où `CLOSED_BY_TEST`, et la classe à part (précédent :
- * `accounting/asset/test/SaleRollBack.t.php`).
+ * refuse, et rien de l'import ne reste. Le cahier et la vente du décor survivent au `rollBack()` du geste
+ * (`openTestTransaction()`, `framework/core/Module.php`), et les lignes du cahier se comparent avant et après.
  *
  * Lancement : dev/test package=cash file=ImportAndCloseRollBack
  */
 class ImportAndCloseRollBackTest extends RegisterFixtureTest {
-
-	const CLOSED_BY_TEST = TRUE;
 
 	const AMOUNT = 18.40;
 
@@ -117,6 +113,15 @@ class ImportAndCloseRollBackTest extends RegisterFixtureTest {
 		$this->assertEquals(1, $cSuggestion->count(), 'une seule opération à importer jusqu\'à la date');
 		$this->assertTrue($cSuggestion->first()['sale']->is($eSale), 'c\'est la vente du décor');
 
+		$readCash = fn() => Cash::model()
+			->select(['id', 'status'])
+			->whereRegister($eRegister)
+			->sort(['id' => SORT_ASC])
+			->getCollection()
+			->getColumn('status', 'id');
+
+		$cash = $readCash();
+
 		$refusal = NULL;
 
 		try {
@@ -128,8 +133,9 @@ class ImportAndCloseRollBackTest extends RegisterFixtureTest {
 		$this->assertTrue($refusal !== NULL, 'la validation est refusée');
 		$this->assertTrue($refusal?->getFailWatch()->has('Register::closeBalanceNegative') ?? FALSE, 'pour le solde sous zéro');
 
-		// Sans le rollBack() de `importAndClose()`, la ligne importée resterait dans la transaction du test
 		$this->assertTrue(Cash::model()->whereSale($eSale)->exists() === FALSE, 'la vente n\'est pas importée');
+		$this->assertTrue($cash !== [], 'le cahier du décor porte des lignes');
+		$this->assertEquals($cash, $readCash(), 'les lignes du cahier restent comme avant le refus');
 
 	}
 

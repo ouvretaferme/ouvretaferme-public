@@ -1,6 +1,8 @@
 <?php
 namespace planning;
 
+require_once __DIR__.'/TaskFormFixture.php';
+
 /**
  * Le champ « Intervention » de « Nouvelle intervention » (retour 192, lot J de
  * R-Retours-0810) : une autocomplétion du cadriciel, qui cherche par `taskDay:queryAction` parmi les
@@ -11,6 +13,8 @@ namespace planning;
  * Lancement : dev/test package=planning file=TaskAction
  */
 class TaskActionTest extends HarvestFixtureTest {
+
+	use TaskFormFixture;
 
 	/**
 	 * La semaine où se fige l'horloge des cas de « Fréquentes », loin de toute intervention de la structure du
@@ -103,7 +107,7 @@ class TaskActionTest extends HarvestFixtureTest {
 
 	/**
 	 * Ce que « Quand » de « Modifier une intervention » poste (`TaskCreateUi::getWhen()`) : un jour, une semaine
-	 * seule sous « Non défini », rien sous « Non planifié ».
+	 * seule sous « Sans jour », rien sous « Non planifié ».
 	 */
 	public function testUpdatePlanned(): void {
 
@@ -114,7 +118,7 @@ class TaskActionTest extends HarvestFixtureTest {
 
 		$cases = [
 			'un jour' => [['planned' => ['week' => $week, 'date' => $date]], [$week, $date]],
-			'« Non défini »' => [['planned' => ['week' => $week]], [$week, NULL]],
+			'« Sans jour »' => [['planned' => ['week' => $week]], [$week, NULL]],
 			'« Non planifié »' => [[], [NULL, NULL]],
 		];
 
@@ -220,6 +224,67 @@ class TaskActionTest extends HarvestFixtureTest {
 		if($this->assertTrue($action instanceof \ViewAction, 'le panneau ouvert sur une action est refusé : '.implode(', ', $this->getFails($action)))) {
 			$this->assertEquals($shortcuts, array_values($data->cActionShortcut->makeArray(fn(\work\Action $eAction) => $eAction['id'].' '.$eAction['eCategory']['id'])), 'le panneau ouvert sur une action n\'a pas les pastilles du champ');
 		}
+
+	}
+
+	/**
+	 * Ouvert sur une série, le panneau n'a en pastilles et dans « Fréquentes » que les actions qu'elle accepte, celles de
+	 * culture : la plus comptée de la structure, d'une autre catégorie, n'y est pas. Le reste de la liste ne change pas.
+	 */
+	public function testShortcutsSeries(): void {
+
+		$decor = $this->createFrequent();
+
+		if($decor === []) {
+			return;
+		}
+
+		$eActionOutside = $this->createAction('Eee '.$decor['word'], [$decor['other']]);
+
+		for($i = 0; $i < 8; $i++) {
+			$this->createTaskFrequent($eActionOutside, $decor['other'], \series\Task::TODO, self::FREQUENT_WEEK);
+		}
+
+		$culture = $this->getCategoryCulture()['id'];
+		$getShortcuts = fn(\stdClass $data): array => array_values($data->cActionShortcut->makeArray(fn(\work\Action $eAction) => $eAction['id'].' '.$eAction['eCategory']['id']));
+
+		[$data] = $this->callDay('create', [], 'GET');
+
+		$this->assertEquals($eActionOutside['id'].' '.$decor['other']['id'], $getShortcuts($data)[0] ?? NULL, 'décor : sans série, l\'action la plus comptée de la structure ouvre les pastilles');
+
+		foreach(['serie', 'assolement'] as $origin) {
+
+			$action = $this->executePage('planning/taskWeek:create', [
+				'id' => $this->eStructure['id'],
+				'week' => self::FREQUENT_WEEK,
+				'origin' => $origin,
+				'series' => $this->getCultivation()['series']['id'],
+			], 'GET');
+
+			if($this->assertTrue($action instanceof \ViewAction, $origin.', le panneau est refusé : '.implode(', ', $this->getFails($action))) === FALSE) {
+				continue;
+			}
+
+			$this->assertEquals([
+				$decor['harvest']['id'].' '.$culture,
+				$decor['first']['id'].' '.$culture,
+				$decor['alpha']['id'].' '.$culture,
+				$decor['zeta']['id'].' '.$culture,
+				$decor['twice']['id'].' '.$culture,
+				$decor['last']['id'].' '.$culture,
+			], $getShortcuts(new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)), $origin.', les pastilles ne sont pas les seules actions de culture');
+
+		}
+
+		$outside = 'value '.$eActionOutside['id'].' '.$decor['other']['id'].' -';
+
+		$this->assertEquals($outside, $this->getResults('')[1] ?? NULL, 'décor : sans série, « Fréquentes » s\'ouvre sur la même action');
+
+		$results = $this->getResults('', input: ['cultivation' => '1']);
+
+		$this->assertEquals('title '.s("Fréquentes"), $results[0] ?? NULL, 'la liste d\'une série n\'a plus « Fréquentes »');
+		$this->assertFalse(in_array($outside, array_slice($results, 0, 6), TRUE), '« Fréquentes » d\'une série propose une action qu\'elle refuse');
+		$this->assertTrue(in_array($outside, $results, TRUE), 'l\'action d\'une autre catégorie quitte le reste de la liste');
 
 	}
 
@@ -463,7 +528,7 @@ class TaskActionTest extends HarvestFixtureTest {
 	}
 
 	/**
-	 * Le jour se choisit par huit pastilles, « Non défini » en tête puis les sept jours, comme le jour d'un
+	 * Le jour se choisit par huit pastilles, « Sans jour » en tête puis les sept jours, comme le jour d'un
 	 * rappel (R-Retours-0810, 226) : le jour posé, ou rien sans jour, part dans un champ caché.
 	 */
 	public function testPanelCreateDays(): void {
@@ -484,7 +549,7 @@ class TaskActionTest extends HarvestFixtureTest {
 			$this->assertEquals($selected, $document->querySelector('input[type="hidden"][name="day"]')?->getAttribute('value'), $case.' : le champ caché ne porte pas le jour posé');
 
 			$days = array_map(fn(\Dom\Element $node) => $node->getAttribute('data-planning-task-create-day'), iterator_to_array($document->querySelectorAll('.util-week-picker-days [data-planning-task-create-day]')));
-			$this->assertEquals(array_merge([''], week_dates(\Clock::week())), $days, $case.' : les pastilles ne sont pas « Non défini » puis les sept jours');
+			$this->assertEquals(array_merge([''], week_dates(\Clock::week())), $days, $case.' : les pastilles ne sont pas « Sans jour » puis les sept jours');
 
 		}
 
@@ -946,6 +1011,150 @@ class TaskActionTest extends HarvestFixtureTest {
 		}
 
 		return new \work\Category();
+
+	}
+
+	/**
+	 * « Modifier une intervention » : une autre action choisie puis l'action enregistrée reprise, les champs redessinés
+	 * portent encore le matériel, les produits et les méthodes de l'intervention, que l'enregistrement effacerait sinon.
+	 * La requête est celle que `PlanningTaskAction.fields()` compose depuis le formulaire rendu, et elle est jouée.
+	 */
+	public function testUpdateFieldsBack(): void {
+
+		$eAction = $this->getAction(ACTION_FERTILISATION);
+		$eActionOther = $this->getAction(ACTION_PLANTATION);
+
+		if($this->assertDecorPresent($eAction->notEmpty() and $eActionOther->notEmpty(), 'les actions de fertilisation et de plantation') === FALSE) {
+			return;
+		}
+
+		$fields = $this->createFields($eAction);
+
+		$eTask = $this->createTaskIn($eAction, $this->getCategoryCulture());
+		$eTask->merge($fields);
+
+		// Sans `build()` : le décor pose ce que l'intervention porte, le cas ne lit que ce que l'écran en redemande.
+		\series\TaskLib::update($eTask, array_keys($fields));
+
+		$form = $this->renderUpdate($eTask);
+
+		if($form === NULL) {
+			return;
+		}
+
+		$this->assertEquals($fields, $this->getFieldsChosen($this->getFieldsBody($form, $eAction)), 'revenir à l\'action enregistrée vide ce que l\'intervention porte');
+		$this->assertEquals(array_fill_keys(array_keys($fields), []), $this->getFieldsChosen($this->getFieldsBody($form, $eActionOther)), 'une autre action montre ce que l\'intervention porte pour la sienne');
+
+	}
+
+	/**
+	 * « Nouvelle intervention » redessine les champs de l'action seule : son champ caché `id` porte la structure, que la
+	 * route prendrait pour une intervention.
+	 */
+	public function testCreateFieldsWithoutTask(): void {
+
+		[$data, , $action] = $this->callDay('create', [], 'GET');
+
+		if($this->assertTrue($action instanceof \ViewAction, 'le panneau est refusé : '.implode(', ', $this->getFails($action))) === FALSE) {
+			return;
+		}
+
+		$panel = new TaskCreateUi()->create($data->eStructure, $data->page, $data->week, $data->when, $data->weeks, $data->eTask, $data->eCategoryAction, $data->cActionShortcut, $data->date, $data->status, $data->days);
+		$form = $panel->dialogOpen.$panel->body.$panel->dialogClose;
+
+		$this->assertEquals((string)$this->eStructure['id'], $this->parse($form)->querySelector('form input[name="id"]')?->getAttribute('value'), 'le champ caché `id` ne porte plus la structure');
+
+		$eAction = $this->getAction(ACTION_PLANTATION);
+
+		$this->assertEquals(
+			['structure' => (string)$this->eStructure['id'], 'action' => (string)$eAction['id'], 'week' => $data->when, 'status' => $data->status],
+			$this->getFieldsBody($form, $eAction),
+			'la création demande les champs d\'une intervention'
+		);
+
+	}
+
+	/**
+	 * Un matériel, un produit et une méthode que l'action propose, tels qu'une intervention les enregistre.
+	 */
+	private function createFields(\work\Action $eAction): array {
+
+		$create = function(string $name, ?string $routineName) use($eAction): \work\Tool {
+
+			$eTool = new \work\Tool([
+				'structure' => $this->eStructure,
+				'name' => $name.' '.uniqid(),
+				'action' => $eAction,
+				'routineName' => $routineName,
+				'routineValue' => NULL,
+			]);
+
+			\work\ToolLib::create($eTool);
+
+			return $eTool;
+
+		};
+
+		$eMethod = new \work\Method([
+			'structure' => $this->eStructure,
+			'name' => 'Méthode '.uniqid(),
+			'action' => $eAction,
+		]);
+
+		\work\MethodLib::create($eMethod);
+
+		// La liste gardée par un cas précédent ne connait pas cette méthode
+		new \ReflectionProperty(\work\MethodCrud::class, 'cache')->setValue(NULL, []);
+
+		return [
+			'tools' => [$create('Épandeur', NULL)['id']],
+			'products' => [$create('Engrais', 'fertilizer')['id']],
+			'methods' => [$eMethod['id']],
+		];
+
+	}
+
+	/**
+	 * Le formulaire « Modifier une intervention » de la route, `<form>` compris.
+	 */
+	private function renderUpdate(\series\Task $eTask): ?string {
+
+		$action = $this->executePage('series/task:update', [
+			'structure' => (string)$this->eStructure['id'],
+			'id' => (string)$eTask['id'],
+		], 'GET');
+
+		if($this->assertTrue($action instanceof \ViewAction, '« Modifier une intervention » est refusé : '.implode(', ', $this->getFails($action))) === FALSE) {
+			return NULL;
+		}
+
+		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
+		$panel = new \series\TaskUi()->update($data->e, $data->cActionShortcut, $data->weeks, $data->when, $data->days, $data->date, $data->unplanned, $data->cTaskImplantation);
+
+		return $panel->dialogOpen.$panel->body.$panel->dialogClose;
+
+	}
+
+	/**
+	 * Le matériel, les produits et les méthodes que la route des champs rend choisis pour ce corps.
+	 */
+	private function getFieldsChosen(array $body): ?array {
+
+		new \ReflectionProperty(\work\MethodCrud::class, 'cache')->setValue(NULL, []);
+
+		$action = $this->executePage('series/task:getFields', $body, 'POST');
+
+		if($this->assertTrue($action instanceof \ViewAction, 'les champs sont refusés : '.implode(', ', $this->getFails($action))) === FALSE) {
+			return NULL;
+		}
+
+		$eTask = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action)->eTask;
+
+		return [
+			'tools' => $eTask['cTool?']()->getIds(),
+			'products' => $eTask['cProduct?']()->getIds(),
+			'methods' => $eTask['cMethod?']()->getIds(),
+		];
 
 	}
 

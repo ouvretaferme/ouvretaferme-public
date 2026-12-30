@@ -14,12 +14,6 @@ namespace structure;
  */
 class InviteGhostTest extends \dev\TransactionTest {
 
-	/**
-	 * Un refus à l'acceptation annule toute la pile de transactions (`InviteLib::accept()`), celle de
-	 * setUp() comprise : les tests qui l'éprouvent ne lisent plus rien du décor ensuite.
-	 */
-	const CLOSED_BY_TEST = TRUE;
-
 	protected Structure $eStructure;
 
 	protected function getTransactionModel(): \ModuleModel {
@@ -175,8 +169,7 @@ class InviteGhostTest extends \dev\TransactionTest {
 
 	/**
 	 * À l'acceptation, le refus du transfert refuse l'invitation et dit pourquoi. L'annulation de
-	 * `InviteLib::accept()` défait toute la pile, décor compris : ce qui reste en base ne se lit plus ici,
-	 * et `testTransferConflict` éprouve que le refus n'écrit rien.
+	 * `InviteLib::accept()` défait l'entrée du compte dans la structure, et l'invitation attend encore.
 	 */
 	public function testAcceptConflict(): void {
 
@@ -197,6 +190,9 @@ class InviteGhostTest extends \dev\TransactionTest {
 
 		$this->assertFalse($accepted, 'l\'invitation s\'accepte sur un compte qui a déjà du temps de travail');
 		$this->assertTrue($fw->has('Member::ghostConflict'), 'le refus ne dit pas pourquoi');
+		$this->assertEquals(Invite::PENDING, Invite::model()->whereId($eInvite['id'])->getValue('status'), 'l\'invitation refusée n\'attend plus');
+		$this->assertTrue(MemberLib::getGhostById($this->eStructure, $eMemberGhost['id'])->notEmpty(), 'la personne sans compte disparait sur un refus');
+		$this->assertEquals(0, Member::model()->whereStructure($this->eStructure)->whereUser($eUserAccount)->count(), 'le compte entre dans la structure malgré le refus');
 
 	}
 

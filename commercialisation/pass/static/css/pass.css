@@ -1,14 +1,97 @@
-.pass-console-remaining {
-	width: 10rem;
-}
-
-.pass-console-next {
-	width: 14rem;
-}
-
 /* L'inventaire du panneau « Créer les ventes », comme celui d'une distribution d'AMAP (`amap/static/css/distribution.css`) */
 .pass-sales {
 	grid-template-columns: minmax(0, 1fr) max-content max-content;
+}
+
+/* Les listes de la console, puis les abonnés d'une date et ceux que la fermeture d'une date reporte : la quantité et l'état
+   à leur largeur, les noms sur la place qui reste. Au téléphone, ce sont des cartes (`util-table-stack-compact`). */
+@media (min-width: 768px) {
+
+	.pass-dates,
+	.pass-offers-list,
+	.pass-subscribers,
+	.pass-found,
+	.pass-dues,
+	.pass-debits,
+	.pass-renew,
+	.pass-delivery-list,
+	.pass-close,
+	.pass-record-deliveries {
+		grid-template-columns: var(--pass-columns);
+	}
+
+	.pass-dates {
+		--pass-columns: max-content minmax(9rem, max-content) max-content max-content minmax(0, 1fr) max-content max-content;
+	}
+
+	.pass-offers-list {
+		--pass-columns: minmax(0, 1.3fr) max-content minmax(0, 1.5fr) max-content max-content max-content;
+	}
+
+	/* Un abonnement qui n'a plus de livraison à recevoir n'a pas la colonne de leur nombre */
+	.pass-subscribers {
+		--pass-columns: minmax(0, 1.2fr) max-content minmax(max-content, 1fr) minmax(max-content, 1fr) max-content;
+	}
+
+	.pass-subscribers-ended {
+		--pass-columns: minmax(0, 1.2fr) minmax(max-content, 1fr) minmax(max-content, 1fr) max-content;
+	}
+
+	.pass-found {
+		--pass-columns: minmax(0, 1.2fr) max-content minmax(0, 1.2fr) minmax(max-content, 1fr) minmax(max-content, 1fr) max-content;
+	}
+
+	.pass-found-ended {
+		--pass-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(max-content, 1fr) minmax(max-content, 1fr) max-content;
+	}
+
+	/* Un nombre aligné à droite garde un écart avec la colonne qui le suit */
+	.pass-dates .text-end,
+	.pass-offers-list .text-end,
+	.pass-subscribers .text-end,
+	.pass-found .text-end,
+	.pass-renew .text-end {
+		padding-right: var(--space-lg);
+	}
+
+	.pass-dues {
+		--pass-columns: minmax(10rem, 1.2fr) minmax(10rem, 1.4fr) minmax(12rem, 1fr) minmax(6rem, max-content);
+	}
+
+	.pass-debits {
+		--pass-columns: minmax(10rem, 1.2fr) minmax(10rem, 1.4fr) minmax(12rem, 1fr) max-content;
+	}
+
+	.pass-renew {
+		--pass-columns: minmax(0, 1.2fr) max-content minmax(0, 1fr) minmax(0, 1fr) max-content max-content max-content;
+	}
+
+	/* La phrase du règlement passe à la ligne tant que la page n'a pas la largeur du bureau */
+	.pass-delivery-list {
+		--pass-columns: max-content minmax(6rem, 1fr) minmax(5rem, 1fr) fit-content(11rem) minmax(6rem, 1fr) max-content fit-content(14rem) max-content;
+	}
+
+	.pass-close {
+		--pass-columns: minmax(10rem, 1.4fr) minmax(6rem, 1fr) max-content minmax(12rem, 1.2fr);
+	}
+
+	/* Les livraisons de la fiche d'un abonnement, dont aucune n'a parfois de vente */
+	.pass-record-deliveries {
+		--pass-columns: fit-content(22rem) max-content minmax(max-content, 1fr) max-content max-content;
+	}
+
+	.pass-record-deliveries-unsold {
+		--pass-columns: fit-content(22rem) minmax(7rem, 1fr) max-content max-content;
+	}
+
+}
+
+@media (min-width: 1200px) {
+
+	.pass-delivery-list {
+		--pass-columns: max-content minmax(6rem, 1fr) minmax(5rem, 1fr) max-content minmax(6rem, 1fr) max-content fit-content(14rem) max-content;
+	}
+
 }
 
 /* Les pistes du tableau des produits d'un contrat d'AMAP (`amap/static/css/contract.css`), dont ce tableau reprend
@@ -56,47 +139,42 @@
 	flex-shrink: 0;
 }
 
-.pass-summary-number {
-	padding-right: var(--space-md);
+/* Le règlement d'un abonnement dans la liste des ventes. Sur une seule ligne, « Prochaine échéance le 28/12/2026 » élargirait
+   le tableau jusqu'à en sortir la roue à 1366 px */
+.pass-sale-payment {
+	max-width: var(--subscription-payment-max-width);
 }
 
-/* L'échéancier de la fiche, dans la forme de celui d'un contrat d'AMAP (`.amap-subscription-payments-reception`) :
-   la date, le montant, le règlement, qui prend la place restante, puis les gestes d'une échéance en retard, que la
-   fiche d'un abonnement porte faute d'onglet de règlements. */
+/* L'échéancier de la commande du client, dans la forme de celui d'un contrat d'AMAP
+   (`.amap-subscription-payments-reception`) : la date, le montant, puis le règlement, qui prend la place restante. */
 .pass-payments {
-	grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+	grid-template-columns: max-content max-content minmax(0, 1fr);
 }
 
-.pass-payments-actions {
-	display: flex;
-	gap: var(--space-sm);
-	align-items: center;
-	justify-content: flex-end;
-}
-
-/* Sous 576 px, le règlement et les gestes passent sous la date et le montant. */
+/* Sous 576 px, le règlement passe sous la date et le montant. */
 @media not all and (min-width: 576px) {
 
 	.pass-payments {
 		grid-template-columns: minmax(0, 1fr) max-content;
 	}
 
-	.pass-payments > * > :nth-child(n+3) {
+	.pass-payments > * > :nth-child(3) {
 		grid-column: 1 / -1;
-		/* Sous la date, le règlement et les gestes en prennent le retrait, que reboot.css ne pose que sur `:first-child`. */
+		/* Sous la date, le règlement en prend le retrait, que reboot.css ne pose que sur `:first-child`. */
 		padding-left: var(--table-edge, 1rem);
 	}
 
-	.pass-payments > .util-table-head > :nth-child(n+3) {
+	.pass-payments > .util-table-head > :nth-child(3) {
 		display: none;
-	}
-
-	.pass-payments-actions {
-		justify-content: flex-start;
 	}
 
 }
 
 .pass-payment-on {
 	white-space: nowrap;
+}
+
+/* L'affiche des abonnements se pose sur la forme de l'onglet « Livraisons », une seule colonne de rangées. */
+.pass-offer-locked .util-locked-poster {
+	--util-locked-poster-columns: 1;
 }

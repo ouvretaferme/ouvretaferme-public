@@ -8,6 +8,9 @@ class FecCashLib extends FecLib {
 
 	private array $missingByCash = [];
 
+	// Les lignes qu'une cause retire du fichier, sans aucune écriture (`getExcludedByCash()`)
+	private array $excludedByCash = [];
+
 	public function __construct(
 		protected \Collection $cAccount,
 		protected \structure\Structure $eStructure = new \structure\Structure(),
@@ -29,6 +32,8 @@ class FecCashLib extends FecLib {
 
 		$cSale = new \Collection();
 		$cInvoicing = new \Collection();
+
+		$this->fillInvoiceReplaced($this->cCash);
 
 		foreach($this->cCash as $eCash) {
 			if($eCash['source'] === \cash\Cash::SELL_SALE and $eCash['sale']->notEmpty()) {
@@ -110,6 +115,16 @@ class FecCashLib extends FecLib {
 					break;
 
 				case \cash\Cash::SELL_INVOICE:
+
+					// La reprise des acomptes de la finale, au taux de chacun et en produit aux taux de la finale, comme un
+					// règlement bancaire la passe (FecPaymentLib) : la ventilation de chaque ligne de la finale la lit, pour ne
+					// poser que la taxe de son reste à payer, et la ligne qui porte la reprise l'écrit. À l'engagement, elle
+					// appartient à la pièce de la finale (FecInvoiceLib) : la ventilation la lit, la ligne ne l'écrit pas, comme
+					// le règlement bancaire
+					$isAccrualSettlement = $this->isAccrualSettlement($eCash, $eCash['invoice']);
+					$cInvoiceDeposit = empty($eCash['invoice']['deposits']) ? new \Collection() : InvoiceLib::getDepositsByIds($eCash['invoice']['deposits']);
+					$itemsDeposit = $this->getSellingDepositTakeover($eCash, $cInvoiceDeposit);
+
 					// Cas d'un trop-perçu rattaché à la facture mais traité comme une saisie manuelle
 					if($eCash['accountNumber'] !== NULL) {
 
@@ -118,51 +133,18 @@ class FecCashLib extends FecLib {
 
 					} else {
 
-						$fecLines = $this->generateSellingLines($eCash, $eRegister);
+						$fecLines = $this->generateSellingLines($eCash, $eRegister, ($itemsDeposit === NULL) ? [] : self::getDepositItemsForRatio($itemsDeposit, $cInvoiceDeposit));
 
 					}
 
-					// À l'engagement la reprise d'acompte appartient à la pièce de la finale (FecInvoiceLib)
-					if(
-						empty($eCash['invoice']['deposits']) === FALSE and
-						$this->isAccrualSettlement($eCash, $eCash['invoice']) === FALSE and
-						$this->isDepositTakeoverCash($eCash, $eCash['invoice'])
-					) {
+					if($isAccrualSettlement === FALSE and $itemsDeposit !== NULL and $itemsDeposit !== [] and $this->isDepositTakeoverCash($eCash, $eCash['invoice'])) {
 
-						$cInvoiceDeposit = InvoiceLib::getDepositsByIds($eCash['invoice']['deposits']);
+						foreach($itemsDeposit as $itemDeposit) {
 
-						$depositItems = [];
-						foreach($cInvoiceDeposit as $eInvoiceDeposit) {
+							$itemDeposit[FecLib::FEC_COLUMN_DOCUMENT] = \cash\CashUi::getName($eCash);
+							$itemDeposit[FecLib::EXTRA_FEC_COLUMN_ELEMENT_ID] = $eCash['id'];
+							$fecLines[] = $itemDeposit;
 
-							foreach($eInvoiceDeposit['cPayment'] as $ePayment) {
-
-								if($ePayment['cash']->notEmpty()) {
-
-									$eCashDeposit = \cash\CashLib::getById($ePayment['cash']);
-									$depositItemPayment = self::generateSellingLines($eCashDeposit, $eRegister);
-
-								} else {
-
-									[$depositItemPayment, ] = new FecInvoiceLib($this->cAccount, forImport: $this->forImport, eInvoice: $eInvoiceDeposit)->generate();
-
-								}
-
-								$depositItems = array_merge($depositItems, $depositItemPayment);
-
-							}
-
-						}
-
-						foreach($depositItems as $depositItem) {
-
-							$itemTakeover = self::reverseDepositItem($depositItem, $eCash['date'], $eCash['register']['id'].'-'.$eCash['position'], $eCash['id']);
-
-							if(empty($itemTakeover) === FALSE) {
-
-								$itemTakeover[FecLib::FEC_COLUMN_DOCUMENT] = \cash\CashUi::getName($eCash);
-								$fecLines[] = $itemTakeover;
-
-							}
 						}
 
 					}
@@ -245,6 +227,10 @@ class FecCashLib extends FecLib {
 				$this->addMissingItems($eCash, $eCash['invoice']['cSale']);
 			}
 
+			if(count($fecLines) === 0 and isset($this->missingByCash[$eCash['id']])) {
+				$this->excludedByCash[$eCash['id']] = $this->missingByCash[$eCash['id']];
+			}
+
 			if(count($fecLines) > 0) {
 
 				foreach($fecLines as $fecLine) {
@@ -269,6 +255,89 @@ class FecCashLib extends FecLib {
 		}
 
 		return [$fecData, $nCash];
+
+	}
+
+	/**
+	 * La ligne d'une facture électronique dont la vente en désigne une autre depuis (`\invoicing\InvoicingLib::afterCreate()`)
+	 * se lit comme celle de sa facture de vente, qui a les règlements, une date, et la pièce si elle est déjà écrite, là où
+	 * celle qui la remplace attend parfois encore son contenu. En mémoire seulement : la source et la facture d'une ligne
+	 * validée sont signées (`\cash\CashLib::getSignatureData()`), et le cahier garde la facture électronique que la structure
+	 * y a vue.
+	 *
+	 * Une facture électronique qui a encore sa pièce se lit elle-même : la ligne solde cette pièce, et sur une facture de
+	 * vente qui ne l'a pas, elle écrirait le produit une seconde fois. La rejetée se lit aussi elle-même quand l'exercice de
+	 * la vente s'est clos sans elle (`isMissedByClosing()`) : la ligne porte le produit.
+	 */
+	private function fillInvoiceReplaced(\Collection $cCash): void {
+
+		$cCashReplaced = $cCash->find(fn(\cash\Cash $eCash) => (
+			$eCash['source'] === \cash\Cash::INVOICING and
+			$eCash['invoicing']->notEmpty() and
+			$eCash['invoicing']['invoice']->notEmpty() and
+			$eCash['invoicing']['invoice']['invoicing']->notEmpty() and
+			$eCash['invoicing']->is($eCash['invoicing']['invoice']['invoicing']) === FALSE and
+			$eCash['invoicing']['accountingHash'] === NULL
+		), clone: FALSE);
+
+		if($cCashReplaced->empty()) {
+			return;
+		}
+
+		$ids = [];
+
+		foreach($cCashReplaced as $eCash) {
+			$ids[] = $eCash['invoicing']['invoice']['id'];
+		}
+
+		$cInvoice = \selling\Invoice::model()
+			->select(\selling\InvoiceElement::getSelection() + [
+				'cSale' => new \selling\SaleModel()
+					->select(\selling\SaleElement::getSelection() + ['cItem' => ResumeLib::selectSaleItems(), 'customer' => \selling\CustomerElement::getSelection()])
+					->delegateCollection('invoice'),
+				'cPayment' => new \payment\PaymentModel()
+					->select(\payment\PaymentElement::getSelection() + ['cashflow' => ['id', 'amount', 'account' => ['accountNumber']]])
+					->whereStatus(\payment\Payment::PAID)
+					->delegateCollection('invoice'),
+			])
+			->whereStructure(\structure\Structure::getConnected())
+			->whereId('IN', $ids)
+			->getCollection(index: 'id');
+
+		foreach($cCashReplaced as $eCash) {
+
+			$eInvoice = $cInvoice[$eCash['invoicing']['invoice']['id']];
+
+			if($eCash['invoicing']->isDead() and $this->isMissedByClosing($eInvoice)) {
+				continue;
+			}
+
+			$eCash['invoice'] = $eInvoice;
+			$eCash['source'] = \cash\Cash::SELL_INVOICE;
+			$eCash['invoicing'] = new \invoicing\Invoicing();
+
+		}
+
+	}
+
+	/**
+	 * L'exercice à l'engagement de la vente s'est clos sans sa pièce, qui n'entrera plus. `FecLib::isAccruedAtClosing()` tient
+	 * un tel exercice pour avoir tout constaté, sauf d'une facture électronique rejetée, dont le produit entre avec le
+	 * règlement. Lue sur la vente, la ligne solderait une créance que rien n'a écrite.
+	 *
+	 * La vente constatée à la clôture d'un exercice en trésorerie n'a pas de pièce non plus, et son produit est déjà entré :
+	 * la ligne, lue sur la vente, solde cette constatation (`FecLib::isAccruedInvoice()`).
+	 */
+	private function isMissedByClosing(\selling\Invoice $eInvoice): bool {
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($eInvoice['date'], $this->getFinancialYears());
+
+		return (
+			$eInvoice['accountingHash'] === NULL and
+			self::isAccrual($eFinancialYear) and
+			$eFinancialYear->acceptAdd() === FALSE and
+			self::isAccruedInvoice($eInvoice, $this->getFinancialYears()) === FALSE
+		);
 
 	}
 
@@ -307,6 +376,16 @@ class FecCashLib extends FecLib {
 
 	public function getMissingByCash(): array {
 		return $this->missingByCash;
+	}
+
+	/**
+	 * Les lignes que le fichier n'a pas, chacune avec ses causes : un compte qui ne se déduit pas
+	 * (`MISSING_CASH_ACCOUNT`), un document à 0 € réglé (`MISSING_ZERO_DOCUMENT`), une autoconsommation sans
+	 * contrepartie (`SelfConsumptionLib::getCounterpartMissing()`). Une banque ou une cagnotte sans numéro de compte
+	 * n'en retire aucune : ses écritures sortent avec un compte vide, que la liste montre.
+	 */
+	public function getExcludedByCash(): array {
+		return $this->excludedByCash;
 	}
 
 	/**
@@ -498,7 +577,13 @@ class FecCashLib extends FecLib {
 		if($eCash['description'] !== NULL) {
 			$description = $eCash['description'];
 		} else {
-			$description = \cash\CashUi::getText($eCash['source'], $eCash['type'], \financialYear\FinancialYearLib::getFinancialYearForDate($eCash['date'], $this->getFinancialYears())->isCashReceipts(), $eCash['date']);
+			$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($eCash['date'], $this->getFinancialYears());
+
+			// Le FEC d'un exercice clos a pu être remis : un apport ou un retrait y garde le libellé de l'exploitant,
+			// celui d'avant le nom du membre ou de l'associé (`CashUi::getText()` sans date)
+			$isClosed = ($eFinancialYear->notEmpty() and $eFinancialYear->isClosed());
+
+			$description = \cash\CashUi::getText($eCash['source'], $eCash['type'], $eFinancialYear->isCashReceipts(), $isClosed ? NULL : $eCash['date']);
 		}
 
 		if($eCash['source'] === \cash\Cash::WALLET) {
@@ -808,6 +893,9 @@ class FecCashLib extends FecLib {
 
 		}
 
+		// Un compte de signe contraire au total de la ligne, comme une remise sur le sien (709), s'écrit au sens inverse
+		$getType = fn(float $amount) => ($amount < 0.0) ? $cashType : $counterpartType;
+
 		foreach($byAccountsConcatenated as $account => $byAccount) {
 
 			if($this->cAccount->offsetExists($account)) {
@@ -836,7 +924,7 @@ class FecCashLib extends FecLib {
 				documentDate: $eCash['date'],
 				paymentDate: $eCash['date'],
 				amount      : $amount,
-				type        : $counterpartType,
+				type        : $getType($amount),
 				payment     : $eRegister['paymentMethod']['name'],
 				compAuxNum  : '',
 				compAuxLib  : '',
@@ -871,7 +959,7 @@ class FecCashLib extends FecLib {
 					documentDate: $eCash['date'],
 					paymentDate: $eCash['date'],
 					amount      : $byAccount['vat'],
-					type        : $counterpartType,
+					type        : $getType($byAccount['vat']),
 					payment     : $eRegister['paymentMethod']['name'],
 					compAuxNum  : '',
 					compAuxLib  : '',
@@ -972,7 +1060,7 @@ class FecCashLib extends FecLib {
 
 		$cPayment = \payment\PaymentTransactionLib::getAllByElements($cInvoice, new \Collection(), $cInvoicing)[$source][$eDocument['id']];
 
-		if(self::isDepositTakeoverPayment($eCash['payment'], $cPayment) === FALSE) {
+		if(self::isDepositTakeoverPayment($eCash['payment'], $cPayment, $eDocument, $this->forImport) === FALSE) {
 			return FALSE;
 		}
 
@@ -1006,7 +1094,72 @@ class FecCashLib extends FecLib {
 
 	}
 
-	private function generateSellingLines(\cash\Cash $eCash, \cash\Register $eRegister): array {
+	/**
+	 * La reprise des acomptes d'une facture finale réglée au cahier (FecLib::generateDepositTakeover()), datée et
+	 * nommée par la ligne de caisse. NULL sans acompte à lire : la facture n'en a pas, ou l'appelant ne les lit pas à
+	 * l'engagement, où la reprise appartient à la pièce de la finale.
+	 */
+	private function getSellingDepositTakeover(\cash\Cash $eCash, \Collection $cInvoiceDeposit): ?array {
+
+		if($cInvoiceDeposit->empty()) {
+			return NULL;
+		}
+
+		self::prepareInvoiceItems($eCash['invoice']);
+
+		$eFinancialYear = \financialYear\FinancialYearLib::getFinancialYearForDate($eCash['date'], $this->getFinancialYears());
+
+		return $this->generateDepositTakeover(
+			cInvoiceDeposit: $cInvoiceDeposit,
+			eInvoiceFinal  : $eCash['invoice'],
+			date           : $eCash['date'],
+			document       : \cash\CashUi::getName($eCash),
+			eElement       : $eCash['payment']->notEmpty() ? $eCash['payment'] : $eCash['invoice'],
+			isCashReceipts : ($eFinancialYear->notEmpty() and $eFinancialYear->isCashReceipts()),
+		);
+
+	}
+
+	/** Les articles d'une facture, ceux de ses ventes, que sa ventilation lit (RatioTransactionLib). */
+	private static function prepareInvoiceItems(\selling\Invoice $eInvoice): void {
+
+		$cItem = new \Collection();
+
+		foreach($eInvoice['cSale'] as $eSale) {
+			$cItem->mergeCollection($eSale['cItem']);
+		}
+
+		$eInvoice['cItem'] = $cItem;
+
+	}
+
+	/**
+	 * Les règlements que lit la ventilation d'une ligne de caisse. Une facture se ventile avec tous les siens, comme à la
+	 * banque (FecPaymentLib) : le dernier y prend le reste de sa taxe, taux par taux, et solde ce qui en attend au 44588
+	 * (CGI, art. 269, 2, c ; repris au 1er janvier 2027 par CIBS, art. L214-6). Ventilé seul, chaque règlement arrondit sa
+	 * part, et le centime d'écart reste en attente ou passe d'un taux à l'autre. Une vente, ou une ligne dont le règlement
+	 * n'est pas l'un de ceux de la facture, garde le sien seul.
+	 */
+	private static function getRatioPayments(\cash\Cash $eCash, \selling\Sale|\selling\Invoice $element, \Collection $cPayment): \Collection {
+
+		if($element instanceof \selling\Invoice === FALSE or $eCash['payment']->empty()) {
+			return $cPayment;
+		}
+
+		$cPaymentInvoice = \payment\PaymentTransactionLib::getAll($element, \payment\Payment::getSelection() + [
+			'cashflow' => ['id', 'date', 'amount', 'account' => ['accountNumber']],
+			'methodWallet' => ['amount', 'source'],
+		], index: 'id');
+
+		return $cPaymentInvoice->offsetExists($eCash['payment']['id']) ? $cPaymentInvoice : $cPayment;
+
+	}
+
+	/**
+	 * @param array $itemsDeposit La reprise des acomptes de la finale, que la ventilation lit pour ne poser que la taxe
+	 * du reste à payer (RatioTransactionLib::splitByVat())
+	 */
+	private function generateSellingLines(\cash\Cash $eCash, \cash\Register $eRegister, array $itemsDeposit = []): array {
 
 		$field = match($eCash['source']) {
 			\cash\Cash::SELL_SALE => 'sale',
@@ -1025,11 +1178,7 @@ class FecCashLib extends FecLib {
 
 		} else if($field === 'invoice') {
 
-			$cItem = new \Collection();
-			foreach($eCash['invoice']['cSale'] as $eSale) {
-				$cItem->mergeCollection($eSale['cItem']);
-			}
-			$eCash['invoice']['cItem'] = $cItem;
+			self::prepareInvoiceItems($eCash['invoice']);
 			$element = $eCash['invoice'];
 
 			$isDeposit = ($eCash['invoice']['profile'] === \selling\Invoice::DEPOSIT);
@@ -1048,13 +1197,15 @@ class FecCashLib extends FecLib {
 			$element,
 			$this->cAccount,
 			($eFinancialYear->notEmpty() and $eFinancialYear->isCashReceipts()),
-			cPayment: $cPayment,
+			cPayment: self::getRatioPayments($eCash, $element, $cPayment),
+			itemsDeposit: $itemsDeposit,
 		);
 		$ratiosByVat = $ratios->getByVat();
 
 		$byVat = $ratiosByVat[(string)$eCash['vatRate']];
 		$byPayment = $byVat['splitByPayments'][$eCash['payment']['id']];
-		$byAccounts = $byPayment['splitByAccounts'];
+		// Une ligne à un taux que le document n'a plus n'a pas de part à répartir
+		$byAccounts = ($byPayment === NULL) ? [] : self::orientToCash($byPayment);
 
 		$eJournalCode = \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_SELL);
 
@@ -1078,6 +1229,9 @@ class FecCashLib extends FecLib {
 
 		}
 
+		// Un compte de signe contraire au total de la ligne, comme une remise sur le sien (709), s'écrit au sens inverse
+		$getType = fn(float $amount) => ($amount < 0.0) ? $cashType : $counterpartType;
+
 		if($this->isAccrualSettlement($eCash, $element)) {
 
 			$customerAccountLabel = $this->getImportedAccountLabel($element['accountingHash'], \account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS)
@@ -1086,6 +1240,7 @@ class FecCashLib extends FecLib {
 			return $this->generateAccrualSettlementLines(
 				$eCash,
 				$eRegister,
+				$element,
 				thirds               : [[$this->getThirdAccount(\account\AccountSetting::THIRD_ACCOUNT_RECEIVABLE_DEBT_CLASS, $customerAccountLabel), $eCash['amountIncludingVat']]],
 				byAccounts           : self::orientToCash($byPayment),
 				vatPendingAccount    : self::getSaleVatPendingAccount($element, $this->getVatChargeabilityHistory()),
@@ -1124,7 +1279,7 @@ class FecCashLib extends FecLib {
 				documentDate: $eCash['date'],
 				paymentDate: $eCash['date'],
 				amount      : $amount,
-				type        : $counterpartType,
+				type        : $getType($amount),
 				payment     : $eRegister['paymentMethod']['name'],
 				compAuxNum  : '',
 				compAuxLib  : '',
@@ -1162,7 +1317,7 @@ class FecCashLib extends FecLib {
 					documentDate: $eCash['date'],
 					paymentDate: $eCash['date'],
 					amount      : $byAccount['vat'],
-					type        : $counterpartType,
+					type        : $getType($byAccount['vat']),
 					payment     : $eRegister['paymentMethod']['name'],
 					compAuxNum  : '',
 					compAuxLib  : '',
@@ -1329,7 +1484,7 @@ class FecCashLib extends FecLib {
 		if($eCash['description'] !== NULL) {
 			$description = $eCash['description'];
 		} else {
-			$description = \invoicing\InvoicingUi::getName($eInvoicing);
+			$description = \invoicing\InvoicingUi::getText($eInvoicing);
 		}
 
 		$document = \cash\CashUi::getName($eCash);
@@ -1373,6 +1528,7 @@ class FecCashLib extends FecLib {
 			return $this->generateAccrualSettlementLines(
 				$eCash,
 				$eRegister,
+				$eInvoicing,
 				thirds               : $thirds,
 				byAccounts           : $byAccounts,
 				vatPendingAccount    : $vatPendingAccount,
@@ -1509,11 +1665,11 @@ class FecCashLib extends FecLib {
 
 		}
 
-		if($eInvoicing['deposits'] !== [] and $this->isDepositTakeoverCash($eCash, $eInvoicing)) {
+		$cDeposit = InvoicingLib::getDeposits($eInvoicing);
 
-			$cInvoicingDeposit = InvoicingLib::getByIds($eInvoicing['deposits']);
+		if($cDeposit->notEmpty() and $this->isDepositTakeoverCash($eCash, $eInvoicing)) {
 
-			foreach($this->generateInvoicingDepositTakeover($cInvoicingDeposit, $eCash['date'], $document, $eInvoicing, $eCash['id'], isPurchase: $isPurchase, isCashReceipts: $isCashReceipts) as $lineTakeover) {
+			foreach($this->generateInvoicingDepositTakeover($cDeposit, $eCash['date'], $document, $eInvoicing, $eCash['id'], isPurchase: $isPurchase, isCashReceipts: $isCashReceipts) as $lineTakeover) {
 				$lines[] = $lineTakeover;
 			}
 
@@ -1734,10 +1890,14 @@ class FecCashLib extends FecLib {
 	 *
 	 * Les tiers et la ventilation arrivent dans le sens de la ligne de caisse : un montant négatif
 	 * passe de l'autre côté.
+	 *
+	 * Au livre des recettes, la ligne porte la recette ou la charge, comme un règlement bancaire
+	 * (FecLib::generateReceiptLines()).
 	 */
 	private function generateAccrualSettlementLines(
 		\cash\Cash $eCash,
 		\cash\Register $eRegister,
+		\selling\Sale|\selling\Invoice|\invoicing\Invoicing $eDocument,
 		array $thirds,
 		array $byAccounts,
 		?string $vatPendingAccount,
@@ -1751,6 +1911,33 @@ class FecCashLib extends FecLib {
 		\invoicing\Invoicing $eInvoicing = new \invoicing\Invoicing(),
 		bool $isPurchase = FALSE,
 	): array {
+
+		if($this->isReceiptSettlement($eDocument, $eCash['date'])) {
+
+			return $this->generateReceiptLines(
+				eDocument            : $eDocument,
+				ePayment             : $eCash['payment'],
+				splitByRate          : [(string)$eCash['vatRate'] => $byAccounts],
+				eAccountMoney        : $this->getRegisterAccount($eRegister),
+				eAccountThird        : $thirds[0][0],
+				type                 : $counterpartType,
+				vatAccount           : $vatAccount,
+				vatPendingAccount    : $vatPendingAccount,
+				vatPendingServicePlan: $vatPendingServicePlan,
+				isPurchase           : $isPurchase,
+				date                 : $eCash['date'],
+				eJournalCode         : \journal\JournalCodeLib::askByCode($isPurchase ? \journal\JournalSetting::JOURNAL_CODE_BUY : \journal\JournalSetting::JOURNAL_CODE_SELL),
+				description          : $description,
+				document             : $document,
+				documentDate         : $eCash['date'],
+				paymentName          : $eRegister['paymentMethod']['name'],
+				compAuxLib           : '',
+				origin               : 'register',
+				elementId            : $eCash['id'],
+				nextNumber           : $this->nextNumber,
+			);
+
+		}
 
 		$eJournalCode = \journal\JournalCodeLib::askByCode(\journal\JournalSetting::JOURNAL_CODE_CASH);
 

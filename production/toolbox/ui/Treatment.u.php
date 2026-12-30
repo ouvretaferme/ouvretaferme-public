@@ -2,15 +2,16 @@
 namespace toolbox;
 
 /**
- * L'écran Carnet de traitement de la Boîte à outils (planche pf-l4-v3, contrat du lot L4').
+ * Le registre phytosanitaire, sous l'onglet Ferme du menu (planche pf-l4-v3, contrat du lot L4', sorti de la Boîte à
+ * outils le 18/12/2026).
  *
- * Deux états : aucun produit de traitement, et l'écran accueille ; sinon le carnet d'une année
- * civile, mois par mois, une année par onglet. Au-dessus, une fois, la carte qui propose de faire
- * d'un matériel noté sur des traitements le produit qu'il était.
+ * Trois états : aucun produit de traitement, et l'écran accueille (`getStart()`) ; une année sans traitement, et le
+ * bloc vide (`getEmptyYear()`) ; sinon le carnet de l'année civile, mois par mois. Au-dessus du carnet, une fois, la
+ * carte qui propose de faire d'un matériel noté sur des traitements le produit qu'il était.
  *
- * Le haut de l'écran ne porte que la roue et « Nouveau traitement » (règle de la Boîte à outils,
- * retour du 27/09) : la recherche et les téléchargements se tiennent au bout de la barre
- * des onglets, et valent pour l'année ouverte.
+ * L'en-tête porte l'année, comme les autres pages de la production, et les onglets Traitements et Produits.
+ * Sous les onglets, la ligne de gestes porte « Saisir un traitement », la recherche et les téléchargements, qui
+ * valent pour l'année ouverte (`getNav()`).
  */
 class TreatmentUi {
 
@@ -37,34 +38,107 @@ class TreatmentUi {
 			'plant' => $search->get('plant')->empty() ? NULL : $search->get('plant')['id'],
 			'tool' => $search->get('tool')->empty() ? NULL : $search->get('tool')['id'],
 			'without' => $search->get('without', FALSE) ? 1 : NULL,
+			'missing' => $search->get('missing', FALSE) ? 1 : NULL,
 		], fn($value) => $value !== NULL);
 
 	}
 
-	public static function urlUpdateProduct(\structure\Structure $eStructure, array $state, \series\Task $eTask): string {
-		return '/toolbox/treatment:updateProduct?'.http_build_query(['id' => $eStructure['id']] + $state + ['ids' => [$eTask['id']]]);
-	}
-
-	public static function urlCreateProduct(\structure\Structure $eStructure): string {
-		return '/work/tool:create?structure='.$eStructure['id'].'&routineName=phyto';
+	public static function urlComplete(\structure\Structure $eStructure, array $state, \series\Task $eTask): string {
+		return '/toolbox/treatment:complete?'.http_build_query(['id' => $eStructure['id']] + $state + ['ids' => [$eTask['id']]]);
 	}
 
 	/**
-	 * L'en-tête d'un outil ne porte que sa roue, qui range l'ajout d'un produit et la liste où ses
-	 * doses se modifient : l'ajout d'un traitement vit dans la page, sur la ligne sous les onglets
-	 * (`getYears()`).
+	 * L'en-tête du registre : l'année à côté du titre, comme la saison du plan des parcelles. La recherche passe dans la
+	 * ligne de gestes sous les onglets (`getNav()`), et l'ajout d'un produit dans l'onglet « Produits » (demandes du 18/12/2026).
+	 * Sans produit, l'accueil n'a pas d'année.
 	 */
-	public function getHeader(\structure\Structure $eStructure, array $toolsFavorite): string {
+	public function getHeader(\structure\Structure $eStructure, array $years, int $year, \Search $search, bool $start): string {
 
-		// Un produit est un matériel, que seul `work\Tool::canWrite()` crée.
-		if($eStructure->canManage()) {
-			$menu = '<a href="'.self::urlCreateProduct($eStructure).'" class="dropdown-item">'.\Asset::icon('capsule').' '.s("Ajouter un produit de traitement").'</a>';
-			$menu .= '<a href="'.\work\ToolUi::urlManage($eStructure, 'phyto').'" class="dropdown-item">'.\Asset::icon('pencil-fill').' '.s("Modifier les produits de traitement").'</a>';
-		} else {
-			$menu = '';
+		if($start) {
+			return \main\DesignUi::getPageHeader(s("Registre phytosanitaire"));
 		}
 
-		return new ToolUi()->getHeader($eStructure, ToolboxSetting::TOOL_TREATMENT, $toolsFavorite, menu: $menu);
+		$state = self::getState($year, $search);
+
+		$choices = array_map(fn(int $yearListed) => [
+			'url' => self::url($eStructure, ['year' => $yearListed] + $state),
+			'label' => s("Année {value}", $yearListed),
+			'selected' => ($yearListed === $year),
+		], $years);
+
+		return \main\DesignUi::getPageHeader(
+			s("Registre phytosanitaire"),
+			season: new \main\DesignUi()->getSeason(s("Année {value}", $year), $choices, title: s("Changer d'année"))
+		);
+
+	}
+
+	/**
+	 * La recherche du registre, en champ ouvert dans la ligne de gestes comme celle de l'Approvisionnement
+	 * (`series\HeaderUi::getSeedlingOmnibox()`), sous les noms que la page lit : l'espèce et le produit se cherchent à la
+	 * frappe par `treatment:query`, « Produit à renseigner » est une puce. L'année et le filtre « À compléter » restent
+	 * dans l'adresse, hors jeton : l'une se change à côté du titre, l'autre par sa tuile.
+	 */
+	public function getOmnibox(\structure\Structure $eStructure, int $year, \Search $search): string {
+
+		return \main\OmniboxUi::getFromSearch(
+			self::getSearchQuery($search),
+			self::getSearchFields($search),
+			self::urlSearch($eStructure, $year, $search),
+			placeholder: s("Espèce, produit..."),
+			suggestionsUrl: '/toolbox/treatment:query',
+			suggestionsBody: ['id' => $eStructure['id']] + array_intersect_key(self::getState($year, $search), ['year' => TRUE, 'missing' => TRUE]),
+			folded: FALSE,
+			class: 'util-omnibox-lg'
+		);
+
+	}
+
+	// L'adresse que la recherche complète de ses jetons : l'année et le filtre « À compléter », que l'omnibox ne porte pas.
+	public static function urlSearch(\structure\Structure $eStructure, int $year, \Search $search): string {
+		return self::url($eStructure, ['year' => $year] + ($search->get('missing', FALSE) ? ['missing' => 1] : []));
+	}
+
+	// La page range l'espèce et le produit en éléments, que l'adresse porte par leur id.
+	public static function getSearchQuery(\Search $search): \Search {
+
+		return new \Search([
+			'plant' => $search->get('plant')->empty() ? NULL : $search->get('plant')['id'],
+			'tool' => $search->get('tool')->empty() ? NULL : $search->get('tool')['id'],
+			'without' => $search->get('without', FALSE) ? '1' : NULL,
+		]);
+
+	}
+
+	/**
+	 * @param ?\Closure $searchPlant Les espèces de la structure qui répondent au texte tapé, `[id => nom]`, que seule la
+	 *                              route fournit, comme `$searchTool` pour les produits de traitement.
+	 */
+	public static function getSearchFields(\Search $search, ?\Closure $searchPlant = NULL, ?\Closure $searchTool = NULL): array {
+
+		$ePlant = $search->get('plant');
+		$eTool = $search->get('tool');
+
+		return [
+			[
+				'name' => 'plant',
+				'group' => s("Espèce"),
+				'search' => $searchPlant ?? fn(string $query) => [],
+				'values' => $ePlant->empty() ? [] : [$ePlant['id'] => $ePlant['name']],
+			],
+			[
+				'name' => 'tool',
+				'group' => s("Produit"),
+				'search' => $searchTool ?? fn(string $query) => [],
+				'values' => $eTool->empty() ? [] : [$eTool['id'] => $eTool['name']],
+			],
+			[
+				'name' => 'without',
+				'group' => s("À renseigner"),
+				'values' => ['1' => s("Produit à renseigner")],
+				'chips' => TRUE,
+			],
+		];
 
 	}
 
@@ -74,62 +148,72 @@ class TreatmentUi {
 	 * (`treatment:doCreate`).
 	 */
 	protected function getCreate(\structure\Structure $eStructure, \work\Action $eAction): string {
+		return \main\DesignUi::getCreateButton(self::urlCreate($eStructure, $eAction), s("Saisir un traitement"));
+	}
 
-		$url = \planning\TaskCreateUi::url($eStructure, 'taskWeek', \Clock::week(), $eAction, status: \series\Task::DONE, origin: 'registre');
+	protected static function urlCreate(\structure\Structure $eStructure, \work\Action $eAction): string {
+		return \planning\TaskCreateUi::url($eStructure, 'taskWeek', \Clock::week(), $eAction, status: \series\Task::DONE, origin: 'registre');
+	}
 
-		return '<a href="'.encode($url).'" class="btn btn-primary">'.\Asset::icon('plus-circle').' '.s("Saisir un traitement").'</a>';
+	/**
+	 * Une année sans traitement, recherche vide : le bloc vide seul, avec « Saisir un traitement » pour qui peut saisir au
+	 * planning (demande du 19/12/2026). Sans rien à chercher ni à télécharger, la ligne de gestes n'est pas posée ; le
+	 * sélecteur de l'année reste dans l'en-tête.
+	 */
+	public function getEmptyYear(\structure\Structure $eStructure, \work\Action $eAction, int $year): string {
+
+		if($eAction->empty() or $eStructure->canPlanning() === FALSE) {
+			$button = '';
+		} else {
+			$button = '<a href="'.self::urlCreate($eStructure, $eAction).'" class="btn btn-primary">'.\Asset::icon('plus-circle').' '.s("Saisir un traitement").'</a>';
+		}
+
+		return \main\DesignUi::getBlockEmpty(s("Vous n'avez pas encore noté de traitement phytosanitaire en {value}", $year), buttons: $button);
 
 	}
 
 	/**
 	 * L'accueil d'une structure sans produit de traitement (planche pf-l4-v2, `accueil`). Son bouton
-	 * ouvre le carnet de l'année, vide : les produits s'ajoutent depuis la roue ou depuis un traitement.
+	 * ouvre le carnet de l'année, vide : les produits s'ajoutent depuis l'onglet Produits ou depuis un traitement.
+	 *
+	 * Il dit ce qu'est le registre et son cadre légal (demandes du 19/12/2026 et du 20/12/2026). Le cadre se lit dans le
+	 * règlement (CE) 1107/2009, article 67, et l'arrêté du 24 décembre 2025, articles 3 et 4, qui reporte le format
+	 * électronique au 1er janvier 2027 et porte la conservation à cinq ans. L'affiche ne porte pas d'outils, comme celle
+	 * des semences et plants (`series\CultivationUi::getSeedlingWaiting()`).
 	 */
 	public function getStart(\structure\Structure $eStructure): string {
+
+		$content = '<p>'.s("Tout utilisateur professionnel de produits phytopharmaceutiques doit tenir un registre de ses traitements, avec pour chacun le produit, la date, la dose, la zone et la culture.").'</p>';
+		$content .= '<p>'.s("À partir du 1er janvier 2027, vous devez tenir le registre au format électronique, lisible par un logiciel, et le conserver cinq ans au moins.").'</p>';
 
 		return \main\DesignUi::getStartPoster(
 			title: s("Le registre phytosanitaire"),
 			word: s("registre phytosanitaire"),
-			content: '<p>'.s("Chaque traitement enregistré au planning entre dans le registre, avec son produit et sa dose.").'</p>',
+			content: $content,
 			buttons: '<a href="'.self::url($eStructure, ['year' => \Clock::year()]).'" class="btn btn-primary btn-xl">'.s("Ouvrir le registre").'</a>',
 			friend: 'coccinelle-rouge',
-			tools: [
-				['calendar-check', s("Chaque traitement, jour par jour"), s("la culture, le produit, la surface"), 'production'],
-				['calculator', s("La quantité à préparer"), s("planche par planche, depuis la dose"), 'production'],
-			],
-			toolsLayout: 'cards',
 			friendAbove: TRUE
 		);
 
 	}
 
 	/**
-	 * Un onglet par année qui porte des traitements, la plus récente à gauche, sur toute la largeur.
-	 * Dessous, une ligne à elle : l'ajout d'un traitement à gauche, la loupe et les téléchargements à
-	 * droite, qui valent pour l'année ouverte. Changer d'année garde la recherche.
+	 * La ligne de gestes au-dessus du carnet, comme celle de l'Approvisionnement de Semences et plants
+	 * (`series\HeaderUi::getSeedlingGestures()`, demande du 18/12/2026) : « Saisir un traitement » en tête, en bouton de
+	 * création comme « Nouvelle série » du Plan de culture (`series\HeaderUi`, `DesignUi::getCreateButton()`), la
+	 * recherche, puis les téléchargements, qui valent pour l'année ouverte et sa recherche. Les onglets restent en tête de
+	 * l'écran (`getTabs()`).
 	 */
-	public function getYears(\structure\Structure $eStructure, \work\Action $eAction, array $years, int $year, \Search $search): string {
+	public function getNav(\structure\Structure $eStructure, \work\Action $eAction, int $year, \Search $search): string {
 
-		$state = self::getState($year, $search);
+		$create = ($eAction->empty() or $eStructure->canPlanning() === FALSE) ? '' : $this->getCreate($eStructure, $eAction);
 
-		$h = '<div class="tabs tabs-h tabs-h-fold">';
-			$h .= '<div class="tabs-item">';
-				foreach($years as $yearListed) {
-					$h .= '<a href="'.self::url($eStructure, ['year' => $yearListed] + $state).'" class="tab-item '.($yearListed === $year ? 'selected' : '').'">'.$yearListed.'</a>';
-				}
-			$h .= '</div>';
-		$h .= '</div>';
-
-		$create = '<div>'.(($eAction->empty() or $eStructure->canPlanning() === FALSE) ? '' : $this->getCreate($eStructure, $eAction)).'</div>';
-
-		$tools = '<div class="treatment-tools-aside">';
-			$tools .= '<a '.attr('onclick', 'Lime.Search.toggle("#treatment-search")').' class="btn btn-only-icon btn-outline-primary">'.\Asset::icon('search').'</a>';
-			$tools .= $this->getDownload($eStructure, $state, $year);
-		$tools .= '</div>';
-
-		$h .= \main\DesignUi::getActionBar($create, $tools, 'treatment-tools');
-
-		return $h;
+		return \main\DesignUi::getGesturesBar(
+			'',
+			$this->getOmnibox($eStructure, $year, $search),
+			$this->getDownload($eStructure, self::getState($year, $search), $year),
+			start: $create
+		);
 
 	}
 
@@ -145,10 +229,10 @@ class TreatmentUi {
 
 		// Un export de données demande de gérer la structure : sans ce droit, le PDF reste, seul.
 		if($eStructure->canManage() === FALSE) {
-			return '<a '.$urlPdf.' class="btn btn-outline-primary">'.\Asset::icon('file-pdf').' '.s("PDF").'</a>';
+			return '<a '.$urlPdf.' class="btn btn-outline-secondary">'.\main\DesignUi::getGestureLabel('file-pdf', s("PDF")).'</a>';
 		}
 
-		$h = '<a data-dropdown="bottom-end" class="btn btn-outline-primary dropdown-toggle">'.s("Télécharger").'</a>';
+		$h = '<a data-dropdown="bottom-end" class="btn btn-outline-secondary dropdown-toggle">'.\main\DesignUi::getGestureLabel('download', s("Télécharger")).'</a>';
 		$h .= '<div class="dropdown-list">';
 
 			$h .= '<a '.$urlPdf.' class="dropdown-item">';
@@ -156,7 +240,7 @@ class TreatmentUi {
 			$h .= '</a>';
 
 			$h .= '<a href="/toolbox/treatment:exportCsv?'.$arguments.'" class="dropdown-item" data-ajax-download data-waiter>';
-				$h .= \Asset::icon('filetype-csv').' '.s("Format CSV");
+				$h .= \Asset::icon('filetype-csv').' '.s("Format légal");
 			$h .= '</a>';
 
 		$h .= '</div>';
@@ -207,8 +291,9 @@ class TreatmentUi {
 	 * Le registre en CSV : une ligne par traitement de l'année, avec ou sans jour, du plus ancien au plus récent, dans les
 	 * formats de la notice (date JJ/MM/AAAA, décimale au point, coordonnées WGS84 en degrés décimaux).
 	 *
-	 * Une date ou un lieu qui manque laisse sa cellule vide, que le format de la notice ne permet pas de remplir d'un texte, et
-	 * se signale en tête du commentaire. La surface d'une série pas encore placée n'est qu'un ordre de grandeur, que l'écran
+	 * Une date qui manque laisse sa cellule vide, que le format de la notice ne permet pas de remplir d'un texte, et se signale
+	 * en tête du commentaire. La conduite et le point ne manquent jamais, ni le SIRET d'une structure juridique établie en
+	 * France : l'export ne sort pas sans eux (`TreatmentLib::isComplete()`). La surface d'une série pas encore placée n'est qu'un ordre de grandeur, que l'écran
 	 * atténue : un tableur ne le montrerait pas, elle reste donc vide.
 	 */
 	public function getExport(\structure\Structure $eStructure, \Collection $cTask): array {
@@ -220,8 +305,6 @@ class TreatmentUi {
 			$eToolPhyto = $eTask['eToolPhyto'];
 			$dose = $eToolPhyto->empty() ? NULL : ($eTask['treatment']['dose'] ?? NULL);
 			$water = ($eToolPhyto->empty() or $eToolPhyto['routineValue']['readyToUse']) ? NULL : ($eTask['treatment']['water'] ?? NULL);
-			$area = $eTask['areaPlanned'] ? NULL : $eTask['area'];
-
 			$amm = $eToolPhyto->empty() ? '' : ($eToolPhyto['routineValue']['amm'] ?? '');
 
 			$comments = [];
@@ -230,11 +313,7 @@ class TreatmentUi {
 				$comments[] = s("Date à compléter, {value}.", self::getDone($eTask));
 			}
 
-			if($eTask['point'] === NULL) {
-				$comments[] = s("Lieu à dessiner.");
-			}
-
-			if($eTask['cPlantCrop']->empty()) {
+			if($eTask['crops'] === []) {
 				$comments[] = s("Culture à compléter.");
 			}
 
@@ -248,41 +327,49 @@ class TreatmentUi {
 				$comments[] = $eTask['description'];
 			}
 
-			$output[] = [
-				(string)$eTask['id'],
-				(string)$eTask['id'],
-				$eStructure['siret'] ?? '',
-				'',
-				$eToolPhyto->empty() ? '' : $eToolPhyto['name'],
-				$amm,
-				// Pas `\util\DateUi::numeric()`, qui suit la langue de l'utilisateur : la notice fixe JJ/MM/AAAA.
-				($eTask['doneDate'] === NULL) ? '' : implode('/', array_reverse(explode('-', $eTask['doneDate']))),
-				self::getTime($eTask['treatmentStart']),
-				self::getTime($eTask['treatmentStop']),
-				// Le délai se saisit en heures, la notice l'écrit HH:MM.
-				($eTask['treatmentReentry'] === NULL) ? '' : sprintf('%02d:00', $eTask['treatmentReentry']),
-				self::getNumber($dose, 4),
-				($dose === NULL) ? '' : $eTask['unit'],
-				self::getNumber($water, 4),
-				($water === NULL) ? '' : 'L/ha',
-				'',
-				implode(', ', $eTask['cTool']->getColumn('name')),
-				self::getNumber($area, 2),
-				($area === NULL) ? '' : 'm2',
-				'',
-				'',
-				'',
-				($eTask['point'] === NULL) ? '' : sprintf('%.5F ; %.5F', $eTask['point'][0], $eTask['point'][1]),
-				// La notice demande la culture (« Tomate »), que le nom d'une série précise à sa façon (« Tomate PC »).
-				implode(' / ', $eTask['cPlantCrop']->getColumn('name')),
-				($eTask['treatmentBbch'] === NULL) ? '' : sprintf('%02d', $eTask['treatmentBbch']),
-				match($eTask['organic']) {
-					TRUE => 'Oui',
-					FALSE => 'Non',
-					NULL => '',
-				},
-				implode(' ', $comments),
-			];
+			// Une ligne par culture traitée et par dénomination du référentiel (`TreatmentLib::getCrops()`), qui partagent
+			// l'intervention : `idTraitement` les distingue par leur rang.
+			$crops = ($eTask['crops'] === []) ? [['name' => '', 'area' => $eTask['areaPlanned'] ? NULL : $eTask['area']]] : $eTask['crops'];
+
+			foreach($crops as $position => $crop) {
+
+				$output[] = [
+					(count($crops) === 1) ? (string)$eTask['id'] : $eTask['id'].'-'.($position + 1),
+					(string)$eTask['id'],
+					$eStructure['siret'] ?? '',
+					'',
+					$eToolPhyto->empty() ? '' : $eToolPhyto['name'],
+					$amm,
+					// Pas `\util\DateUi::numeric()`, qui suit la langue de l'utilisateur : la notice fixe JJ/MM/AAAA.
+					($eTask['doneDate'] === NULL) ? '' : implode('/', array_reverse(explode('-', $eTask['doneDate']))),
+					self::getTime($eTask['treatmentStart']),
+					self::getTime($eTask['treatmentStop']),
+					// Le délai se saisit en heures, la notice l'écrit HH:MM.
+					($eTask['treatmentReentry'] === NULL) ? '' : sprintf('%02d:00', $eTask['treatmentReentry']),
+					self::getNumber($dose, 4),
+					($dose === NULL) ? '' : $eTask['unit'],
+					self::getNumber($water, 4),
+					($water === NULL) ? '' : 'L/ha',
+					'',
+					implode(', ', $eTask['cTool']->getColumn('name')),
+					self::getNumber($crop['area'], 2),
+					($crop['area'] === NULL) ? '' : 'm2',
+					'',
+					'',
+					'',
+					($eTask['point'] === NULL) ? '' : sprintf('%.5F ; %.5F', $eTask['point'][0], $eTask['point'][1]),
+					// La notice demande la culture au référentiel du ministère (« Laitue pommée »), que le nom d'une série précise à sa façon (« Batavia PC »).
+					$crop['name'],
+					($eTask['treatmentBbch'] === NULL) ? '' : sprintf('%02d', $eTask['treatmentBbch']),
+					match($eTask['organic']) {
+						TRUE => 'Oui',
+						FALSE => 'Non',
+						NULL => '',
+					},
+					implode(' ', $comments),
+				];
+
+			}
 
 		}
 
@@ -301,63 +388,9 @@ class TreatmentUi {
 	}
 
 	/**
-	 * La recherche par espèce et par produit, repliée derrière la loupe tant qu'aucun filtre n'est posé,
-	 * comme au planning.
-	 */
-	public function getSearch(\structure\Structure $eStructure, \work\Action $eAction, int $year, \Search $search): string {
-
-		$form = new \util\FormUi();
-		$url = self::url($eStructure);
-
-		$h = '<div id="treatment-search" class="util-block-search '.($search->empty() ? 'hide' : '').'">';
-
-			$h .= $form->openAjax($url, ['method' => 'get', 'class' => 'util-search']);
-
-				$h .= $form->hidden('year', $year);
-
-				$h .= $form->searchField($form->dynamicField(new \series\Cultivation(['structure' => $eStructure]), 'plant', function($d) use($search) {
-					$d->autocompleteDefault = $search->get('plant');
-					$d->attributes = [
-						'data-autocomplete-select' => 'submit',
-					];
-				}), s("Espèce"));
-
-				if($eAction->notEmpty()) {
-					$eTask = new \series\Task(['structure' => $eStructure, 'action' => $eAction]);
-					$h .= $form->searchField($form->dynamicField($eTask, 'products', function($d) use($search) {
-						$d->name = 'tool';
-						$d->multiple = FALSE;
-						$d->placeholder = s("Nom commercial ou numéro d'AMM");
-						$d->autocompleteDefault = $search->get('tool');
-						// La recherche ne porte que sur les produits de la structure, qui sont les seuls à avoir des traitements.
-						$d->autocompleteBody = fn(\util\FormUi $form, \series\Task $e) => [
-							'action' => $e['action']['id'],
-							'structure' => $e['structure']['id'],
-						];
-						$d->attributes = [
-							'data-autocomplete-select' => 'submit',
-						];
-					}), s("Produit"));
-				}
-
-				if($search->get('without', FALSE)) {
-					$h .= $form->hidden('without', 1);
-				}
-
-				$h .= $form->searchSubmit(self::url($eStructure, ['year' => $year]), TRUE);
-
-			$h .= $form->close();
-
-		$h .= '</div>';
-
-		return $h;
-
-	}
-
-	/**
 	 * La carte de reprise (arbitrage Q4 A de la planche pf-l4-v2, dessinée en v3 `b-reprise`) :
 	 * « Oui » ouvre le matériel en produit de traitement, la recherche dans le catalogue déjà tapée à
-	 * son nom ; « Non » retire la carte, qui ne revient plus pour lui.
+	 * son nom ; « Non, c'est un matériel » retire la carte, qui ne revient plus pour lui.
 	 */
 	public function getReprise(\work\Tool $eTool): string {
 
@@ -366,9 +399,9 @@ class TreatmentUi {
 		}
 
 		$content = '<p>'.p("Vous l'avez noté comme matériel sur {value} traitement. Retrouvez-le dans le catalogue E-Phy, et ce traitement aura son produit et sa dose.", "Vous l'avez noté comme matériel sur {value} traitements. Retrouvez-le dans le catalogue E-Phy, et ces traitements auront leur produit et leur dose.", $eTool['tasks']).'</p>';
-		$content .= '<div class="treatment-reprise-buttons">';
+		$content .= '<div class="treatment-buttons">';
 			$content .= '<a href="/work/tool:update?structure='.\structure\Structure::getConnected()['id'].'&id='.$eTool['id'].'&routineName=phyto&origin=treatment" class="btn btn-outline-primary">'.s("Oui, c'est un produit").'</a>';
-			$content .= '<a data-ajax="/work/tool:doRefusePhyto" post-structure="'.\structure\Structure::getConnected()['id'].'" post-id="'.$eTool['id'].'" post-phyto-refused="1" class="btn btn-outline-primary">'.s("Non").'</a>';
+			$content .= '<a data-ajax="/work/tool:doRefusePhyto" post-structure="'.\structure\Structure::getConnected()['id'].'" post-id="'.$eTool['id'].'" post-phyto-refused="1" class="btn btn-outline-primary">'.s("Non, c'est un matériel").'</a>';
 		$content .= '</div>';
 
 		return '<div id="treatment-reprise">'.\main\DesignUi::getAccentCard('todo', NULL, s("{value} est-il un produit de traitement ?", encode($eTool['name'])), $content).'</div>';
@@ -376,38 +409,73 @@ class TreatmentUi {
 	}
 
 	/**
-	 * Le rappel du SIRET, que le registre de 2027 demande, à qui peut le saisir dans les paramètres de la structure.
+	 * Les onglets de tête du registre, premier contenu de l'écran comme ceux du plan des parcelles (`map\PlanUi::getViews()`) :
+	 * les traitements et la liste des produits de traitement (demandes du 18/12/2026). La liste des produits s'ouvre sous
+	 * `canManage()`, sans ce droit le registre n'a pas d'onglet.
 	 */
-	public function getSiret(\structure\Structure $eStructure): string {
+	public static function getTabs(\structure\Structure $eStructure, string $selected): string {
 
-		$eStructure->expects(['siret']);
-
-		if($eStructure['siret'] !== NULL or $eStructure->canManage() === FALSE) {
+		if($eStructure->canManage() === FALSE) {
 			return '';
 		}
 
-		$content = '<p>'.s("Le registre de 2027 demande le SIRET de la structure. Sans lui, le fichier CSV sort avec une colonne vide.").'</p>';
-		// Les paramètres ne montrent le SIRET qu'avec les informations légales complètes, dont il fait partie : sans elles,
-		// il se saisit dans leur formulaire.
-		$url = $eStructure->isLegalInfo() ? \structure\StructureUi::urlStructureGeneral($eStructure) : '/structure/structure:updateLegal?id='.$eStructure['id'];
+		$tabs = [
+			'treatments' => [self::url($eStructure), s("Traitements")],
+			'products' => [\work\ToolUi::urlManage($eStructure, 'phyto'), s("Produits phytosanitaires")],
+		];
 
-		$content .= '<a href="'.$url.'" class="btn btn-outline-primary">'.s("Renseigner le SIRET").'</a>';
+		$h = '';
 
-		return \main\DesignUi::getAccentCard('todo', NULL, s("SIRET à renseigner"), $content);
+		foreach($tabs as $tab => [$url, $label]) {
+			$h .= '<a href="'.$url.'" class="tab-item '.($tab === $selected ? 'selected' : '').'">'.$label.'</a>';
+		}
+
+		return \main\DesignUi::getPageTabs($h);
 
 	}
 
 	/**
-	 * Le bloc du carnet : les chiffres et les traitements mois par mois, avec la barre qui agit sur les
+	 * L'erreur de l'export au format légal tant qu'il manque une information : ce qui manque, en une phrase. La tuile À compléter
+	 * filtre le carnet sur les traitements à qui elle manque.
+	 */
+	public static function getMissingError(array $missing): string {
+
+		$parts = [];
+
+		if($missing['siret']) {
+			$parts[] = s("le SIRET de la structure");
+		}
+
+		if($missing['organic'] > 0) {
+			$parts[] = s("le statut bio de la structure");
+		}
+
+		if($missing['cZone']->notEmpty()) {
+			$parts[] = p("le tracé d'une parcelle sur la carte", "le tracé de {value} parcelles sur la carte", $missing['cZone']->count());
+		}
+
+		if($missing['cTaskUnplaced']->notEmpty()) {
+			$parts[] = p("le lieu d'un traitement", "le lieu de {value} traitements", $missing['cTaskUnplaced']->count());
+		}
+
+		$last = array_pop($parts);
+		$list = ($parts === []) ? $last : s("{list} et {last}", ['list' => implode(', ', $parts), 'last' => $last]);
+
+		return s("Complétez {value} pour exporter au format légal.", $list);
+
+	}
+
+	/**
+	 * Le bloc du carnet : la tuile À compléter et les traitements mois par mois, avec la barre qui agit sur les
 	 * traitements cochés. C'est lui que l'enregistrement d'un produit remplace.
 	 */
-	public function getBook(\structure\Structure $eStructure, int $year, \Search $search, \Collection $cTask, array $tasksByMonth, \Collection $cTaskWithout): string {
+	public function getBook(\structure\Structure $eStructure, int $year, \Search $search, array $tasksByMonth, ?array $missing): string {
 
 		$state = self::getState($year, $search);
 
 		$h = '<div id="treatment-book"'.($eStructure->canPlanning() ? ' data-batch="#batch-treatment"' : '').'>';
 
-			$h .= $this->getFigures($eStructure, $state, $year, $cTask, $cTaskWithout);
+			$h .= $this->getFigures($eStructure, $state, $missing);
 			$h .= $this->getMonths($eStructure, $state, $year, $tasksByMonth);
 			$h .= $this->getBatch($eStructure, $state);
 
@@ -418,8 +486,8 @@ class TreatmentUi {
 	}
 
 	/**
-	 * Les traitements cochés reçoivent le même produit et le même traitement, par le panneau de « + Produit »,
-	 * ou se suppriment comme au planning, dont l'action recharge la page et garde donc l'onglet d'année.
+	 * Les traitements cochés se complètent ensemble, leur jour, puis le même produit et le même traitement, par le
+	 * panneau de « + Produit » (`complete()`), ou se suppriment comme au planning, dont l'action recharge la page et garde donc l'onglet d'année.
 	 */
 	protected function getBatch(\structure\Structure $eStructure, array $state): string {
 
@@ -435,12 +503,12 @@ class TreatmentUi {
 			$menu .= $form->hidden($name, $value);
 		}
 
-		$menu .= '<a data-ajax-submit="/toolbox/treatment:updateProduct" data-ajax-method="get" class="batch-item">';
-			$menu .= \Asset::icon('capsule');
-			$menu .= '<span>'.s("Choisir le produit").'</span>';
+		$menu .= '<a data-ajax-submit="/toolbox/treatment:complete" data-ajax-method="get" class="batch-item">';
+			$menu .= \Asset::icon('pencil');
+			$menu .= '<span>'.s("Compléter").'</span>';
 		$menu .= '</a>';
 
-		$danger = '<a data-ajax-submit="/series/task:doDeleteCollection" post-structure="'.$eStructure['id'].'" data-confirm="'.s("Confirmer la suppression de ces interventions ?").'" class="batch-item batch-item-delete">';
+		$danger = '<a data-ajax-submit="/series/task:doDeleteCollection" post-structure="'.$eStructure['id'].'" data-confirm="'.s("Supprimer ces traitements du registre et du planning ?").'" class="batch-item batch-item-delete">';
 			$danger .= \Asset::icon('trash');
 			$danger .= '<span>'.s("Supprimer").'</span>';
 		$danger .= '</a>';
@@ -450,35 +518,67 @@ class TreatmentUi {
 	}
 
 	/**
-	 * Chaque chiffre mène à la liste qu'il compte : le total aux traitements de l'année, l'autre à ceux
-	 * dont le produit reste à renseigner, le reste de la recherche gardé.
+	 * La tuile À compléter, sur le modèle de celles des factures (`selling\InvoiceUi::getFigures()`) : l'intitulé en tête,
+	 * la valeur qui porte son unité. Elle compte les traitements à qui il manque le jour, le lieu, le produit, la dose ou
+	 * la surface, ou ce que l'export attend (`TreatmentLib::getExportMissing()`) et filtre le carnet sur eux ; ouverte,
+	 * elle ramène au carnet entier. Elle n'est posée que s'il en manque, et le carnet n'a pas de tuile qui le compte
+	 * (demandes du 18/12/2026).
+	 *
+	 * Le SIRET manque à la structure, pas au traitement : il a sa tuile à côté du compte, qu'il explique à lui seul quand
+	 * aucune ligne ne montre rien à compléter.
 	 */
-	public function getFigures(\structure\Structure $eStructure, array $state, int $year, \Collection $cTask, \Collection $cTaskWithout): string {
+	public function getFigures(\structure\Structure $eStructure, array $state, ?array $missing): string {
 
-		$stateAll = array_diff_key($state, ['without' => TRUE]);
-
-		$tiles = [
-			\main\DesignUi::getFigure($cTask->count(), p("Traitement en {year}", "Traitements en {year}", $cTask->count(), ['year' => $year]), self::url($eStructure, $stateAll)),
-		];
-
-		if($cTaskWithout->notEmpty()) {
-			$tiles[] = \main\DesignUi::getFigure($cTaskWithout->count(), p("Produit à renseigner", "Produits à renseigner", $cTaskWithout->count()), self::url($eStructure, $stateAll + ['without' => 1]));
+		if($missing === NULL) {
+			return '';
 		}
 
-		return \main\DesignUi::getFigures($tiles, layout: '2');
+		$selected = isset($state['missing']);
+
+		// order comme À facturer : la tuile attend un geste, et todo se perdrait dans la teinte de l'univers. Elle le garde
+		// une fois le filtre posé, puisque les traitements qu'elle compte restent à compléter. Le filtre posé, elle prend en
+		// plus le filet de la tuile choisie (demandes du 20/12/2026).
+		$tiles = [\main\DesignUi::getFigure(
+			p("{value} traitement", "{value} traitements", $missing['count']),
+			s("À compléter"),
+			self::url($eStructure, $selected ? array_diff_key($state, ['missing' => TRUE]) : $state + ['missing' => 1]),
+			'order',
+			labelTop: TRUE,
+			selected: $selected
+		)];
+
+		if($missing['siret']) {
+			$tiles[] = \main\DesignUi::getFigure(
+				s("À renseigner"),
+				s("SIRET"),
+				'/structure/structure:updateLegal?id='.$eStructure['id'],
+				'order',
+				s("Pour tous les traitements"),
+				labelTop: TRUE
+			);
+		}
+
+		return \main\DesignUi::getFigures($tiles);
 
 	}
 
 	/**
 	 * Tous les traitements de l'année, du plus récent au plus ancien, un bloc par mois comme les mois du
 	 * tableau de la banque. Les cases à cocher de tous les mois restent dans le même `#treatment-book`,
-	 * que la barre de sélection lit en entier.
+	 * que la barre de sélection lit en entier. Pour qui voit les cases des lignes, le nom du mois porte celle
+	 * qui les coche toutes, comme la tête d'une livraison de la boutique (`shop\DateUi::getDeckGroup()`).
+	 *
+	 * Un mois est un bloc au bureau (`util-deck`), et au téléphone un groupe de la liste (`util-list-cards`), où l'appui
+	 * long coche une ligne sans montrer sa case (`\main\DesignUi::getListPress()`). Aucune ligne n'y glisse : son menu n'a
+	 * que des pages à ouvrir.
 	 */
 	public function getMonths(\structure\Structure $eStructure, array $state, int $year, array $tasksByMonth): string {
 
 		if($tasksByMonth === []) {
 
-			if(isset($state['without'])) {
+			if(isset($state['missing'])) {
+				return \main\DesignUi::getEmpty(s("Aucun traitement à compléter en {value}.", $year));
+			} else if(isset($state['without'])) {
 				return \main\DesignUi::getEmpty(s("Tous les traitements de {value} ont leur produit.", $year));
 			} else {
 				return \main\DesignUi::getEmpty(s("Aucun traitement noté en {value}.", $year));
@@ -486,12 +586,24 @@ class TreatmentUi {
 
 		}
 
-		$h = '<div class="treatment-decks">';
+		$write = $eStructure->canPlanning();
+
+		$h = '<div class="treatment-months">';
 
 			foreach($tasksByMonth as $month => $cTask) {
 
-				$h .= '<div class="util-deck util-deck-open">';
-					$h .= \main\DesignUi::getDeckHeadVisual('', mb_ucfirst(\util\DateUi::textual($month.'-01', \util\DateUi::MONTH_YEAR)), p("{value} traitement", "{value} traitements", $cTask->count()));
+				$title = mb_ucfirst(\util\DateUi::textual($month.'-01', \util\DateUi::MONTH_YEAR)).' '.\main\DesignUi::getCounter($cTask->count(), class: 'util-table-stack-card-only');
+
+				if($write) {
+					$title = new \util\FormUi()->checkbox(NULL, attributes: [
+						'class' => 'batch-all batch-all-group',
+						'onclick' => 'ToolboxTreatment.toggleMonthSelection(this)',
+						'callbackLabel' => fn(string $input) => $input.' '.$title
+					]);
+				}
+
+				$h .= '<div class="util-deck util-table-stack util-table-stack-compact util-list-cards treatment-month"'.($write ? ' '.\main\DesignUi::getListPress() : '').'>';
+					$h .= \main\DesignUi::getDeckHeadVisual('', $title, '<span class="util-table-stack-table-only">'.p("{value} traitement", "{value} traitements", $cTask->count()).'</span>', attributes: ['class' => 'util-table-title treatment-month-title']);
 					$h .= $this->getRows($eStructure, $state, $cTask);
 				$h .= '</div>';
 
@@ -505,34 +617,124 @@ class TreatmentUi {
 
 	/**
 	 * Une ligne par traitement. La ligne porte des gestes (la case, le jour, le produit, la roue),
-	 * donc elle ne mène nulle part elle-même (convention des util-deck-row du design system). Le
-	 * produit vient avant la surface, pour que sa colonne s'aligne d'un bloc à l'autre. Sans le droit
-	 * du planning, que demandent les actions de la barre, la ligne perd sa case (`treatment-row-read`).
+	 * donc elle ne mène nulle part elle-même. Le produit vient avant la surface, pour que sa colonne
+	 * s'aligne d'un bloc à l'autre. Sans le droit du planning, que demandent les actions de la barre,
+	 * la ligne perd sa case (`treatment-row-read`).
+	 *
+	 * Au téléphone, elle tient en deux rangées et ouvre le menu de sa roue : la culture et le jour, puis ce qui a été
+	 * appliqué. Le lieu, la description, le matériel et la dose se lisent alors dans la fiche de l'intervention ou de la
+	 * série, que ce menu ouvre. Une troisième rangée ne vient que pour ce qui reste à compléter.
 	 */
 	protected function getRows(\structure\Structure $eStructure, array $state, \Collection $cTask): string {
 
 		$form = new \util\FormUi();
 		$write = $eStructure->canPlanning();
 
-		$h = '<div class="util-deck-fold">';
+		$h = '';
 
-			foreach($cTask as $eTask) {
+		foreach($cTask as $eTask) {
 
-				// Sur une série qui n'est pas placée, le produit, la quantité et la surface ne sont qu'un ordre de grandeur.
-				$muted = $eTask['areaPlanned'] ? 'color-muted' : '';
+			// Filtré sur « À compléter », ce qui manque se dit sous la culture et se complète par son bouton (`getMissing()`) :
+			// sa colonne ne porte que le tiret, et la semaine d'un traitement sans jour n'ouvre plus son choix.
+			$taskMissing = isset($state['missing']) ? $eTask['exportMissing'] : [];
 
-				$h .= '<div id="treatment-task-'.$eTask['id'].'" class="util-deck-row treatment-row'.($write ? '' : ' treatment-row-read').'">';
-					if($write) {
-						$h .= '<label class="batch-checkbox treatment-row-select">'.$form->inputCheckbox('batch[]', $eTask['id'], ['oninput' => 'ToolboxTreatment.changeSelection()']).'</label>';
-					}
-					$h .= '<div class="treatment-row-date">'.$this->getDate($eTask).'</div>';
-					$h .= '<div class="treatment-row-culture">'.$this->getCulture($eTask).'</div>';
-					$h .= '<div class="treatment-row-product '.$muted.'">'.$this->getProduct($eStructure, $state, $eTask).'</div>';
-					$h .= '<div class="treatment-row-quantity text-end '.$muted.'">'.$this->getQuantity($eTask).'</div>';
-					$h .= '<div class="treatment-row-area text-end '.$muted.'">'.$this->getArea($eTask).'</div>';
-					$h .= '<div class="treatment-row-actions">'.$this->getActions($eTask).'</div>';
-				$h .= '</div>';
+			$h .= '<div id="treatment-task-'.$eTask['id'].'" class="util-table-row util-deck-row util-table-stack-lead util-table-row-open treatment-row'.($write ? '' : ' treatment-row-read').'">';
+				if($write) {
+					$h .= \main\DesignUi::getCheckbox('label', $form->inputCheckbox('batch[]', $eTask['id'], ['oninput' => 'ToolboxTreatment.changeSelection()']), 'batch-checkbox treatment-row-select');
+				}
+				$h .= '<div class="util-table-stack-lead-cell treatment-row-vignette">'.($eTask['plant']->notEmpty() ? \plant\PlantUi::getVignette($eTask['plant'], '2rem') : '').'</div>';
+				$h .= '<div class="treatment-row-culture">'.$this->getCulture($eTask).'</div>';
+				$h .= '<div class="util-table-stack-action treatment-row-date">'.(isset($taskMissing['day']) ? self::getDone($eTask) : $this->getDate($eTask)).'</div>';
+				$h .= '<div class="util-table-stack-action treatment-row-actions">'.$this->getActions($eTask).'</div>';
+				$h .= $this->getApplication($eStructure, $state, $eTask, $taskMissing);
+				$h .= isset($state['missing']) ? $this->getMissing($eStructure, $state, $eTask) : '';
+			$h .= '</div>';
 
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Ce qui a été appliqué, le produit, la quantité et la surface : une colonne chacun au bureau, une phrase au téléphone,
+	 * où ce qui manque ne laisse pas de tiret.
+	 */
+	protected function getApplication(\structure\Structure $eStructure, array $state, \series\Task $eTask, array $taskMissing): string {
+
+		$cells = [
+			'product' => isset($taskMissing['product']) ? NULL : $this->getProduct($eTask),
+			'quantity' => isset($taskMissing['area']) ? NULL : $this->getQuantity($eTask),
+			'area' => isset($taskMissing['area']) ? NULL : $this->getArea($eTask),
+		];
+
+		// Sur une série qui n'est pas placée, le produit, la quantité et la surface ne sont qu'un ordre de grandeur.
+		$muted = $eTask['areaPlanned'] ? ' color-muted' : '';
+
+		$h = '<div class="util-table-stack-block util-table-stack-muted treatment-row-application">';
+
+			$separator = '';
+
+			foreach($cells as $name => $cell) {
+
+				if($cell === NULL) {
+					$h .= '<span class="treatment-row-'.$name.$muted.' util-table-stack-table-only">'.\util\TextUi::none().'</span>';
+				} else if($cell !== '') {
+					$h .= $separator.'<span class="treatment-row-'.$name.$muted.'">'.$cell.'</span>';
+					$separator = '<span class="util-table-stack-card-only"> · </span>';
+				}
+
+			}
+
+		$h .= '</div>';
+
+		if($eTask['eToolPhyto']->empty() and isset($taskMissing['product']) === FALSE and $eTask->assertUpdate()) {
+			$h .= '<div class="util-table-stack-block util-table-stack-answer treatment-row-product"><a href="'.self::urlComplete($eStructure, $state, $eTask).'" class="btn btn-sm btn-outline-primary">'.\Asset::icon('plus-circle').' '.s("Produit").'</a></div>';
+		}
+
+		return $h;
+
+	}
+
+	/**
+	 * Sous la culture, dans le carnet filtré sur « À compléter », ce qui manque au registre pour la ligne
+	 * (`TreatmentLib::getExportMissing()`) : le jour, le lieu, le produit, la dose et la surface nommés à l'encre d'erreur,
+	 * qui les montre d'un coup d'œil (décidé le 2026-12-19), puis « Compléter », qui ouvre le panneau où chacun se pose
+	 * (`complete()`). La parcelle se dessine sur la vue Carte du plan des parcelles, et non sur sa vue Plan : c'est là qu'elle
+	 * se trace. Le statut bio se règle sur la structure. Le SIRET, qui manque alors à tous ses traitements, ne se redit pas
+	 * à chaque ligne : il a sa tuile (`getFigures()`).
+	 */
+	protected function getMissing(\structure\Structure $eStructure, array $state, \series\Task $eTask): string {
+
+		$taskMissing = array_diff_key($eTask['exportMissing'], ['siret' => TRUE]);
+
+		if($taskMissing === []) {
+			return '';
+		}
+
+		$button = fn(string $url, string $label, string $icon = 'plus-circle') => '<a href="'.$url.'" class="btn btn-sm btn-wrap btn-outline-primary">'.\Asset::icon($icon).' '.$label.'</a>';
+
+		$names = array_intersect_key([
+			'day' => s("Jour"),
+			'place' => s("Lieu"),
+			'product' => s("Produit"),
+			'dose' => s("Dose"),
+			'area' => s("Surface"),
+		], $taskMissing);
+
+		$h = '<div class="util-table-stack-block util-table-stack-answer treatment-buttons treatment-row-missing">';
+
+			if($names !== []) {
+				$h .= '<b class="util-text-state util-deck-accent-danger">'.implode(' · ', $names).'</b>';
+				$h .= $button(self::urlComplete($eStructure, $state, $eTask), s("Compléter"), 'pencil');
+			}
+
+			foreach($taskMissing['cZone'] ?? [] as $eZone) {
+				$h .= $button(\map\PlanUi::url($eStructure, $state['year'], \map\PlanUi::VIEW_MAP).'?zone='.$eZone['id'], s("Dessiner {value}", encode($eZone['name'])), 'pencil');
+			}
+
+			if(isset($taskMissing['organic'])) {
+				$h .= $button(\structure\StructureUi::urlOrganic($eStructure), s("Statut bio"));
 			}
 
 		$h .= '</div>';
@@ -551,14 +753,14 @@ class TreatmentUi {
 			return '';
 		}
 
-		$h = '<div>'.self::getAreaValue($eTask).'</div>';
+		$h = self::getAreaValue($eTask);
 
 		if($eTask['areaPartial']) {
-			$h .= '<div class="util-annotation">'.self::getAreaPart($eTask).'</div>';
+			$h .= ' <span class="util-annotation treatment-row-note util-table-stack-table-only">'.self::getAreaPart($eTask).'</span>';
 		}
 
 		if($eTask['areaPlanned']) {
-			$h .= '<div class="util-annotation">'.s("prévus").'</div>';
+			$h .= ' <span class="util-annotation treatment-row-note">'.s("prévus").'</span>';
 		}
 
 		return $h;
@@ -577,26 +779,20 @@ class TreatmentUi {
 	}
 
 	/**
-	 * Le produit, et sous lui la dose et la bouillie qui donnent la quantité. Sans produit, le geste
-	 * qui en choisit un.
+	 * Le produit, et sous lui, au bureau, la dose et la bouillie qui donnent la quantité.
 	 */
-	protected function getProduct(\structure\Structure $eStructure, array $state, \series\Task $eTask): string {
+	protected function getProduct(\series\Task $eTask): string {
 
 		if($eTask['eToolPhyto']->empty()) {
-
-			if($eTask->assertUpdate() === FALSE) {
-				return '';
-			}
-
-			return '<a href="'.self::urlUpdateProduct($eStructure, $state, $eTask).'" class="btn btn-sm btn-outline-primary treatment-row-add">'.\Asset::icon('plus-circle').' '.s("Produit").'</a>';
+			return '';
 		}
 
-		$h = '<div class="treatment-row-name">'.\work\ToolUi::link($eTask['eToolPhyto']).'</div>';
+		$h = '<a href="'.\work\ToolUi::url($eTask['eToolPhyto']).'" class="util-table-row-name text-break">'.encode($eTask['eToolPhyto']['name']).'</a>';
 
 		$dose = $this->getDose($eTask);
 
 		if($dose !== '') {
-			$h .= '<div class="util-annotation">'.$dose.'</div>';
+			$h .= '<span class="util-annotation treatment-row-note util-table-stack-table-only">'.$dose.'</span>';
 		}
 
 		return $h;
@@ -637,16 +833,42 @@ class TreatmentUi {
 	}
 
 	/**
-	 * Le panneau de « + Produit » et de « Choisir le produit » : le produit et la ligne de traitement
-	 * du formulaire complet, rien d'autre. La roue garde « Modifier l'intervention » pour le reste.
+	 * L'état que le panneau réémet : celui du carnet, ou à la coche d'un traitement, d'où elle vient, la semaine où elle
+	 * le fait et la série dont la fiche est ouverte, que la recoche reprend.
 	 */
-	public function updateProduct(\structure\Structure $eStructure, array $state, \Collection $cTask, \series\Task $eTask): \Panel {
+	public static function getCompleteState(?string $origin, ?string $week, \series\Series $eSeries, int $year, \Search $search): array {
+
+		if($origin === NULL) {
+			return self::getState($year, $search);
+		}
+
+		return array_filter([
+			'origin' => $origin,
+			'week' => $week,
+			'series' => $eSeries->empty() ? NULL : $eSeries['id'],
+		], fn($value) => $value !== NULL);
+
+	}
+
+	/**
+	 * Le panneau « Traitement fait » de la coche d'un traitement incomplet (`$origin`), et « Compléter » du carnet, de
+	 * sa barre comme de « + Produit » : une rangée de jours par traitement qui en attend un, le produit et la ligne de
+	 * traitement du formulaire complet pour ceux qui le reçoivent (`$cTaskProduct`), et à la coche la surface traitée. Du
+	 * carnet, un traitement seul reçoit aussi le lieu et la surface qui lui manquent.
+	 * La roue garde « Modifier l'intervention » pour le reste.
+	 */
+	public function complete(\structure\Structure $eStructure, array $state, \Collection $cTask, \Collection $cTaskProduct, \series\Task $eTask, ?string $origin): \Panel {
+
+		\Asset::css('toolbox', 'treatment.css');
+		\Asset::js('toolbox', 'treatment.js');
 
 		$uiTask = new \series\TaskUi();
 
 		$form = new \util\FormUi();
 
-		$h = $form->openAjax('/toolbox/treatment:doUpdateProduct', ['autocomplete' => 'off', 'data-treatment-keep' => '']);
+		$many = ($cTask->count() > 1);
+
+		$h = $form->openAjax('/toolbox/treatment:doComplete', ['autocomplete' => 'off', 'data-treatment-keep' => '']);
 
 			$h .= $form->hidden('id', $eStructure);
 
@@ -658,12 +880,36 @@ class TreatmentUi {
 				$h .= $form->hidden('ids[]', $eTaskSelected);
 			}
 
-			if($cTask->count() > 1) {
-				$h .= '<div class="util-block-info">'.p("{value} traitement recevra ce produit.", "{value} traitements recevront ce produit.", $cTask->count()).'</div>';
+			foreach($cTask as $eTaskSelected) {
+
+				if($eTaskSelected['days'] !== NULL) {
+					$h .= $this->getCompleteDays($form, $eTaskSelected, $many ? $this->getCompleteName($eTaskSelected) : s("Jour du traitement"));
+				}
+
 			}
 
+			if($many) {
+				$h .= '<div class="util-block-info">'.p("{value} traitement recevra ce produit.", "{value} traitements recevront ce produit.", $cTaskProduct->count()).'</div>';
+			}
+
+			// Du carnet, un traitement seul reçoit aussi le lieu et la surface qui lui manquent (`TreatmentLib::fillPlaced()`,
+			// `missing`) ; à la coche, la surface se demande toujours, sans quoi il ne passe pas à fait.
+			$place = ($origin === NULL and $many === FALSE and $eTask['placed'] === FALSE);
+			$area = ($many === FALSE and ($origin !== NULL or in_array('area', $eTask['missing'], TRUE)));
+
+			if($place) {
+				$h .= $this->getCompletePlace($form, $eStructure, $eTask);
+			}
+
+			$surface = ($area and $eTask['series']->empty()) ? 'area' : NULL;
+
 			$h .= $uiTask->getProductsGroup($form, $eTask);
-			$h .= $uiTask->getTreatmentField($form, $eTask, NULL, unchanged: $cTask->count() > 1);
+			$h .= $uiTask->getTreatmentField($form, $eTask, $surface, unchanged: $many);
+
+			// Le lieu d'une série la place, et lui donne sa surface : le panneau ne propose pas deux fois de la placer.
+			if($area and $place === FALSE and $eTask['series']->notEmpty()) {
+				$h .= $this->getCompleteArea($form, $eStructure, $eTask, $origin === NULL);
+			}
 
 			$h .= $form->group(
 				content: $form->submit(s("Enregistrer"))
@@ -671,18 +917,120 @@ class TreatmentUi {
 
 		$h .= $form->close();
 
+		if($origin !== NULL) {
+			$title = s("Traitement fait");
+		} else if($many) {
+			$title = s("Compléter {value} traitements", $cTask->count());
+		} else {
+			$title = s("Compléter le traitement");
+		}
+
 		return new \Panel(
-			id: 'panel-treatment-product',
-			title: s("Produit du traitement"),
+			id: 'panel-treatment-complete',
+			title: $title,
 			body: $h
 		);
 
 	}
 
 	/**
+	 * Les jours de la semaine du traitement, le jour proposé choisi d'avance : « Enregistrer » le confirme. Un jour à
+	 * venir ne se choisit pas.
+	 */
+	protected function getCompleteDays(\util\FormUi $form, \series\Task $eTask, string $label): string {
+
+		$proposed = $eTask['doneProposed']['date'] ?? NULL;
+
+		if($proposed !== NULL and $eTask['days'][$proposed]['done'] === FALSE) {
+			$proposed = NULL;
+		}
+
+		$choices = '';
+
+		foreach($eTask['days'] as $date => $day) {
+
+			$states = [];
+
+			if($day['today']) {
+				$states[] = 'today';
+			}
+
+			if($date === $proposed) {
+				$states[] = 'selected';
+			}
+
+			if($day['done'] === FALSE) {
+				$states[] = 'disabled';
+			}
+
+			$choices .= \main\DesignUi::getDay($date, NULL, $states, link: $day['done'] ? ['data-treatment-day' => $date] : []);
+
+		}
+
+		$h = $form->hidden('done['.$eTask['id'].']', $proposed);
+		$h .= \main\DesignUi::getDays($choices, attributes: ['data-treatment-days' => '']);
+
+		return $form->group($label, $h, ['data-wrapper' => 'done['.$eTask['id'].']']);
+
+	}
+
+	protected function getCompleteName(\series\Task $eTask): string {
+
+		if($eTask['series']->notEmpty()) {
+			$name = encode($eTask['series']['name']);
+		} else if($eTask['plant']->notEmpty()) {
+			$name = encode($eTask['plant']['name']);
+		} else {
+			$name = s("Hors série");
+		}
+
+		return $name.' · '.self::getDone($eTask);
+
+	}
+
+	/**
+	 * Le lieu d'un traitement qui n'en a pas : le panneau de l'assolement place la série, ou le traitement hors série, puis
+	 * recharge ce panneau, qui ne propose plus le lieu. Le carnet ne sait rien de ce lieu : le bouton fait recharger le
+	 * carnet à la fermeture de ce panneau (`data-treatment-reload`, treatment.js), et « Enregistrer » le rend sans
+	 * recharger (`doComplete`).
+	 */
+	protected function getCompletePlace(\util\FormUi $form, \structure\Structure $eStructure, \series\Task $eTask): string {
+
+		$url = '/series/place:update?structure='.$eStructure['id'].($eTask['series']->notEmpty() ? '&series='.$eTask['series']['id'] : '&task='.$eTask['id']).'&close=reloadIgnoreCascade';
+
+		$h = '<a href="'.$url.'" class="btn btn-outline-primary" data-treatment-reload>'.($eTask['series']->notEmpty() ? s("Placer la série") : s("Choisir le lieu")).'</a>';
+
+		return $form->group(s("Lieu"), $h, ['data-wrapper' => 'place']);
+
+	}
+
+	/**
+	 * La surface de la série, que l'export du registre reprend : une série qui n'a que sa surface prévue se place
+	 * d'abord, et le panneau de l'assolement recharge ce panneau en se fermant, qui montre alors la surface. Ouvert du
+	 * carnet (`$book`), le carnet se recharge aussi à la fermeture de ce panneau, comme après « Choisir le lieu ».
+	 */
+	protected function getCompleteArea(\util\FormUi $form, \structure\Structure $eStructure, \series\Task $eTask, bool $book): string {
+
+		if($eTask['series']['area'] === NULL) {
+			$h = '<a href="/series/place:update?structure='.$eStructure['id'].'&series='.$eTask['series']['id'].'&close=reloadIgnoreCascade" class="btn btn-outline-primary"'.($book ? ' data-treatment-reload' : '').'>'.s("Placer la série").'</a>';
+		} else {
+
+			$h = self::getAreaValue($eTask);
+
+			if($eTask['areaPartial']) {
+				$h .= ' <span class="util-annotation">'.self::getAreaPart($eTask).'</span>';
+			}
+
+		}
+
+		return $form->group(s("Surface traitée"), $h, ['data-wrapper' => 'area']);
+
+	}
+
+	/**
 	 * Un traitement noté à la semaine se précise d'un geste : la semaine elle-même ouvre le choix du
 	 * jour, sans rien ajouter à la ligne. Le jour que `TaskLib::fillDoneProposed()` a déduit y est mis
-	 * en avant, avec sa raison.
+	 * en avant. Au téléphone, il se précise par « Modifier l'intervention », dans le menu de la ligne.
 	 */
 	protected function getDate(\series\Task $eTask): string {
 
@@ -695,49 +1043,32 @@ class TreatmentUi {
 		$proposed = $eTask['doneProposed']['date'] ?? NULL;
 		$url = \util\FormUi::getQuickUrl($eTask);
 
-		$h = '<a data-dropdown="bottom-start" class="util-quick treatment-row-week">'.self::getDone($eTask).'</a>';
-		$h .= '<div class="dropdown-list dropdown-list-minimalist util-quick-dropdown">';
-			$h .= '<div class="util-quick-form">';
-				$h .= '<h4>'.s("Jour du traitement").'</h4>';
-				$h .= '<div class="treatment-days">';
+		// Une enveloppe : enfant direct de util-table-stack-action, le lien couvrirait la ligne entière.
+		$h = '<div>';
+			$h .= '<a data-dropdown="bottom-start" class="util-quick util-table-row-name">'.self::getDone($eTask).'</a>';
+			$h .= '<div class="dropdown-list dropdown-list-minimalist util-quick-dropdown">';
+				$h .= '<div class="util-quick-form">';
+					$h .= '<h4>'.s("Jour du traitement").'</h4>';
+					$h .= '<div class="treatment-days">';
 
-					for($day = 1; $day <= 7; $day++) {
+						for($day = 1; $day <= 7; $day++) {
 
-						$date = week_date_day($eTask['doneWeek'], $day);
+							$date = week_date_day($eTask['doneWeek'], $day);
 
-						$h .= '<a data-ajax="'.$url.'" post-structure="'.$eTask['structure']['id'].'" post-id="'.$eTask['id'].'" post-property="doneDate" post-done[date]="'.$date.'" class="btn '.($date === $proposed ? 'btn-white' : 'btn-outline-white').'">';
-							$h .= '<span>'.\util\DateUi::getDayNameShort($day).'</span>';
-							$h .= '<span>'.(int)substr($date, 8, 2).'</span>';
-						$h .= '</a>';
+							$h .= '<a data-ajax="'.$url.'" post-structure="'.$eTask['structure']['id'].'" post-id="'.$eTask['id'].'" post-property="doneDate" post-done[date]="'.$date.'" class="btn '.($date === $proposed ? 'btn-white' : 'btn-outline-white').'">';
+								$h .= '<span>'.\util\DateUi::getDayNameShort($day).'</span>';
+								$h .= '<span>'.(int)substr($date, 8, 2).'</span>';
+							$h .= '</a>';
 
-					}
+						}
+
+					$h .= '</div>';
 
 				$h .= '</div>';
-
-				if($proposed !== NULL) {
-					$h .= '<div class="treatment-days-reason">'.$this->getDoneProposed($eTask).'</div>';
-				}
-
 			$h .= '</div>';
 		$h .= '</div>';
 
 		return $h;
-
-	}
-
-	protected function getDoneProposed(\series\Task $eTask): string {
-
-		return match($eTask['doneProposed']['source']) {
-			\series\TaskLib::PROPOSED_TIMESHEET => s("D'après le temps de travail"),
-			\series\TaskLib::PROPOSED_TIMESHEETS => s("Temps de travail du {from} au {to}", [
-				'from' => \util\DateUi::textual($eTask['timesheetStart'], \util\DateUi::DAY_MONTH),
-				'to' => \util\DateUi::textual($eTask['timesheetStop'], \util\DateUi::DAY_MONTH)
-			]),
-			\series\TaskLib::PROPOSED_DONE => s("Comme les autres traitements de la semaine"),
-			\series\TaskLib::PROPOSED_UPDATED => s("Modifié ce jour-là"),
-			\series\TaskLib::PROPOSED_CREATED => s("Noté ce jour-là"),
-			\series\TaskLib::PROPOSED_COMMENT => s("Commenté ce jour-là")
-		};
 
 	}
 
@@ -757,27 +1088,20 @@ class TreatmentUi {
 
 	protected function getCulture(\series\Task $eTask): string {
 
-		$h = '<div class="treatment-culture">';
+		$h = '';
 
-			if($eTask['plant']->notEmpty()) {
-				$h .= \plant\PlantUi::getVignette($eTask['plant'], '2rem');
+		if($eTask['series']->notEmpty()) {
+			$h .= '<div class="util-list-subject"><a href="'.\series\SeriesUi::url($eTask['series']).'" class="util-table-row-name">'.\series\SeriesUi::name($eTask['series']).'</a></div>';
+			if($eTask['series']['cccPlace']->notEmpty()) {
+				$h .= '<div class="util-annotation util-table-stack-table-only">'.new \series\CultivationUi()->displayPlaces($eTask['series']['use'], $eTask['series']['cccPlace']).'</div>';
 			}
+		} else if($eTask['plant']->notEmpty()) {
+			$h .= '<div class="util-list-subject">'.encode($eTask['plant']['name']).'</div>';
+		} else {
+			$h .= '<div class="util-list-subject">'.s("Hors série").'</div>';
+		}
 
-			$h .= '<div>';
-				if($eTask['series']->notEmpty()) {
-					$h .= '<div>'.\series\SeriesUi::link($eTask['series']).'</div>';
-					if($eTask['series']['cccPlace']->notEmpty()) {
-						$h .= '<div class="util-annotation">'.new \series\CultivationUi()->displayPlaces($eTask['series']['use'], $eTask['series']['cccPlace']).'</div>';
-					}
-				} else if($eTask['plant']->notEmpty()) {
-					$h .= '<div>'.encode($eTask['plant']['name']).'</div>';
-				} else {
-					$h .= '<div>'.s("Hors série").'</div>';
-				}
-				$h .= $this->getDescription($eTask);
-			$h .= '</div>';
-
-		$h .= '</div>';
+		$h .= $this->getDescription($eTask);
 
 		return $h;
 
@@ -792,13 +1116,13 @@ class TreatmentUi {
 		$h = '';
 
 		if($eTask['description'] !== NULL) {
-			$h .= '<div class="util-annotation text-break">'.encode($eTask['description']).'</div>';
+			$h .= '<div class="util-annotation text-break util-table-stack-table-only">'.encode($eTask['description']).'</div>';
 		}
 
 		if($eTask['cTool']->notEmpty()) {
-			$h .= '<div class="treatment-row-tools">';
+			$h .= '<div class="treatment-row-tools util-vignettes util-annotation util-table-stack-table-only">';
 				foreach($eTask['cTool'] as $eTool) {
-					$h .= '<span class="treatment-row-tool">'.\work\ToolUi::getVignette($eTool, '1.25rem', '1.25rem').' '.encode($eTool['name']).'</span>';
+					$h .= \main\DesignUi::getVignette('span', \work\ToolUi::getVignette($eTool, '1.25rem', '1.25rem'), '<span>'.encode($eTool['name']).'</span>');
 				}
 			$h .= '</div>';
 		}
@@ -809,12 +1133,22 @@ class TreatmentUi {
 
 	protected function getActions(\series\Task $eTask): string {
 
-		$items = '<a href="'.\planning\TaskDetailUi::url($eTask).'" class="dropdown-item">'.s("Voir l'intervention").'</a>';
+		$items = '';
+
+		if($eTask['series']->notEmpty()) {
+			$items .= '<a href="'.\series\SeriesUi::url($eTask['series']).'" class="dropdown-item hide-md-up">'.s("Voir la série").'</a>'; // le CSS ne fait pas du nom du rang une entrée de sa roue
+		}
+
+		if($eTask['eToolPhyto']->notEmpty()) {
+			$items .= '<a href="'.\work\ToolUi::url($eTask['eToolPhyto']).'" class="dropdown-item hide-md-up">'.s("Voir le produit").'</a>'; // ni de celui du produit
+		}
+
+		$items .= '<a href="'.\planning\TaskDetailUi::url($eTask).'" class="dropdown-item">'.s("Voir l'intervention").'</a>';
 		if($eTask->assertUpdate()) {
 			$items .= '<a href="/series/task:update?structure='.$eTask['structure']['id'].'&id='.$eTask['id'].'" class="dropdown-item">'.s("Modifier l'intervention").'</a>';
 		}
 
-		return \main\DesignUi::getGear($items, class: 'btn-sm');
+		return \main\DesignUi::getGear($items, $this->getCompleteName($eTask), class: 'btn-sm', rowMenu: TRUE);
 
 	}
 

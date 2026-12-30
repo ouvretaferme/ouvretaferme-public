@@ -529,7 +529,15 @@ class ResultAllocationTest extends \account\AccountingTest {
 
 		$this->assertWriteRefused(fn() => \journal\OperationLib::deleteResultAllocation($hash), 'la suppression d\'une affectation numérotée est refusée');
 
-		$this->assertWriteRefused(fn() => ResultAllocationLib::record($eFinancialYear, $eFinancialYearPrevious, $result, new \Collection([$eResultAllocation])), 'un nouvel enregistrement d\'une affectation numérotée est refusé');
+		$fail = NULL;
+
+		try {
+			ResultAllocationLib::record($eFinancialYear, $eFinancialYearPrevious, $result, new \Collection([$eResultAllocation]));
+		} catch(\FailAction $e) {
+			$fail = new \ReflectionProperty(\FailAction::class, 'fail')->getValue($e);
+		}
+
+		$this->assertEquals('financialYear\\ResultAllocation::entryValidated', $fail, 'un nouvel enregistrement d\'une affectation numérotée est refusé par un message');
 
 		$this->assertEquals(
 			[$cOperation->count(), $hash],

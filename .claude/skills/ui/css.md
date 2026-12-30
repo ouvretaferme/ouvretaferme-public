@@ -31,6 +31,17 @@ Annexe du skill `ui` (`.claude/skills/ui/SKILL.md`), qui dit quand la lire. Elle
   `SocleContradictionSentinel`. La sentinelle ne voit pas une classe du package posée sur un
   composant dans le balisage (`class="util-deck website-menu-editor-entry"`) : la passe sur un diff
   la relève par la commande « Classe du package posée sur un composant » de la passe sur un diff CSS (`SKILL.md`).
+- **Une feuille de package ne place pas les cellules d'une liste du socle.** `order`, `grid-row`, `grid-area` (aire
+  nommée comprise), `display: contents` et toute colonne qui n'est pas un nom seul (`auto` compris), posés sur un rang
+  ou une cellule d'`util-table-stack`, et `grid-template-columns` sur un rang, disent qu'une variante manque : elle
+  entre dans `component.css`, et la cellule la porte. Chaque écran justifie son placement par lui seul, et le même
+  se réécrit d'une feuille à l'autre sans que personne le voie. Une place qu'une seule liste emploie reste dans sa
+  feuille, déclarée avec sa raison dans `OWN`, la liste de la sentinelle ; la même place dans une deuxième feuille
+  entre au socle. Une colonne nommée (`grid-column: amount`) ne compte pas : elle rattache la cellule à une colonne
+  que la liste déclare. La rangée unique que des colonnes nommées demandent, `grid-row: 1`, compte. La grille
+  interne d'une cellule, et une grille qui n'est pas une liste, un calendrier ou un plan, restent dans leur feuille.
+  Contrôle : `main/design/test/StackPlacementSentinel.t.php`, qui gèle l'existant feuille par feuille, refuse toute
+  hausse et dit en tête ce qu'elle ne voit pas.
 - **Une même retouche d'un composant dans une deuxième feuille fait entrer sa variante au socle**
 . Deux feuilles qui retouchent le même composant sur la même propriété, par une règle
   de package ou par une classe posée sur lui, demandent la même chose : la variante entre dans
@@ -64,6 +75,29 @@ Annexe du skill `ui` (`.claude/skills/ui/SKILL.md`), qui dit quand la lire. Elle
   derrière lui. À donnée commode, l'annotation promet ce qu'aucune planche ne montre, et la promesse
   sert alors de preuve à qui n'a pas mesuré. Aucune sentinelle ne peut le voir, le critère étant la
   représentativité de la donnée.
+- **Un tableau à tête collante plus large que son bloc prend `util-overflow-frame`.** Tout `overflow` autre
+  que `visible` posé sur un ancêtre devient le repère de `thead-sticky`, et la tête de colonnes couvre
+  alors le premier rang. Avant de poser un `overflow`, chercher `thead-sticky` et `position: sticky` dessous.
+- **La largeur d'un tableau se compare à son bloc, pas à la page.** Un bloc à coins arrondis qui rogne
+  (`overflow: clip`) coupe sans barre ni débordement de page. Entre deux paliers, le bloc est plus étroit que
+  l'écran des marges du conteneur : une `util-overflow-*` qui s'arrête à 992 px laisse sortir un tableau
+  de 949 px d'un bloc de 935. La largeur minimale du tableau se lit sous `width: 1px`, sur le contenu le
+  plus long que la liste reçoit, plusieurs pages de la liste comprises.
+- **Un nom masqué demande un porteur positionné.** `util-icon-name` est en `position: absolute` : dans une
+  rangée qui défile, son lien prend `position: relative`, sinon le nom élargit la page entière.
+- **Un gabarit qui pose sa propre teinte reprend aussi ce que le socle a calculé avant lui** : les jetons dérivés
+  de `--secondary-neutral` sur `:root` (`reboot.css`), et `--chosen-share`, qu'un gabarit à encre neutre met
+  à zéro (`template-base.css`). Le contrôle se fait par `getComputedStyle()` sur un choix retenu, un
+  survol et une ligne non lue.
+- **Une propriété ajoutée à une règle du châssis se cherche d'abord dans les feuilles de package** : celles qui la
+  posaient déjà deviennent des règles contraires, et la sentinelle monte dans des feuilles que le lot
+  n'a pas touchées. Une valeur héritée du parent, quand la propriété s'hérite, évite ce contrecoup.
+- **Un survol ne se pose ni sous un doigt, ni cellule par cellule sur un rang qui passe en carte.** Un toucher laisse
+  `:hover` sur l'élément touché : la teinte se borne à `@media (hover: hover)`, ou au palier à partir duquel la liste est
+  en table. Dans une carte, les cellules n'occupent que des morceaux du rang, et chacune y pose son pavé : la teinte va
+  au rang. Le contrôle se fait à 360 px sur un rang touché puis relâché, un rang déplié compris, les blocs
+  `(hover: hover)` coupés, puis à la souris, où un rang qui s'ouvre réagit encore. Modèle : `component.css`,
+  `.util-table-stack > :is(a.util-table-row, .util-table-row-open):hover`.
 - Quand on factorise un style existant, vérifier visuellement toutes ses pages d'origine avant de conclure : une propriété oubliée (un `gap`, un `align-items`) ne se voit pas dans le diff.
 - **Une déclaration se juge sur le style calculé de l'élément, pas sur la règle qu'on édite.** Ce
   qui s'affiche est le résultat de toutes les règles qui atteignent l'élément : une règle plus
@@ -77,7 +111,7 @@ Annexe du skill `ui` (`.claude/skills/ui/SKILL.md`), qui dit quand la lire. Elle
   concurrentes du châssis.
 - Aucun `!important` nouveau sans justification dans le message de livraison : c'est le symptôme d'une échelle de couches éclatée.
 - **Jamais de `<th>` sur la première colonne d'une ligne de contenu.** `table th` (`reboot.css`) dessine
-  **toute** cellule d'en-tête en petites capitales, 550 de graisse et `--text-intermediate` : c'est
+  **toute** cellule d'en-tête un cran plus petite, en 600 de graisse et `--text-intermediate` : c'est
   le dessin d'une étiquette de colonne, pas celui du sujet d'une ligne. Un `<th>` en tête de ligne
   oblige alors le package à contre-braquer `text-transform`, `font-size`, `color`, `font-weight`,
   `text-align` et les `padding` — c'est-à-dire à réécrire le châssis, ce que la règle ci-dessus
@@ -112,7 +146,7 @@ Annexe du skill `ui` (`.claude/skills/ui/SKILL.md`), qui dit quand la lire. Elle
 - Commentaires : même régime que le PHP (`.claude/rules/code.md`, section « Commentaires »).
 - Pas de `aria-` dans le code.
 
-**Breakpoints.** S'en tenir à l'échelle déjà utilisée dans le repo, dans cet ordre de fréquence : `767px`, `575px`, `991px`, `1199px`, `449px`, `399px`. Le côté haut d'un palier s'écrit `min-width: N+1`, et son côté bas `not all and (min-width: N+1)` (`not all and (min-width: 768px)` pour le palier 767), jamais autrement : pas de valeur intermédiaire (`400px`), et plus de `max-width: N` neuve, qui laisse une largeur fractionnaire entre N et N+1, comme 767,2 px sous un affichage à 125 %, hors des deux côtés à la fois (modèle : le commentaire de tête de `main/main/static/css/reboot.css`). Le socle est converti, les feuilles de package suivent par lots, et une `max-width: N` existante se convertit sur une ligne qu'on réécrit. Contrôle : `CssSentinel`, règle `maxWidth`, cliquet par feuille dans `MAX_WIDTH` (`framework/dev/test/CssSentinel.t.php`), qui refuse toute nouvelle ligne d'`@media` en `max-width` ou en `width <=` ; ni les `@container` ni les `matchMedia` du JS n'y passent, son docblock dit comment les relire. Une condition à deux axes garde sa forme, `not all and (min-width: N+1) and (min-height: M+1)`, jamais `(max-width: N), (max-height: M)` (modèle : `Structure.BAR`, `base/structure/static/js/structure.js:126`) ; ce demi-pixel se mesure en passant une largeur fractionnaire à `widthsProbe()`, `{widths: [767.5]}`. Le rendu doit rester correct **jusqu'à 360px de large**, et se contrôle aux largeurs que passe `widthsProbe()` (`.claude/recette/widths.js`, `options.widths`), plus les bornes des `@media` propres à l'écran. Un palier de plus pour le très grand écran a été **refusé** le 2026-09-11 : ce qu'il doit déplier se règle au-dessus de 1199px. `1599px` est le palier du socle pour `.hide-xxl-up` et le retrait de `util-table` ; une feuille de package ne le cite que pour s'aligner sur l'une de ces deux règles (`CssSentinel`, `findBreakpoint()`). `1400px` est un palier du socle dans `reboot.css` : la taille de la racine, le remplissage des cellules d'un tableau et `stick-xl`. Une feuille de package ne le cite pas, et l'existant est déclaré par feuille dans le cliquet `BREAKPOINT` de `CssSentinel`.
+**Breakpoints.** S'en tenir à l'échelle du dépôt : `767px`, `575px`, `991px`, `1199px`, `449px`, `383px`. 384 remplace 400 pour tout emploi neuf, parce que 400 laisse de côté les téléphones de 384, 390 et 393 px ; les 399 et 400 restants, comptés par feuille dans `CssSentinel`, ne peuvent que baisser. Le côté haut d'un palier s'écrit `min-width: N+1`, et son côté bas `not all and (min-width: N+1)` (`not all and (min-width: 768px)` pour le palier 767), jamais autrement : pas de valeur intermédiaire, et plus de `max-width: N` neuve, qui laisse une largeur fractionnaire entre N et N+1, comme 767,2 px sous un affichage à 125 %, hors des deux côtés à la fois (modèle : le commentaire de tête de `main/main/static/css/reboot.css`). Le socle est converti, les feuilles de package suivent par lots, et une `max-width: N` existante se convertit sur une ligne qu'on réécrit. Contrôle : `CssSentinel`, règle `maxWidth`, cliquet par feuille dans `MAX_WIDTH` (`framework/dev/test/CssSentinel.t.php`), qui refuse toute nouvelle ligne d'`@media` en `max-width` ou en `width <=` ; ni les `@container` ni les `matchMedia` du JS n'y passent, son docblock dit comment les relire. Une condition à deux axes garde sa forme, `not all and (min-width: N+1) and (min-height: M+1)`, jamais `(max-width: N), (max-height: M)` (modèle : `Structure.BAR`, `base/structure/static/js/structure.js:126`) ; ce demi-pixel se mesure en passant une largeur fractionnaire à `widthsProbe()`, `{widths: [767.5]}`. Le rendu doit rester correct **jusqu'à 360px de large**, et se contrôle aux largeurs que passe `widthsProbe()` (`.claude/recette/widths.js`, `options.widths`), plus les bornes des `@media` propres à l'écran. Un palier de plus pour le très grand écran a été **refusé** le 2026-09-11 : ce qu'il doit déplier se règle au-dessus de 1199px. `1599px` est le palier du socle pour `.hide-xxl-up` et le retrait de `util-table` ; une feuille de package ne le cite que pour s'aligner sur l'une de ces deux règles (`CssSentinel`, `findBreakpoint()`). `1400px` est un palier du socle dans `reboot.css` : la taille de la racine, le remplissage des cellules d'un tableau et `stick-xl`. Une feuille de package ne le cite pas, et l'existant est déclaré par feuille dans le cliquet `BREAKPOINT` de `CssSentinel`.
 
 **Espacements.** Une marge, un remplissage ou un écart de grille prend l'un des sept pas de l'échelle, par son token : `--space-xxs` 0,25 rem, `--space-xs` 0,5, `--space-sm` 0,75, `--space-md` 1, `--space-lg` 1,5, `--space-xl` 2, `--space-xxl` 3 (`reboot.css`, démonstration `#design-spaces` ; retenue le 2026-10-01, les noms suivent ceux des largeurs d'écran). On écrit `var(--space-md)`, jamais `1rem`, et jamais une valeur entre deux pas (`1.25rem`, `0.4rem`) : un écart qui ne tombe sur aucun pas se ramène au plus proche. Le test `dev/test package=design file=SpaceScaleSentinel` déclare par feuille les valeurs en rem hors de l'échelle, en nombre qui ne peut que baisser : une feuille neuve n'en porte aucune. Il ne voit ni les px, ni les em, ni un attribut `style`. L'existant ne se remplace pas en masse : 3 959 valeurs sont sur l'échelle sans token et 1 331 hors échelle sur `origin/main` à `7b706d728`, et une valeur passe au token sur une ligne qu'on réécrit.
 

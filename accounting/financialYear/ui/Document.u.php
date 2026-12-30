@@ -99,7 +99,7 @@ Class DocumentUi {
 
 			} else {
 
-				$h .= $this->getDocumentGroup($eStructure, $eFinancialYear, s("Comptes de résultat"), 'graph-up-arrow', $eFinancialYear['ancillaryResults'], $isProvisional, $subscriptionClosed);
+				$h .= $this->getDocumentGroup($eStructure, $eFinancialYear, s("Activité annexe"), 'graph-up-arrow', $eFinancialYear['ancillaryResults'], $isProvisional, $subscriptionClosed);
 
 			}
 
@@ -291,14 +291,14 @@ Class DocumentUi {
 	private function getDocumentPdf(FinancialYear $eFinancialYear, string $document): string {
 
 		if(isset($eFinancialYear['cDocument'][$document]) and $eFinancialYear['cDocument'][$document]->isProcessing()) {
-			return '<span class="financial-year-document-generating">'.\Asset::icon('hourglass-split').' '.s("Génération en cours...").'</span>';
+			return '<span class="financial-year-document-generating">'.\Asset::icon('hourglass-split').' '.s("Génération en cours…").'</span>';
 		}
 
 		$attributes = [
 			'data-ajax-download' => '',
 			'href' => \structure\StructureUi::urlConnected('/financialYear/pdf:download').'&type='.$document.'&id='.$eFinancialYear['id'],
 			'class' => 'btn btn-outline-primary btn-sm',
-			'data-waiter' => s("Génération en cours..."),
+			'data-waiter' => s("Génération en cours…"),
 		];
 
 		return '<a '.attrs($attributes).'>'.\Asset::icon('file-pdf').' '.s("PDF").'</a>';
@@ -365,7 +365,7 @@ Class DocumentUi {
 				$h .= '<span class="util-deck-row-name">'.$name.'</span>';
 			} else {
 				$h .= '<a href="'.\structure\StructureUi::urlJournal($eStructure, $eFinancialYear).'/livre-journal" class="util-deck-row-name">'.$name.'</a>';
-				$h .= '<a data-ajax-download href="'.\structure\StructureUi::urlConnected('/journal/cashReceiptsBook:downloadPdf', $eStructure).$query.'" class="btn btn-outline-primary btn-sm" data-waiter="'.s("Génération en cours...").'">'.\Asset::icon('file-pdf').' '.s("PDF").'</a>';
+				$h .= '<a data-ajax-download href="'.\structure\StructureUi::urlConnected('/journal/cashReceiptsBook:downloadPdf', $eStructure).$query.'" class="btn btn-outline-primary btn-sm" data-waiter="'.s("Génération en cours…").'">'.\Asset::icon('file-pdf').' '.s("PDF").'</a>';
 				$h .= '<a data-ajax-download href="'.\structure\StructureUi::urlConnected('/journal/cashReceiptsBook:downloadXlsx', $eStructure).$query.'" class="btn btn-outline-primary btn-sm">'.\Asset::icon('file-spreadsheet').' '.s("Tableur").'</a>';
 			}
 
@@ -386,7 +386,7 @@ Class DocumentUi {
 
 	public function getPdfButton(FinancialYear $eFinancialYear, string $type): string {
 
-		return '<a href="'.\structure\StructureUi::urlConnected('/financialYear/pdf:download').'&type='.$type.'&id='.$eFinancialYear['id'].'" data-ajax-download class="btn btn-outline-secondary" data-waiter="'.s("Génération en cours...").'">'.\main\DesignUi::getGestureLabel('file-pdf', s("PDF")).'</a>';
+		return '<a href="'.\structure\StructureUi::urlConnected('/financialYear/pdf:download').'&type='.$type.'&id='.$eFinancialYear['id'].'" data-ajax-download class="btn btn-outline-secondary" data-waiter="'.s("Génération en cours…").'">'.\main\DesignUi::getGestureLabel('file-pdf', s("PDF")).'</a>';
 
 	}
 

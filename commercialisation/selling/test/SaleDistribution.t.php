@@ -95,9 +95,7 @@ class SaleDistributionTest extends \amap\SubscriptionFixtureTest {
 		$action = $this->executePageAction($path, [], 'GET');
 		$data = new \ReflectionProperty(\ViewAction::class, 'data')->getValue($action);
 
-		require_once \Package::getFileFromUri('selling/order', 'view');
-
-		$view = \View::get('/commande/{id}', $action);
+		$view = $this->getView('selling/order', '/commande/{id}');
 		$template = new \ReflectionMethod(\View::class, 'getTemplate')->invoke($view);
 		$template->setData($data);
 

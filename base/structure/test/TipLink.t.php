@@ -40,7 +40,7 @@ class TipLinkTest extends \Test {
 	public function testTheKnownLinks(): void {
 
 		$this->assertEquals(\learning\HelpUi::url('cagnottes-utiliser'), TipLib::getLink('selling-wallet'));
-		$this->assertEquals(\learning\HelpUi::url('banque-rattacher'), TipLib::getLink('accounting-cashflow-attach'));
+		$this->assertEquals(\learning\HelpUi::url('compta-introduction'), TipLib::getLink('accounting-pre-accounting-fec'));
 		$this->assertEquals(\main\MainSetting::URL_PHOTOS, TipLib::getLink('selling-photo'));
 		$this->assertEquals(NULL, TipLib::getLink('sequence-weeks'), 'une astuce sans bouton n\'a pas de lien');
 		$this->assertEquals(NULL, TipLib::getLink('zz-inconnue'), 'un identifiant inconnu non plus');

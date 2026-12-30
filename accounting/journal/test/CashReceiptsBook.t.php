@@ -59,12 +59,7 @@ class CashReceiptsBookTest extends \bank\BankFixtureTest {
 
 		$this->setClock($this->eFinancialYear['startDate'].' 10:00:00');
 
-		// Sans build() : l'assujettissement se choisit dans la configuration, le cas ne lit que le livre
-		\structure\Configuration::model()
-			->whereStructure($this->eStructure)
-			->update(['hasVat' => TRUE]);
-
-		\financialYear\FinancialYearLib::deleteCache($this->eStructure);
+		$this->applyRegime($this->eFinancialYear, $this->eFinancialYear['accountingMode'], TRUE);
 
 	}
 
@@ -175,6 +170,8 @@ class CashReceiptsBookTest extends \bank\BankFixtureTest {
 
 		$this->assertEquals(CashReceiptsBookLib::OTHERS, CashReceiptsBookLib::getSection('46700000'), 'le 467 est hors recettes et dépenses');
 		$this->assertEquals(CashReceiptsBookLib::DEPOSITS, CashReceiptsBookLib::getOtherNature('46700000'), 'le 467 est une somme pour un tiers');
+		$this->assertEquals(CashReceiptsBookLib::OTHERS, CashReceiptsBookLib::getSection('46800000'), 'le 468 aussi');
+		$this->assertEquals(CashReceiptsBookLib::DEPOSITS, CashReceiptsBookLib::getOtherNature('46800000'), 'le 468 est une somme due à un tiers');
 
 		foreach(['26100000', '27100000', '27500000'] as $account) {
 			$this->assertEquals(CashReceiptsBookLib::OTHERS, CashReceiptsBookLib::getSection($account), $account.' est hors recettes et dépenses');
@@ -199,12 +196,13 @@ class CashReceiptsBookTest extends \bank\BankFixtureTest {
 		$contribution = $this->line(NULL, '455', Operation::CREDIT, 500.00);
 		$withdrawal = $this->line(NULL, '108', Operation::DEBIT, 80.00);
 		$deposit = $this->line(NULL, '467', Operation::CREDIT, 25.00);
+		$depositor = $this->line(NULL, '468', Operation::DEBIT, 10.00);
 		$share = $this->line(NULL, '261', Operation::DEBIT, 300.00);
 		$livestock = $this->line(NULL, '241', Operation::DEBIT, 150.00);
 		$bank = $this->line(JournalSetting::JOURNAL_CODE_SELL, '512', Operation::DEBIT, 105.50);
 
-		// Un remboursement de TVA n'est rattaché à aucune écriture : il n'est la TVA de rien
-		$orphanVat = $this->line(NULL, '44583', Operation::CREDIT, 7.00);
+		// Une TVA collectée rattachée à aucune écriture n'est la TVA de rien
+		$orphanVat = $this->line(NULL, '44571', Operation::CREDIT, 7.00);
 
 		$after = $this->book();
 
@@ -215,6 +213,7 @@ class CashReceiptsBookTest extends \bank\BankFixtureTest {
 		$this->assertEquals(CashReceiptsBookLib::OTHERS, $this->sectionOf($after, $contribution), 'un apport est hors recettes et dépenses');
 		$this->assertEquals(CashReceiptsBookLib::OTHERS, $this->sectionOf($after, $withdrawal), 'un prélèvement aussi');
 		$this->assertEquals(CashReceiptsBookLib::OTHERS, $this->sectionOf($after, $deposit), 'un dépôt-vente aussi');
+		$this->assertEquals(CashReceiptsBookLib::OTHERS, $this->sectionOf($after, $depositor), 'un reversement au déposant aussi');
 		$this->assertEquals(CashReceiptsBookLib::ASSETS, $this->sectionOf($after, $livestock), 'un animal reproducteur est un achat d\'investissement');
 		$this->assertEquals(CashReceiptsBookLib::OTHERS, $this->sectionOf($after, $share), 'une part sociale aussi, et non un investissement');
 
@@ -228,6 +227,8 @@ class CashReceiptsBookTest extends \bank\BankFixtureTest {
 		$this->assertEquals(-80.0, $after[CashReceiptsBookLib::OTHERS]['cOperation'][$withdrawal]['amountExcludingVat'], 'un prélèvement sort');
 		$this->assertEquals(CashReceiptsBookLib::CONTRIBUTIONS, $after[CashReceiptsBookLib::OTHERS]['cOperation'][$withdrawal]['nature'], 'un prélèvement est rangé avec les apports');
 		$this->assertEquals(CashReceiptsBookLib::DEPOSITS, $after[CashReceiptsBookLib::OTHERS]['cOperation'][$deposit]['nature'], 'le 467 est rangé à part');
+		$this->assertEquals(CashReceiptsBookLib::DEPOSITS, $after[CashReceiptsBookLib::OTHERS]['cOperation'][$depositor]['nature'], 'le 468 est rangé avec lui');
+		$this->assertEquals(-10.0, $after[CashReceiptsBookLib::OTHERS]['cOperation'][$depositor]['amountExcludingVat'], 'un reversement au déposant sort');
 		$this->assertEquals(CashReceiptsBookLib::LOANS, $after[CashReceiptsBookLib::OTHERS]['cOperation'][$share]['nature'], 'le 261 aussi');
 
 		$this->assertEquals(70.0, $this->delta($after, $before, CashReceiptsBookLib::RECEIPTS, 'amountExcludingVat'), 'recettes HT, 100 moins 30');
@@ -235,7 +236,55 @@ class CashReceiptsBookTest extends \bank\BankFixtureTest {
 		$this->assertEquals(40.0, $this->delta($after, $before, CashReceiptsBookLib::PURCHASES, 'amountExcludingVat'), 'achats HT');
 		$this->assertEquals(8.0, $this->delta($after, $before, CashReceiptsBookLib::PURCHASES, 'vatAmount'), 'TVA des achats');
 		$this->assertEquals(1150.0, $this->delta($after, $before, CashReceiptsBookLib::ASSETS, 'amountExcludingVat'), 'investissements HT, tracteur et animal');
-		$this->assertEquals(145.0, $this->delta($after, $before, CashReceiptsBookLib::OTHERS, 'amountExcludingVat'), 'hors recettes et dépenses, 500 moins 80 plus 25 moins 300');
+		$this->assertEquals(135.0, $this->delta($after, $before, CashReceiptsBookLib::OTHERS, 'amountExcludingVat'), 'hors recettes et dépenses, 500 moins 80 plus 25 moins 10 moins 300');
+
+	}
+
+	/**
+	 * Un dépôt-vente : le prix encaissé pour le déposant et son reversement passent au 468, la commission au
+	 * 706. Seule la commission entre dans les recettes et dans la Synthèse (PCG, art. 621-11), la part du
+	 * déposant reste hors recettes et dépenses, sous les dépôts.
+	 */
+	public function testEachRegimeTheDepositorStaysOutOfTheTotals(): void {
+
+		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
+
+			$this->applyRegime($this->eFinancialYear, $accountingMode, $hasVat);
+
+			$label = $accountingMode.($hasVat ? ', assujetti' : ', non assujetti');
+
+			$before = $this->book();
+			$synthesisBefore = $this->synthesis()['summary'];
+
+			$received = $this->line(NULL, '468', Operation::CREDIT, 90.00);
+			$paidBack = $this->line(NULL, '468', Operation::DEBIT, 90.00);
+			$commission = $this->line(NULL, '706', Operation::CREDIT, 10.00, 20.0);
+
+			$this->assertEquals($hasVat ? 20.0 : 0.0, Operation::model()->whereId($commission)->getValue('vatRate'), $label.' : la commission postée à 20 % ne garde son taux que chez un assujetti');
+
+			$after = $this->book();
+			$synthesisAfter = $this->synthesis()['summary'];
+
+			if($accountingMode === \financialYear\FinancialYear::ACCOUNTING) {
+				$this->assertEquals(NULL, $this->sectionOf($after, $received), $label.' : aucun livre');
+				$this->assertEquals($synthesisBefore, $synthesisAfter, $label.' : aucune Synthèse');
+				return;
+			}
+
+			foreach([$received, $paidBack] as $operation) {
+				$this->assertEquals(CashReceiptsBookLib::OTHERS, $this->sectionOf($after, $operation), $label.' : le 468 est hors recettes et dépenses');
+				$this->assertEquals(CashReceiptsBookLib::DEPOSITS, $after[CashReceiptsBookLib::OTHERS]['cOperation'][$operation]['nature'], $label.' : sous les dépôts');
+			}
+
+			$this->assertEquals(CashReceiptsBookLib::RECEIPTS, $this->sectionOf($after, $commission), $label.' : la commission est une recette');
+			$this->assertEquals(10.0, $this->delta($after, $before, CashReceiptsBookLib::RECEIPTS, 'amountExcludingVat'), $label.' : les recettes ne portent que la commission');
+			$this->assertEquals(0.0, $this->delta($after, $before, CashReceiptsBookLib::PURCHASES, 'amountExcludingVat'), $label.' : le reversement n\'est pas une dépense');
+			$this->assertEquals(0.0, $this->delta($after, $before, CashReceiptsBookLib::OTHERS, 'amountExcludingVat'), $label.' : le prix et son reversement s\'annulent');
+			$this->assertEquals(round($synthesisBefore['receipts'] + 10.0, 2), $synthesisAfter['receipts'], $label.' : la Synthèse ne lit que la commission');
+			$this->assertEquals($synthesisBefore['expenses'], $synthesisAfter['expenses'], $label.' : ni dépense');
+			$this->assertEquals(round($synthesisBefore['result'] + 10.0, 2), $synthesisAfter['result'], $label.' : le résultat est celui de la commission');
+
+		});
 
 	}
 
@@ -471,21 +520,23 @@ class CashReceiptsBookTest extends \bank\BankFixtureTest {
 
 		$this->eachRegime(function(string $accountingMode, bool $hasVat) {
 
-			$this->setRegime(\financialYear\FinancialYear::CASH_RECEIPTS);
+			$label = $accountingMode.($hasVat ? ', assujetti' : ', non assujetti');
 
-			$this->line(NULL, '701', Operation::CREDIT, 100.00);
+			$this->applyRegime($this->eFinancialYear, \financialYear\FinancialYear::CASH_RECEIPTS, $hasVat);
+
+			$sale = $this->line(NULL, '701', Operation::CREDIT, 100.00, 20.0);
 			$this->line(NULL, '606', Operation::DEBIT, 40.00);
 			$this->line(NULL, '2154', Operation::DEBIT, 10.00);
 			$this->line(NULL, '455', Operation::CREDIT, 1000.00);
 
-			$this->setRegime($accountingMode);
+			$this->assertEquals($hasVat ? 20.0 : 0.0, Operation::model()->whereId($sale)->getValue('vatRate'), $label.' : la vente postée à 20 % ne garde son taux que chez un assujetti');
+
+			$this->applyRegime($this->eFinancialYear, $accountingMode, $hasVat);
 
 			$book = $this->book();
 			$synthesis = $this->synthesis();
 			$summary = $synthesis['summary'];
 			$monthly = $synthesis['monthly'];
-
-			$label = $accountingMode.($hasVat ? ', assujetti' : ', non assujetti');
 
 			if($accountingMode === \financialYear\FinancialYear::ACCOUNTING) {
 

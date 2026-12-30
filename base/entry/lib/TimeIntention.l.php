@@ -279,10 +279,10 @@ class TimeIntentionLib extends IntentionLib {
 	}
 
 	/**
-	 * Une action hors de Culture se lit sans verbe devant une durée (26/10). Son nom peut être celui d'un client ou
-	 * d'un produit, mais une vente ne se compte pas en heures et ne se lit jamais sans son verbe. Celui d'une espèce
-	 * reste possible, une récolte portant son temps : la récolte lit alors la même phrase aussi bien, et le champ
-	 * demande le verbe (`EntryLib::readImplicit()`).
+	 * Une action hors de Culture se lit sans verbe devant une durée (26/10). Son nom peut être celui d'un client,
+	 * mais une vente ne se compte pas en heures et ne se lit jamais sans son verbe. Celui d'une espèce reste
+	 * possible, une récolte portant son temps : la récolte lit alors la même phrase aussi bien, et le champ demande
+	 * le verbe (`EntryLib::readImplicit()`).
 	 */
 	public static function isImplicit(\Element $eElement, array $reading): bool {
 		return ($eElement['implicit'] or self::widensObjects($reading));
@@ -1217,6 +1217,7 @@ class TimeIntentionLib extends IntentionLib {
 			'times' => $times,
 			'time' => array_sum($times),
 			'created' => ($ticket['created'] and CancelLib::isCreatedBy($eTask, $eUser, $times, $ticket['taskTouched'])),
+			'taskTouched' => $ticket['taskTouched'],
 			'key' => $ticket['key'],
 		];
 
@@ -1237,7 +1238,10 @@ class TimeIntentionLib extends IntentionLib {
 
 		$eTask = $cancellation['eTask'];
 
-		if($cancellation['created']) {
+		if(
+			$cancellation['created'] and
+			CancelLib::isCreatedBy($eTask, $cancellation['eUser'], $cancellation['times'], $cancellation['taskTouched'], lock: TRUE)
+		) {
 			\series\TaskLib::delete($eTask);
 		} else {
 			foreach($cancellation['times'] as $date => $time) {

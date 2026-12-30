@@ -16,9 +16,10 @@ require_once __DIR__.'/LearningDateFixture.t.php';
  * l'Encadrant y ajoute les siens, celle du Conseiller dit ce que l'équipe ouvre à la place de la
  * proposition, et celle de l'administrateur ce qu'il ajoute au Conseiller.
  *
- * Chaque rôle fixe lit aussi les cultures des producteurs (`productionObserve`), dans la mesure où
- * chacun les ouvre à son public (`structure\CommunityRightLib`, `shareProduction`) : aucune phrase ne
- * le dit, parce que la lecture tient à ce que le producteur a ouvert et non au rôle. La copie d'un
+ * Chaque rôle fixe porte aussi la lecture des cultures (`productionObserve`), que seule l'équipe
+ * exerce dans un réseau, sur ce que chaque producteur lui ouvre (`structure\CommunityRightLib`,
+ * `shareProduction`) : aucune phrase ne le dit, parce que la lecture tient à ce que le producteur a
+ * ouvert et non au rôle. La copie d'un
  * plan de culture (`productionExport`), propre à l'équipe, entre dans « accompagner ses structures ».
  *
  * Décor : le réseau G3, où le compte `USER_ADMIN` est conseiller (`LearningNetworkFixtureTest`), une
@@ -35,8 +36,8 @@ class RoleNetworkPurposeTest extends LearningDateFixtureTest {
 	 * Les gestes ouverts à chaque rôle : ceux que sa phrase nomme, et `enroll`, ouvert à tout compte.
 	 */
 	const OPENED = [
-		'admin' => ['invite', 'remove', 'profile', 'directoryPeople', 'directoryProducers', 'memberPage', 'duplicate', 'planCopy', 'createCourse', 'createDate', 'manageEnrollment', 'runDates', 'runOtherDates', 'share', 'enroll'],
-		'advisor' => ['directoryPeople', 'directoryProducers', 'memberPage', 'duplicate', 'planCopy', 'createCourse', 'createDate', 'manageEnrollment', 'runDates', 'runOtherDates', 'share', 'enroll'],
+		'admin' => ['invite', 'remove', 'profile', 'directoryPeople', 'directoryProducers', 'memberPage', 'planCopy', 'createCourse', 'createDate', 'manageEnrollment', 'runDates', 'runOtherDates', 'share', 'enroll'],
+		'advisor' => ['directoryPeople', 'directoryProducers', 'memberPage', 'planCopy', 'createCourse', 'createDate', 'manageEnrollment', 'runDates', 'runOtherDates', 'share', 'enroll'],
 		'supervisor' => ['runDates', 'share', 'proposed', 'enroll'],
 		'member' => ['share', 'proposed', 'enroll'],
 	];
@@ -146,7 +147,6 @@ class RoleNetworkPurposeTest extends LearningDateFixtureTest {
 			'directoryPeople' => fn(\structure\Structure $eStructure) => new \network\Person(['community' => $eStructure])->canWrite(),
 			'directoryProducers' => fn(\structure\Structure $eStructure) => new \network\Producer(['community' => $eStructure])->canWrite(),
 			'memberPage' => fn(\structure\Structure $eStructure) => new \structure\Member(['structure' => $eStructure])->canShow(),
-			'duplicate' => fn(\structure\Structure $eStructure) => $eStructure->canDuplicate(),
 			'planCopy' => fn(\structure\Structure $eStructure) => $eStructure->getMember()['role']['productionExport'],
 			'createCourse' => fn(\structure\Structure $eStructure) => CourseLib::getCreateElement($eStructure, Course::REMOTE)->canCreate(),
 			'createDate' => fn() => new Date(['course' => $this->getCourse($eCourse['id'])])->canCreate(),

@@ -874,7 +874,7 @@ class VolunteerTest extends DistributionFixtureTest {
 		// la version courante, là où la vue figée du cas ne distinguerait pas une orpheline d'une ligne
 		// effacée, ne voyant ni l'une ni l'autre. Une autre connexion ne le dirait pas non plus, la
 		// suppression du produit n'étant pas validée.
-		$this->assertTrue(Volunteer::model()->select(['id'])->whereDuty($eDuty)->getForUpdate()->empty(), 'et l\'inscription née pendant l\'attente part avec lui, sans rester orpheline');
+		$this->assertTrue($this->lockAsCaller(fn() => Volunteer::model()->select(['id'])->whereDuty($eDuty)->getForUpdate())->empty(), 'et l\'inscription née pendant l\'attente part avec lui, sans rester orpheline');
 
 	}
 

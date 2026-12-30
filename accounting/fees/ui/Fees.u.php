@@ -87,7 +87,7 @@ class FeesUi {
 			$h .= '<div class="util-empty">';
 				$h .= '<p>'.s("Aucun bénéficiaire ne dépasse {threshold} en {year}.", ['threshold' => $threshold, 'year' => $year]).'</p>';
 				if($report['checkCount'] > 0) {
-					$h .= '<p>'.s("Le contrôle montre des écritures qui peuvent changer ce relevé.").' <a href="'.self::url($eStructure, $year, 'check').'">'.s("Voir le contrôle").'</a></p>';
+					$h .= '<p>'.s("Des écritures signalées au contrôle peuvent modifier ce relevé.").' <a href="'.self::url($eStructure, $year, 'check').'">'.s("Voir le contrôle").'</a></p>';
 				}
 			$h .= '</div>';
 
@@ -97,15 +97,15 @@ class FeesUi {
 
 		if($retained !== [] or $below !== []) {
 
-			$h .= '<table class="tr-bordered tr-hover util-table-stack util-list-cards fees-beneficiaries">';
+			$h .= '<table class="tr-hover util-table-stack util-table-stack-headed util-list-cards fees-beneficiaries">';
 
 				$h .= '<thead>';
 					$h .= '<tr>';
-						$h .= '<th>'.s("Bénéficiaire").'</th>';
-						$h .= '<th>'.s("Nature des sommes").'</th>';
+						$h .= '<th class="util-table-stack-headed-subject">'.s("Bénéficiaire").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("Nature des sommes").'</th>';
 						$h .= '<th class="text-end hide-sm-down">'.s("Écritures").'</th>';
 						$h .= '<th class="text-end">'.s("Montant TTC (€)").'</th>';
-						$h .= '<th>'.s("État").'</th>';
+						$h .= '<th class="util-table-stack-table-only">'.s("État").'</th>';
 					$h .= '</tr>';
 				$h .= '</thead>';
 
@@ -177,16 +177,17 @@ class FeesUi {
 		$h = '<tr>';
 			$h .= '<td class="util-list-subject">';
 				$h .= '<a class="tbody-group-toggle" '.attr('onclick', 'this.closest("tbody").classList.toggle("tbody-group-open")').'>';
-					$h .= encode($eThirdParty['name']);
+					$h .= encode($eThirdParty->getExactName());
 					$h .= \main\DesignUi::getFoldChevron();
 				$h .= '</a>';
+				$h .= $this->getHomonymIdentifier($eThirdParty);
 				if($eThirdParty['type'] !== NULL) {
 					$h .= '<div class="util-annotation">'.\thirdParty\ThirdPartyUi::p('type')->values[$eThirdParty['type']].'</div>';
 				}
 			$h .= '</td>';
 			$h .= '<td>'.($groupNatures === [] ? '<span class="color-muted">'.s("À choisir").'</span>' : implode(', ', $groupNatures)).'</td>';
 			$h .= '<td class="text-end hide-sm-down">'.count($beneficiary['operations']).'</td>';
-			$h .= '<td class="text-end t-highlight" data-label="'.s("Montant TTC (€)").'">'.\util\TextUi::number($beneficiary['declaredTotal'], 2).'</td>';
+			$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">'.\util\TextUi::number($beneficiary['declaredTotal'], 2).'</td>';
 			$h .= '<td>'.$this->getBeneficiaryBadge($beneficiary).'</td>';
 		$h .= '</tr>';
 
@@ -223,7 +224,7 @@ class FeesUi {
 		if(array_any($beneficiary['operations'], fn(array $operation) => $operation['fromOpening'])) {
 			$h .= '<tr>';
 				$h .= '<td colspan="5">';
-					$h .= \main\DesignUi::getCallout('info', s("Les écritures marquées « Réglée par un à-nouveau » sont comptées pour la part du règlement que l'à-nouveau leur attribue : il est imputé sur les factures les plus anciennes du bénéficiaire, et un avoir non lettré éteint d'abord les dettes de sa nature datées du même jour. Si le règlement portait sur une autre facture, déclarez un autre montant."), 'mb-0');
+					$h .= \main\DesignUi::getCallout('info', s("Le règlement d'un à-nouveau est imputé sur les factures les plus anciennes du bénéficiaire. S'il portait sur une autre facture, déclarez un autre montant."), 'mb-0');
 				$h .= '</td>';
 			$h .= '</tr>';
 		}
@@ -234,6 +235,22 @@ class FeesUi {
 
 
 		return $h;
+
+	}
+
+	/** Le relevé donne le nom sans l'identifiant ajouté au tiers d'un homonyme : l'identifiant est dessous. */
+	private function getHomonymIdentifier(\thirdParty\ThirdParty $eThirdParty): string {
+
+		$identifier = $eThirdParty->getNameIdentifier();
+
+		if($identifier === NULL) {
+			return '';
+		}
+
+		// Un numéro de TVA commence par les deux lettres de son pays
+		return '<div class="util-annotation">'.(ctype_digit($identifier)
+			? s("SIREN {value}", encode($identifier))
+			: s("Numéro de TVA {value}", encode($identifier))).'</div>';
 
 	}
 
@@ -417,10 +434,11 @@ class FeesUi {
 		$h .= '<tbody class="tbody-group-sub">';
 			foreach($below as $beneficiary) {
 				$h .= '<tr>';
-					$h .= '<td>'.encode($beneficiary['eThirdParty']['name']).'</td>';
-					$h .= '<td>'.implode(', ', array_map(fn(string $group) => $group === Amount::UNPROPOSED ? s("À choisir") : AmountUi::p('nature')->values[$group], array_keys($beneficiary['groups']))).'</td>';
-					$h .= '<td class="text-end hide-sm-down">'.count($beneficiary['operations']).'</td>';
-					$h .= '<td class="text-end">'.\util\TextUi::number($beneficiary['total'], 2).'</td>';
+					$h .= '<td class="util-list-subject">'.encode($beneficiary['eThirdParty']->getExactName()).$this->getHomonymIdentifier($beneficiary['eThirdParty']).'</td>';
+					$h .= '<td class="util-table-stack-dot">'.implode(', ', array_map(fn(string $group) => $group === Amount::UNPROPOSED ? s("À choisir") : AmountUi::p('nature')->values[$group], array_keys($beneficiary['groups']))).'</td>';
+					$operationsCount = count($beneficiary['operations']);
+					$h .= '<td class="text-end">'.$operationsCount.'<span class="util-table-stack-card-only"> '.p("écriture", "écritures", $operationsCount).'</span></td>';
+					$h .= '<td class="text-end util-table-stack-action util-table-stack-action-text">'.\util\TextUi::number($beneficiary['total'], 2).'</td>';
 					$h .= '<td></td>';
 				$h .= '</tr>';
 			}
@@ -463,12 +481,13 @@ class FeesUi {
 	private function getSnapshotTable(array $beneficiaries): string {
 
 		$natures = AmountUi::p('nature')->values;
+		$legalNames = array_count_values(array_column($beneficiaries, 'legalName'));
 
-		$h = '<table class="tr-even util-table-stack util-list-cards">';
+		$h = '<table class="util-table-stack util-table-stack-headed util-list-cards">';
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th>'.s("Bénéficiaire").'</th>';
-					$h .= '<th>'.s("Nature des sommes").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Bénéficiaire").'</th>';
+					$h .= '<th class="util-table-stack-table-only">'.s("Nature des sommes").'</th>';
 					$h .= '<th class="text-end">'.s("Montant TTC (€)").'</th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
@@ -486,13 +505,21 @@ class FeesUi {
 							$h .= '<td class="util-list-subject">';
 								if($first) {
 									$h .= encode($name);
+									// Un étranger n'a pas de SIRET, et le relevé déposé ne garde pas son numéro de TVA : sa commune le distingue
+									if($name === $beneficiary['legalName'] and $legalNames[$name] > 1) {
+										if($beneficiary['siret'] !== NULL) {
+											$h .= '<div class="util-annotation">'.s("SIRET {value}", encode($beneficiary['siret'])).'</div>';
+										} else if($beneficiary['city'] !== NULL) {
+											$h .= '<div class="util-annotation">'.encode($beneficiary['city']).'</div>';
+										}
+									}
 									if($beneficiary['dsn']) {
 										$h .= '<div class="util-annotation">'.s("Déjà déclaré en DSN").'</div>';
 									}
 								}
 							$h .= '</td>';
 							$h .= '<td>'.$natures[$nature].'</td>';
-							$h .= '<td class="text-end t-highlight" data-label="'.s("Montant TTC (€)").'">';
+							$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">';
 								$h .= \util\TextUi::number($amount['declared'], 2);
 								// Un montant corrigé à la main reste lisible comme tel dans le relevé déposé
 								if(round($amount['declared'], 2) !== round($amount['computed'], 2)) {
@@ -607,7 +634,7 @@ class FeesUi {
 				($canWrite and $isDraft) ? $this->getChooseNature($eStructure, $year, $beneficiary['eThirdParty']) : ''
 			);
 		}
-		$groups[] = [s("Nature à choisir"), $rows, s("Ces comptes ne disent pas la nature des sommes versées. Choisissez-la pour enregistrer la déclaration."), ''];
+		$groups[] = [s("Nature à choisir"), $rows, s("La nature des sommes versées sur ces comptes n'est pas connue. Choisissez-la pour enregistrer la déclaration."), ''];
 
 		$hasAction = array_any($groups, fn(array $group) => $group[1] !== []);
 
@@ -677,12 +704,12 @@ class FeesUi {
 			$h .= '<div class="util-empty">'.s("Rien à corriger.").'</div>';
 		}
 
-		$h .= '<table class="tr-even tr-hover util-table-stack util-list-cards">';
+		$h .= '<table class="tr-hover util-table-stack util-table-stack-headed util-list-cards">';
 			$h .= '<thead>';
 				$h .= '<tr>';
-					$h .= '<th>'.s("Écriture ou bénéficiaire").'</th>';
+					$h .= '<th class="util-table-stack-headed-subject">'.s("Écriture ou bénéficiaire").'</th>';
 					$h .= '<th class="text-end">'.s("Montant TTC (€)").'</th>';
-					$h .= '<th></th>';
+					$h .= '<th class="util-table-stack-table-only"></th>';
 				$h .= '</tr>';
 			$h .= '</thead>';
 
@@ -722,8 +749,8 @@ class FeesUi {
 
 		$h = '<tr>';
 			$h .= '<td class="util-list-subject">'.$label.($annotation === '' ? '' : '<div class="util-annotation">'.$annotation.'</div>').'</td>';
-			$h .= '<td class="text-end t-highlight" data-label="'.s("Montant TTC (€)").'">'.\util\TextUi::number($amount, 2).'</td>';
-			$h .= '<td class="text-center td-min-content util-table-stack-action">'.$action.'</td>';
+			$h .= '<td class="text-end t-highlight util-table-stack-action util-table-stack-action-text">'.\util\TextUi::number($amount, 2).'</td>';
+			$h .= '<td class="text-center td-min-content util-table-stack-below">'.$action.'</td>';
 		$h .= '</tr>';
 
 		return $h;
@@ -746,7 +773,7 @@ class FeesUi {
 	public function getHistory(\Collection $cHistory, array $totals): string {
 
 		if($cHistory->empty()) {
-			return '<div class="util-empty">'.s("Cette déclaration n'a encore été ni déclarée ni rouverte.").'</div>';
+			return '<div class="util-empty">'.s("Cette déclaration n'a pas encore été déposée.").'</div>';
 		}
 
 		$h = '<table class="tr-even util-table-stack util-list-cards">';

@@ -10,11 +10,12 @@ require_once __DIR__.'/../../../base/structure/test/AttackBenchFixture.php';
  * (`staff.p.php`) et celui du réseau (`supervisor.p.php`), tranche 2 ; ses dates (`date.p.php`), leurs feuilles signées
  * (`dateSheet.p.php`) et ses avis (`review.p.php`), tranche 3 ; son contenu, modules, leçons, pièces jointes, questions
  * du quiz et questions d'inscription, tranche 4 ; les gestes de l'apprenant, le suivi d'une formation et les réglages des
- * formations d'un réseau, tranche 5 ; les certificats d'une date et les réponses au questionnaire, tranche 6.
+ * formations d'un réseau, tranche 5 ; les certificats d'une date et les réponses au questionnaire, tranche 6 ; la fiche
+ * d'un diagnostic de positionnement, l'onglet des diagnostics d'un réseau et le rattachement d'un autre diagnostic.
  *
  * Une formation appartient à son réseau et non à une ferme : A est ici le réseau G3 du décor, dont l'administrateur de
  * F1 devient administrateur le temps de la transaction, et qui s'ouvre aux formations. B, l'administrateur de F2, reste un
- * simple membre de G3 et devient conseiller de G4 : il tient un rôle de formation, dans un autre réseau. La structure
+ * simple membre de G3 et conseiller de G4 dans le décor : il tient un rôle de formation, dans un autre réseau. La structure
  * postée ne sert à aucune de ces pages, qui lisent tout de l'élément.
  *
  * Une inscription appartient aussi à une personne : les gestes de la personne se jouent sur une ligne du témoin, ceux
@@ -37,7 +38,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 	const PAGES = ['main/learning/page'];
 
-	const MODULES = [Attachment::class, Chapter::class, Course::class, Date::class, DateEnrollment::class, DateSheet::class, Enrollment::class, EnrollmentQuestion::class, Lesson::class, Level::class, Question::class, Review::class, Staff::class, Subtheme::class, Supervisor::class, Theme::class];
+	const MODULES = [Attachment::class, Chapter::class, Course::class, Date::class, DateEnrollment::class, DateSheet::class, Diagnostic::class, Enrollment::class, EnrollmentQuestion::class, Lesson::class, Level::class, Question::class, Review::class, Staff::class, Subtheme::class, Supervisor::class, Theme::class];
 
 	const UNCOVERED = [];
 
@@ -51,6 +52,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 		'learning/dateEnrollment:doLevel' => 'dateEnrollmentLevel',
 		'learning/dateEnrollment:doGiveSeat' => 'dateEnrollmentWaiting',
 		'learning/dateEnrollment:doAttend' => 'dateEnrollmentPast',
+		'learning/dateEnrollment:doAttendAll' => 'datePast',
 		'learning/dateEnrollment:doUnattend' => 'dateEnrollmentAttended',
 		'learning/dateEnrollment:/@module/learning/DateEnrollment/quick' => 'dateEnrollmentAttended',
 		'learning/dateEnrollment:/@module/learning/DateEnrollment/doQuick' => 'dateEnrollmentAttended',
@@ -62,6 +64,14 @@ class AttackBenchTest extends \dev\TransactionTest {
 		'learning/dateEnrollment:updatePrice' => 'dateEnrollmentTrainee',
 		'learning/dateEnrollment:doUpdatePrice' => 'dateEnrollmentTrainee',
 		'learning/dateEnrollment:doMailPayment' => 'dateEnrollmentDue',
+		'learning/dateEnrollment:doAttachDiagnostic' => 'dateEnrollmentDiagnostic',
+		'learning/dateSignature:qr' => 'dateSigning',
+		'learning/dateSignature:doSendLinks' => 'dateSigning',
+		'learning/dateSignature:close' => 'dateSigningStarted',
+		'learning/dateSignature:doClose' => 'dateSigningStarted',
+		'learning/dateSignature:doSendLink' => 'dateEnrollmentSigning',
+		'learning/dateSignature:device' => 'dateEnrollmentSigning',
+		'learning/dateSignature:doDevice' => 'dateEnrollmentSigning',
 		'learning/enrollment:doCancel' => 'enrollmentOwn',
 		'learning/course:updateOffer' => 'courseOnline',
 		'learning/course:doUpdateOffer' => 'courseOnline',
@@ -136,8 +146,12 @@ class AttackBenchTest extends \dev\TransactionTest {
 		'learning/date:/@module/learning/Date/doQuick' => ['minutes' => 7],
 		'learning/dateEnrollment:doMovePreview' => ['date' => 'dateOther'],
 		'learning/dateEnrollment:doMove' => ['date' => 'dateOther'],
+		// Un autre diagnostic de la personne de la ligne pour le réseau
+		'learning/dateEnrollment:doAttachDiagnostic' => ['diagnostic' => 'diagnosticOther'],
 		'learning/dateEnrollment:/@module/learning/DateEnrollment/quick' => ['attendedMinutes' => 90],
 		'learning/dateEnrollment:/@module/learning/DateEnrollment/doQuick' => ['attendedMinutes' => 90],
+		'learning/dateSignature:device' => ['slot' => 'slotStarted'],
+		'learning/dateSignature:doDevice' => ['slot' => 'slotStarted', 'reason' => 'Téléphone du banc sans batterie'],
 		'learning/admin/catalog:doRefuse' => ['catalogReason' => 'Motif du banc'],
 		'learning/admin/catalog:doRemove' => ['catalogReason' => 'Motif du banc'],
 		'learning/admin/review:doHide' => ['hideReason' => 'Motif du banc'],
@@ -194,6 +208,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 	const ATTACK_A_ONLY = [];
 
 	const EXCEPTIONS = [
+		'learning/help:/aide/{section}' => 'ne désigne aucun élément : une section de l\'aide publiée, par une clé de LearningSetting::$helpSections, la même pour tous (CourseLib::getHelpSection())',
 		'learning/public:/reseau/{fqn}/formations' => 'ne désigne aucun élément : les formations publiques du réseau ouvert par le fqn de son adresse (CourseLib::getDatedByCommunity(), getPublicOnlineByCommunity()), et le dernier diagnostic du seul compte connecté (DiagnosticLib::getLastByUser())',
 		'learning/public:/reseau/{fqn}/faq' => 'ne désigne aucun élément : les questions publiées du réseau ouvert par le fqn de son adresse (FaqLib::getPublishedByCommunity())',
 		'learning/public:/reseau/embed-learning.js' => 'ne désigne aucun élément : le script désigne le réseau par GET(\'id\'), ne rend que l\'adresse publique de sa liste, et borne target par toFqn()',
@@ -217,6 +232,8 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 	private ?int $structureZoomInitial;
 
+	private array $structuresSigningInitial;
+
 	// La leçon de la dernière formation suivie fabriquée, que la case du suivi désigne avec la formation.
 	private Lesson $eLessonTracked;
 
@@ -231,6 +248,9 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 	// La date de la dernière ligne fabriquée, dont le déplacement poste une voisine de la même formation.
 	private Date $eDateLast;
+
+	// Un autre diagnostic de la personne de la dernière ligne qui garde un diagnostic, que le rattachement poste.
+	private Diagnostic $eDiagnosticOther;
 
 	// Le réseau et le compte des lignes et des modules qu'une route lit par son adresse : ceux de A, ou ceux de B
 	// (`setOwnElement()`).
@@ -295,6 +315,11 @@ class AttackBenchTest extends \dev\TransactionTest {
 			'learning/public:/reseau/{fqn}/inscription/{token}/questionnaire/:doSurvey' => ['enrollmentTokenSurvey', 'token', 'fqn'],
 			'learning/public:/reseau/{fqn}/formations/{date}/:doCancel' => ['enrollmentToken', NULL, 'fqn'],
 			'learning/public:/reseau/{fqn}/formations/{date}/:doCreate' => ['datePublic', 'date', 'fqn'],
+			'learning/public:/reseau/{fqn}/formations/{date}/:doLevel' => ['datePublic', 'date', 'fqn'],
+			'learning/public:/reseau/{fqn}/emargement/{token}' => ['enrollmentSigning', 'token', 'fqn'],
+			'learning/public:/reseau/{fqn}/emargement/{token}/:doSign' => ['enrollmentSigning', 'token', 'fqn'],
+			'learning/public:/reseau/{fqn}/formations/{date}/emargement' => ['dateSigningPublic', 'date', 'fqn'],
+			'learning/public:/reseau/{fqn}/formations/{date}/emargement/:doIdentify' => ['dateSigningPublic', 'date', 'fqn'],
 			'learning/lesson:/formation/module/{token}' => ['chapterLinked', 'token', NULL],
 			'learning/lesson:/formation/module/{token}/lecon/{id}' => ['lessonLinked', 'token', NULL],
 			'learning/attachment:/formation/module/{token}/fichier/{id}' => ['attachmentLinked', 'token', NULL],
@@ -307,6 +332,11 @@ class AttackBenchTest extends \dev\TransactionTest {
 		if($eElement instanceof DateEnrollment) {
 
 			$community = CourseLib::getById($eElement['date']['course']['id'])['community']['id'];
+
+			// La page d'émargement s'ouvre par le jeton de signature, que le passage en électronique tire
+			if(str_contains($key, '/emargement/{token}')) {
+				return ['fqn' => $community, 'token' => $eElement['signingToken']];
+			}
 
 			return str_contains($key, '{token}')
 				? ['fqn' => $community, 'token' => $eElement['token']]
@@ -355,7 +385,13 @@ class AttackBenchTest extends \dev\TransactionTest {
 	 */
 	protected function detachElement(string $key, \Element $eElement): \user\User {
 
-		if(($eElement instanceof DateEnrollment) === FALSE or str_contains($key, '{token}') === FALSE) {
+		// La page d'émargement ne pèse aucun compte : la personne signe sur un téléphone, connectée ou non, et
+		// le jeton de signature est tout son droit
+		if(
+			($eElement instanceof DateEnrollment) === FALSE or
+			str_contains($key, '{token}') === FALSE or
+			str_contains($key, '/emargement/')
+		) {
 			return new \user\User();
 		}
 
@@ -399,7 +435,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 	/**
 	 * Les recherches de l'aide et du sommaire des tutoriels, ouvertes à tout visiteur : elles ne lisent que le texte
-	 * tapé, dans les leçons publiées du réseau des tutoriels.
+	 * tapé, et la section de l'aide où chercher, dans les leçons publiées du réseau des tutoriels.
 	 */
 	protected static function getTokenRoutes(): array {
 
@@ -441,6 +477,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 			'learning/dateEnrollment:/formation/date/{id}' => ['date', 'id'],
 			'learning/dateEnrollment:/formation/date/{id}/inscrits' => ['date', 'id'],
 			'learning/dateEnrollment:/formation/date/{id}/emargement' => ['dateConfirmed', 'id'],
+			'learning/dateEnrollment:/formation/date/{id}/journal' => ['dateSigningClosed', 'id'],
 			'learning/dateEnrollment:export' => ['date', 'id'],
 			'learning/course:/formation/{id}' => [Course::class, 'id'],
 			'learning/course:/formation/{id}/attestation' => ['courseDone', 'id'],
@@ -463,6 +500,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 			'learning/community:updateEnrollment' => ['network', 'id'],
 			'learning/community:/groupe/{id}/formations/integrer' => ['network', 'id'],
 			'learning/community:/groupe/{id}/formations/inscriptions' => ['network', 'id'],
+			'learning/community:/groupe/{id}/formations/diagnostics' => ['networkDiagnostic', 'id'],
 			'learning/community:/groupe/{id}/formations' => ['network', 'id'],
 			'learning/community:/groupe/{id}/formations/dates' => ['network', 'id'],
 			'learning/progress:/formation/{id}/suivi' => ['courseTracked', 'id'],
@@ -547,6 +585,11 @@ class AttackBenchTest extends \dev\TransactionTest {
 		$this->structureZoomInitial = LearningSetting::$structureZoom;
 		LearningSetting::$structureZoom = \structure\FixtureLib::G3;
 
+		// L'émargement électronique s'ouvre aux réseaux de A et de B le temps de la méthode, sans quoi le témoin serait
+		// refusé par le réseau de sa date (`Date::acceptSigning()`) et non par son droit
+		$this->structuresSigningInitial = LearningSetting::$structuresSigning;
+		LearningSetting::$structuresSigning = [\structure\FixtureLib::G3, \structure\FixtureLib::G4];
+
 	}
 
 	public function tearDown(): void {
@@ -557,6 +600,7 @@ class AttackBenchTest extends \dev\TransactionTest {
 		LearningSetting::$courseAccounting = $this->tutorialInitial[1];
 		LearningSetting::$courseArticles = $this->tutorialInitial[2];
 		LearningSetting::$structureZoom = $this->structureZoomInitial;
+		LearningSetting::$structuresSigning = $this->structuresSigningInitial;
 
 		\main\PdfLib::setBlank(FALSE);
 
@@ -628,6 +672,10 @@ class AttackBenchTest extends \dev\TransactionTest {
 		$this->attackModule(Enrollment::class);
 	}
 
+	public function testDiagnostic(): void {
+		$this->attackModule(Diagnostic::class);
+	}
+
 	public function testTheme(): void {
 
 		if(self::isAdminRemovedByExport() === FALSE) {
@@ -668,9 +716,14 @@ class AttackBenchTest extends \dev\TransactionTest {
 	/**
 	 * La page publique répond à un réseau ou à un jeton qu'elle ne trouve pas dans son adresse par la page introuvable,
 	 * une vue en 404 (`learningPublicNotFound()`), et à la ligne d'un autre compte par la vue qui demande de se connecter
-	 * (`:accountRequired`), et non par un refus du cadriciel.
+	 * (`:accountRequired`), et non par un refus du cadriciel. L'envoi d'une inscription répond par une même phrase à une
+	 * formation ou à une date absente, d'un autre réseau ou non publiée, sans dire laquelle : elle se lit comme un refus.
 	 */
 	protected function isRefusedResponse(\Throwable $thrown): bool {
+
+		if($thrown instanceof \FailAction) {
+			return $thrown->getFailWatch()->has('Course::unpublished');
+		}
 
 		return (
 			$thrown instanceof \ViewAction and
@@ -689,6 +742,10 @@ class AttackBenchTest extends \dev\TransactionTest {
 			return $this->fabricate('dateOther')['id'];
 		}
 
+		if($value === 'diagnosticOther') {
+			return $this->eDiagnosticOther['id'];
+		}
+
 		// La leçon et le stagiaire suivis de la formation que la route désigne
 		if($value === 'lessonTracked') {
 			return $this->eLessonTracked['id'];
@@ -696,6 +753,11 @@ class AttackBenchTest extends \dev\TransactionTest {
 
 		if($value === 'userTracked') {
 			return $this->getTrainee()['id'];
+		}
+
+		// La demi-journée commencée d'une date d'émargement du banc, sa séance portée à la veille
+		if($value === 'slotStarted') {
+			return DateSignature::getSlotKey(date('Y-m-d', \Clock::shift('-1 day')), DateSignature::MORNING);
 		}
 
 		// La cible d'une fusion, ou la thématique d'une sous-thématique neuve
@@ -746,6 +808,9 @@ class AttackBenchTest extends \dev\TransactionTest {
 			Staff::class => $this->createStaff($this->createCourse(Course::ONSITE)),
 			Supervisor::class => $this->createSupervisor(),
 			'network' => \structure\StructureLib::getById(\structure\FixtureLib::G3),
+			'networkDiagnostic' => $this->createNetworkDiagnostic(),
+			Diagnostic::class => $this->createDiagnostic($this->getTrainee(), self::ANSWERS_LEVEL_1),
+			'dateEnrollmentDiagnostic' => $this->createDateEnrollmentDiagnostic(),
 			'courseDone' => $this->createCourseDone(),
 			'courseProposed' => $this->createCourse(Course::ONSITE, values: ['catalog' => Course::PROPOSED]),
 			'courseAccepted' => $this->createCourse(Course::ONSITE, values: ['catalog' => Course::ACCEPTED]),
@@ -791,6 +856,12 @@ class AttackBenchTest extends \dev\TransactionTest {
 			'enrollmentTokenReviewed' => $this->createEnrollmentTokenReviewed(),
 			'enrollmentTokenSurvey' => $this->createEnrollmentTokenSurvey(),
 			'datePublic' => $this->createDate($this->createCourse(Course::ONSITE, community: $this->addressOwner[0])),
+			'dateSigning' => $this->createDateEnrollmentSigning($this->getTrainee())['date'],
+			'dateSigningStarted' => $this->createDateEnrollmentSigning($this->getTrainee(), started: TRUE)['date'],
+			'dateSigningClosed' => $this->createDateSigningClosed(),
+			'dateEnrollmentSigning' => $this->createDateEnrollmentSigning($this->getTrainee(), started: TRUE),
+			'enrollmentSigning' => $this->createDateEnrollmentSigning($this->addressOwner[1], started: TRUE, community: $this->addressOwner[0]),
+			'dateSigningPublic' => $this->createDateEnrollmentSigning($this->addressOwner[1], started: TRUE, community: $this->addressOwner[0])['date'],
 			'chapterLinked' => ChapterLib::getById($this->createLessonLinked()['chapter']['id']),
 			'lessonLinked' => $this->createLessonLinked(),
 			'attachmentLinked' => $this->createAttachment($this->createLessonLinked()),
@@ -804,8 +875,9 @@ class AttackBenchTest extends \dev\TransactionTest {
 	/**
 	 * L'administrateur de F1 devient administrateur de G3, ouvert aux formations : il écrit les formations et gère le
 	 * réseau, seul droit qui crée une réunion Zoom ou envoie le questionnaire d'une date. L'administrateur de F2, simple
-	 * membre de G3, devient conseiller de G4, ouvert de même. En direct sur l'adhésion, sans `build()` : un rôle change
-	 * par le panneau des membres du groupe, que le banc n'éprouve pas, et le `tearDown()` l'annule avec la transaction.
+	 * membre de G3, devient conseiller de G4, dont le décor le fait membre, ouvert de même. En direct sur l'adhésion,
+	 * sans `build()` : un rôle change par le panneau des membres du groupe, que le banc n'éprouve pas, et le
+	 * `tearDown()` l'annule avec la transaction.
 	 */
 	private function setUpNetworks(): void {
 
@@ -830,12 +902,10 @@ class AttackBenchTest extends \dev\TransactionTest {
 		$eFeature['hasCommunityLearning'] = TRUE;
 		\structure\FeatureLib::update($eFeature, ['hasCommunityLearning']);
 
-		\structure\MemberLib::create(new \structure\Member([
-			'user' => $this->eUserAttacker,
-			'structure' => $eStructureOther,
-			'role' => \structure\RoleLib::getOne($eStructureOther, 'advisor'),
-			'status' => \structure\Member::IN
-		]));
+		// B est membre de G4 dans le décor, par où il lit F1 : le banc le veut conseiller, quel que soit le rôle du décor
+		$eMember = \structure\MemberLib::getByUserAndStructure($this->eUserAttacker, $eStructureOther);
+		$eMember['role'] = \structure\RoleLib::getOne($eStructureOther, 'advisor');
+		\structure\MemberLib::update($eMember, ['role']);
 
 		// Le témoin administre le groupe de formation G2, seul à recalculer l'aperçu d'une annonce, et encadre dans le
 		// réseau des tutoriels G7, seul rôle où l'on rejoint les encadrants
@@ -1377,6 +1447,68 @@ class AttackBenchTest extends \dev\TransactionTest {
 		return \user\UserLib::getByEmail(self::TRAINEE);
 	}
 
+	/** Les réponses d'un niveau 1, et celles d'un résultat à discuter, que le diagnostic refait donne. */
+	private const ANSWERS_LEVEL_1 = ['Q1a' => 4, 'Q1b' => 1, 'Q1c' => 2, 'Q3' => 1, 'Q4' => [2], 'TB' => 1, 'Q7' => [1, 0, 1, 1, 1], 'VM' => 1, 'V2' => 0, 'TB2' => 1, 'Q5' => [0, 2]];
+	private const ANSWERS_CONCERTATION = ['Q1a' => 1, 'Q1b' => 2, 'Q1c' => 5, 'Q3' => 2, 'Q4' => [2, 3, 4], 'TB' => 1, 'Q7' => [2, 2, 2, 2, 2], 'VM' => 1, 'V2' => 2, 'TB2' => 1, 'QA' => [0, 0, 1, 0, 1, 0], 'V7' => 0, 'Q5' => [1, 2]];
+
+	/** Un diagnostic du compte pour G3, par le chemin de la dernière étape de la page publique. */
+	private function createDiagnostic(\user\User $eUser, array $answers): Diagnostic {
+
+		$eDiagnostic = new Diagnostic([
+			'community' => \structure\StructureLib::getById(\structure\FixtureLib::G3),
+			'user' => $eUser,
+			'step' => 'Q5',
+		]);
+
+		$fw = new \FailWatch();
+
+		$eDiagnostic->build(['answers'], ['answers' => $answers]);
+
+		$fw->validate(onKo: fn(\FailWatch $fw) => throw new \LogicException('le diagnostic du banc est refusé : '.json_encode($fw->get())));
+
+		DiagnosticLib::create($eDiagnostic);
+
+		return DiagnosticLib::getById($eDiagnostic['id']);
+
+	}
+
+	/**
+	 * G3 propose le diagnostic par une formation publiée de chaque niveau, posées une fois dans la méthode : une
+	 * seconde formation au même niveau le lui retirerait (`DiagnosticLib::getCoursesByCommunity()`).
+	 */
+	private function createNetworkDiagnostic(): \structure\Structure {
+
+		$eStructureNetwork = \structure\StructureLib::getById(\structure\FixtureLib::G3);
+
+		if(DiagnosticLib::getCoursesByCommunity($eStructureNetwork)->empty()) {
+			// Le niveau se pose en base, comme le fait le fichier de `migration/` : aucun écran ne l'écrit
+			$this->createCourse(Course::ONSITE, values: ['diagnostic' => Course::LEVEL_1]);
+			$this->createCourse(Course::ONSITE, values: ['diagnostic' => Course::LEVEL_2]);
+		}
+
+		return $eStructureNetwork;
+
+	}
+
+	/**
+	 * La ligne du tiers sur une formation du diagnostic, qui garde son premier diagnostic, puis le diagnostic qu'il a
+	 * refait ensuite, que l'équipe rattache.
+	 */
+	private function createDateEnrollmentDiagnostic(): DateEnrollment {
+
+		$eDateEnrollment = $this->createDateEnrollment($this->getTrainee(), DateEnrollment::REQUESTED);
+
+		// En direct : le niveau de la formation se pose en base, et le diagnostic part avec l'inscription de la page
+		// publique, que le banc n'éprouve pas ici
+		Course::model()->update($eDateEnrollment['date']['course'], ['diagnostic' => Course::LEVEL_1]);
+		DateEnrollment::model()->update($eDateEnrollment, ['diagnostic' => $this->createDiagnostic($this->getTrainee(), self::ANSWERS_LEVEL_1)]);
+
+		$this->eDiagnosticOther = $this->createDiagnostic($this->getTrainee(), self::ANSWERS_CONCERTATION);
+
+		return DateEnrollmentLib::getById($eDateEnrollment['id'], DateEnrollment::getSelection());
+
+	}
+
 	/**
 	 * Une formation privée de G3, écrite par le chemin de l'écran au nom du témoin. Une formation datée se publie : seule
 	 * la date d'une formation publiée prend des inscriptions (`DateEnrollment::acceptOpen()`), et B doit y être refusé par
@@ -1625,6 +1757,78 @@ class AttackBenchTest extends \dev\TransactionTest {
 		Lesson::model()->update($eLesson, ['written' => TRUE]);
 
 		return LessonLib::getById($eLesson['id']);
+
+	}
+
+	/**
+	 * Une ligne confirmée de `$eUser` sur une date passée en émargement électronique par le Lib, comme le bouton
+	 * « Changer » de la date, au nom du témoin. `$started` porte la séance à la veille : ses demi-journées sont
+	 * commencées, ce que la clôture et la signature sur l'appareil de l'encadrement attendent.
+	 */
+	private function createDateEnrollmentSigning(\user\User $eUser, bool $started = FALSE, int $community = \structure\FixtureLib::G3): DateEnrollment {
+
+		$eDateEnrollment = $this->createDateEnrollment($eUser, DateEnrollment::CONFIRMED, community: $community);
+		$eDate = DateLib::getById($eDateEnrollment['date']['id']);
+
+		$eUserOnline = \user\ConnectionLib::getOnline();
+		\user\ConnectionLib::setOnline($this->eUserWitness);
+
+		try {
+
+			$fw = new \FailWatch();
+
+			DateLib::switchSigning($eDate, Date::ELECTRONIC);
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \LogicException('l\'émargement électronique du banc est refusé : '.json_encode($fw->get())));
+
+		} finally {
+			\user\ConnectionLib::setOnline($eUserOnline);
+		}
+
+		if($started) {
+
+			$this->setDatePast($eDate);
+
+			// En direct, comme `setDatePast()` : les demi-journées à émarger se lisent dans les séances
+			DateSequence::model()
+				->whereDate($eDate)
+				->update([
+					'startAt' => date('Y-m-d', \Clock::shift('-1 day')).' 09:00:00',
+					'endAt' => date('Y-m-d', \Clock::shift('-1 day')).' 17:00:00',
+				]);
+
+		}
+
+		$this->eDateLast = DateLib::getById($eDate['id']);
+
+		return DateEnrollmentLib::getById($eDateEnrollment['id'], DateEnrollment::getSelection());
+
+	}
+
+	/** Une date d'émargement du banc, contresignée et close par le Lib au nom du témoin, comme le panneau de clôture. */
+	private function createDateSigningClosed(): Date {
+
+		$eDate = DateLib::getById($this->createDateEnrollmentSigning($this->getTrainee(), started: TRUE)['date']['id']);
+
+		$eUserOnline = \user\ConnectionLib::getOnline();
+		\user\ConnectionLib::setOnline($this->eUserWitness);
+
+		try {
+
+			$fw = new \FailWatch();
+
+			$eDateSignature = new DateSignature();
+			$eDateSignature->build(DateSignatureLib::getPropertiesCreate(), ['strokes' => '10,10 200,120']);
+
+			DateSignatureLib::close($eDate, $eDateSignature);
+
+			$fw->validate(onKo: fn(\FailWatch $fw) => throw new \LogicException('la clôture du banc est refusée : '.json_encode($fw->get())));
+
+		} finally {
+			\user\ConnectionLib::setOnline($eUserOnline);
+		}
+
+		return DateLib::getById($eDate['id']);
 
 	}
 

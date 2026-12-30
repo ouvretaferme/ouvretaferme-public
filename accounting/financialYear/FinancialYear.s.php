@@ -63,6 +63,13 @@ class FinancialYearSetting extends \Settings {
 	const TAX_RETURN_STRUCTURE_BETA = (LIME_ENV === ENV_DEV) ? self::TAX_RETURN_STRUCTURE_BETA_DEV : self::TAX_RETURN_STRUCTURE_BETA_PROD;
 
 	/**
+	 * La liasse ne s'ouvre qu'à un exercice tenu au plan comptable agricole (décision du 17/12/2026), sauf à cette
+	 * structure, qui produit avec le logiciel toutes ses déclarations (`TaxReturnLib::acceptPlan()`).
+	 */
+	#[\ClosedSource]
+	const ?int TAX_RETURN_NON_AGRICULTURAL_STRUCTURE = NULL;
+
+	/**
 	 * La micro-entreprise reçoit le livre-journal des recettes, le registre des achats et la carte de ses seuils,
 	 * sans rien de plus : fermée en production (« non on n'active rien pour le moment », 01/11/2026). Même
 	 * mécanisme que la liasse. En dev, les sept structures déjà en micro-entreprise et F1, que les tests

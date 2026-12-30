@@ -748,10 +748,10 @@ class UserAvatarLib extends UserAvatarCrud {
 	}
 
 	/**
-	 * Le seul lanceur de `image.js`, et la seule lecture du verrou de l'instance pour lui : sur une instance coupée,
-	 * son Chrome ne joint que le domaine du site (`main/main/nodejs/cutoff.js`). `image.js` refuse de se lancer sans
+	 * Le seul lanceur de `image.js`, et la seule lecture du verrou de l'instance pour lui. Son Chrome ne joint que le
+	 * domaine du site, sur toute instance (`main/main/nodejs/cutoff.js`). `image.js` refuse de se lancer sans
 	 * `--cutOff`, pour qu'une commande composée ailleurs échoue au lieu d'ouvrir un Chrome sans filtre. Une instance
-	 * coupée dont le domaine est inconnu ne lance rien, le filtre n'aurait rien à admettre.
+	 * dont le domaine est inconnu ne lance rien, le filtre n'aurait rien à admettre.
 	 *
 	 * `$arguments` porte les arguments de `image.js` par leur nom, sans les tirets. Rend son code de sortie, et ce
 	 * qu'il a écrit dans `$output`.
@@ -764,8 +764,8 @@ class UserAvatarLib extends UserAvatarCrud {
 		$arguments['cutOff'] = \main\MainSetting::isCutOff() ? '1' : '0';
 		$arguments['domain'] = (string)\Lime::getDomain();
 
-		if(\main\MainSetting::isCutOff() and $arguments['domain'] === '') {
-			throw new \Exception('The instance is cut off and its domain is unknown, image.js is not launched');
+		if($arguments['domain'] === '') {
+			throw new \Exception('The domain of the instance is unknown, image.js is not launched');
 		}
 
 		return \main\ChromeLib::run(\main\ChromeLib::IMAGE, $arguments, $output);
@@ -869,21 +869,23 @@ class UserAvatarLib extends UserAvatarCrud {
 
 	/**
 	 * Un avatar qui remplace la photo la rend à `User.vignette` en partant, et le modèle téléversé qu'il montrait quitte
-	 * le disque une fois la transaction validée.
+	 * le disque une fois la transaction validée. La photo mise de côté et la vignette se relisent sous verrou : lues
+	 * avec la page, elles perdaient la photo qu'un autre onglet venait d'enregistrer.
 	 */
 	public static function delete(UserAvatar $e): void {
 
-		$e->expects(['id', 'replacesPhoto', 'photo', 'user' => ['id', 'vignette']]);
+		$e->expects(['id', 'user' => ['id']]);
 
 		UserAvatar::model()->beginTransaction();
 
 			// L'avatar se verrouille avant les envois, dans l'ordre de `UserAvatarUploadLib::create()` et de
 			// `UserAvatarUploadLib::withdraw()`
-			UserAvatar::model()
-				->select('id')
-				->whereId($e)
-				->option('for-update')
-				->get();
+			if(UserAvatar::model()->reloadForUpdate($e, ['replacesPhoto', 'photo']) === FALSE) {
+				UserAvatar::model()->commit();
+				return;
+			}
+
+			User::model()->reloadForUpdate($e['user'], ['vignette']);
 
 			UserAvatarUploadLib::withdrawFiles($e['user']);
 

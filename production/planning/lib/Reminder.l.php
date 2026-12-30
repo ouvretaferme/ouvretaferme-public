@@ -280,7 +280,7 @@ class ReminderLib extends ReminderCrud {
 
 	/**
 	 * Les rappels du Jour, rangés par colonne (`TaskDayLib::getColumnKeys()`) : un rappel daté dans sa date,
-	 * un rappel sans jour dans « Non défini », comme un resté des semaines passées, qui n'a pas de jour dans
+	 * un rappel sans jour dans « Sans jour », comme un resté des semaines passées, qui n'a pas de jour dans
 	 * celle-ci et suit ceux de la semaine. Chaque colonne a sa collection, vide sans rappel.
 	 *
 	 * @return array<string, \Collection>
@@ -308,7 +308,7 @@ class ReminderLib extends ReminderCrud {
 	}
 
 	/**
-	 * La colonne du Jour d'un rappel vu depuis `$week` : sa date dans sa semaine, « Non défini » sans jour
+	 * La colonne du Jour d'un rappel vu depuis `$week` : sa date dans sa semaine, « Sans jour » quand il n'en a pas
 	 * ou pour un resté.
 	 */
 	public static function getDayKey(Reminder $eReminder, string $week): string {

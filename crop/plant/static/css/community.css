@@ -138,13 +138,13 @@
 
 	}
 
-	/* Des nombres calés à droite, de chiffres de même largeur, pour que les jauges partent toutes du même bord. */
-	:is(.community-varieties, .community-home-plants) .community-structures-count {
-		min-width: 3ch;
-		text-align: end;
-		font-variant-numeric: tabular-nums;
-	}
+}
 
+/* Des nombres calés à droite, de chiffres de même largeur, pour que les jauges partent toutes du même bord. */
+:is(.community-varieties, .community-home-plants) .community-structures-count {
+	min-width: 3ch;
+	text-align: end;
+	font-variant-numeric: tabular-nums;
 }
 
 /* La jauge des fermes s'allonge jusqu'à 8 rem quand la ligne en a la place (retour du 2026-11-12). */
@@ -949,44 +949,56 @@ a.community-variety[data-dropdown-display] {
 	max-width: var(--community-variety-months-width);
 }
 
-/* Au téléphone, une espèce tient en deux rangées : son nom et ses fermes, puis ses mois et, sous les fermes, sa part sous abri (retours du 2026-11-06). Les mois prennent ce qui reste de la largeur. */
-@media (max-width: 767px) {
+/* Au téléphone, une espèce de l'accueil et une variété tiennent en deux rangées : le nom et les fermes, puis les mois,
+   qui prennent ce qui reste de la largeur, et sous les fermes la part sous abri (retours du 2026-11-06). La tête nomme
+   ces quatre valeurs une fois pour la liste, sur deux lignes rangées comme celles d'un rang, et garde les tris : elle
+   reprend les pistes de la liste, que util-table-stack-headed remplace par une ligne. */
+@media not all and (min-width: 768px) {
 
 	/* Le chevron se centre sur la hauteur de la carte, au bord de la piste des fermes : ce qui partage cette piste lui laisse sa place. */
-	.community-home-plants {
-		--community-home-chevron-room: calc(1em + var(--space-sm));
+	:is(.community-varieties, .community-home-plants) {
+		--community-list-chevron-room: calc(1em + var(--space-sm));
 	}
 
-	.community-home-plants.util-table-stack > .util-table-row > .community-home-chevron {
+	:is(.community-varieties, .community-home-plants).util-table-stack-headed > .community-list-head {
+		display: grid;
+		column-gap: 0;
+		padding: var(--space-xxs) 0;
+	}
+
+	:is(.community-varieties, .community-home-plants).util-table-stack-headed > .community-list-head > :is(.community-list-name, .community-list-months) {
+		grid-column: 2;
+		padding: 0 var(--space-md);
+	}
+
+	:is(.community-varieties, .community-home-plants).util-table-stack > :is(.community-list-head, .util-table-row) > :is(.community-list-structures, .community-list-greenhouse) {
+		grid-column: 3;
+		padding: 0 calc(var(--space-md) + var(--community-list-chevron-room)) 0 0;
+		text-align: left;
+	}
+
+	:is(.community-varieties, .community-home-plants).util-table-stack > :is(.community-list-head, .util-table-row) > :is(.community-list-months, .community-list-greenhouse) {
+		grid-row: 2;
+	}
+
+	:is(.community-varieties, .community-home-plants).util-table-stack > .util-table-row > .community-list-months {
+		grid-column: 2;
+		padding-right: var(--space-sm);
+	}
+
+	/* Sans part sous abri, les mois reprennent sa place, jusqu'au chevron. */
+	:is(.community-varieties, .community-home-plants).util-table-stack:not(.has-greenhouse) > .util-table-row > .community-list-months {
+		grid-column: 2 / 4;
+		padding-right: calc(var(--space-md) + var(--community-list-chevron-room));
+	}
+
+	:is(.community-varieties, .community-home-plants).util-table-stack > .util-table-row > .community-list-chevron {
 		grid-column: 3;
 		grid-row: 1 / span 2;
 		justify-self: end;
 		align-self: center;
 		padding: 0 var(--space-md) 0 0;
 		color: var(--muted);
-	}
-
-	.community-home-plants.util-table-stack > .util-table-row > :is(.community-home-structures, .community-home-greenhouse) {
-		padding-right: calc(var(--space-md) + var(--community-home-chevron-room));
-	}
-
-	.community-home-plants.util-table-stack > .util-table-row > .community-variety-months {
-		grid-column: 2;
-		grid-row: 2;
-		padding-right: var(--space-sm);
-	}
-
-	/* Sans part sous abri, les mois reprennent sa place, jusqu'au chevron. */
-	.community-home-plants.util-table-stack:not(.has-greenhouse) > .util-table-row > .community-variety-months {
-		grid-column: 2 / 4;
-		padding-right: calc(var(--space-md) + var(--community-home-chevron-room));
-	}
-
-	.community-home-plants.util-table-stack > .util-table-row > .community-home-greenhouse {
-		grid-column: 3;
-		grid-row: 2;
-		align-self: center;
-		padding-left: 0;
 	}
 
 }
@@ -1737,25 +1749,33 @@ a.community-variety[data-dropdown-display] {
 
 }
 
-@media (max-width: 767px) {
+@media not all and (min-width: 768px) {
 
-	/* Une variété tient en deux rangées, comme une espèce de l'accueil : son nom et ses fermes, puis ses mois et, sous les fermes, sa part sous abri. */
-	.community-varieties.util-table-stack > .util-table-row > .community-variety-months {
-		grid-column: 2;
-		grid-row: 2;
+	.community-varieties .community-variety-months {
 		max-width: var(--community-variety-months-width);
-		padding-right: var(--space-sm);
 	}
 
-	.community-varieties.util-table-stack:not(.has-greenhouse) > .util-table-row > .community-variety-months {
-		grid-column: 2 / -1;
+	/* Les variétés d'un mois n'ont ni mois ni part sous abri : leur rang tient en une rangée. */
+	.community-varieties.util-table-stack:not(.has-months) > .util-table-row > .community-list-chevron {
+		grid-row: 1;
 	}
 
-	.community-varieties.util-table-stack > .util-table-row > .community-varieties-greenhouse {
-		grid-column: 3;
-		grid-row: 2;
-		align-self: center;
-		padding-left: 0;
+}
+
+/* Les séries du réseau sous la liste des variétés (décidé le 2026-12-16) : seules celles du mois que la frise montre,
+   à toute largeur. Elles ne se superposent pas comme la liste : leur hauteur va d'une ligne à des dizaines. */
+.community-network-series > [data-variety-slot]:not(.is-shown) {
+	display: none;
+}
+
+/* Au-dessus des séries, la liste ne garde plus la hauteur de la plus longue : sous un mois court, cette réserve
+   ouvrait un vide entre ses variétés et ses séries, qui changent de hauteur d'un mois à l'autre de toute façon. Les
+   listes cachées restent dans la grille, sans hauteur, et règlent toujours ses colonnes. */
+@media (min-width: 768px) {
+
+	.community-variety-layout-series .community-variety-popular > [data-variety-slot]:not(.is-shown) {
+		height: 0;
+		overflow: hidden;
 	}
 
 }

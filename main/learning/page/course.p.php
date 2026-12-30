@@ -182,6 +182,11 @@ new Page()
 		\learning\DateLib::fillUpcoming(new Collection([$data->eCourse]));
 
 		\learning\DateEnrollmentLib::fillForCourse($data->cDate, $eUser);
+		\learning\DateLib::sortByOffer($data->cDate);
+
+		// Avant de réduire la liste aux dates de la personne : une formation dont elle ne lit aucune date
+		// n'est pas une formation sans date.
+		$data->eCourse['withoutDate'] = ($data->eCourse->isDated() and $data->cDate->empty());
 
 		// Hors de ses lecteurs, la fiche ne se lit que de ses inscrits, qui gardent leurs dates et n'en
 		// ont pas d'autre où s'inscrire, et de ses encadrants, qui les lisent toutes
@@ -231,6 +236,11 @@ new Page()
 			? \structure\CommunityLib::getByStructure($data->eCourse['community'])
 			: new \structure\Community();
 
+		// La page publique du réseau, où mène une formation sans date. Celui des tutoriels n'en a pas (`public.p.php`).
+		$data->eCourse['eCommunity'] = ($data->eCourse->isNetwork() and $data->eCourse['community']['id'] !== \learning\LearningSetting::$structureTutorial)
+			? $eCommunity
+			: new \structure\Community();
+
 		$data->eCourse['onlineConfirm'] = \learning\EnrollmentLib::getOnlineConfirmByCommunity($data->eCourse, $eCommunity);
 		\learning\EnrollmentLib::fillPanel($data->eCourse, $eUser);
 
@@ -253,6 +263,9 @@ new Page()
 	 * compte qui a quitté la formation après l'avoir finie, tant qu'elle est publiée.
 	 * Le PDF se rend par l'adresse signée de `pdf:attestation`, que le navigateur sans tête lit sans
 	 * compte connecté : c'est ici, et seulement ici, que se jugent le droit et l'état.
+	 *
+	 * La leçon ajoutée par l'équipe après l'ouverture de la fiche se dit au bouton de téléchargement. L'adresse
+	 * ouverte en page entière n'a pas d'écran où poser cette phrase, et garde son erreur.
 	 */
 	->get('/formation/{id}/attestation', function($data) {
 
@@ -279,7 +292,13 @@ new Page()
 		$eCourse['done'] = \learning\ProgressLib::getDoneByUserAndCourse($eUser, $eCourse)->count();
 
 		if($eCourse->acceptAttestation($eEnrollment) === FALSE) {
+
+			if($eCourse['done'] < $eCourse['lessons']) {
+				throw new FailAction('learning\Course::attestationLessons');
+			}
+
 			throw new NotAllowedAction();
+
 		}
 
 		$content = \main\PdfLib::build('/learning/pdf:attestation?id='.$eCourse['id'].'&user='.$eEnrollment['user']['id'], footer: \main\PdfUi::getPagingFooter());
@@ -296,13 +315,11 @@ new Page()
 	 * premier qui existe pour la formation quand elle n'en dit aucun. Seul l'onglet demandé se
 	 * prépare, la tête étant celle de tous (`CourseLib::fillEditionHead()`). La diffusion d'une formation à dates
 	 * est une section de son organisation (05/11) : `?tab=diffusion`, posé par les liens d'avant, y
-	 * mène. L'origine (`?origin=`) dit la liste où ramène la flèche de la tête.
+	 * mène.
 	 */
 	->get('/formation/{id}/edition', function($data) use($renderEdition, $loadEditionDates, $loadEditionDiffusion) {
 
 		$data->eCourse = \learning\CourseLib::getById(GET('id'))->validate('canUpdate', 'acceptUpdate');
-
-		$data->origin = GET('origin', \learning\CourseUi::ORIGINS, '');
 
 		\learning\CourseLib::fillEditionHead($data->eCourse);
 
@@ -466,7 +483,6 @@ new Page()
 
 		$data->cChapter = \learning\ChapterLib::getByCourse($data->eCourse);
 		$data->eCourse['lessons'] = \learning\ChapterLib::countLessons($data->cChapter);
-		\learning\DateLib::fillUpcoming(new Collection([$data->eCourse]));
 
 		throw new ViewAction($data);
 
@@ -498,7 +514,7 @@ new Page()
 
 		$fw = new FailWatch();
 
-		\learning\ChapterLib::updatePositions($eCourse, array_map(intval(...), $positions));
+		\learning\ChapterLib::updatePositions($eCourse, $positions);
 
 		$fw->validate();
 
@@ -636,27 +652,6 @@ new \learning\CoursePage()
 
 	}, page: 'updateDetails')
 	/**
-	 * La page de la formation n'est obligatoire que si une de ses dates à venir n'a pas la sienne
-	 * (`Course::externalUrl.uncovered`) : le champ ne porte l'astérisque que dans ce cas.
-	 */
-	->update(function($data) {
-
-		$data->e['externalUrlRequired'] = (\learning\DateLib::hasExternalUrlOnEachUpcoming($data->e) === FALSE);
-
-		// L'aide de la clôture dit quand la prochaine date ferme ses inscriptions (`eDateNext`).
-		\learning\DateLib::fillUpcoming(new Collection([$data->e]));
-
-		throw new ViewAction($data);
-
-	}, page: 'updateExternal', validate: ['canUpdate', 'acceptUpdateExternal'])
-	->update(function($data) {
-
-		$data->e['cCourseOnline'] = \learning\CourseLib::getOnlineByCommunity($data->e['community']);
-
-		throw new ViewAction($data);
-
-	}, page: 'updateCourseOnline', validate: ['canUpdate', 'acceptUpdateCourseOnline'])
-	/**
 	 * Le paiement du stagiaire d'une formation en ligne (lot L15a), depuis son onglet Diffusion. Le
 	 * choix ferme le paiement en ligne tant que le réseau ne peut pas le prendre, d'où la connexion Stripe lue
 	 * ici ; l'étape `Course::offer.account` refuse le même POST de son côté.
@@ -670,61 +665,96 @@ new \learning\CoursePage()
 	}, page: 'updateOffer', validate: ['canUpdate', 'acceptUpdateOffer'])
 	->doUpdate(fn() => throw new ReloadAction('learning', 'Course::offerUpdated'), propertiesUpdate: ['offer'], page: 'doUpdateOffer', validate: ['canUpdate', 'acceptUpdateOffer'])
 	/**
-	 * Le prix et le financement d'une formation de réseau, depuis son éditeur : le panneau poste
-	 * « Inscription soumise à abonnement », « Formation payante » puis les quatre champs, et le prix
-	 * abonné, et n'écrit qu'eux. L'inscription soumise et le prix abonné ne se montrent qu'au réseau
-	 * qui en décide : ailleurs, ils ne postent rien et restent à non et à vide.
+	 * « Modifier les paramètres », depuis la roue de la formation : l'inscription, le prix, la formation en
+	 * ligne et les questions du réseau dans un seul formulaire (décidé le 2026-12-28). Chaque bloc se
+	 * prépare sous sa garde, et seulement là.
+	 *
+	 * L'inscription soumise à abonnement et le prix abonné ne se montrent qu'au réseau qui en décide :
+	 * ailleurs, la formation garde ce qu'elle porte.
 	 */
 	->update(function($data) use($getOrigin) {
 
 		$data->origin = $getOrigin();
 
+		if($data->e->acceptUpdateExternal()) {
+
+			// La page de la formation n'est obligatoire que si une de ses dates à venir n'a pas la sienne
+			// (`Course::externalUrl.uncovered`) : le champ ne porte l'astérisque que dans ce cas.
+			$data->e['externalUrlRequired'] = (\learning\DateLib::hasExternalUrlOnEachUpcoming($data->e) === FALSE);
+
+			// L'aide de la clôture dit quand la prochaine date ferme ses inscriptions (`eDateNext`).
+			\learning\DateLib::fillUpcoming(new Collection([$data->e]));
+
+		}
+
 		$data->e['reserved'] = $data->e->getSubscriptionCheck();
 		$data->e['acceptSubscriptionCheck'] = $data->e->acceptSubscriptionCheck();
 		$data->e['paid'] = $data->e->isPaid();
+
+		// « Formation payante » passée à oui montre des montants vides, et non les 0 d'une formation
+		// gratuite : enregistrés sans être remplis, ils se refusent (`Course::price.amount`).
+		if($data->e['paid'] === FALSE) {
+			$data->e['priceFunded'] = NULL;
+			$data->e['price'] = NULL;
+			$data->e['priceSubscribed'] = NULL;
+		}
+
 		$data->e['acceptPriceSubscribed'] = $data->e->acceptPriceSubscribed();
 
+		if($data->e->acceptUpdateCourseOnline()) {
+			$data->e['cCourseOnline'] = \learning\CourseLib::getOnlineByCommunity($data->e['community']);
+		}
+
+		if($data->e->acceptUpdateEnrollmentQuestions()) {
+			\learning\EnrollmentQuestionLib::fillByCourse($data->e);
+		}
+
+		if($data->e->acceptUpdateSurveyQuestions()) {
+			\learning\EnrollmentQuestionLib::fillSurveyByCourse($data->e);
+		}
+
 		throw new ViewAction($data);
 
-	}, page: 'updatePrice', validate: ['canUpdate', 'acceptUpdatePrice'])
-	->doUpdate(fn() => throw $getBack('Course::priceUpdated'), propertiesUpdate: ['reserved', 'paid', ...\learning\CourseLib::getPropertiesPrice(), 'priceSubscribed'], page: 'doUpdatePrice', validate: ['canUpdate', 'acceptUpdatePrice'])
+	}, page: 'updateParameters', validate: ['canUpdate', 'acceptUpdateParameters'])
 	/**
-	 * Les questions du réseau que la formation pose, depuis son éditeur. Le panneau poste celles qui
-	 * restent cochées, et seules les questions actives du réseau de la formation s'écartent
-	 * (`EnrollmentQuestionExclusionLib::synchronizeByCourse()`).
+	 * Tous les blocs se construisent avant la première écriture, et s'écrivent dans une seule transaction
+	 * (`CourseLib::updateParameters()`) : le refus d'un bloc n'écrit rien des autres.
+	 *
+	 * Quand les inscriptions se font sur le site de l'organisme, le formulaire masque les listes de
+	 * questions sans les retirer : leurs cases s'enregistrent telles qu'il les portait, et se retrouvent au
+	 * retour sur Ouvretaferme. Une case décochée ne poste rien : `questionsShown` et `questionsSurveyShown`
+	 * donnent les questions que le formulaire montrait, et les autres ne changent pas.
 	 */
-	->update(function($data) {
+	->write('doUpdateParameters', function($data) use($getBack) {
 
-		\learning\EnrollmentQuestionLib::fillByCourse($data->e);
+		$getQuestions = fn(string $name): array => POST($name, 'int[]', []);
 
-		throw new ViewAction($data);
+		$questions = [];
 
-	}, page: 'updateQuestions', validate: ['canUpdate', 'acceptEnrollmentQuestions'])
-	->write('doUpdateQuestions', function($data) {
+		if($data->e->acceptUpdateEnrollmentQuestions()) {
+			$questions[\learning\EnrollmentQuestion::ENROLLMENT] = [$getQuestions('questionsShown'), $getQuestions('questions')];
+		}
 
-		\learning\EnrollmentQuestionExclusionLib::synchronizeByCourse($data->e, \learning\EnrollmentQuestion::ENROLLMENT, array_map(intval(...), POST('questions', 'array', [])));
+		if($data->e->acceptUpdateSurveyQuestions()) {
+			$questions[\learning\EnrollmentQuestion::SURVEY] = [$getQuestions('questionsSurveyShown'), $getQuestions('questionsSurvey')];
+		}
 
-		throw new ReloadAction('learning', 'EnrollmentQuestion::courseUpdated');
+		$guard = \learning\CourseLib::getParametersGuard($data->e);
+		$properties = \learning\CourseLib::getPropertiesParameters($data->e, $_POST);
 
-	}, validate: ['canUpdate', 'acceptEnrollmentQuestions'])
-	/**
-	 * Les questions du questionnaire du réseau que la formation pose, et celles qu'elle remplace pour
-	 * elle seule, depuis son éditeur. Comme à l'inscription, le panneau poste celles qui restent cochées.
-	 */
-	->update(function($data) {
+		$fw = new FailWatch();
 
-		\learning\EnrollmentQuestionLib::fillSurveyByCourse($data->e);
+		$data->e->build($properties, $_POST, new PropertyList('update'));
 
-		throw new ViewAction($data);
+		$fw->validate();
 
-	}, page: 'updateSurveyQuestions', validate: ['canUpdate', 'acceptSurveyQuestions'])
-	->write('doUpdateSurveyQuestions', function($data) {
+		\learning\CourseLib::updateParameters($data->e, $properties, $guard, $questions);
 
-		\learning\EnrollmentQuestionExclusionLib::synchronizeByCourse($data->e, \learning\EnrollmentQuestion::SURVEY, array_map(intval(...), POST('questions', 'array', [])));
+		$fw->validate();
 
-		throw new ReloadAction('learning', 'EnrollmentQuestion::courseUpdated');
+		throw $getBack('Course::parametersUpdated');
 
-	}, validate: ['canUpdate', 'acceptSurveyQuestions'])
+	}, validate: ['canUpdate', 'acceptUpdateParameters'])
 	/**
 	 * Ce que Ouvretaferme vérifie sur une structure avant de l'inscrire, depuis l'éditeur d'une
 	 * formation datée de réseau. L'inscription soumise à abonnement se règle avec le prix.
@@ -906,13 +936,6 @@ new \learning\CoursePage()
 		throw $getBack('Course::detailsUpdated');
 
 	}, validate: ['canUpdate', 'acceptUpdate'])
-	/**
-	 * Le réglage de l'inscription, depuis l'onglet Organisation (lot annuaire), et sa clôture.
-	 * `externalOnly` passe avant `externalUrl` : les étapes `externalUrl.unlinked` et
-	 * `externalUrl.uncovered` lisent la nouvelle valeur du réglage.
-	 */
-	->doUpdate(fn() => throw new ReloadAction('learning', 'Course::externalUpdated'), propertiesUpdate: ['externalOnly', 'externalUrl', 'enrollmentEndDays'], page: 'doUpdateExternal', validate: ['canUpdate', 'acceptUpdateExternal'])
-	->doUpdate(fn() => throw new ReloadAction('learning', 'Course::courseOnlineUpdated'), propertiesUpdate: ['courseOnline'], page: 'doUpdateCourseOnline', validate: ['canUpdate', 'acceptUpdateCourseOnline'])
 	/**
 	 * Les étapes du parcours de création, revues par leur nom une fois la formation écrite. Chacune
 	 * n'écrit que ce qu'elle montre, pour la même raison que `doUpdateStatus` ci-dessous : les

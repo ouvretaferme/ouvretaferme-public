@@ -21,7 +21,7 @@ new \shop\RangePage(function($data) {
 
 	})
 	->create()
-	->doCreate(fn($data) => throw new RedirectAction(\shop\ShopUi::adminUrl($data->e['structure'], $data->e['shop']).'?tab=members&success=Shop:Range::created'));
+	->doCreate(fn($data) => throw new RedirectAction(\shop\ShopUi::adminUrl($data->e['structure'], $data->e['shop']).'?tab=members&success=shop\\Range::created'));
 
 // La gamme s'écrit sous la structure du producteur qui la porte
 new \shop\RangePage(fn($data) => \structure\StructureLib::connectByIds(\shop\Range::model(), [INPUT('id')]))

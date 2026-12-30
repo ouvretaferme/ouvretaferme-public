@@ -166,7 +166,7 @@ class CultivationVarietySheetTest extends \Test {
 
 	public function testSheetIsShownFromTenStructures(): void {
 
-		$this->assertEquals(['shown' => FALSE], $this->getSheet($this->getCultivations(9)));
+		$this->assertEquals(['shown' => FALSE, 'floor' => CultivationSetting::VARIETY_STRUCTURES_MIN, 'isFloorLifted' => FALSE], $this->getSheet($this->getCultivations(9)), 'la fiche cachée dit le plancher que l\'écran écrit');
 		$this->assertTrue($this->getSheet($this->getCultivations(10))['shown']);
 
 	}
@@ -446,7 +446,7 @@ class CultivationVarietySheetTest extends \Test {
 		$this->assertEquals([4], array_column($calendar['slots'], 'month'), 'mai, sous le seuil de l\'espèce, n\'a pas de créneau');
 		$this->assertEquals(array_column($cropPlan['slots'], 'varieties'), array_column($calendar['slots'], 'varieties'), 'les variétés du créneau de l\'espèce');
 		$this->assertEquals(20, $calendar['structuresPeak']);
-		$this->assertEquals(array_keys($calendar), array_keys(array_diff_key($sheet, array_flip(['shown', 'structures', 'cultivations', 'conduct', 'bedWidths']))), 'la forme de la fiche');
+		$this->assertEquals(array_keys($calendar), array_keys(array_diff_key($sheet, array_flip(['shown', 'structures', 'cultivations', 'conduct', 'bedWidths', 'isFloorLifted']))), 'la forme de la fiche');
 		$this->assertEquals(array_diff_key($calendar['slots'][0], ['varieties' => TRUE]), $sheet['slots'][0], 'le créneau d\'avril, comme sur la fiche');
 
 		$cropPlan = $this->invoke('getCropPlanOn', new \Collection(), new \Collection(), self::FILTERS + ['dominant' => ['action' => \series\Cultivation::SOWING]], 80);

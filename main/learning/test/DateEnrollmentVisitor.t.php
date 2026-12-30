@@ -138,7 +138,7 @@ class DateEnrollmentVisitorTest extends LearningDateFixtureTest {
 
 		$eCommunity = \structure\CommunityLib::getByStructure($eCourse['community']);
 
-		$this->assertEquals([\ReloadAction::class, NULL], $this->executePage('learning/course:doUpdateExternal', [
+		$this->assertEquals([\ReloadAction::class, NULL], $this->postParameters([
 			'id' => (string)$eCourse['id'],
 			'externalOnly' => '1',
 			'externalUrl' => self::COURSE_URL,

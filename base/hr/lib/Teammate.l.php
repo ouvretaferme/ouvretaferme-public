@@ -410,12 +410,27 @@ class TeammateLib extends TeammateCrud {
 
 			parent::create($e);
 
+			// L'adhésion se relit sous verrou, après la ligne d'équipe et dans l'ordre où `structure\MemberLib` les
+			// verrouille : une adhésion retirée pendant le geste ne laisse pas une fiche d'équipe sur un compte fermé.
+			// La ligne posée s'efface au lieu d'un `rollBack()`, qui remettrait à zéro la pile de l'appelant.
+			if(\structure\MemberLib::isMember($e['user'], $e['structure'], NULL, lock: TRUE) === FALSE) {
+				parent::delete($e);
+				Teammate::model()->commit();
+				Teammate::fail('user.member');
+				return;
+			}
+
 			if($e['ePresence']->notEmpty()) {
 
 				$e['ePresence']['structure'] = $e['structure'];
 				$e['ePresence']['user'] = $e['user'];
 
 				PresenceLib::create($e['ePresence']);
+
+				// Refusée sous son verrou, la période ne laisse pas une fiche d'équipe sans elle
+				if($e['ePresence']->offsetExists('id') === FALSE) {
+					parent::delete($e);
+				}
 
 			}
 
@@ -594,10 +609,13 @@ class TeammateLib extends TeammateCrud {
 
 		Teammate::model()->beginTransaction();
 
+			// Sous verrou, dans l'ordre de `PresenceLib::create()` : une période validée pendant la sortie est lue,
+			// et s'efface avec les autres au lieu de survivre sans fiche d'équipe.
 			$cPresence = Presence::model()
 				->select(['id'])
 				->whereStructure($e['structure'])
 				->whereUser($e['user'])
+				->option('for-update')
 				->getCollection();
 
 			foreach($cPresence as $ePresence) {

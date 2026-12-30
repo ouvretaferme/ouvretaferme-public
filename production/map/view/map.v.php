@@ -6,7 +6,7 @@ new AdaptativeView('plan', function($data, StructureTemplate $t) {
 	$t->title = s("Plan de {value}", $data->eStructure['name']);
 	$t->canonical = \map\PlanUi::url($data->eStructure, $data->season);
 
-	$t->nav = 'cultivation';
+	$t->nav = 'farm';
 	$t->subNav = 'map';
 
 	$t->mainTitle = $uiPlan->getTitle($data->eStructure, $data->season, \map\PlanUi::VIEW_PLAN);
@@ -27,7 +27,7 @@ new AdaptativeView('map', function($data, StructureTemplate $t) {
 	$t->title = s("Plan de {value}", $data->eStructure['name']);
 	$t->canonical = \map\PlanUi::url($data->eStructure, $data->season, \map\PlanUi::VIEW_MAP);
 
-	$t->nav = 'cultivation';
+	$t->nav = 'farm';
 	$t->subNav = 'map';
 
 	$t->mainTitle = $uiPlan->getTitle($data->eStructure, $data->season, \map\PlanUi::VIEW_MAP, withZones: $data->cZone->notEmpty(), withCreate: $data->mapCenter !== NULL, createOnMap: $data->mapCenter !== NULL);
@@ -51,7 +51,7 @@ new AdaptativeView('map', function($data, StructureTemplate $t) {
 });
 new AdaptativeView('getPlan', function($data, PdfTemplate $t) {
 
-	$t->title = s("Plan de la ferme {value}", $data->season);
+	$t->title = s("Plan des parcelles {value}", $data->season);
 
 	echo new \map\PlanUi()->getPlanPrinting($data->eStructure, $data->season, $data->cZone, $data->cZonePrinted, $data->mapBounds, $data->basemap);
 

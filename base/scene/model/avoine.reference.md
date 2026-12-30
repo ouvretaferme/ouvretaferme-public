@@ -43,3 +43,9 @@ Recoupement : trois chaumes de 95 cm à 1 m, inclinés de 3 à 8°, s'écartent 
 ## Jugement à l'aveugle (lot 55, t5)
 
 3/3. Avoine pour les trois juges (un sûr) : panicule lâche à épillets pendants crème. Silhouette émiettée à 64 px.
+
+## Version 5.6, 2026-12-22
+- Faiblesse du modèle précédent : les épillets sont des losanges qui flottent, sans rameau visible.
+- Trait retenu : trois chaumes, 22 gouttes crème pendues chacune au bout d'un rameau étalé, en pyramide ; six feuilles pliées en deux verts.
+- Triangles 99 avant, 96 après, maximum 148.
+- Source : cette fiche, aucune photo mesurée.
